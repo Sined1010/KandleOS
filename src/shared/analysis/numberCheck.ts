@@ -1,0 +1,142 @@
+// Checks a report against its fact sheet: every figure needs the id of a fact right after it ("12,3 % [4]"), and the
+// figure must be that fact's value as rounded. Untagged figures get " [?]", wrong ones "[n≠]"; nothing is deleted.
+// Periods (SMA 200, 20 Tage), dates, years, list numbers, names with digits (8-K, Q3) and quoted text do not count.
+import type { Fact } from './facts.ts'
+import type { MethodId } from './coverage.ts'
+
+/** Fixed figures a method's guide talks about (RSI 30/70, VaR at 95 %, the number of values compared). */
+export const ALLOWED: Record<MethodId, readonly number[]> = {
+  technical: [20, 30, 50, 70, 80, 200],
+  risk: [1, 5, 95, 99],
+  compare: [2, 3, 4, 5]
+}
+
+/** A figure as written in the report's language: German 1.234,56, English 1,234.56; both minus signs. */
+export function parseNumber(token: string, lang: 'de' | 'en'): { value: number; decimals: number } | null {
+  const neg = /^[-−]/.test(token)
+  const body = token.replace(/^[-−+]/, '')
+  const [group, dec] = lang === 'de' ? ['.', ','] : [',', '.']
+  if (!/^\d[\d.,]*$/.test(body) || body.split(dec).length > 2) return null
+  const [whole, frac = ''] = body.split(dec)
+  const value = Number(whole.split(group).join('') + (frac ? '.' + frac : ''))
+  if (!Number.isFinite(value)) return null
+  return { value: neg ? -value : value, decimals: frac.length }
+}
+
+const MONTHS_DE = 'Januar|Februar|März|April|Mai|Juni|Juli|August|September|Oktober|November|Dezember'
+const MONTHS_EN = 'January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec'
+// Text in quotation marks; only a headline of the sheet (its notes) is left unchecked, anything else could hide a figure.
+const QUOTE = /„([^“\n]*)“|"([^"\n]*)"|“([^”\n]*)”/g
+// Text that is not checked at all.
+const skipFor = (lang: 'de' | 'en'): RegExp[] => [
+  /^#+ +\d+(?:\.\d+)*[.)]?\s/gm, // numbered headings (## 2.1 Momentum)
+  /^\*\*\d+(?:\.\d+)*[.)]?\s/gm, // bold ones (**1. Trend**)
+  /^\s*\d+[.)]\s/gm, // list numbers
+  /\[\d+(?:\s*,\s*\d+)*≠?\]|\[\?\]/g, // ids and marks
+  /\b\d{1,2}:\d{2}\b/g, // times
+  /\b0 = (unten|lower), 1 = (oben|upper)\b/g, // the %B label
+  /\d{4}-\d{2}-\d{2}/g,
+  // German dates (10.12.); in English this would swallow a decimal at a sentence's end ("at 12.34.").
+  ...(lang === 'de' ? [/\b\d{1,2}\.\d{1,2}\.(\d{2,4})?/g] : []),
+  new RegExp(`\\b\\d{1,2}\\.?\\s?(${MONTHS_DE}|${MONTHS_EN})\\b(\\s\\d{4})?`, 'g'),
+  new RegExp(`\\b(${MONTHS_DE}|${MONTHS_EN})\\s\\d{1,2}(,\\s?\\d{4})?\\b`, 'g'),
+  /S&P\s?\d+/g
+]
+const PERIOD_WORDS =
+  'Tag|Tage|Tagen|Tages|Handelstag|Handelstage|Handelstagen|Woche|Wochen|Monat|Monate|Monaten|Jahr|Jahre|Jahren|Sitzung|Sitzungen|day|days|week|weeks|month|months|year|years|session|sessions|trading days?'
+// "20 Tage"; in German also the ordinal "3. Handelstag" (in English "was 12. Days later" ends a sentence).
+const PERIOD = { de: new RegExp(`^\\.?[\\s-]*(${PERIOD_WORDS})\\b`, 'i'), en: new RegExp(`^[\\s-]*(${PERIOD_WORDS})\\b`, 'i') }
+// An indicator's period (RSI 14, MACD (12, 26, 9)): a whole number right after the name or inside its brackets.
+// Right after the name (RSI 14), or inside its brackets, also after a second word: Bollinger-Bänder (20, 2), MACD line
+// (12, 26, 9). "RSI-Wert 85" is a value.
+const INDICATOR =
+  /\b(SMA|EMA|MA|GD|RSI|ATR|MACD|ADX|Bollinger|Stochastik|Stochastic)(?:(?:[- ][A-Za-zÄÖÜäöüß]+)?\s*\(\s*[\d,\s]*|\s*)$/i
+// A year after these is a date, even before a capitals word ("In 2026 AAPL", "Q3 2025 EPS").
+const YEAR_BEFORE = /\b(in|im|seit|since|bis|until|von|from|to|Q[1-4]|FY|H[12])\s*$/i
+// Units of the fact sheet: any currency code (JPY, CHF, the pence of London's GBp) and the quote coins (USDT, FDUSD).
+const UNIT = /^(\s?(%|€|\$|£|¥|×|(US-Dollar|Dollar|Euro|Yen|GBp|[A-Z]{3,5}|Prozent|percent|x)(?![A-Za-z])))?/
+// The id may follow bold or italic markers (**12,3 %** [4]), stand in brackets (12,3 % ([4])) or come with a second id.
+const TAG = /^[*_]{0,2}\s?\(?\[(\d+(?:\s*,\s*\d+)*)\]/
+const NUMBER = /[-−]?\d[\d.,]*\d|[-−]?\d/g
+
+/** Quotation for comparing: typographic apostrophes and dashes as plain ones, spaces collapsed. */
+const plainQuote = (s: string): string => s.replace(/[’‘`]/g, "'").replace(/[–—]/g, '-').replace(/\s+/g, ' ').trim()
+
+export function checkNumbers(
+  report: string,
+  facts: Fact[],
+  lang: 'de' | 'en',
+  allowed: readonly number[] = [],
+  headlines: readonly string[] = []
+): { text: string; untagged: number; mismatched: number } {
+  const skipped: [number, number][] = []
+  for (const re of skipFor(lang)) for (const m of report.matchAll(re)) skipped.push([m.index, m.index + m[0].length])
+  // Quoted parts of the headline notes; a quote counts only when it is a real piece of one (3 words or 12 characters).
+  const quoted = headlines.flatMap((h) => [...h.matchAll(QUOTE)].map((q) => plainQuote(q[1] ?? q[2] ?? q[3])))
+  for (const m of report.matchAll(QUOTE)) {
+    const inner = plainQuote(m[1] ?? m[2] ?? m[3])
+    const long = inner.length >= 12 || inner.split(' ').length >= 3
+    if (long && quoted.some((q) => q.includes(inner))) skipped.push([m.index, m.index + m[0].length])
+  }
+  const inSkip = (a: number, b: number) => skipped.some(([s, e]) => a < e && b > s)
+  const byId = new Map(facts.map((f) => [f.id, f]))
+  // Edits as [position, length to replace, new text], applied from the end.
+  const edits: [number, number, string][] = []
+  let untagged = 0
+  let mismatched = 0
+
+  for (const m of report.matchAll(NUMBER)) {
+    let start = m.index
+    const end = start + m[0].length
+    if (inSkip(start, end)) continue
+    let token = m[0]
+    // A hyphen right after a figure or an id is a dash between two figures (92,30-138,50), not a minus.
+    if (token.startsWith('-') && /[\d\]]$/.test(report.slice(0, start))) {
+      token = token.slice(1)
+      start++
+    }
+    const before = report.slice(Math.max(0, start - 40), start)
+    const after = report.slice(end)
+    // Digits that belong to a name: SMA50, Q3, 8-K, 10-Q.
+    if (/[A-Za-zÄÖÜäöüß]$/.test(before) || /^-?[A-Za-zÄÖÜäöüß]/.test(after)) continue
+    // A numeric ticker with its exchange: 7203.T, 0700.HK, 600519.SS.
+    if (/^\.[A-Z]{1,2}\b/.test(after)) continue
+    if (PERIOD[lang].test(after)) continue
+    const parsed = parseNumber(token, lang)
+    if (!parsed) continue
+    const plain = !token.includes('.') && !token.includes(',')
+    const unit = UNIT.exec(after)?.[0] ?? ''
+    const tag = TAG.exec(after.slice(unit.length))
+    // Inside an indicator's brackets a group (12,26,9) is its periods too; one comma only for Bollinger (20,2), since
+    // "RSI (63,2)" is a German decimal.
+    const group = /\(\s*$/.test(before) && (/^\d+(,\d+){2,}$/.test(token) || (/^\d+,\d+$/.test(token) && /Bollinger[^(]*\(\s*$/i.test(before)))
+    if (!tag && INDICATOR.test(before) && (plain || group)) continue
+    if (tag) {
+      const cited = tag[1].split(/\s*,\s*/).map((id) => byId.get(Number(id)))
+      // "SMA 200 [6]": the id cites the indicator, whose label carries the period.
+      if (plain && INDICATOR.test(before) && cited.some((f) => f?.label.split(/\D+/).includes(token))) continue
+      // With two ids the figure must fit one of them.
+      const fits = (fact: Fact | undefined): boolean => {
+        if (!fact) return false
+        const tol = Math.max(0.5 * 10 ** -parsed.decimals, 0.0005 * Math.abs(fact.value)) + 1e-9
+        // "fell by 4,2 %" for −4,2 is fine; a sign written out must match ("+4,2 %" for −4,2 is not).
+        const signed = /^[-−]/.test(token) || before.endsWith('+')
+        const wrongSign = signed && !fact.signless && fact.value !== 0 && parsed.value !== 0 && Math.sign(fact.value) !== (before.endsWith('+') ? 1 : Math.sign(parsed.value))
+        return !wrongSign && Math.abs(Math.abs(parsed.value) - Math.abs(fact.value)) <= tol
+      }
+      if (!cited.some(fits)) {
+        mismatched++
+        edits.push([end + unit.length + tag[0].indexOf(']'), 0, '≠'])
+      }
+      continue
+    }
+    if (allowed.includes(parsed.value) && plain) continue
+    // A year on its own ("2050 USD" is a price).
+    if ((!unit || YEAR_BEFORE.test(before)) && plain && token.length === 4 && parsed.value >= 1990 && parsed.value <= 2100) continue
+    untagged++
+    edits.push([end + unit.length, 0, ' [?]'])
+  }
+  let text = report
+  for (const [at, len, put] of edits.sort((a, b) => b[0] - a[0])) text = text.slice(0, at) + put + text.slice(at + len)
+  return { text, untagged, mismatched }
+}

@@ -6,6 +6,7 @@ import { usePcStatus } from '../lib/pcStatus'
 import { IS_MOBILE } from '../lib/platform'
 import { useStore } from '../store/useStore'
 import { PC_SETUP, ratingLabel, useRun } from './AgentsPanel'
+import { OPEN_ANALYSIS_DEV } from './AnalysisDev'
 
 type Status = Awaited<ReturnType<typeof window.api.agents.status>>
 type Saved = Awaited<ReturnType<typeof window.api.agents.results>>
@@ -29,6 +30,16 @@ export default function AnalysisTab({ symbol, onOpenAnalysis, onSetup, onClose }
   const [keys, setKeys] = useState<Record<string, boolean>>({})
   const [saved, setSaved] = useState<Saved>([])
   const [job, setJob] = useState<Job | null>(null)
+  // The own analysis while it is built: offered only where main has it (development builds), never on the phone.
+  const [dev, setDev] = useState(false)
+  useEffect(() => {
+    if (IS_MOBILE) return
+    let live = true
+    void window.api.analysis.available().then((a) => live && setDev(a))
+    return () => {
+      live = false
+    }
+  }, [])
 
   useEffect(() => {
     let live = true
@@ -168,6 +179,17 @@ export default function AnalysisTab({ symbol, onOpenAnalysis, onSetup, onClose }
       </div>
       <p className="px-1 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-wider text-muted">{t('Stand')}</p>
       <div className="rounded-lg bg-bg p-2 ring-1 ring-line">{body}</div>
+      {dev && (
+        <button
+          onClick={() => {
+            onClose()
+            window.dispatchEvent(new Event(OPEN_ANALYSIS_DEV))
+          }}
+          className="mt-2 w-full rounded-lg px-3 py-1.5 text-slate-300 ring-1 ring-line hover:bg-line hover:text-white"
+        >
+          {t('KI-Analyse (Entwicklung)')}
+        </button>
+      )}
     </div>
   )
 }

@@ -37,6 +37,9 @@ export function setStockSource(s: unknown, extra?: unknown): void {
   yahooExtra = source === 'alpaca' && extra === true
 }
 
+/** The price source the window last set (the analysis checks its coverage against it). */
+export const stockSourceNow = (): { source: StockSource | null; yahooExtra: boolean } => ({ source, yahooExtra })
+
 const yahooOn = () => source === 'yahoo' || yahooExtra
 const viaAlpaca = (symbol: string) => stockRoute(source, yahooExtra, symbol) === 'alpaca'
 

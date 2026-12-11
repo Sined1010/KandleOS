@@ -1,0 +1,242 @@
+// The analysis methods of stage 1a as fixed steps: daily candles (already cut to the cut-off) in, fact sheet out.
+// Code computes every figure; the model later only writes about them (design 2026-12-10, "Stufe 1 im Detail").
+import { atr, bollinger, macd, rsi, sma } from '../../renderer/src/lib/indicators.ts'
+import { wall } from '../calendar.ts'
+import { correlate } from '../compute/correlation.ts'
+import { relativeOf, riskOf, type PriceSeries } from '../compute/risk.ts'
+import type { Filing, InsiderDeal, NewsItem } from '../events.ts'
+import { t } from '../i18n.ts'
+import { currentPatterns, findPatterns, PATTERN_NAME } from '../patterns.ts'
+import { isCrypto } from '../types.ts'
+import { asOfDay, isGap, type Daily, type Gap } from './asof.ts'
+import { addFact, newSheet, type FactSheet } from './facts.ts'
+
+type Lang = 'de' | 'en'
+type Rate = { pct: number; date: string } | Gap
+/** `missing`: parts whose source gave nothing (no key, no source, no answer); their empty lists mean unknown, not none. */
+type Events = { deals: InsiderDeal[]; filings: Filing[]; news: NewsItem[]; gaps: Gap[]; missing?: string[] }
+
+/** Closes of one year: 252 sessions and the close before them, or 365 days for crypto. */
+const yearOf = (symbol: string): number => (isCrypto(symbol) ? 366 : 253)
+const dayOf = (d: Daily, time: number): string => wall(time, d.timeZone ?? 'UTC').date
+const lastOf = (values: number[]): number => values[values.length - 1]
+
+/** The copied compute part (src/shared/compute) explains in English; a German sheet gets the gist in German. */
+function reasonOf(error: string): string {
+  if (/at or below zero/.test(error)) return t('Ein Kurs liegt bei null oder darunter')
+  if (/does not move/.test(error)) return t('Der Vergleichswert bewegt sich in diesem Zeitraum nicht')
+  if (/need|share|fewer|least/.test(error)) return t('Zu wenige Kurse für diese Kennzahl')
+  return error
+}
+
+/** The last `lastN` closes as a dated series for the risk figures. */
+export function toPriceSeries(d: Daily, lastN?: number): PriceSeries {
+  const c = lastN === undefined ? d.candles : d.candles.slice(-lastN)
+  return { label: d.symbol, dates: c.map((x) => dayOf(d, x.time)), values: c.map((x) => x.close), perYear: isCrypto(d.symbol) ? 365 : 252 }
+}
+
+const tooFew = (n: number): string => t('zu wenig Kurse ({n})', { n: String(n) })
+
+/** Shares only: their prices are adjusted for splits, not dividends, and a source may change that afterwards. */
+function adjustNote(s: FactSheet, d: Daily): void {
+  if (!isCrypto(d.symbol)) s.notes.push(t('Kurse um Splits bereinigt, Dividenden nicht eingerechnet; die Quelle kann die Bereinigung rückwirkend ändern'))
+}
+
+export function technicalSheet(d: Daily, asOf: number, lang: Lang): FactSheet {
+  const s = newSheet('technical', [d.symbol], asOf, lang)
+  const c = d.candles
+  if (c.length < 30) {
+    s.gaps.push({ what: t('Technische Analyse {symbol}', { symbol: d.symbol }), reason: tooFew(c.length) })
+    return s
+  }
+  const at = { source: d.source, date: dayOf(d, lastOf(c.map((x) => x.time))) }
+  const closes = c.map((x) => x.close)
+  const close = lastOf(closes)
+  const price = (label: string, value: number) => addFact(s, { label, value, unit: 'price', currency: d.currency, ...at })
+  const pct = (label: string, value: number) => addFact(s, { label, value, unit: 'pct', ...at })
+  price(t('Schlusskurs'), close)
+
+  const averages: Record<number, number[]> = {}
+  for (const p of [20, 50, 200]) {
+    if (closes.length < p) {
+      s.gaps.push({ what: `SMA ${p}`, reason: tooFew(closes.length) })
+      continue
+    }
+    averages[p] = sma(closes, p)
+    price(`SMA ${p}`, lastOf(averages[p]))
+    pct(t('Abstand Kurs zu SMA {p}', { p: String(p) }), (close / lastOf(averages[p]) - 1) * 100)
+  }
+  if (averages[200]) {
+    const diff = closes.map((_, i) => averages[50][i] - averages[200][i])
+    for (let i = diff.length - 1; i > 0; i--) {
+      if (!Number.isFinite(diff[i - 1])) break
+      if (Math.sign(diff[i]) !== Math.sign(diff[i - 1]) && diff[i] !== 0) {
+        const kind = diff[i] > 0 ? t('Golden Cross (SMA 50 über SMA 200)') : t('Death Cross (SMA 50 unter SMA 200)')
+        s.notes.push(t('Letzte Kreuzung: {kind} am {date}', { kind, date: dayOf(d, c[i].time) }))
+        break
+      }
+    }
+  }
+
+  // Without any loss RSI comes out as 100, which would read as "overbought" for a price that never moved.
+  const recent = closes.slice(-15)
+  const strength = lastOf(rsi(closes, 14))
+  const flat = strength === 100 && recent.every((v) => v === recent[0])
+  addFact(s, { label: 'RSI 14', value: flat ? null : strength, unit: 'ratio', digits: 1, ...at })
+  const m = macd(closes, 12, 26, 9)
+  addFact(s, { label: t('MACD (12, 26, 9) Linie'), value: lastOf(m.line), unit: 'price', ...at })
+  addFact(s, { label: t('MACD (12, 26, 9) Signal'), value: lastOf(m.signal), unit: 'price', ...at })
+  addFact(s, { label: t('MACD (12, 26, 9) Histogramm'), value: lastOf(m.hist), unit: 'price', ...at })
+  const range = lastOf(atr(c, 14))
+  price('ATR 14', range)
+  pct(t('ATR 14 in % vom Kurs'), (range / close) * 100)
+  const b = bollinger(closes, 20, 2)
+  price(t('Bollinger (20, 2) oben'), lastOf(b.upper))
+  price(t('Bollinger (20, 2) unten'), lastOf(b.lower))
+  addFact(s, { label: t('Bollinger %B (Lage im Band, 0 = unten, 1 = oben)'), value: (close - lastOf(b.lower)) / (lastOf(b.upper) - lastOf(b.lower)), unit: 'ratio', ...at })
+
+  const year = c.slice(-(yearOf(d.symbol) - 1))
+  const hi = year.reduce((a, x) => (x.high > a.high ? x : a))
+  const lo = year.reduce((a, x) => (x.low < a.low ? x : a))
+  // A young listing has less than a year: its high and low are named by their start, never "52 weeks".
+  const full = c.length >= yearOf(d.symbol)
+  const since = { date: dayOf(d, year[0].time) }
+  price(full ? t('52-Wochen-Hoch') : t('Hoch seit {date}', since), hi.high)
+  pct(full ? t('Abstand Kurs zum 52-Wochen-Hoch') : t('Abstand Kurs zum Hoch seit {date}', since), (close / hi.high - 1) * 100)
+  price(full ? t('52-Wochen-Tief') : t('Tief seit {date}', since), lo.low)
+  pct(full ? t('Abstand Kurs zum 52-Wochen-Tief') : t('Abstand Kurs zum Tief seit {date}', since), (close / lo.low - 1) * 100)
+  s.notes.push(t('Hoch am {high}, Tief am {low}', { high: dayOf(d, hi.time), low: dayOf(d, lo.time) }))
+
+  const volumes = c.slice(-20).map((x) => x.volume)
+  const meanVolume = volumes.reduce((a, v) => a + v, 0) / volumes.length
+  addFact(s, { label: t('Volumen letzter Tag zum Mittel der letzten 20 Tage'), value: lastOf(volumes) / meanVolume, unit: 'ratio', ...at })
+
+  const hits = currentPatterns(findPatterns(c, c.length - 1), c.length - 1)
+  if (hits.length) s.notes.push(t('Kerzenmuster der letzten Tage: {names}', { names: [...new Set(hits.map((h) => PATTERN_NAME[h.id]))].join(', ') }))
+  adjustNote(s, d)
+  return s
+}
+
+export function riskSheet(d: Daily, bench: Daily | Gap, rf: Rate, ev: Events, asOf: number, lang: Lang): FactSheet {
+  const s = newSheet('risk', [d.symbol], asOf, lang)
+  const series = toPriceSeries(d, yearOf(d.symbol))
+  const rate = isGap(rf) ? 0 : rf.pct
+  const r = riskOf(series, rate)
+  if ('error' in r) {
+    s.gaps.push({ what: t('Risiko-Kennzahlen {symbol}', { symbol: d.symbol }), reason: reasonOf(r.error) })
+    return s
+  }
+  const at = { source: d.source, date: r.to }
+  const pct = (label: string, value: number | null | undefined) => addFact(s, { label, value, unit: 'pct', ...at })
+  const ratio = (label: string, value: number | null | undefined) => addFact(s, { label, value, unit: 'ratio', ...at })
+  pct(t('Volatilität 20 Tage (aufs Jahr gerechnet)'), r.volatility_20d_pct)
+  // Less than a year of prices: the window is named by its start, never "1 year".
+  const full = d.candles.length >= yearOf(d.symbol)
+  const start = { date: r.from }
+  pct(full ? t('Volatilität 1 Jahr (aufs Jahr gerechnet)') : t('Volatilität seit {date} (aufs Jahr gerechnet)', start), r.volatility_pct)
+  const dd = r.max_drawdown
+  if (dd) {
+    pct(full ? t('Größter Rückgang im Jahr') : t('Größter Rückgang seit {date}', start), dd.depth_pct)
+    s.notes.push(
+      dd.recovered
+        ? t('Größter Rückgang vom Hoch am {peak} bis zum Tief am {trough}, wieder erreicht am {back}', { peak: dd.peak, trough: dd.trough, back: dd.recovered })
+        : t('Größter Rückgang vom Hoch am {peak} bis zum Tief am {trough}, bis zum Stichtag nicht wieder erreicht', { peak: dd.peak, trough: dd.trough })
+    )
+  }
+  // Both are losses stored as positive sizes; a report may well write them with a minus.
+  addFact(s, { label: t('Value at Risk 95 %, 1 Tag (historisch)'), value: r.var_95_1d_pct, unit: 'pct', signless: true, ...at })
+  addFact(s, { label: t('Expected Shortfall 95 %, 1 Tag (historisch)'), value: r.shortfall_95_1d_pct, unit: 'pct', signless: true, ...at })
+  ratio('Sharpe', r.sharpe)
+  ratio('Sortino', r.sortino)
+  ratio('Calmar', r.calmar)
+  s.notes.push(...r.notes)
+
+  if (isGap(rf)) {
+    s.gaps.push(rf)
+    s.notes.push(t('Kennzahlen ohne risikofreien Zins'))
+  } else addFact(s, { label: t('Risikofreier Zins (US-T-Bill 3 Monate, pro Jahr)'), value: rf.pct, unit: 'pct', source: 'FRED', date: rf.date })
+
+  if (isGap(bench)) s.gaps.push(bench)
+  else {
+    const rel = relativeOf(series, toPriceSeries(bench, yearOf(bench.symbol)), rate)
+    if ('error' in rel) s.gaps.push({ what: t('Beta zu {bench}', { bench: bench.symbol }), reason: reasonOf(rel.error) })
+    else {
+      ratio(t('Beta zu {bench}', { bench: bench.symbol }), rel.beta)
+      ratio(t('Standardfehler des Beta'), rel.beta_se)
+      ratio(t('Korrelation zu {bench}', { bench: bench.symbol }), rel.correlation)
+      s.notes.push(...rel.notes)
+    }
+  }
+
+  const day = asOfDay(asOf, d.timeZone)
+  const since = (days: number) => asOfDay(asOf - days * 86400, d.timeZone)
+  if (!isCrypto(d.symbol)) {
+    const recent = ev.deals.filter((x) => x.published > since(90) && x.published <= day)
+    const evAt = { source: recent[0]?.source ?? t('Insider'), date: day }
+    if (!ev.missing?.includes('insider')) {
+      addFact(s, { label: t('Insider-Käufe, 90 Tage vor dem Stichtag'), value: recent.filter((x) => x.side === 'buy').length, unit: 'count', ...evAt })
+      addFact(s, { label: t('Insider-Verkäufe, 90 Tage vor dem Stichtag'), value: recent.filter((x) => x.side === 'sell').length, unit: 'count', ...evAt })
+    }
+    const filings = ev.filings.filter((f) => f.date > since(30) && f.date <= day)
+    if (filings.length) addFact(s, { label: t('8-K-Meldungen, 30 Tage vor dem Stichtag'), value: filings.length, unit: 'count', source: 'Finnhub', date: day })
+  }
+  for (const n of [...ev.news].sort((a, b) => b.time - a.time).slice(0, 5))
+    s.notes.push(t('Schlagzeile vom {date} ({source}): „{headline}“', { date: asOfDay(n.time, d.timeZone), source: n.source, headline: n.headline }))
+  if (!isCrypto(d.symbol) && !ev.news.length && !ev.missing?.includes('news')) s.notes.push(t('Keine Schlagzeilen in den 30 Tagen vor dem Stichtag'))
+  s.gaps.push(...ev.gaps)
+  adjustNote(s, d)
+  return s
+}
+
+const WINDOWS: [string, () => string][] = [
+  ['1 month', () => t('1 Monat')],
+  ['3 months', () => t('3 Monate')],
+  ['6 months', () => t('6 Monate')],
+  ['1 year', () => t('1 Jahr')]
+]
+
+export function compareSheet(items: (Daily | Gap)[], bench: Daily | Gap, asOf: number, lang: Lang): FactSheet {
+  const usable = items.filter((x): x is Daily => !isGap(x))
+  const s = newSheet('compare', usable.map((x) => x.symbol), asOf, lang)
+  s.gaps.push(...items.filter(isGap))
+  if (usable.length < 2) {
+    s.gaps.push({ what: t('Wertvergleich'), reason: t('Es braucht mindestens zwei Werte mit Kursen') })
+    return s
+  }
+  const series = usable.map((d) => toPriceSeries(d, yearOf(d.symbol)))
+  usable.forEach((d, k) => {
+    const r = riskOf(series[k])
+    if ('error' in r) {
+      s.gaps.push({ what: d.symbol, reason: reasonOf(r.error) })
+      return
+    }
+    const at = { source: d.source, date: r.to }
+    for (const [key, label] of WINDOWS) {
+      const w = r.windows.find((x) => x.window === key)
+      addFact(s, { label: t('{symbol}: Rendite {window}', { symbol: d.symbol, window: label() }), value: w?.return_pct, unit: 'pct', ...at })
+    }
+    addFact(s, { label: t('{symbol}: Volatilität 1 Jahr', { symbol: d.symbol }), value: r.volatility_pct, unit: 'pct', ...at })
+    addFact(s, { label: t('{symbol}: größter Rückgang', { symbol: d.symbol }), value: r.max_drawdown?.depth_pct ?? 0, unit: 'pct', ...at })
+    if (!isGap(bench)) {
+      const rel = relativeOf(series[k], toPriceSeries(bench, yearOf(bench.symbol)))
+      if ('error' in rel) s.gaps.push({ what: t('{symbol}: Beta zu {bench}', { symbol: d.symbol, bench: bench.symbol }), reason: reasonOf(rel.error) })
+      else addFact(s, { label: t('{symbol}: Beta zu {bench}', { symbol: d.symbol, bench: bench.symbol }), value: rel.beta, unit: 'ratio', ...at })
+    }
+  })
+  if (isGap(bench)) s.gaps.push(bench)
+  const corr = correlate(series, 'returns')
+  if ('error' in corr) s.gaps.push({ what: t('Korrelation'), reason: reasonOf(corr.error) })
+  else
+    for (let i = 0; i < usable.length; i++)
+      for (let j = i + 1; j < usable.length; j++)
+        addFact(s, {
+          label: t('Korrelation der Tagesrenditen {a} / {b}', { a: usable[i].symbol, b: usable[j].symbol }),
+          value: corr.matrix[i][j],
+          unit: 'ratio',
+          source: usable[i].source,
+          date: corr.to ?? asOfDay(asOf)
+        })
+  for (const d of usable) adjustNote(s, d)
+  s.notes = [...new Set(s.notes)]
+  return s
+}

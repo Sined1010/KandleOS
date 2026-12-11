@@ -1,3 +1,4 @@
+import { BINANCE_API, BINANCE_TF, kline } from '../../../shared/binance'
 import { timeZoneForSymbol } from '../../../shared/calendar'
 import { aggregateMonths } from '../../../shared/candles'
 import { t } from '../../../shared/i18n'
@@ -19,24 +20,7 @@ import { pollErrors } from '../lib/pollErrors'
 import { pollGroups } from '../lib/pollPace'
 import { BINANCE_WATCH, socket } from './socket'
 
-const BINANCE = 'https://api.binance.com/api/v3'
 const BINANCE_WS = 'wss://stream.binance.com:9443'
-// Binance has no candles longer than a month: quarters, half-years and years are built from monthly ones.
-const BINANCE_TF: Record<Timeframe, string> = {
-  '1m': '1m',
-  '5m': '5m',
-  '15m': '15m',
-  '30m': '30m',
-  '1h': '1h',
-  '2h': '2h',
-  '4h': '4h',
-  '1D': '1d',
-  '1W': '1w',
-  '1M': '1M',
-  '3M': '1M',
-  '6M': '1M',
-  '12M': '1M'
-}
 
 /** Months per candle when Binance's monthly candles have to be combined, else undefined. */
 function combined(tf: Timeframe): number | undefined {
@@ -44,27 +28,18 @@ function combined(tf: Timeframe): number | undefined {
   return months && months > 1 ? months : undefined
 }
 
-const kline = (k: (string | number)[]): Candle => ({
-  time: Number(k[0]) / 1000,
-  open: +k[1],
-  high: +k[2],
-  low: +k[3],
-  close: +k[4],
-  volume: +k[5]
-})
-
 /** `endTime` is matched against a bar's close (ms), so `open - 1` ends just before that bar; `startTime` against its open. */
 async function klines(symbol: string, interval: string, limit: number, endTime?: number, startTime?: number): Promise<Candle[]> {
   const end = (endTime === undefined ? '' : `&endTime=${endTime}`) + (startTime === undefined ? '' : `&startTime=${startTime}`)
   // A reply that stalls (half-open connection after a network change) must not keep the chart loading for good.
-  const res = await fetch(`${BINANCE}/klines?symbol=${symbol}&interval=${interval}&limit=${limit}${end}`, { signal: AbortSignal.timeout(15_000) })
+  const res = await fetch(`${BINANCE_API}/klines?symbol=${symbol}&interval=${interval}&limit=${limit}${end}`, { signal: AbortSignal.timeout(15_000) })
   if (!res.ok) throw new Error(t('Binance: {symbol} nicht gefunden (HTTP {status})', { symbol, status: res.status }))
   return ((await res.json()) as (string | number)[][]).map(kline)
 }
 
 /** Last traded price of one Binance symbol (used for the EUR/USD rate). */
 export async function binancePrice(symbol: string): Promise<number> {
-  const res = await fetch(`${BINANCE}/ticker/price?symbol=${symbol}`, { signal: AbortSignal.timeout(15_000) })
+  const res = await fetch(`${BINANCE_API}/ticker/price?symbol=${symbol}`, { signal: AbortSignal.timeout(15_000) })
   if (!res.ok) throw new Error(`Binance ${symbol}: HTTP ${res.status}`)
   const price = Number(((await res.json()) as { price?: string }).price)
   if (!Number.isFinite(price) || price <= 0) throw new Error(`Binance ${symbol}: bad price`)

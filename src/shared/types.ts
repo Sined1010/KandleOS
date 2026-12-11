@@ -118,6 +118,13 @@ export interface CompanyInfo {
   idSource?: 'Alpaca' | 'Deutsche Börse' | 'Wikidata'
 }
 
+/**
+ * A symbol as a folder name. CON, PRN, AUX, NUL, COM1, LPT1 … are device names on Windows, not folders; CON and PRN
+ * are real tickers too.
+ */
+export const symbolFolder = (symbol: string): string =>
+  symbol.replace(/[^A-Z0-9.=^-]/gi, '_').replace(/^(CON|PRN|AUX|NUL|COM\d|LPT\d)(?=\.|$)/i, '$1_')
+
 // Starts with a letter, digit or ^ (indices): the symbol also names a results folder, so ".." must never pass.
 export const SYMBOL_RE = /^[A-Z0-9^][A-Z0-9.\-^=]{0,19}$/
 /** Formats of the stored API keys (empty Finnhub key = none). */

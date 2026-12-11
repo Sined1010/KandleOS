@@ -19,6 +19,7 @@ import { setLang, t } from '../shared/i18n'
 import { FINNHUB_KEY_RE } from '../shared/types'
 import { VERSION_RE } from '../shared/version'
 import { archive } from './archive'
+import { registerAnalysisIpc } from './analysis'
 import { practice } from './practice'
 import { isBusy, readOrSetAside, writeFileAtomic } from './atomicFile'
 import { checkName, checkRect, holdPicture, takePicture } from './chartImage'
@@ -334,6 +335,8 @@ ipcMain.handle('agents:cancel', () => cancelAgents())
 ipcMain.handle('agents:job', () => agentsJob())
 ipcMain.handle('agents:results', (_e, symbol) => listAnalyses(symbol))
 ipcMain.handle('agents:local-models', (_e, provider, url) => localModels(provider, url))
+// The own analysis (stage 1a): development builds only until it ships after stage 2.
+if (!app.isPackaged) registerAnalysisIpc()
 
 function createWindow(): void {
   const hidden = hiddenStart()

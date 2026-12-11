@@ -1,6 +1,8 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { AgentsEnd, AgentsEvent, AgentsJob, AgentsRequest, AgentsStatus, SavedAnalysis, SetupProgress } from '../main/agents'
+import type { NewAnalysis, RunRequest, Step } from '../main/analysisRun'
 import type { BackupSummary } from '../main/backup'
+import type { CoverageRow, MethodId } from '../shared/analysis/coverage'
 import type { LinkStatus } from '../main/link'
 import type { ArchiveEntry, Settlement, SummaryRow } from '../shared/archive'
 import type { PracticeLine } from '../shared/practice'
@@ -114,6 +116,15 @@ const api = {
     job: (): Promise<{ running: AgentsJob | null; last: AgentsEnd | null; now: number }> => ipcRenderer.invoke('agents:job'),
     results: (symbol: string): Promise<SavedAnalysis[]> => ipcRenderer.invoke('agents:results', symbol),
     localModels: (provider: 'ollama' | 'lmstudio', url: string): Promise<string[] | null> => ipcRenderer.invoke('agents:local-models', provider, url)
+  },
+  /** The own analysis (development builds only: without its handlers `available` is false and the rest fails). */
+  analysis: {
+    available: (): Promise<boolean> => ipcRenderer.invoke('analysis:available').catch(() => false),
+    coverage: (method: MethodId, symbols: string[]): Promise<CoverageRow[]> => ipcRenderer.invoke('analysis:coverage', method, symbols),
+    run: (req: RunRequest): Promise<NewAnalysis> => ipcRenderer.invoke('analysis:run', req),
+    onStep: (cb: (s: Step | null) => void): (() => void) => listen('analysis:step', cb),
+    cancel: (): Promise<void> => ipcRenderer.invoke('analysis:cancel'),
+    list: (symbol: string): Promise<NewAnalysis[]> => ipcRenderer.invoke('analysis:list', symbol)
   },
   /** Phone access (main/link.ts): switch, pairing QR, paired phones. Device keys never come back to the window. */
   link: {

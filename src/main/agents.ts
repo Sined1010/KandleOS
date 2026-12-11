@@ -26,7 +26,7 @@ import {
 } from '../shared/agents'
 import { chronosBlock, chronosOrSkip, type ChronosSkip, type ChronosSnapshot } from '../shared/chronosLink'
 import { getLang, t } from '../shared/i18n'
-import { SYMBOL_RE } from '../shared/types'
+import { SYMBOL_RE, symbolFolder } from '../shared/types'
 import { writeFileAtomic } from './atomicFile'
 import { read as readSecret, save as saveSecret } from './keys'
 
@@ -299,9 +299,7 @@ function checkRequest(req: unknown): AgentsRequest {
   return { ...r, chronos: chronos && 'block' in chronos ? { ...chronos, block: chronosBlock(chronos) } : chronos }
 }
 
-// CON, PRN, AUX, NUL, COM1, LPT1 … are device names on Windows, not folders; CON and PRN are real tickers too.
-const resultsDir = (symbol: string): string =>
-  join(base(), 'results', symbol.replace(/[^A-Z0-9.=^-]/gi, '_').replace(/^(CON|PRN|AUX|NUL|COM\d|LPT\d)(?=\.|$)/i, '$1_'))
+const resultsDir = (symbol: string): string => join(base(), 'results', symbolFolder(symbol))
 let current: ChildProcess | null = null
 
 /** The run going on now, for a phone that started it or a window that did not (link ops agents.job). */
@@ -342,7 +340,7 @@ export const agentsJob = (started?: number): { running: AgentsJob | null; last: 
 export async function runAgents(reqArg: unknown, onEvent: (e: AgentsEvent) => void, by = 'pc'): Promise<SavedAnalysis> {
   const req = checkRequest(reqArg)
   if (!agentsStatus().installed) throw new Error(t('Die umfassende Analyse ist noch nicht eingerichtet'))
-  if (current || job) throw new Error(t('Es läuft bereits eine Analyse'))
+  if (current || job || otherRun()) throw new Error(t('Es läuft bereits eine Analyse'))
   const started = Date.now()
   job = { symbol: req.symbol, started, stage: 0, node: '', tool: '', calls: 0, tokensIn: 0, tokensOut: 0, by }
   const track = (e: AgentsEvent) => {
@@ -508,6 +506,11 @@ export function cancelAgents(): void {
 }
 
 export const agentsRunning = (): boolean => current !== null
+/** A run is under way or being prepared, or the setup is busy: the own analysis (analysis.ts) waits for it. */
+export const agentsBusy = (): boolean => current !== null || job !== null || installing !== null
+/** Whether the own analysis is running; analysis.ts sets it (it imports this file, so not the other way round). */
+let otherRun = (): boolean => false
+export const setOtherRun = (f: () => boolean): void => void (otherRun = f)
 
 /** Saved analyses of a symbol, newest first. */
 export async function listAnalyses(symbol: unknown): Promise<SavedAnalysis[]> {

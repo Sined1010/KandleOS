@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { forecastSteps, stockRoute, SYMBOL_RE } from './types.ts'
+import { forecastSteps, stockRoute, symbolFolder, SYMBOL_RE } from './types.ts'
 
 test('forecastSteps: full 64 steps with enough history, shorter for little history and long candles', () => {
   assert.equal(forecastSteps('1h', 1000), 64)
@@ -29,4 +29,12 @@ test('stockRoute: Alpaca keeps US symbols, the Yahoo extra takes indices, future
   assert.equal(stockRoute('yahoo', false, 'AAPL'), 'yahoo')
   assert.equal(stockRoute('none', true, 'AAPL'), null)
   assert.equal(stockRoute(null, false, 'AAPL'), null)
+})
+
+test('symbolFolder keeps Windows device names and odd characters out of folder names', () => {
+  assert.equal(symbolFolder('CON'), 'CON_')
+  assert.equal(symbolFolder('CON.DE'), 'CON_.DE')
+  assert.equal(symbolFolder('BRK.B'), 'BRK.B')
+  assert.equal(symbolFolder('A/B'), 'A_B')
+  assert.equal(symbolFolder('^GDAXI'), '^GDAXI')
 })
