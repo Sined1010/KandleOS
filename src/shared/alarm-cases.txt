@@ -73,6 +73,9 @@ formatPrice 1234.5 en-US => 1,234.50
 formatPrice 1234.5 de-DE => 1.234,50
 formatPrice 0.5 de-DE => 0,50
 formatPrice 64000 de-DE => 64.000,00
+# Negative values (MACD in the analysis) take their decimals from the size, not the sign.
+formatPrice -247.832156 de-DE => -247,83
+formatPrice -0.1234565 en-US => -0.123457
 # Half way rounds up, as the app shows it: also where binary stores a hair below (10.135 is 10.13499…).
 formatPrice 10.125 en-US => 10.13
 formatPrice 10.135 en-US => 10.14

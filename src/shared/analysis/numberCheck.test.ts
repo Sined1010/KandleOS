@@ -135,7 +135,7 @@ test('indicator names in compounds and labels keep their periods', () => {
 })
 
 test('two ids or an id in brackets keep the figure checked', () => {
-  const r = checkNumbers('RSI bei 63,2 [5, 6], Rendite 12,3 % ([3]).', facts, 'de')
+  const r = checkNumbers('RSI bei 63,2 [5, 7], Rendite 12,3 % ([3]).', facts, 'de')
   assert.deepEqual([r.untagged, r.mismatched], [0, 0])
   assert.equal(checkNumbers('Kurs 99,0 ([3]).', facts, 'de').mismatched, 1)
 })
@@ -186,4 +186,74 @@ test('only a real piece of a headline is left unchecked', () => {
   const notes = ['Schlagzeile vom 2026-12-09 (AP): „Apple’s sales up 8% to $94.9 billion“']
   assert.equal(checkNumbers('Umsatz „12 %“ höher.', facts, 'de', [], ['Headline: „Umsatz 12 % höher“']).untagged, 1)
   assert.equal(checkNumbers('AP: "Apple\'s sales up 8% to $94.9 billion".', facts, 'en', [], notes).untagged, 0)
+})
+
+// Seen in real runs with gpt-oss-20b (11.12.): narrow spaces between digit groups, typographic hyphens, en dash as minus.
+test('a narrow or no-break space between digit groups joins a figure, a normal space does not', () => {
+  const sheet = [fact(1, 46920.25, 'price'), fact(2, -5634.315887, 'price'), fact(3, -247.832156, 'price')]
+  const de = checkNumbers('Kurs **46 920,25 USDT** [1], MACD **–5 634,32** [2], Histogramm **–247 832,16** [3].', sheet, 'de')
+  assert.deepEqual([de.untagged, de.mismatched], [0, 1])
+  assert.match(de.text, /\[3≠\]/)
+  const en = checkNumbers('Close 46 920.25 USDT [1], MACD –5 634.32 [2].', sheet, 'en')
+  assert.deepEqual([en.untagged, en.mismatched], [0, 0])
+  const plain = checkNumbers('Kurs 46 920,25 USDT [1].', sheet, 'de')
+  assert.deepEqual([plain.untagged, plain.mismatched], [1, 1])
+})
+
+test('typographic hyphens keep periods, dates and names apart', () => {
+  assert.equal(checkNumbers('Die 20‑Tage‑Volatilität, das 52‑Wochen‑Hoch am 2026‑12‑05, ein 1‑Monat‑Wert.', facts, 'de').untagged, 0)
+  assert.equal(checkNumbers('The 52‑week high on 2026‑12‑01 and the 20‑day SMA.', facts, 'en').untagged, 0)
+})
+
+test('an en dash before a figure is a minus, between figures a dash', () => {
+  const down = [fact(3, -14.78)]
+  assert.equal(checkNumbers('Abstand –14,78 % [3].', down, 'de').mismatched, 0)
+  assert.equal(checkNumbers('Abstand +14,78 % [3].', down, 'de').mismatched, 1)
+  assert.equal(checkNumbers('Up –12.34 % [3].', facts, 'en').mismatched, 1)
+  const sheet = [fact(14, 114.69, 'price'), fact(15, 136.37, 'price')]
+  assert.equal(checkNumbers('Spanne 114,69 [14]–136,37 [15] USDT.', sheet, 'de').mismatched, 0)
+})
+
+test('the short name in brackets keeps its period: Relative Strength Index (RSI) 14', () => {
+  assert.equal(checkNumbers('Der Relative Strength Index (RSI) 14 liegt bei 63,2 [5], die Average True Range (ATR) 14 auch.', facts, 'de').untagged, 0)
+  assert.equal(checkNumbers('The Relative Strength Index (RSI) 14 reads 63.2 [5].', facts, 'en').untagged, 0)
+})
+
+test('an id range cites every id in it and is no figure itself', () => {
+  const sheet = [fact(9, -134.43, 'price'), fact(10, -140.83, 'price'), fact(11, 6.4, 'price')]
+  const r = checkNumbers('The line and signal are –134.43 and –140.83 [9‑10]; 6.40 [9-11].', sheet, 'en')
+  assert.deepEqual([r.untagged, r.mismatched], [1, 0])
+  assert.equal(checkNumbers('Wert 99,0 [9–10].', sheet, 'de').mismatched, 1)
+})
+
+test('ids in a row and an id after a closing bracket keep the figure checked', () => {
+  const sheet = [fact(9, 0.645, 'price'), fact(10, 1.75, 'price'), fact(11, -1.1061, 'price'), fact(14, -1.2)]
+  const de = checkNumbers('Histogramm **–1,1061** [9][10][11], 7203.T (–1,20 %) [14].', sheet, 'de')
+  assert.deepEqual([de.untagged, de.mismatched], [0, 0])
+  const en = checkNumbers('Histogram -1.1061 [9] [10], 7203.T (-1.20 %) [14].', sheet, 'en')
+  assert.deepEqual([en.untagged, en.mismatched], [0, 1])
+  assert.match(en.text, /\[9≠\] \[10\]/)
+})
+
+test('the ranks of a ranking table are no figures in a comparison', () => {
+  assert.equal(checkNumbers('| Rang | Aktie |\n|---|---|\n| 1 | AAPL |', facts, 'de', ALLOWED.compare).untagged, 0)
+})
+
+test('an id the sheet does not have is marked, also without a figure, and counted once', () => {
+  const r = checkNumbers('| Schlagzeilen | Keine [14] |\nRSI 63,2 [5].', facts, 'de')
+  assert.deepEqual([r.untagged, r.mismatched], [0, 1])
+  assert.match(r.text, /Keine \[14≠\]/)
+  assert.equal(checkNumbers('5 % [99]', facts, 'de').mismatched, 1)
+  assert.equal(checkNumbers('Up 63.2 [5][99], 4,2 % [3, 99].', facts, 'en').mismatched, 2)
+})
+
+test('found by review: ranks only in a table, ranges stay short, en dash after a unit, periods only usual ones', () => {
+  assert.equal(checkNumbers('AAPL stieg um 1 %.', facts, 'de', ALLOWED.compare).untagged, 1)
+  const sheet = [fact(1, 3.1), fact(29, 9.9)]
+  assert.equal(checkNumbers('Wert 12,34 % [1-29].', [...sheet, fact(3, 12.34)], 'de').mismatched, 1)
+  assert.equal(checkNumbers('Spanne 3,1 %–4,2 % [1].', [fact(1, 4.2)], 'de').mismatched, 0)
+  assert.equal(checkNumbers('Der Relative Strength Index (RSI) 85 deutet auf Überkauft.', facts, 'de').untagged, 1)
+  assert.equal(checkNumbers('The RSI 14 and SMA 50 [4].', facts, 'en').untagged, 0)
+  const notes = ['Schlagzeile vom 2026-12-09 (AP): „Umsatz steigt auf 1\u202F000 Mio.‑Marke“']
+  assert.equal(checkNumbers('AP: „Umsatz steigt auf 1\u202F000 Mio.‑Marke“.', facts, 'de', [], notes).untagged, 0)
 })

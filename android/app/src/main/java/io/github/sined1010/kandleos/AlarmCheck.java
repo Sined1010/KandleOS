@@ -109,7 +109,7 @@ public final class AlarmCheck {
     public static String formatPrice(double p, Locale locale) {
         NumberFormat f = NumberFormat.getNumberInstance(locale);
         f.setMinimumFractionDigits(2);
-        f.setMaximumFractionDigits(p < 1 ? 6 : p < 10 ? 4 : 2);
+        f.setMaximumFractionDigits(Math.abs(p) < 1 ? 6 : Math.abs(p) < 10 ? 4 : 2);
         // As the app's toLocaleString: half way rounds up, and on the shortest decimal form of the number (10.135, not the
         // 10.13499… binary stores); Java's default rounds the binary value to the even digit.
         f.setRoundingMode(java.math.RoundingMode.HALF_UP);

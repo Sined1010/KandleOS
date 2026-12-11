@@ -4,7 +4,7 @@ import { locale } from '../../../shared/i18n.ts'
 export const wholeCoins = (v: number): string => Math.round(Math.abs(v)).toLocaleString(locale())
 
 export const formatPrice = (p: number): string =>
-  p.toLocaleString(locale(), { minimumFractionDigits: 2, maximumFractionDigits: p < 1 ? 6 : p < 10 ? 4 : 2 })
+  p.toLocaleString(locale(), { minimumFractionDigits: 2, maximumFractionDigits: Math.abs(p) < 1 ? 6 : Math.abs(p) < 10 ? 4 : 2 })
 
 /** A number text with a decimal point (toFixed, the chart library) in the UI language: "1,23" in German. No thousands separator. */
 export const decimal = (s: string): string => (locale() === 'de-DE' ? s.replace('.', ',') : s)

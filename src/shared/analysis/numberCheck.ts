@@ -32,7 +32,8 @@ const skipFor = (lang: 'de' | 'en'): RegExp[] => [
   /^#+ +\d+(?:\.\d+)*[.)]?\s/gm, // numbered headings (## 2.1 Momentum)
   /^\*\*\d+(?:\.\d+)*[.)]?\s/gm, // bold ones (**1. Trend**)
   /^\s*\d+[.)]\s/gm, // list numbers
-  /\[\d+(?:\s*,\s*\d+)*≠?\]|\[\?\]/g, // ids and marks
+  /^\|\s*\d{1,2}\s*(?=\|)/gm, // the rank in a table's first cell (| 1 | AAPL |)
+  /\[\d+(?:\s*[,-]\s*\d+)*≠?\]|\[\?\]/g, // ids, id ranges ([9-10]) and marks
   /\b\d{1,2}:\d{2}\b/g, // times
   /\b0 = (unten|lower), 1 = (oben|upper)\b/g, // the %B label
   /\d{4}-\d{2}-\d{2}/g,
@@ -50,14 +51,32 @@ const PERIOD = { de: new RegExp(`^\\.?[\\s-]*(${PERIOD_WORDS})\\b`, 'i'), en: ne
 // Right after the name (RSI 14), or inside its brackets, also after a second word: Bollinger-Bänder (20, 2), MACD line
 // (12, 26, 9). "RSI-Wert 85" is a value.
 const INDICATOR =
-  /\b(SMA|EMA|MA|GD|RSI|ATR|MACD|ADX|Bollinger|Stochastik|Stochastic)(?:(?:[- ][A-Za-zÄÖÜäöüß]+)?\s*\(\s*[\d,\s]*|\s*)$/i
+  /\b(SMA|EMA|MA|GD|RSI|ATR|MACD|ADX|Bollinger|Stochastik|Stochastic)\)?(?:(?:[- ][A-Za-zÄÖÜäöüß]+)?\s*\(\s*[\d,\s]*|\s*)$/i
 // A year after these is a date, even before a capitals word ("In 2026 AAPL", "Q3 2025 EPS").
 const YEAR_BEFORE = /\b(in|im|seit|since|bis|until|von|from|to|Q[1-4]|FY|H[12])\s*$/i
 // Units of the fact sheet: any currency code (JPY, CHF, the pence of London's GBp) and the quote coins (USDT, FDUSD).
 const UNIT = /^(\s?(%|€|\$|£|¥|×|(US-Dollar|Dollar|Euro|Yen|GBp|[A-Z]{3,5}|Prozent|percent|x)(?![A-Za-z])))?/
-// The id may follow bold or italic markers (**12,3 %** [4]), stand in brackets (12,3 % ([4])) or come with a second id.
-const TAG = /^[*_]{0,2}\s?\(?\[(\d+(?:\s*,\s*\d+)*)\]/
+// The id may follow bold or italic markers (**12,3 %** [4]) or a closing bracket ((–1,20 %) [14]), stand in brackets
+// (12,3 % ([4])) or come with more ids ([4, 6], [9][10][11]).
+const TAG = /^[*_]{0,2}\)?\s?\(?((?:\[\d+(?:\s*[,-]\s*\d+)*\]\s?)+)/
 const NUMBER = /[-−]?\d[\d.,]*\d|[-−]?\d/g
+
+/** The ids of a tag: "4, 6" and a short range "9-10" (a long one, "1-29", cites only its ends). */
+const idsOf = (tag: string): number[] =>
+  tag.split(/\s*,\s*/).flatMap((part) => {
+    const [a, b = a] = part.split(/\s*-\s*/).map(Number)
+    return b >= a && b - a < 5 ? Array.from({ length: b - a + 1 }, (_, i) => a + i) : [a, b]
+  })
+
+/**
+ * The report as the rules read it, of the same length so positions stay valid: typographic hyphens and the en dash
+ * as "-" (52‑Wochen, 2026‑12‑05, –4,2 %), and a narrow or no-break space between digit groups (46 920,25) as the
+ * language's thousands separator. A normal space never joins figures ("SMA 50 200").
+ */
+const readable = (report: string, lang: 'de' | 'en'): string =>
+  report
+    .replace(/[‐-–]/g, '-')
+    .replace(/(?<![\d.,])\d{1,3}(?:[   ]\d{3})+(?!\d)/g, (m) => m.replace(/[   ]/g, lang === 'de' ? '.' : ','))
 
 /** Quotation for comparing: typographic apostrophes and dashes as plain ones, spaces collapsed. */
 const plainQuote = (s: string): string => s.replace(/[’‘`]/g, "'").replace(/[–—]/g, '-').replace(/\s+/g, ' ').trim()
@@ -69,34 +88,38 @@ export function checkNumbers(
   allowed: readonly number[] = [],
   headlines: readonly string[] = []
 ): { text: string; untagged: number; mismatched: number } {
+  // Rules read `seen`; the marks go into the report itself.
+  const seen = readable(report, lang)
   const skipped: [number, number][] = []
-  for (const re of skipFor(lang)) for (const m of report.matchAll(re)) skipped.push([m.index, m.index + m[0].length])
+  for (const re of skipFor(lang)) for (const m of seen.matchAll(re)) skipped.push([m.index, m.index + m[0].length])
   // Quoted parts of the headline notes; a quote counts only when it is a real piece of one (3 words or 12 characters).
-  const quoted = headlines.flatMap((h) => [...h.matchAll(QUOTE)].map((q) => plainQuote(q[1] ?? q[2] ?? q[3])))
-  for (const m of report.matchAll(QUOTE)) {
+  const quoted = headlines.flatMap((h) => [...readable(h, lang).matchAll(QUOTE)].map((q) => plainQuote(q[1] ?? q[2] ?? q[3])))
+  for (const m of seen.matchAll(QUOTE)) {
     const inner = plainQuote(m[1] ?? m[2] ?? m[3])
     const long = inner.length >= 12 || inner.split(' ').length >= 3
     if (long && quoted.some((q) => q.includes(inner))) skipped.push([m.index, m.index + m[0].length])
   }
   const inSkip = (a: number, b: number) => skipped.some(([s, e]) => a < e && b > s)
   const byId = new Map(facts.map((f) => [f.id, f]))
+  const periods = new Set([2, 3, 5, 9, 10, 12, 14, 20, 26, 50, 100, 200, ...facts.flatMap((f) => f.label.split(/\D+/).filter(Boolean).map(Number))])
   // Edits as [position, length to replace, new text], applied from the end.
   const edits: [number, number, string][] = []
+  const tagged: [number, number][] = [] // the ids right after a figure, checked with it
   let untagged = 0
   let mismatched = 0
 
-  for (const m of report.matchAll(NUMBER)) {
+  for (const m of seen.matchAll(NUMBER)) {
     let start = m.index
     const end = start + m[0].length
     if (inSkip(start, end)) continue
     let token = m[0]
-    // A hyphen right after a figure or an id is a dash between two figures (92,30-138,50), not a minus.
-    if (token.startsWith('-') && /[\d\]]$/.test(report.slice(0, start))) {
+    // A hyphen right after a figure, an id or a unit is a dash between two figures (92,30-138,50, 3,1 %–4,2 %), not a minus.
+    if (token.startsWith('-') && /(?:[\d\]%€$£¥]|\b[A-Z]{3,5})$/.test(seen.slice(0, start))) {
       token = token.slice(1)
       start++
     }
-    const before = report.slice(Math.max(0, start - 40), start)
-    const after = report.slice(end)
+    const before = seen.slice(Math.max(0, start - 40), start)
+    const after = seen.slice(end)
     // Digits that belong to a name: SMA50, Q3, 8-K, 10-Q.
     if (/[A-Za-zÄÖÜäöüß]$/.test(before) || /^-?[A-Za-zÄÖÜäöüß]/.test(after)) continue
     // A numeric ticker with its exchange: 7203.T, 0700.HK, 600519.SS.
@@ -110,9 +133,11 @@ export function checkNumbers(
     // Inside an indicator's brackets a group (12,26,9) is its periods too; one comma only for Bollinger (20,2), since
     // "RSI (63,2)" is a German decimal.
     const group = /\(\s*$/.test(before) && (/^\d+(,\d+){2,}$/.test(token) || (/^\d+,\d+$/.test(token) && /Bollinger[^(]*\(\s*$/i.test(before)))
-    if (!tag && INDICATOR.test(before) && (plain || group)) continue
+    // Untagged, only a usual period or one of the sheet's labels counts as a period: "(RSI) 85" is a value.
+    if (!tag && INDICATOR.test(before) && ((plain && periods.has(parsed.value)) || group)) continue
     if (tag) {
-      const cited = tag[1].split(/\s*,\s*/).map((id) => byId.get(Number(id)))
+      tagged.push([end + unit.length, end + unit.length + tag[0].length])
+      const cited = [...tag[1].matchAll(/\[([^\]]+)\]/g)].flatMap((b) => idsOf(b[1])).map((id) => byId.get(id))
       // "SMA 200 [6]": the id cites the indicator, whose label carries the period.
       if (plain && INDICATOR.test(before) && cited.some((f) => f?.label.split(/\D+/).includes(token))) continue
       // With two ids the figure must fit one of them.
@@ -124,7 +149,8 @@ export function checkNumbers(
         const wrongSign = signed && !fact.signless && fact.value !== 0 && parsed.value !== 0 && Math.sign(fact.value) !== (before.endsWith('+') ? 1 : Math.sign(parsed.value))
         return !wrongSign && Math.abs(Math.abs(parsed.value) - Math.abs(fact.value)) <= tol
       }
-      if (!cited.some(fits)) {
+      // Every id must exist: a fitting one does not excuse an unknown one ([1, 99]).
+      if (!cited.some(fits) || cited.some((f) => !f)) {
         mismatched++
         edits.push([end + unit.length + tag[0].indexOf(']'), 0, '≠'])
       }
@@ -135,6 +161,12 @@ export function checkNumbers(
     if ((!unit || YEAR_BEFORE.test(before)) && plain && token.length === 4 && parsed.value >= 1990 && parsed.value <= 2100) continue
     untagged++
     edits.push([end + unit.length, 0, ' [?]'])
+  }
+  // An id the sheet does not have, also without a figure ("Schlagzeilen: keine [14]" on a sheet of 13 facts).
+  for (const m of seen.matchAll(/\[(\d+(?:\s*[,-]\s*\d+)*)\]/g)) {
+    if (tagged.some(([s, e]) => m.index >= s && m.index < e) || idsOf(m[1]).every((id) => byId.has(id))) continue
+    mismatched++
+    edits.push([m.index + m[0].length - 1, 0, '≠'])
   }
   let text = report
   for (const [at, len, put] of edits.sort((a, b) => b[0] - a[0])) text = text.slice(0, at) + put + text.slice(at + len)
