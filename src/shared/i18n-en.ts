@@ -338,6 +338,9 @@ export const EN: Record<string, string> = {
   Berechnung: 'Calculation',
   'Prognose-Länge': 'Forecast length',
   Auto: 'Auto',
+  'Preisachse automatisch': 'Auto-fit price axis',
+  'Passt die Preisachse wieder an die sichtbaren Kerzen an. Ziehen im Chart schaltet das ab.':
+    'Fits the price axis to the visible candles again. Dragging the chart turns this off.',
   'Kerzen in die Zukunft; Auto: bis 64, je nach vorhandener Historie':
     'Candles into the future; Auto: up to 64, depending on the available history',
   Aus: 'Off',

@@ -189,6 +189,8 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
   const rootRef = useRef<HTMLDivElement>(null)
   const dataRef = useRef<Candle[]>([])
   const [api, setApi] = useState<ChartApi | null>(null)
+  // A price axis with auto-scale off (dragged, PC): shows the Auto button.
+  const [manualScale, setManualScale] = useState(false)
   // The phone's share menu takes the chart picture without this component: it finds the chart here (chartSnap.ts).
   useEffect(() => {
     setSnapChart(api?.chart ?? null)
@@ -355,6 +357,9 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
     // Free space right of the last bar; a few yearly bars would otherwise leave half the chart empty.
     const margin = id ? 3 : Math.min(10, Math.max(2, Math.round(bars.length / 10)))
     api.chart.timeScale().setVisibleLogicalRange({ from, to: bars.length + margin })
+    // A chosen span should fit, also after the prices were dragged.
+    api.chart.panes().forEach((p) => p.priceScale('right').applyOptions({ autoScale: true }))
+    setManualScale(false)
     return from
   }
 
@@ -391,6 +396,7 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
     api.volume.setData([])
     // Dragging a price axis turns its auto-scale off; a new symbol or candle size would keep the old price range.
     api.chart.panes().forEach((p) => p.priceScale('right').applyOptions({ autoScale: true }))
+    setManualScale(false)
     setStatus(t('Lade {symbol} …', { symbol }))
     // A replay is the same symbol: currency and zone stay while its cut loads (show sets the replay's own).
     if (!replayOn) useChartMeta.setState({ symbol, currency: '', timeZone: undefined })
@@ -1643,6 +1649,53 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
     return () => ts.unsubscribeSizeChange(sync)
   }, [api])
 
+  // Dragging the candles moves them up and down too (PC, like other chart apps). The library pans prices only while
+  // auto-scale is off, and decides that on the drag's first move: the first pointermove (it comes before the
+  // library's mousemove) turns it off for the pane under the mouse. A plain click keeps it. Auto (or a double click
+  // on the price axis) turns it back on.
+  useEffect(() => {
+    const box = containerRef.current
+    if (!api || !box || IS_MOBILE) return
+    type Pane = ReturnType<typeof api.chart.panes>[number]
+    // The pane pressed in and where.
+    let press: { pane: Pane; x: number; y: number } | undefined
+    const sync = () => setManualScale(api.chart.panes().some((p) => !p.priceScale('right').options().autoScale))
+    const down = (e: PointerEvent) => {
+      press = undefined
+      // Mouse only (touch drags stay as they were); left of the price axis, so not an axis drag.
+      if (e.pointerType !== 'mouse' || e.button !== 0) return
+      if (e.clientX - box.getBoundingClientRect().left >= api.chart.timeScale().width()) return
+      const pane = api.chart.panes().find((p) => p.getHTMLElement()?.contains(e.target as Node))
+      // Auto-scale already off: nothing to turn off or back on.
+      if (pane?.priceScale('right').options().autoScale) press = { pane, x: e.clientX, y: e.clientY }
+    }
+    // The library starts a drag at 5 px (x + y, CancelClickManhattanDistance); a shorter wobble stays a click.
+    const move = (e: PointerEvent) => {
+      if (!press || !(e.buttons & 1) || Math.abs(e.clientX - press.x) + Math.abs(e.clientY - press.y) < 5) return
+      press.pane.priceScale('right').applyOptions({ autoScale: false })
+      press = undefined
+      setManualScale(true)
+    }
+    // After the library's own mouseup: dragging or double-clicking the price axis changes auto-scale there.
+    const up = () => {
+      press = undefined
+      requestAnimationFrame(sync)
+    }
+    box.addEventListener('pointerdown', down, true)
+    // On the window: the first move may already leave the chart.
+    window.addEventListener('pointermove', move, true)
+    window.addEventListener('pointerup', up)
+    return () => {
+      box.removeEventListener('pointerdown', down, true)
+      window.removeEventListener('pointermove', move, true)
+      window.removeEventListener('pointerup', up)
+    }
+  }, [api])
+  const autoScale = () => {
+    api?.chart.panes().forEach((p) => p.priceScale('right').applyOptions({ autoScale: true }))
+    setManualScale(false)
+  }
+
   const fcLabel =
     fc.state === 'shown'
       ? t('Prognose aus')
@@ -1720,6 +1773,24 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
           >
             {MINOR_UNITS[currency] ?? currency}
           </span>
+        )}
+        {api && manualScale && (
+          <button
+            onClick={autoScale}
+            onPointerDown={(e) => e.stopPropagation()}
+            aria-label={t('Preisachse automatisch')}
+            data-hint={t('Preisachse automatisch')}
+            data-hint-detail={t('Passt die Preisachse wieder an die sichtbaren Kerzen an. Ziehen im Chart schaltet das ab.')}
+            aria-description={t('Passt die Preisachse wieder an die sichtbaren Kerzen an. Ziehen im Chart schaltet das ab.')}
+            className="snap-hide absolute z-20 rounded-lg border border-line bg-panel/90 px-2 py-0.5 text-[11px] font-semibold text-slate-200 backdrop-blur transition hover:bg-line"
+            style={{
+              right: (sideOpen ? AGENTS_WIDTH : 0) + api.chart.priceScale('right').width() + 8,
+              // Above the replay bar, which can be as wide as the chart.
+              bottom: api.chart.timeScale().height() + 8 + (replayOn || replayPick ? 40 : 0)
+            }}
+          >
+            {t('Auto')}
+          </button>
         )}
         {api && indicators.patterns.on && (
           <PatternLayer chart={api.chart} series={api.candles} data={data} symbol={symbol} timeframe={timeframe} timeZone={exchangeZone} extended={extended} lastRunning={lastRunning} />
@@ -1904,7 +1975,7 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
         {status && (
           <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-3 text-muted">
             {/* A new symbol or candle size loading into the empty chart. */}
-            {!data.length && status === t('Lade {symbol} …', { symbol }) && <BrandLoader />}
+            {!data.length && status === t('Lade {symbol} …', { symbol }) && <BrandLoader back={replayOn} />}
             {/* Over candles (the phone's stored copy) the message needs a background to stay readable. */}
             {data.length ? <span className="rounded-md border border-line bg-panel/90 px-2 py-1 text-xs backdrop-blur">{status}</span> : status}
           </div>

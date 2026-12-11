@@ -24,13 +24,13 @@ const bars = (colour: (k: number) => string) =>
   CANDLES.map(([b, h, wb, wh], i) => (
     <i
       key={i}
-      style={{ '--i': i, '--b': `${b}%`, '--h': `${h}%`, '--wb': `${wb}%`, '--wh': `${wh}%`, '--c': colour(i / (CANDLES.length - 1)) } as CSSProperties}
+      style={{ '--i': i, '--j': CANDLES.length - 1 - i, '--b': `${b}%`, '--h': `${h}%`, '--wb': `${wb}%`, '--wh': `${wh}%`, '--c': colour(i / (CANDLES.length - 1)) } as CSSProperties}
     />
   ))
 const BRAND_BARS = bars(brand)
 
-/** The same candles in the logo's colours, centred in the empty chart while a symbol loads. */
-export const BrandLoader = () => <div className="fc-loader">{BRAND_BARS}</div>
+/** The same candles in the logo's colours, centred in the empty chart while a symbol loads; `back`: from the right (replay). */
+export const BrandLoader = ({ back }: { back?: boolean }) => <div className={back ? 'fc-loader back' : 'fc-loader'}>{BRAND_BARS}</div>
 
 /**
  * Faint candles drawn in to the right of the last candle while the forecast is computed, sized like the chart's:

@@ -157,6 +157,10 @@ input[type='number']::-webkit-inner-spin-button {
   opacity: 0;
   animation: fc-candle 2.2s calc(var(--i) * 55ms) infinite ease-in-out;
 }
+/* Replay loading: the wave runs from right to left, like rewinding. */
+.fc-loader.back i {
+  animation-delay: calc(var(--j) * 55ms);
+}
 .fc-loader i::after,
 .fc-loader i::before {
   content: '';
