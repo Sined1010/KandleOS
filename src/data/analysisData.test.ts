@@ -51,12 +51,31 @@ test('riskFree hides the key in errors', async () => {
 
 test('old stichtag notes missing news', () => {
   const now = D
-  const out = eventsAsOf({ deals: [], filings: [], news: [], notes: [], fetchedAt: now }, now - 40 * 86400, now)
+  const out = eventsAsOf({ deals: [], filings: [], news: [], notes: [], fetchedAt: now, source: 'Finnhub' }, now - 40 * 86400, now)
   assert.equal(out.gaps.length, 1)
+  assert.deepEqual(out.missing, ['news'])
 })
 
 test('source notes become gaps', () => {
-  const out = eventsAsOf({ deals: [], filings: [], news: [], notes: [{ part: 'insider', state: 'no-key' }], fetchedAt: D }, D, D)
+  const out = eventsAsOf({ deals: [], filings: [], news: [], notes: [{ part: 'insider', state: 'error', source: 'Finnhub' }], fetchedAt: D, source: 'Finnhub' }, D, D)
   assert.equal(out.gaps.length, 1)
   assert.deepEqual(out.missing, ['insider'])
+})
+
+test('Finnhub answering with nothing is known: no gaps, nothing missing', () => {
+  const out = eventsAsOf({ deals: [], filings: [], news: [], notes: [{ part: 'insider', state: 'truncated', source: 'Finnhub' }], fetchedAt: D, source: 'Finnhub' }, D, D)
+  assert.deepEqual([out.gaps.length, out.missing], [0, []])
+})
+
+test('a part no source was asked for is missing, never "none"', () => {
+  // BaFin answers insiders only: 8-K and news were never asked.
+  const bafin = eventsAsOf({ deals: [], filings: [], news: [], notes: [], fetchedAt: D, source: 'BaFin' }, D, D)
+  assert.deepEqual(bafin.missing, ['filings', 'news'])
+  // A US share listed in Frankfurt (route "home"), no Finnhub key, and a coin: nothing was asked.
+  const home = eventsAsOf({ deals: [], filings: [], news: [], notes: [{ part: 'insider', state: 'home' }], fetchedAt: D }, D, D)
+  assert.deepEqual(home.missing, ['insider', 'filings', 'news'])
+  const noKey = eventsAsOf({ deals: [], filings: [], news: [], notes: ['insider', 'filings', 'news'].map((part) => ({ part: part as 'news', state: 'no-key' as const })), fetchedAt: D }, D, D)
+  assert.equal(noKey.missing.length, 3)
+  assert.match(noKey.gaps[2].reason, /Finnhub/)
+  assert.equal(eventsAsOf({ deals: [], filings: [], news: [], notes: [], fetchedAt: 0 }, D, D).missing.length, 3)
 })

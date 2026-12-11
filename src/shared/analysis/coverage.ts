@@ -51,7 +51,7 @@ export function coverageOf(method: MethodId, symbols: string[], ctx: SourceChoic
     isCrypto(s)
       ? { part: 'events', state: 'none', reason: t('Keine Insider-Daten für Krypto') }
       : GERMAN.test(s)
-        ? { part: 'events', state: 'full' }
+        ? { part: 'events', state: 'partial', reason: t('Insider nur bei deutschen Unternehmen (BaFin), keine Schlagzeilen') }
         : alpacaKnows(s)
           ? ctx.hasFinnhub
             ? { part: 'events', state: 'full' }

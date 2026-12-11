@@ -1710,5 +1710,21 @@ export const EN: Record<string, string> = {
   'Zu wenige Kurse für diese Kennzahl': 'Too few closes for this figure',
   'Keine Schlagzeilen in den 30 Tagen vor dem Stichtag': 'No headlines in the 30 days before the cut-off',
   'Abbrechen wirkt erst, wenn das Modell geantwortet hat': 'Cancel takes effect once the model has answered',
-  'Keine Verbindung zum lokalen Server – läuft er?': 'No connection to the local server – is it running?'
+  'Keine Verbindung zum lokalen Server – läuft er?': 'No connection to the local server – is it running?',
+  'Insider nur bei deutschen Unternehmen (BaFin), keine Schlagzeilen': 'Insiders only for German companies (BaFin), no headlines',
+  'Anderer Markt als {bench}': 'Different market from {bench}',
+  'Reihenfolge nach Rendite {window}, höchste zuerst: {order}': 'Order by return over {window}, highest first: {order}',
+  '; ohne vergleichbaren Wert: {symbols}': '; without a comparable value: {symbols}',
+  'Die Werte handeln zu verschiedenen Tageszeiten: die Korrelation der Tagesrenditen unterschätzt ihren Zusammenhang': 'The values trade at different times of day: the correlation of daily returns understates how closely they move together',
+  'Schlusskurs unter dem unteren Bollinger-Band': 'Close below the lower Bollinger band',
+  'Schlusskurs über dem oberen Bollinger-Band': 'Close above the upper Bollinger band',
+  'Die Bewegung von {move} am {date} sieht nach einem nicht bereinigten Split oder einem Datenfehler aus; die Kennzahlen erst nach Prüfung verwenden': 'The {move} move on {date} looks like an unadjusted split or a data error; check it before relying on these figures',
+  'Volatilität, Sharpe und Sortino brauchen mindestens {need} Tagesrenditen; vorhanden sind {n}': 'Volatility, Sharpe and Sortino need at least {need} daily returns; there are {n}',
+  'VaR und Expected Shortfall brauchen mindestens {need} Tagesrenditen; vorhanden sind {n}': 'VaR and expected shortfall need at least {need} daily returns; there are {n}',
+  'Der Expected Shortfall beruht nur auf den {k} schlechtesten Tagen': 'Expected shortfall rests on the {k} worst days only',
+  'Auf die {n} Handelstage im Jahr abgeglichen, an denen beide handeln; eine Rendite über eine Lücke umfasst mehrere Tage': 'Aligned on the {n} sessions a year both trade on; a return across a gap spans several days',
+  'Reihenfolge nach größtem Rückgang, geringster Rückgang zuerst: {order}': 'Order by largest drawdown, smallest first: {order}',
+  'Reihenfolge nach Volatilität 1 Jahr, niedrigste zuerst: {order}': 'Order by volatility 1 year, lowest first: {order}',
+  '{symbol}: Volatilität seit {date}': '{symbol}: volatility since {date}',
+  '{symbol}: größter Rückgang seit {date}': '{symbol}: largest drawdown since {date}'
 }

@@ -24,7 +24,7 @@ const GUIDE: Record<MethodId, string> = {
   compare: [
     'Method: comparison of two to five values on the same dates, windows and measures, so differences lie in the values.',
     'Compare returns over each window, volatility, deepest drawdown and beta to the index; then how strongly their daily returns move together (correlation) and what that means for holding them together.',
-    'Name the period of every ranking: a ranking can reverse over another window.',
+    'Name the period of every ranking: a ranking can reverse over another window. The orders (returns, drawdowns, volatility) are given in the notes; copy them, never rank on your own.',
     'Where a figure is missing for one value, say so in place instead of leaving the value out.'
   ].join('\n')
 }
@@ -39,7 +39,7 @@ export function writeMessages(sheet: FactSheet): ChatMessage[] {
   const rules = [
     `You write an analysis report in ${language} for ${sheet.symbols.join(', ')}, using only the fact sheet in the next message.`,
     `Every figure you write must come from the fact sheet and be followed right away by its id in square brackets [n], for example: "${EXAMPLE[sheet.lang]}" You may round a figure, but never compute a new one (no differences, sums or ratios of your own) and never use figures from your own knowledge. Dates need no id.`,
-    'Where data is missing ("Fehlt"/"Missing" lines), say so where it matters instead of guessing.',
+    'Where data is missing ("Fehlt"/"Missing" lines), say so where it matters instead of guessing. Missing data is unknown: never read it as "none", "low" or "minimal".',
     'Quote headlines word for word in quotation marks.',
     'Give no buy or sell recommendation, no price target and no advice on positions: this is information, not investment advice.',
     'Write Markdown with short headings and paragraphs, no HTML. Do not add a list of sources; it is added after your text.',

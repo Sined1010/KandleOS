@@ -63,18 +63,33 @@ const STATE: Partial<Record<SourceNote['state'], () => string>> = {
   'no-key': () => t('Kein Finnhub-Schlüssel'),
   'no-source': () => t('Für diese Börse gibt es keine offene Quelle.'),
   'no-isin': () => t('Keine ISIN gefunden'),
-  error: () => t('Quelle hat nicht geantwortet')
+  error: () => t('Quelle hat nicht geantwortet'),
+  'via-pc': () => t('Quelle hat nicht geantwortet')
 }
 
-/** Events of a value as known at the cut-off, and what is missing. Finnhub's news reach back 30 days from today. */
+/**
+ * Events of a value as known at the cut-off, and what is missing. A part counts as known only when its source was
+ * asked and answered (insiders: BaFin or Finnhub; 8-K and news: Finnhub); any other part is missing, so its empty
+ * list never reads as "none". Finnhub's news reach back 30 days from today.
+ */
 export function eventsAsOf(
   r: EventsResult,
   asOf: number,
   now: number,
   timeZone?: string
 ): { deals: InsiderDeal[]; filings: Filing[]; news: NewsItem[]; gaps: Gap[]; missing: SourceNote['part'][] } {
-  const lacking = r.notes.filter((n) => STATE[n.state])
-  const gaps: Gap[] = lacking.map((n) => ({ what: PART[n.part](), reason: STATE[n.state]!() }))
-  if (asOf < now - 30 * 86400) gaps.push({ what: t('Nachrichten'), reason: t('Nachrichten gibt es nur für die letzten 30 Tage') })
-  return { ...cutEvents(r, asOf, timeZone), gaps, missing: lacking.map((n) => n.part) }
+  const gaps: Gap[] = []
+  const missing: SourceNote['part'][] = []
+  for (const part of ['insider', 'filings', 'news'] as const) {
+    const asked = part === 'insider' ? r.source !== undefined : r.source === 'Finnhub'
+    const note = r.notes.find((n) => n.part === part && n.state !== 'truncated')
+    if (asked && !note) continue
+    missing.push(part)
+    gaps.push({ what: PART[part](), reason: (note && STATE[note.state]?.()) ?? t('Für diese Börse gibt es keine offene Quelle.') })
+  }
+  if (asOf < now - 30 * 86400 && !missing.includes('news')) {
+    missing.push('news')
+    gaps.push({ what: t('Nachrichten'), reason: t('Nachrichten gibt es nur für die letzten 30 Tage') })
+  }
+  return { ...cutEvents(r, asOf, timeZone), gaps, missing }
 }

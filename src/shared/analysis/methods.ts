@@ -7,8 +7,9 @@ import { relativeOf, riskOf, type PriceSeries } from '../compute/risk.ts'
 import type { Filing, InsiderDeal, NewsItem } from '../events.ts'
 import { t } from '../i18n.ts'
 import { currentPatterns, findPatterns, PATTERN_NAME } from '../patterns.ts'
-import { isCrypto } from '../types.ts'
+import { isCrypto, type Candle } from '../types.ts'
 import { asOfDay, isGap, type Daily, type Gap } from './asof.ts'
+import { benchmarkFor } from './coverage.ts'
 import { addFact, newSheet, type FactSheet } from './facts.ts'
 
 type Lang = 'de' | 'en'
@@ -16,9 +17,23 @@ type Rate = { pct: number; date: string } | Gap
 /** `missing`: parts whose source gave nothing (no key, no source, no answer); their empty lists mean unknown, not none. */
 type Events = { deals: InsiderDeal[]; filings: Filing[]; news: NewsItem[]; gaps: Gap[]; missing?: string[] }
 
-/** Closes of one year: 252 sessions and the close before them, or 365 days for crypto. */
-const yearOf = (symbol: string): number => (isCrypto(symbol) ? 366 : 253)
 const dayOf = (d: Daily, time: number): string => wall(time, d.timeZone ?? 'UTC').date
+
+/**
+ * The candles of the last year by the calendar, as the 1-year return counts it: from the last close on or before the
+ * same day a year earlier (a fixed count of sessions falls short where an exchange trades more days, as Xetra).
+ * `full`: the prices reach back that far.
+ */
+export function lastYear(d: Daily): { candles: Candle[]; full: boolean } {
+  const c = d.candles
+  if (!c.length) return { candles: [], full: false }
+  const [y, m, day] = dayOf(d, c[c.length - 1].time).split('-').map(Number)
+  const lastDay = new Date(Date.UTC(y - 1, m, 0)).getUTCDate()
+  const start = new Date(Date.UTC(y - 1, m - 1, Math.min(day, lastDay))).toISOString().slice(0, 10)
+  const base = c.findLastIndex((x) => dayOf(d, x.time) <= start)
+  return { candles: c.slice(Math.max(base, 0)), full: base >= 0 }
+}
+const yearSeries = (d: Daily): PriceSeries => toPriceSeries({ ...d, candles: lastYear(d).candles })
 const lastOf = (values: number[]): number => values[values.length - 1]
 
 /** The copied compute part (src/shared/compute) explains in English; a German sheet gets the gist in German. */
@@ -28,6 +43,23 @@ function reasonOf(error: string): string {
   if (/need|share|fewer|least/.test(error)) return t('Zu wenige Kurse für diese Kennzahl')
   return error
 }
+
+/** A note of the copied compute part in the sheet's language; none for alpha, which the sheet does not carry. */
+export function noteOf(note: string): string | null {
+  let m: RegExpExecArray | null
+  if (/\balpha\b/.test(note)) return null
+  if ((m = /^the (\S+) move on (\S+) looks like an unadjusted split/.exec(note)))
+    return t('Die Bewegung von {move} am {date} sieht nach einem nicht bereinigten Split oder einem Datenfehler aus; die Kennzahlen erst nach Prüfung verwenden', { move: m[1], date: m[2] })
+  if ((m = /^volatility, Sharpe and Sortino need at least (\d+) daily returns; there are (\d+)/.exec(note)))
+    return t('Volatilität, Sharpe und Sortino brauchen mindestens {need} Tagesrenditen; vorhanden sind {n}', { need: m[1], n: m[2] })
+  if ((m = /^VaR and expected shortfall need at least (\d+) daily returns; there are (\d+)/.exec(note)))
+    return t('VaR und Expected Shortfall brauchen mindestens {need} Tagesrenditen; vorhanden sind {n}', { need: m[1], n: m[2] })
+  if ((m = /^expected shortfall rests on (\d+) worst days only/.exec(note))) return t('Der Expected Shortfall beruht nur auf den {k} schlechtesten Tagen', { k: m[1] })
+  if ((m = /^aligned on the (\d+)-session calendar/.exec(note)))
+    return t('Auf die {n} Handelstage im Jahr abgeglichen, an denen beide handeln; eine Rendite über eine Lücke umfasst mehrere Tage', { n: m[1] })
+  return note
+}
+const notesOf = (notes: string[]): string[] => notes.flatMap((n) => noteOf(n) ?? [])
 
 /** The last `lastN` closes as a dated series for the risk figures. */
 export function toPriceSeries(d: Daily, lastN?: number): PriceSeries {
@@ -93,13 +125,16 @@ export function technicalSheet(d: Daily, asOf: number, lang: Lang): FactSheet {
   const b = bollinger(closes, 20, 2)
   price(t('Bollinger (20, 2) oben'), lastOf(b.upper))
   price(t('Bollinger (20, 2) unten'), lastOf(b.lower))
-  addFact(s, { label: t('Bollinger %B (Lage im Band, 0 = unten, 1 = oben)'), value: (close - lastOf(b.lower)) / (lastOf(b.upper) - lastOf(b.lower)), unit: 'ratio', ...at })
+  const percentB = (close - lastOf(b.lower)) / (lastOf(b.upper) - lastOf(b.lower))
+  addFact(s, { label: t('Bollinger %B (Lage im Band, 0 = unten, 1 = oben)'), value: percentB, unit: 'ratio', ...at })
+  // Models read a %B outside 0 to 1 as "near the middle"; the sheet says where the close is.
+  if (percentB < 0) s.notes.push(t('Schlusskurs unter dem unteren Bollinger-Band'))
+  if (percentB > 1) s.notes.push(t('Schlusskurs über dem oberen Bollinger-Band'))
 
-  const year = c.slice(-(yearOf(d.symbol) - 1))
+  const { candles: year, full } = lastYear(d)
   const hi = year.reduce((a, x) => (x.high > a.high ? x : a))
   const lo = year.reduce((a, x) => (x.low < a.low ? x : a))
   // A young listing has less than a year: its high and low are named by their start, never "52 weeks".
-  const full = c.length >= yearOf(d.symbol)
   const since = { date: dayOf(d, year[0].time) }
   price(full ? t('52-Wochen-Hoch') : t('Hoch seit {date}', since), hi.high)
   pct(full ? t('Abstand Kurs zum 52-Wochen-Hoch') : t('Abstand Kurs zum Hoch seit {date}', since), (close / hi.high - 1) * 100)
@@ -119,7 +154,7 @@ export function technicalSheet(d: Daily, asOf: number, lang: Lang): FactSheet {
 
 export function riskSheet(d: Daily, bench: Daily | Gap, rf: Rate, ev: Events, asOf: number, lang: Lang): FactSheet {
   const s = newSheet('risk', [d.symbol], asOf, lang)
-  const series = toPriceSeries(d, yearOf(d.symbol))
+  const series = yearSeries(d)
   const rate = isGap(rf) ? 0 : rf.pct
   const r = riskOf(series, rate)
   if ('error' in r) {
@@ -131,7 +166,7 @@ export function riskSheet(d: Daily, bench: Daily | Gap, rf: Rate, ev: Events, as
   const ratio = (label: string, value: number | null | undefined) => addFact(s, { label, value, unit: 'ratio', ...at })
   pct(t('Volatilität 20 Tage (aufs Jahr gerechnet)'), r.volatility_20d_pct)
   // Less than a year of prices: the window is named by its start, never "1 year".
-  const full = d.candles.length >= yearOf(d.symbol)
+  const { full } = lastYear(d)
   const start = { date: r.from }
   pct(full ? t('Volatilität 1 Jahr (aufs Jahr gerechnet)') : t('Volatilität seit {date} (aufs Jahr gerechnet)', start), r.volatility_pct)
   const dd = r.max_drawdown
@@ -149,7 +184,7 @@ export function riskSheet(d: Daily, bench: Daily | Gap, rf: Rate, ev: Events, as
   ratio('Sharpe', r.sharpe)
   ratio('Sortino', r.sortino)
   ratio('Calmar', r.calmar)
-  s.notes.push(...r.notes)
+  s.notes.push(...notesOf(r.notes))
 
   if (isGap(rf)) {
     s.gaps.push(rf)
@@ -158,13 +193,13 @@ export function riskSheet(d: Daily, bench: Daily | Gap, rf: Rate, ev: Events, as
 
   if (isGap(bench)) s.gaps.push(bench)
   else {
-    const rel = relativeOf(series, toPriceSeries(bench, yearOf(bench.symbol)), rate)
+    const rel = relativeOf(series, yearSeries(bench), rate)
     if ('error' in rel) s.gaps.push({ what: t('Beta zu {bench}', { bench: bench.symbol }), reason: reasonOf(rel.error) })
     else {
       ratio(t('Beta zu {bench}', { bench: bench.symbol }), rel.beta)
       ratio(t('Standardfehler des Beta'), rel.beta_se)
       ratio(t('Korrelation zu {bench}', { bench: bench.symbol }), rel.correlation)
-      s.notes.push(...rel.notes)
+      s.notes.push(...notesOf(rel.notes))
     }
   }
 
@@ -203,7 +238,8 @@ export function compareSheet(items: (Daily | Gap)[], bench: Daily | Gap, asOf: n
     s.gaps.push({ what: t('Wertvergleich'), reason: t('Es braucht mindestens zwei Werte mit Kursen') })
     return s
   }
-  const series = usable.map((d) => toPriceSeries(d, yearOf(d.symbol)))
+  const series = usable.map(yearSeries)
+  const returns = new Map<string, number>() // `${symbol} ${window | volatility | drawdown}` → figure in %
   usable.forEach((d, k) => {
     const r = riskOf(series[k])
     if ('error' in r) {
@@ -213,17 +249,41 @@ export function compareSheet(items: (Daily | Gap)[], bench: Daily | Gap, asOf: n
     const at = { source: d.source, date: r.to }
     for (const [key, label] of WINDOWS) {
       const w = r.windows.find((x) => x.window === key)
-      addFact(s, { label: t('{symbol}: Rendite {window}', { symbol: d.symbol, window: label() }), value: w?.return_pct, unit: 'pct', ...at })
+      const f = addFact(s, { label: t('{symbol}: Rendite {window}', { symbol: d.symbol, window: label() }), value: w?.return_pct, unit: 'pct', ...at })
+      if (f) returns.set(`${d.symbol} ${key}`, f.value)
     }
-    addFact(s, { label: t('{symbol}: Volatilität 1 Jahr', { symbol: d.symbol }), value: r.volatility_pct, unit: 'pct', ...at })
-    addFact(s, { label: t('{symbol}: größter Rückgang', { symbol: d.symbol }), value: r.max_drawdown?.depth_pct ?? 0, unit: 'pct', ...at })
-    if (!isGap(bench)) {
-      const rel = relativeOf(series[k], toPriceSeries(bench, yearOf(bench.symbol)))
-      if ('error' in rel) s.gaps.push({ what: t('{symbol}: Beta zu {bench}', { symbol: d.symbol, bench: bench.symbol }), reason: reasonOf(rel.error) })
-      else addFact(s, { label: t('{symbol}: Beta zu {bench}', { symbol: d.symbol, bench: bench.symbol }), value: rel.beta, unit: 'ratio', ...at })
+    // A young listing has less than a year: its figures are named by their start and stay out of the rankings.
+    const full = lastYear(d).full
+    const since = { symbol: d.symbol, date: r.from }
+    const vol = addFact(s, { label: full ? t('{symbol}: Volatilität 1 Jahr', since) : t('{symbol}: Volatilität seit {date}', since), value: r.volatility_pct, unit: 'pct', ...at })
+    if (vol && full) returns.set(`${d.symbol} volatility`, vol.value)
+    // No drawdown at all (the price never fell below a peak) is a real 0.
+    const dd = addFact(s, { label: full ? t('{symbol}: größter Rückgang', since) : t('{symbol}: größter Rückgang seit {date}', since), value: r.max_drawdown?.depth_pct ?? 0, unit: 'pct', ...at })
+    if (dd && full) returns.set(`${d.symbol} drawdown`, dd.value)
+    // The index is the first value's market: a value of another market has no beta to it (SAP.DE against SPY).
+    if (!isGap(bench) && d.symbol !== bench.symbol) {
+      const what = t('{symbol}: Beta zu {bench}', { symbol: d.symbol, bench: bench.symbol })
+      const rel = benchmarkFor(d.symbol) === bench.symbol ? relativeOf(series[k], yearSeries(bench)) : { error: t('Anderer Markt als {bench}', { bench: bench.symbol }) }
+      if ('error' in rel) s.gaps.push({ what, reason: reasonOf(rel.error) })
+      else addFact(s, { label: what, value: rel.beta, unit: 'ratio', ...at })
     }
   })
   if (isGap(bench)) s.gaps.push(bench)
+  // Rankings come from code: models get the order wrong, above all when every figure is negative.
+  const rank = (key: string, text: (order: string) => string, lowFirst = false) => {
+    const known = usable.filter((d) => returns.has(`${d.symbol} ${key}`))
+    if (known.length < 2) return
+    const of = (d: Daily) => returns.get(`${d.symbol} ${key}`)!
+    known.sort((a, b) => (lowFirst ? of(a) - of(b) : of(b) - of(a)))
+    const without = usable.filter((d) => !known.includes(d)).map((d) => d.symbol)
+    s.notes.push(text(known.map((d) => d.symbol).join(', ')) + (without.length ? t('; ohne vergleichbaren Wert: {symbols}', { symbols: without.join(', ') }) : ''))
+  }
+  for (const [key, label] of WINDOWS) rank(key, (order) => t('Reihenfolge nach Rendite {window}, höchste zuerst: {order}', { window: label(), order }))
+  // Drawdowns are negative: the highest is the smallest fall.
+  rank('drawdown', (order) => t('Reihenfolge nach größtem Rückgang, geringster Rückgang zuerst: {order}', { order }))
+  rank('volatility', (order) => t('Reihenfolge nach Volatilität 1 Jahr, niedrigste zuerst: {order}', { order }), true)
+  if (new Set(usable.map((d) => (isCrypto(d.symbol) ? 'crypto' : (d.timeZone ?? 'UTC')))).size > 1)
+    s.notes.push(t('Die Werte handeln zu verschiedenen Tageszeiten: die Korrelation der Tagesrenditen unterschätzt ihren Zusammenhang'))
   const corr = correlate(series, 'returns')
   if ('error' in corr) s.gaps.push({ what: t('Korrelation'), reason: reasonOf(corr.error) })
   else

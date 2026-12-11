@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { getLang, setLang } from '../i18n.ts'
 import type { Daily, Gap } from './asof.ts'
 import { sheetBlock } from './facts.ts'
-import { compareSheet, riskSheet, technicalSheet, toPriceSeries } from './methods.ts'
+import { compareSheet, lastYear, noteOf, riskSheet, technicalSheet, toPriceSeries } from './methods.ts'
 import type { InsiderDeal } from '../events.ts'
 
 const START = Date.UTC(2025, 0, 1) / 1000
@@ -147,4 +147,104 @@ test('a computing error reads in German in a German sheet', () => {
 test('a trading halt after movement keeps its RSI', () => {
   const s = technicalSheet(daily('ETHUSDT', [...wave(280), ...Array(20).fill(105)]), asOf, 'en')
   assert.ok(s.facts.some((f) => f.label === 'RSI 14'))
+})
+
+/** Candles on the given days (YYYY-MM-DD), closes rising slowly. */
+const onDays = (symbol: string, days: string[], currency = 'EUR'): Daily => ({
+  symbol,
+  candles: days.map((day, i) => {
+    const close = 100 + i * 0.1 + Math.sin(i / 5)
+    return { time: Date.parse(day + 'T16:00:00Z') / 1000, open: close, high: close * 1.01, low: close * 0.99, close, volume: 100 }
+  }),
+  currency,
+  source: 'Yahoo'
+})
+const daysFrom = (from: string, to: string, weekdays: boolean): string[] => {
+  const out: string[] = []
+  for (let t = Date.parse(from); t <= Date.parse(to); t += 86400_000) {
+    const wd = new Date(t).getUTCDay()
+    if (!weekdays || (wd !== 0 && wd !== 6)) out.push(new Date(t).toISOString().slice(0, 10))
+  }
+  return out
+}
+
+test('a year is cut by the calendar: an exchange with more than 252 sessions still has its 1-year return', () => {
+  // Every weekday: 261 sessions a year, more than the 253 closes a fixed count would keep.
+  const sap = onDays('SAP.DE', daysFrom('2025-10-01', '2026-12-10', true))
+  const y = lastYear(sap)
+  assert.equal(y.full, true)
+  assert.equal(new Date(y.candles[0].time * 1000).toISOString().slice(0, 10), '2025-12-10')
+  const other = onDays('ALV.DE', daysFrom('2025-10-01', '2026-12-10', true))
+  const s = compareSheet([sap, other], { what: 'Index', reason: 'none' }, Date.parse('2026-12-11') / 1000, 'de')
+  assert.ok(s.facts.some((f) => f.label.startsWith('SAP.DE') && /1 (Jahr|year)/.test(f.label)))
+})
+
+test('a year across 29 February keeps all 366 days of crypto', () => {
+  const btc = onDays('BTCUSDT', daysFrom('2027-01-01', '2028-03-01', false), 'USDT')
+  const y = lastYear(btc)
+  assert.deepEqual([y.full, y.candles.length], [true, 367])
+  const leap = lastYear(onDays('BTCUSDT', daysFrom('2027-01-01', '2028-02-29', false), 'USDT'))
+  assert.equal(new Date(leap.candles[0].time * 1000).toISOString().slice(0, 10), '2027-02-28')
+  assert.equal(lastYear(onDays('BTCUSDT', daysFrom('2027-06-01', '2028-02-29', false), 'USDT')).full, false)
+})
+
+test('a comparison ranks returns in code and gives beta only to the index of a value’s own market', () => {
+  const days = daysFrom('2025-10-01', '2026-12-10', true)
+  // Every return negative: the case the model ranked wrong.
+  const fall = (symbol: string, k: number, tz: string): Daily => {
+    const d = onDays(symbol, days, 'USD')
+    return { ...d, timeZone: tz, candles: d.candles.map((c, i) => ({ ...c, close: 200 - i * k, high: 201 - i * k, low: 199 - i * k })) }
+  }
+  const spy = fall('SPY', 0.1, 'America/New_York')
+  const s = compareSheet([fall('AAPL', 0.3, 'America/New_York'), fall('SAP.DE', 0.1, 'Europe/Berlin'), fall('7203.T', 0.2, 'Asia/Tokyo')], spy, Date.parse('2026-12-11') / 1000, 'de')
+  const month = s.notes.find((n) => /(Rendite|return).*1 (Monat|month)/i.test(n))
+  assert.match(month ?? '', /SAP\.DE, 7203\.T, AAPL$/)
+  assert.ok(s.facts.some((f) => /^AAPL: Beta/i.test(f.label)))
+  assert.ok(!s.facts.some((f) => /^(SAP\.DE|7203\.T): Beta/i.test(f.label)))
+  assert.equal(s.gaps.filter((g) => /Beta/i.test(g.what)).length, 2)
+  assert.ok(s.notes.some((n) => /Tageszeiten|times of day/.test(n)))
+})
+
+test('a young listing is named in the ranking, not ranked, and its figures by their start', () => {
+  const year = daysFrom('2025-10-01', '2026-12-10', true)
+  const young = onDays('NEW.DE', daysFrom('2026-10-28', '2026-12-10', true))
+  const s = compareSheet([onDays('SAP.DE', year), onDays('ALV.DE', year), young], { what: 'Index', reason: 'none' }, Date.parse('2026-12-11') / 1000, 'de')
+  const byWord = (w: RegExp) => s.notes.find((n) => w.test(n)) ?? ''
+  assert.match(byWord(/(Rendite|return).*1 (Monat|month)/i), /NEW\.DE/) // a month it has: ranked
+  assert.match(byWord(/(Rendite|return).*1 (Jahr|year)/i), /(ohne vergleichbaren Wert|without a comparable value): NEW\.DE$/)
+  assert.match(byWord(/(Volatilität|volatility)/i), /(ohne vergleichbaren Wert|without a comparable value): NEW\.DE$/)
+  assert.match(byWord(/(Rückgang|drawdown)/i), /(ohne vergleichbaren Wert|without a comparable value): NEW\.DE$/)
+  assert.ok(s.facts.some((f) => /^NEW\.DE: (Volatilität seit|volatility since) 2026-10-28/.test(f.label)))
+})
+
+test('a close outside the Bollinger band is said on the sheet', () => {
+  const closes = [...wave(220), ...Array.from({ length: 5 }, (_, i) => 80 - i * 3)]
+  const s = technicalSheet(daily('ETHUSDT', closes), asOf, 'de')
+  assert.ok(s.notes.some((n) => /unteren Bollinger|lower Bollinger/.test(n)))
+})
+
+test('every note the copied compute part can write is translated or dropped', async () => {
+  const { readFileSync } = await import('node:fs')
+  const source = readFileSync(new URL('../compute/risk.ts', import.meta.url), 'utf8')
+  const notes = [...source.matchAll(/notes\.push\(\s*[`"]([^`"]+)[`"]/g)].map((m) => m[1].replace(/\$\{[^}]+\}/g, '12'))
+  assert.equal(notes.length, 6)
+  const was = getLang()
+  setLang('de')
+  try {
+    for (const n of notes) assert.notEqual(noteOf(n), n, n)
+  } finally {
+    setLang(was)
+  }
+  assert.equal(noteOf(notes.find((n) => n.includes('alpha'))!), null)
+})
+
+test('drawdowns and volatility are ranked in code too: the smallest fall and the calmest value first', () => {
+  const days = daysFrom('2025-10-01', '2026-12-10', true)
+  const crash = (symbol: string, depth: number): Daily => {
+    const d = onDays(symbol, days, 'USDT')
+    return { ...d, candles: d.candles.map((c, i) => ({ ...c, close: i === 200 ? 100 * (1 - depth) : 100 + (i % 2) * depth * 10 })) }
+  }
+  const s = compareSheet([crash('BTCUSDT', 0.2), crash('ETHUSDT', 0.5), crash('SOLUSDT', 0.3)], { what: 'Index', reason: 'none' }, Date.parse('2026-12-11') / 1000, 'de')
+  assert.match(s.notes.find((n) => /(Rückgang|drawdown)/i.test(n)) ?? '', /BTCUSDT, SOLUSDT, ETHUSDT$/)
+  assert.match(s.notes.find((n) => /(Volatilität|volatility)/i.test(n)) ?? '', /BTCUSDT, SOLUSDT, ETHUSDT$/)
 })
