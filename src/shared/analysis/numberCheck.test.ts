@@ -257,3 +257,52 @@ test('found by review: ranks only in a table, ranges stay short, en dash after a
   const notes = ['Schlagzeile vom 2026-12-09 (AP): „Umsatz steigt auf 1\u202F000 Mio.‑Marke“']
   assert.equal(checkNumbers('AP: „Umsatz steigt auf 1\u202F000 Mio.‑Marke“.', facts, 'de', [], notes).untagged, 0)
 })
+
+// From the first Claude runs (11.12.): the id a few words after the figure, the RSI scale, a list of periods.
+const late = [fact(3, -2.7735870216561653), fact(12, 115.61, 'price'), fact(13, 7.9766933482145435), fact(20, 40.26373972725619)]
+
+test('an id a few words after the figure counts when its value fits', () => {
+  const de = checkNumbers('Der Kurs liegt 2,77 % darunter [3]. Er liegt 40,26 % darüber [20].', late, 'de')
+  assert.deepEqual([de.untagged, de.mismatched], [0, 0])
+  const en = checkNumbers('It stands at 115.61 USDT [12], or 7.98 % of the price [13].', late, 'en')
+  assert.deepEqual([en.untagged, en.mismatched], [0, 0])
+})
+
+test('a late id does not cover a wrong value, another figure, a new clause or a long gap', () => {
+  const wrong = checkNumbers('Der Kurs liegt 5 % darunter [3].', late, 'de')
+  assert.deepEqual([wrong.untagged, wrong.mismatched], [1, 0])
+  assert.match(wrong.text, /5 % \[\?\] darunter \[3\]/)
+  const between = checkNumbers('Er liegt 2,77 % unter 351,17 USD [3].', late, 'de')
+  assert.deepEqual([between.untagged, between.mismatched], [1, 1])
+  assert.equal(checkNumbers('Er liegt 2,77 %, wie das Blatt zeigt [3].', late, 'de').untagged, 1)
+  assert.equal(checkNumbers('Er liegt 2,77 % und damit klar und deutlich darunter [3].', late, 'de').untagged, 1)
+  assert.equal(checkNumbers('Er liegt 2,77 % darunter [99].', late, 'de').untagged, 1)
+})
+
+test('the RSI scale and a list of periods are no figures, other ranges and lists still are', () => {
+  const sheet = [fact(8, 42.8, 'ratio')]
+  assert.equal(checkNumbers('Der RSI 14 misst auf einer Skala von 0 bis 100. Er liegt bei 42,8 [8].', sheet, 'de').untagged, 0)
+  assert.equal(checkNumbers('It measures on a scale from 0 to 100. It stands at 42.8 [8].', sheet, 'en').untagged, 0)
+  assert.equal(checkNumbers('Der MACD misst den Abstand zweier Durchschnitte (12 und 26 Tage).', sheet, 'de').untagged, 0)
+  assert.equal(checkNumbers('The MACD compares a 12- and 26-day average.', sheet, 'en').untagged, 0)
+  assert.equal(checkNumbers('Die Perioden 12, 26 und 9 Tage sind üblich.', sheet, 'de').untagged, 0)
+  assert.equal(checkNumbers('Der Kurs stieg um 12 und 26 Prozent.', sheet, 'de').untagged, 2)
+  assert.equal(checkNumbers('Der Kurs stieg von 0 auf 100 USD.', sheet, 'de').untagged, 2)
+})
+
+test('found by review: a time phrase, a range with decimals and a bare count are still figures', () => {
+  const sheet = [fact(7, 3.1), fact(12, 115.61, 'price')]
+  // A price before "20 Tage zuvor" is no period list.
+  assert.equal(checkNumbers('Er notierte bei 100, 20 Tage zuvor bei 115,61 USDT [12].', sheet, 'de').untagged, 1)
+  assert.equal(checkNumbers('It closed at 100, 20 days after the split.', sheet, 'en').untagged, 1)
+  assert.equal(checkNumbers('It traded at 50 and 200 days later at 115.61 USDT [12].', sheet, 'en').untagged, 1)
+  // Only the RSI scale itself, never a range with decimals, thousands or a unit.
+  assert.equal(checkNumbers('Der Abstand schwankt zwischen 0 und 100,5 %.', sheet, 'de').untagged, 2)
+  assert.equal(checkNumbers('The range runs from 0 to 100.45 USD.', sheet, 'en').untagged, 2)
+  assert.equal(checkNumbers('Das Volumen stieg von 0 bis 100.000 Aktien.', sheet, 'de').untagged, 2)
+  assert.equal(checkNumbers('A gain of 0 to 100 % is possible.', sheet, 'en').untagged, 2)
+  assert.equal(checkNumbers('Der RSI misst auf einer Skala zwischen 0 und 100.', sheet, 'de').untagged, 0)
+  // A late id covers only a figure with a unit or decimals, and stops at a table border.
+  assert.equal(checkNumbers('Rund 3 Analysten sehen Rückgang [7].', sheet, 'de').untagged, 1)
+  assert.equal(checkNumbers('| 3,1 % | Abstand [7] |', sheet, 'de').untagged, 1)
+})

@@ -1,5 +1,5 @@
 // Checks a report against its fact sheet: every figure needs the id of a fact right after it ("12,3 % [4]"), and the
-// figure must be that fact's value as rounded. Untagged figures get " [?]", wrong ones "[n≠]"; nothing is deleted.
+// figure must be that fact's value as rounded; up to 3 words later in the same clause, the id counts only when it fits. Untagged figures get " [?]", wrong ones "[n≠]"; nothing is deleted.
 // Periods (SMA 200, 20 Tage), dates, years, list numbers, names with digits (8-K, Q3) and quoted text do not count.
 import type { Fact } from './facts.ts'
 import type { MethodId } from './coverage.ts'
@@ -41,12 +41,22 @@ const skipFor = (lang: 'de' | 'en'): RegExp[] => [
   ...(lang === 'de' ? [/\b\d{1,2}\.\d{1,2}\.(\d{2,4})?/g] : []),
   new RegExp(`\\b\\d{1,2}\\.?\\s?(${MONTHS_DE}|${MONTHS_EN})\\b(\\s\\d{4})?`, 'g'),
   new RegExp(`\\b(${MONTHS_DE}|${MONTHS_EN})\\s\\d{1,2}(,\\s?\\d{4})?\\b`, 'g'),
-  /S&P\s?\d+/g
+  /S&P\s?\d+/g,
+  // The RSI scale ("Skala von 0 bis 100"), never a range with decimals, thousands or a unit.
+  /\b(?:Skala|scale)\s+(?:(?:von|from|of|zwischen|between)\s+)?0\s*(?:bis|to|und|and|-)\s*100(?![.,]?\d|\s*(?:%|Prozent|percent))/gi
 ]
 const PERIOD_WORDS =
   'Tag|Tage|Tagen|Tages|Handelstag|Handelstage|Handelstagen|Woche|Wochen|Monat|Monate|Monaten|Jahr|Jahre|Jahren|Sitzung|Sitzungen|day|days|week|weeks|month|months|year|years|session|sessions|trading days?'
 // "20 Tage"; in German also the ordinal "3. Handelstag" (in English "was 12. Days later" ends a sentence).
 const PERIOD = { de: new RegExp(`^\\.?[\\s-]*(${PERIOD_WORDS})\\b`, 'i'), en: new RegExp(`^[\\s-]*(${PERIOD_WORDS})\\b`, 'i') }
+// A usual period in a list that shares the period word: "12 und 26 Tage", "12, 26 und 9 Tage", "12- and 26-day".
+// It needs a conjunction, and no time phrase follows ("bei 100, 20 Tage zuvor" is a price).
+const PERIOD_LIST = new RegExp(
+  `^(?:-?\\s*,\\s*\\d+)*-?\\s*(?:und|and|oder|or)\\s*\\d+[\\s-]*(${PERIOD_WORDS})\\b(?!\\s+(?:zuvor|vorher|früher|später|danach|nach|ago|earlier|later|after|before))`,
+  'i'
+)
+// The id a few words later in the same clause ("2,77 % darunter [3]"): no other figure, bracket, table border or clause end.
+const LATE_TAG = /^([^\d[\]().,;:!?|\n]{1,40}?)(\[\d+(?:\s*[,-]\s*\d+)*\])/
 // An indicator's period (RSI 14, MACD (12, 26, 9)): a whole number right after the name or inside its brackets.
 // Right after the name (RSI 14), or inside its brackets, also after a second word: Bollinger-Bänder (20, 2), MACD line
 // (12, 26, 9). "RSI-Wert 85" is a value.
@@ -128,6 +138,7 @@ export function checkNumbers(
     const parsed = parseNumber(token, lang)
     if (!parsed) continue
     const plain = !token.includes('.') && !token.includes(',')
+    if (plain && periods.has(parsed.value) && PERIOD_LIST.test(after)) continue
     const unit = UNIT.exec(after)?.[0] ?? ''
     const tag = TAG.exec(after.slice(unit.length))
     // Inside an indicator's brackets a group (12,26,9) is its periods too; one comma only for Bollinger (20,2), since
@@ -135,20 +146,21 @@ export function checkNumbers(
     const group = /\(\s*$/.test(before) && (/^\d+(,\d+){2,}$/.test(token) || (/^\d+,\d+$/.test(token) && /Bollinger[^(]*\(\s*$/i.test(before)))
     // Untagged, only a usual period or one of the sheet's labels counts as a period: "(RSI) 85" is a value.
     if (!tag && INDICATOR.test(before) && ((plain && periods.has(parsed.value)) || group)) continue
+    const citedBy = (ids: string) => [...ids.matchAll(/\[([^\]]+)\]/g)].flatMap((b) => idsOf(b[1])).map((id) => byId.get(id))
+    // With two ids the figure must fit one of them.
+    const fits = (fact: Fact | undefined): boolean => {
+      if (!fact) return false
+      const tol = Math.max(0.5 * 10 ** -parsed.decimals, 0.0005 * Math.abs(fact.value)) + 1e-9
+      // "fell by 4,2 %" for −4,2 is fine; a sign written out must match ("+4,2 %" for −4,2 is not).
+      const signed = /^[-−]/.test(token) || before.endsWith('+')
+      const wrongSign = signed && !fact.signless && fact.value !== 0 && parsed.value !== 0 && Math.sign(fact.value) !== (before.endsWith('+') ? 1 : Math.sign(parsed.value))
+      return !wrongSign && Math.abs(Math.abs(parsed.value) - Math.abs(fact.value)) <= tol
+    }
     if (tag) {
       tagged.push([end + unit.length, end + unit.length + tag[0].length])
-      const cited = [...tag[1].matchAll(/\[([^\]]+)\]/g)].flatMap((b) => idsOf(b[1])).map((id) => byId.get(id))
+      const cited = citedBy(tag[1])
       // "SMA 200 [6]": the id cites the indicator, whose label carries the period.
       if (plain && INDICATOR.test(before) && cited.some((f) => f?.label.split(/\D+/).includes(token))) continue
-      // With two ids the figure must fit one of them.
-      const fits = (fact: Fact | undefined): boolean => {
-        if (!fact) return false
-        const tol = Math.max(0.5 * 10 ** -parsed.decimals, 0.0005 * Math.abs(fact.value)) + 1e-9
-        // "fell by 4,2 %" for −4,2 is fine; a sign written out must match ("+4,2 %" for −4,2 is not).
-        const signed = /^[-−]/.test(token) || before.endsWith('+')
-        const wrongSign = signed && !fact.signless && fact.value !== 0 && parsed.value !== 0 && Math.sign(fact.value) !== (before.endsWith('+') ? 1 : Math.sign(parsed.value))
-        return !wrongSign && Math.abs(Math.abs(parsed.value) - Math.abs(fact.value)) <= tol
-      }
       // Every id must exist: a fitting one does not excuse an unknown one ([1, 99]).
       if (!cited.some(fits) || cited.some((f) => !f)) {
         mismatched++
@@ -159,6 +171,13 @@ export function checkNumbers(
     if (allowed.includes(parsed.value) && plain) continue
     // A year on its own ("2050 USD" is a price).
     if ((!unit || YEAR_BEFORE.test(before)) && plain && token.length === 4 && parsed.value >= 1990 && parsed.value <= 2100) continue
+    // A late id counts only for a figure with a unit or decimals, and only when its value fits: otherwise the figure
+    // stays untagged, the id may cite something else ("Rund 3 Analysten … [7]" for 3,1 %).
+    const lateTag = (unit || !plain) && LATE_TAG.exec(after.slice(unit.length))
+    if (lateTag && lateTag[1].trim().split(/\s+/).length <= 3) {
+      const cited = citedBy(lateTag[2])
+      if (cited.some(fits) && cited.every(Boolean)) continue
+    }
     untagged++
     edits.push([end + unit.length, 0, ' [?]'])
   }
