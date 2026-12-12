@@ -5,6 +5,8 @@ import { modelsFor, providerById, serverUrlFor } from '../../../shared/agents'
 import type { BookKind, BookView } from '../../../shared/analysis/book'
 import type { CoverageRow, MethodId } from '../../../shared/analysis/coverage'
 import { HORIZON_LABEL, RATING_LABEL } from '../../../shared/analysis/rating'
+import type { Outcome } from '../../../shared/analysis/tools'
+import { WATCH_MAX, WATCH_MIN } from '../../../shared/analysis/watchlist'
 import { locale, msg, t } from '../../../shared/i18n'
 import { formatChange, ipcError } from '../lib/format'
 import { renderMarkdown } from '../lib/markdown'
@@ -18,6 +20,7 @@ const METHODS: [MethodId, string][] = [
   ['technical', msg('Technik')],
   ['risk', msg('Risiko')],
   ['compare', msg('Vergleich')],
+  ['watchlist', msg('Watchlist')],
   ['scenarios', msg('Szenarien')],
   ['rating', msg('Bewertung')],
   ['thesis', msg('Thesen-Prüfung')]
@@ -30,6 +33,7 @@ const STEP: Record<Step, string> = {
   settle: msg('Buch abrechnen …'),
   lessons: msg('Lehren schreiben …'),
   compute: msg('Rechnen …'),
+  fetch: msg('Daten nachholen …'),
   write: msg('Modell schreibt …'),
   counter: msg('Gegenprüfung …'),
   check: msg('Zahlen prüfen …')
@@ -45,7 +49,17 @@ const STATE: Record<CoverageRow['state'], [string, string]> = {
 const avg = (v: number, n: number) => (n > 0 ? formatChange(v) : '–')
 
 const METHOD_LABEL = new Map<string, string>(METHODS)
-const PART_LABEL = new Map<string, string>(Object.entries(PART))
+const PART_LABEL = new Map<string, string>([...Object.entries(PART), ['followUp', msg('Nachholen')]])
+const OUTCOME: Record<Outcome, string> = {
+  added: msg('hinzugefügt'),
+  none: msg('nichts Neues'),
+  refused: msg('abgelehnt'),
+  failed: msg('fehlgeschlagen'),
+  repeat: msg('wiederholt'),
+  limit: msg('über der Grenze')
+}
+// These methods have no tool that fits them.
+const NO_FOLLOW_UP: MethodId[] = ['thesis', 'scenarios', 'watchlist']
 /** The book's basis key (`methods|parts|version`) in words; a name the view does not know stays as it is. */
 const basisText = (key: string) => {
   const [methods = '', parts = ''] = key.split('|')
@@ -117,6 +131,8 @@ export default function AnalysisDev({ symbol, open, onClose }: { symbol: string;
   const config = useStore((s) => s.agentsConfig)
   const [method, setMethod] = useState<MethodId>('technical')
   const [others, setOthers] = useState('')
+  const folders = useStore((s) => s.folders)
+  const [folderId, setFolderId] = useState('')
   const [rows, setRows] = useState<CoverageRow[]>([])
   const [step, setStep] = useState<Step | null>(null)
   const [error, setError] = useState('')
@@ -124,6 +140,7 @@ export default function AnalysisDev({ symbol, open, onClose }: { symbol: string;
   const [shownId, setShownId] = useState<string | null>(null)
   const calibrate = useStore((s) => s.forecastRun.calibrate)
   const [test, setTest] = useState(false)
+  const [followUp, setFollowUp] = useState(true)
   const [sourceId, setSourceId] = useState<string | null>(null)
   const [bookKind, setBookKind] = useState<BookKind | null>(null)
   const [book, setBook] = useState<BookView | null>(null)
@@ -131,10 +148,12 @@ export default function AnalysisDev({ symbol, open, onClose }: { symbol: string;
 
   useEffect(() => window.api.analysis.onStep(setStep), [])
 
+  const folder = folders.find((f) => f.id === folderId) ?? folders.find((f) => f.symbols.includes(symbol)) ?? folders[0]
   const symbols = useMemo(() => {
+    if (method === 'watchlist') return folder?.symbols ?? []
     const extra = others.toUpperCase().split(/[\s,;]+/).filter(Boolean)
     return method === 'compare' ? [...new Set([symbol, ...extra])].slice(0, 5) : [symbol]
-  }, [method, others, symbol])
+  }, [method, others, symbol, folder])
 
   useEffect(() => {
     if (!open) return
@@ -146,15 +165,24 @@ export default function AnalysisDev({ symbol, open, onClose }: { symbol: string;
   }, [open, method, symbols])
 
   const running = step !== null
+  // The run just finished: a watchlist run is saved under its first value, so this symbol's list may lack it.
+  const finished = useRef<NewAnalysis | null>(null)
   useEffect(() => {
     if (!open || running) return
     let live = true
-    void window.api.analysis.list(symbol).then((l) => live && setSaved(l)).catch(() => {})
+    void window.api.analysis
+      .list(symbol)
+      .then((l) => {
+        const f = finished.current
+        if (live) setSaved(f && !l.some((x) => x.id === f.id) ? [f, ...l] : l)
+      })
+      .catch(() => {})
     return () => {
       live = false
     }
   }, [open, symbol, running])
   useEffect(() => {
+    finished.current = null
     setShownId(null)
     setSourceId(null)
   }, [symbol])
@@ -193,7 +221,8 @@ export default function AnalysisDev({ symbol, open, onClose }: { symbol: string;
     setError('')
     setStep('data')
     try {
-      const a = await window.api.analysis.run({ method, symbols, provider: config.provider, model, calibrate, ...(test ? { book: 'test' as const } : {}), ...(method === 'thesis' && sourceId ? { sourceId } : {}), ...serverUrlFor(config) })
+      const a = await window.api.analysis.run({ method, symbols, provider: config.provider, model, calibrate, ...(test ? { book: 'test' as const } : {}), ...(followUp ? {} : { followUp: false }), ...(method === 'thesis' && sourceId ? { sourceId } : {}), ...serverUrlFor(config) })
+      finished.current = a
       setSaved((l) => [a, ...l.filter((x) => x.id !== a.id)])
       setShownId(a.id)
       if (bookKind) loadBook(bookKind)
@@ -241,6 +270,25 @@ export default function AnalysisDev({ symbol, open, onClose }: { symbol: string;
               className="w-full rounded-md bg-bg px-2 py-1 text-slate-200 outline-none ring-1 ring-line"
             />
           )}
+          {method === 'watchlist' && (
+            <>
+              <select
+                value={folder?.id ?? ''}
+                onChange={(e) => setFolderId(e.target.value)}
+                disabled={running}
+                className="w-full rounded-md bg-bg px-1.5 py-1 text-slate-200 outline-none ring-1 ring-line"
+                aria-label={t('Ordner')}
+              >
+                {folders.map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {f.name} · {t('{n} Werte', { n: String(f.symbols.length) })}
+                  </option>
+                ))}
+              </select>
+              {symbols.length > WATCH_MAX && <p className="text-muted">{t('Höchstens {n} Werte – den Ordner aufteilen', { n: String(WATCH_MAX) })}</p>}
+              {symbols.length < WATCH_MIN && <p className="text-muted">{t('Mindestens {n} Werte nötig', { n: String(WATCH_MIN) })}</p>}
+            </>
+          )}
           {method === 'thesis' && (
             <div className="flex flex-wrap gap-1" role="radiogroup" aria-label={t('Thesen-Prüfung')}>
               {reviewable.length === 0 && <p className="text-muted">{t('Erst eine Analyse dieses Werts erstellen')}</p>}
@@ -276,12 +324,16 @@ export default function AnalysisDev({ symbol, open, onClose }: { symbol: string;
             <input type="checkbox" checked={test} disabled={running} onChange={(e) => setTest(e.target.checked)} />
             {t('Test-Lauf (eigenes Buch)')}
           </label>
+          <label className="flex items-center gap-2 text-slate-300">
+            <input type="checkbox" checked={followUp && !NO_FOLLOW_UP.includes(method)} disabled={running || NO_FOLLOW_UP.includes(method)} onChange={(e) => setFollowUp(e.target.checked)} />
+            {t('Nachholen (Modell holt Daten nach)')}
+          </label>
           {running ? (
             <div className="flex items-center gap-2">
               <span className="text-slate-200">
                 {t(STEP[step])}
                 {/* http() has no abort signal: the model's answer is waited for (analysisRun.ts). */}
-                {step === 'write' && <span className="block text-[11px] text-muted">{t('Abbrechen wirkt erst, wenn das Modell geantwortet hat')}</span>}
+                {(step === 'write' || step === 'fetch') && <span className="block text-[11px] text-muted">{t('Abbrechen wirkt erst, wenn das Modell geantwortet hat')}</span>}
               </span>
               <button onClick={() => void window.api.analysis.cancel()} className="ml-auto rounded-md px-2 py-1 text-muted ring-1 ring-line hover:bg-line hover:text-white">
                 {t('Abbrechen')}
@@ -290,7 +342,7 @@ export default function AnalysisDev({ symbol, open, onClose }: { symbol: string;
           ) : (
             <button
               onClick={() => void start()}
-              disabled={(method === 'compare' && symbols.length < 2) || needsSource}
+              disabled={(method === 'compare' && symbols.length < 2) || (method === 'watchlist' && (symbols.length < WATCH_MIN || symbols.length > WATCH_MAX)) || needsSource}
               className="w-full rounded-lg bg-brand px-3 py-1.5 font-semibold text-white shadow-glow hover:brightness-110 disabled:opacity-50"
             >
               {t('Analyse starten')}
@@ -349,6 +401,16 @@ export default function AnalysisDev({ symbol, open, onClose }: { symbol: string;
               )}
             </div>
             <div className="md mx-3 mb-4 mt-2 select-text" dangerouslySetInnerHTML={{ __html: html }} />
+            {shown.followUp && (
+              <div className="mx-3 mb-4 text-[11px] leading-snug text-muted">
+                <p>{t('Nachgeholt: {n} von {m} Aufrufen', { n: String(shown.followUp.added), m: String(shown.followUp.calls.length) })}</p>
+                {shown.followUp.calls.map((c, i) => (
+                  <p key={i} className="pl-2">
+                    {c.name} {c.args} – {t(OUTCOME[c.outcome])}
+                  </p>
+                ))}
+              </div>
+            )}
           </div>
         )}
 

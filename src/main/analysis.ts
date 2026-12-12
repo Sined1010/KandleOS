@@ -11,6 +11,7 @@ import { symbolEvents } from '../data/events/symbolEvents'
 import { stockCandles, stockSourceNow } from '../data/stocks'
 import { bookSummary, type BookKind, type BookView } from '../shared/analysis/book'
 import { coverageOf, type MethodId } from '../shared/analysis/coverage'
+import { WATCH_MAX } from '../shared/analysis/watchlist'
 import { getLang, t } from '../shared/i18n'
 import { SYMBOL_RE, symbolFolder } from '../shared/types'
 import { agentsBusy, readKeys, setOtherRun } from './agents'
@@ -20,7 +21,8 @@ import { finnhubKey } from './keys'
 import { createBook, type Book } from './decisionsFile'
 import { archive } from './archive'
 import { forecast, modelReady } from './forecast'
-import { chat } from './llm'
+import { chat, chatTools, waitForPause } from './llm'
+import { createToolModels, PROBE, PROBE_TOOL, probeMessages } from './toolModels'
 
 const folder = (symbol: string): string => join(app.getPath('userData'), 'analysis', symbolFolder(symbol))
 
@@ -52,6 +54,13 @@ export const book = (kind: BookKind): Book => {
   return b
 }
 
+let toolModels: ReturnType<typeof createToolModels> | undefined
+// Created on first use; the probe reads the keys when it runs, so a key changed since the first run counts.
+const tools = () =>
+  (toolModels ??= createToolModels(join(app.getPath('userData'), 'analysis', 'tool-models.json'), (provider, model, serverUrl) =>
+    chatTools({ provider, model, serverUrl, messages: probeMessages, maxTokens: PROBE.maxTokens, tools: [PROBE_TOOL], timeoutMs: PROBE.timeoutMs }, readKeys()[provider] ?? null, longWait)
+  ))
+
 let running = false
 let cancel = false
 
@@ -66,6 +75,9 @@ async function run(req: unknown, onStep: (s: Step) => void): Promise<NewAnalysis
       events: (symbol) => symbolEvents(symbol, finnhubKey()),
       riskFree: (asOf) => riskFree(keys.fred ?? '', asOf),
       chat: (r) => chat(r, keys[r.provider] ?? null, longWait),
+      chatTools: (r) => chatTools(r, keys[r.provider] ?? null, longWait),
+      waitForModel: (r) => waitForPause(r, () => cancel),
+      canUseTools: (provider, model, serverUrl) => tools().can(provider, model, serverUrl),
       now: () => Date.now(),
       lang: getLang,
       onStep,
@@ -111,7 +123,7 @@ async function list(symbol: unknown): Promise<NewAnalysis[]> {
 }
 
 async function coverage(method: unknown, symbols: unknown) {
-  const ok = METHODS.includes(method as MethodId) && Array.isArray(symbols) && symbols.length >= 1 && symbols.length <= 5
+  const ok = METHODS.includes(method as MethodId) && Array.isArray(symbols) && symbols.length >= 1 && symbols.length <= (method === 'watchlist' ? WATCH_MAX : 5)
   if (!ok || !(symbols as unknown[]).every((s) => typeof s === 'string' && SYMBOL_RE.test(s))) return []
   const keys = readKeys()
   // Only whether keys exist goes to the window, never the keys.

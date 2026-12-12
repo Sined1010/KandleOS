@@ -33,11 +33,11 @@ export function lastYear(d: Daily): { candles: Candle[]; full: boolean } {
   const base = c.findLastIndex((x) => dayOf(d, x.time) <= start)
   return { candles: c.slice(Math.max(base, 0)), full: base >= 0 }
 }
-const yearSeries = (d: Daily): PriceSeries => toPriceSeries({ ...d, candles: lastYear(d).candles })
+export const yearSeries = (d: Daily): PriceSeries => toPriceSeries({ ...d, candles: lastYear(d).candles })
 const lastOf = (values: number[]): number => values[values.length - 1]
 
 /** The copied compute part (src/shared/compute) explains in English; a German sheet gets the gist in German. */
-function reasonOf(error: string): string {
+export function reasonOf(error: string): string {
   if (/at or below zero/.test(error)) return t('Ein Kurs liegt bei null oder darunter')
   if (/does not move/.test(error)) return t('Der Vergleichswert bewegt sich in diesem Zeitraum nicht')
   if (/need|share|fewer|least/.test(error)) return t('Zu wenige Kurse für diese Kennzahl')
@@ -59,7 +59,7 @@ export function noteOf(note: string): string | null {
     return t('Auf die {n} Handelstage im Jahr abgeglichen, an denen beide handeln; eine Rendite über eine Lücke umfasst mehrere Tage', { n: m[1] })
   return note
 }
-const notesOf = (notes: string[]): string[] => notes.flatMap((n) => noteOf(n) ?? [])
+export const notesOf = (notes: string[]): string[] => notes.flatMap((n) => noteOf(n) ?? [])
 
 /** The last `lastN` closes as a dated series for the risk figures. */
 export function toPriceSeries(d: Daily, lastN?: number): PriceSeries {
@@ -70,7 +70,7 @@ export function toPriceSeries(d: Daily, lastN?: number): PriceSeries {
 const tooFew = (n: number): string => t('zu wenig Kurse ({n})', { n: String(n) })
 
 /** Shares only: their prices are adjusted for splits, not dividends, and a source may change that afterwards. */
-function adjustNote(s: FactSheet, d: Daily): void {
+export function adjustNote(s: FactSheet, d: Daily): void {
   if (!isCrypto(d.symbol)) s.notes.push(t('Kurse um Splits bereinigt, Dividenden nicht eingerechnet; die Quelle kann die Bereinigung rückwirkend ändern'))
 }
 
@@ -236,7 +236,7 @@ export function fillRisk(s: FactSheet, d: Daily, bench: Daily | Gap, rf: Rate, e
   adjustNote(s, d)
 }
 
-const WINDOWS: [string, () => string][] = [
+export const WINDOWS: [string, () => string][] = [
   ['1 month', () => t('1 Monat')],
   ['3 months', () => t('3 Monate')],
   ['6 months', () => t('6 Monate')],

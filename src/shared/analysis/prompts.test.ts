@@ -51,3 +51,7 @@ test('counterMessages carries the draft', () => {
   assert.match(rating, /KANDLEOS-RATING/)
   assert.doesNotMatch(rating, /no buy or sell recommendation/)
 })
+
+test('the watchlist guide forbids other weightings', () => {
+  assert.match(methodGuide('watchlist'), /weighting/)
+})

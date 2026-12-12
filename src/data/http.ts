@@ -62,6 +62,19 @@ const PAUSE_MAX_MS = 5 * 60_000
 const pauses = new Map<string, { until: number; ms: number }>()
 const TOO_MANY: HttpRes = { status: 429, ok: false, json: async () => ({}), text: async () => '', setCookies: [] }
 
+// Finnhub and Alpaca count their limits per key: a new key must be asked (finnhubCheck reads a 429 as "valid").
+const pauseKey = (url: string, headers?: Record<string, string>): string =>
+  new URL(url).host + '|' + (headers?.['X-Finnhub-Token'] ?? headers?.['APCA-API-KEY-ID'] ?? '')
+// A pause further away than its own length: the clock was set back.
+const pausing = (p: { until: number; ms: number } | undefined): boolean =>
+  !!p && Date.now() < p.until && p.until - Date.now() <= p.ms
+
+/** Milliseconds during which http() still answers this server (and key) with 429 itself; 0 when it would ask. */
+export function pauseLeft(url: string, headers?: Record<string, string>): number {
+  const p = pauses.get(pauseKey(url, headers))
+  return pausing(p) ? p!.until - Date.now() : 0
+}
+
 let current: Http = fetchHttp
 export function setHttp(h: Http): void {
   current = h
@@ -74,11 +87,9 @@ export function setHttp(h: Http): void {
  * shortcut: the message stays "<host> HTTP 429" (also on the chart); a friendlier "Yahoo pausiert kurz" if users ask.
  */
 export async function http(url: string, init: HttpInit): Promise<HttpRes> {
-  // Finnhub and Alpaca count their limits per key: a new key must be asked (finnhubCheck reads a 429 as "valid").
-  const key = new URL(url).host + '|' + (init.headers?.['X-Finnhub-Token'] ?? init.headers?.['APCA-API-KEY-ID'] ?? '')
+  const key = pauseKey(url, init.headers)
   const paused = pauses.get(key)
-  // A pause further away than its own length: the clock was set back.
-  if (paused && Date.now() < paused.until && paused.until - Date.now() <= paused.ms) return TOO_MANY
+  if (pausing(paused)) return TOO_MANY
   const res = await current(url, init)
   // Only the pause seen when asking: a slow answer to a request sent before a 429 must not lift the newer pause.
   if (res.status !== 429) {

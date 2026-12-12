@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { benchmarkFor, benchmarkReachable, coverageOf } from './coverage.ts'
+import { benchmarkFor, benchmarkReachable, commonBenchmark, coverageOf } from './coverage.ts'
 import { setLang } from '../i18n.ts'
 
 test('benchmarkFor picks the index of the market', () => {
@@ -56,4 +56,33 @@ test('coverage of scenarios without model says why', () => {
 test('rating covers all parts', () => {
   assert.deepEqual(coverageOf('rating', ['AAPL'], ctx).map((r) => r.part), ['candles', 'benchmark', 'events', 'riskFree', 'forecast'])
   assert.deepEqual(coverageOf('thesis', ['AAPL'], ctx), [])
+})
+
+test('coverage of a watchlist', () => {
+  const us = coverageOf('watchlist', ['AAPL', 'MSFT', 'NVDA'], ctx)
+  assert.equal(us.filter((r) => r.part === 'candles').length, 3)
+  assert.equal(us.find((r) => r.part === 'benchmark')?.state, 'full')
+  assert.equal(us.some((r) => r.part === 'events' || r.part === 'riskFree' || r.part === 'forecast'), false)
+  const mixed = coverageOf('watchlist', ['AAPL', 'SAP.DE'], ctx)
+  assert.equal(mixed.find((r) => r.part === 'benchmark')?.state, 'none')
+})
+
+test('commonBenchmark: a value that is the index counts as having it', () => {
+  const many = /verschiedenen Märkten|different markets/
+  const none = /Kein Vergleichsindex|No benchmark/
+  assert.deepEqual(commonBenchmark(['AAPL', 'SPY']), { symbol: 'SPY' })
+  assert.deepEqual(commonBenchmark(['BTCUSDT', 'ETHUSDT', 'SOLUSDT']), { symbol: 'BTCUSDT' })
+  assert.deepEqual(commonBenchmark(['AAPL', 'MSFT']), { symbol: 'SPY' })
+  const mixed = commonBenchmark(['AAPL', 'SAP.DE'])
+  assert.ok('reason' in mixed && many.test(mixed.reason))
+  // Two indexes and a value without one: still different markets.
+  const three = commonBenchmark(['AAPL', 'SAP.DE', 'VOD.L'])
+  assert.ok('reason' in three && many.test(three.reason))
+  for (const list of [['VOD.L', 'BARC.L'], ['AAPL', 'VOD.L'], ['ETHBTC', 'SOLBTC']]) {
+    const r = commonBenchmark(list)
+    assert.ok('reason' in r && none.test(r.reason), list.join())
+  }
+  const cov = coverageOf('watchlist', ['VOD.L', 'BARC.L'], ctx).find((r) => r.part === 'benchmark')
+  assert.match(cov?.reason ?? '', none)
+  assert.equal(coverageOf('watchlist', ['BTCUSDT', 'ETHUSDT'], ctx).find((r) => r.part === 'benchmark')?.symbol, 'BTCUSDT')
 })

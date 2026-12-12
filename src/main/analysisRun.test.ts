@@ -4,12 +4,14 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { getLang } from '../shared/i18n.ts'
-import { checkRunRequest, checkSaved, runAnalysis, settleDue, type NewAnalysis, type RunDeps, type Step } from './analysisRun.ts'
+import { checkRunRequest, checkSaved, inGroups, runAnalysis, settleDue, type NewAnalysis, type RunDeps, type Step } from './analysisRun.ts'
 import type { Daily } from '../shared/analysis/asof.ts'
 import type { BookEntry, BookKind } from '../shared/analysis/book.ts'
 import { WEIGHING } from '../shared/analysis/prompts.ts'
 import { createBook, type Book } from './decisionsFile.ts'
-import type { ChatRequest, ChatResult } from './llm.ts'
+import type { EventsResult } from '../shared/events.ts'
+import { FOLLOW_UP, TOOLS } from '../shared/analysis/tools.ts'
+import type { ChatRequest, ChatResult, ToolCall, ToolRequest, ToolStep } from './llm.ts'
 
 const NOW = Date.UTC(2026, 11, 10, 12) // ms
 const START = NOW / 1000 - 301 * 86400
@@ -34,12 +36,14 @@ const books = (): ((k: BookKind) => Book) => {
   }
 }
 
-function deps(over: Partial<RunDeps> = {}, answer = 'Der Kurs [1] ist da.'): RunDeps & { steps: Step[]; asked: ChatRequest[] } {
+function deps(over: Partial<RunDeps> = {}, answer = 'Der Kurs [1] ist da.'): RunDeps & { steps: Step[]; asked: ChatRequest[]; tooled: ToolRequest[] } {
   const steps: Step[] = []
   const asked: ChatRequest[] = []
+  const tooled: ToolRequest[] = []
   return {
     steps,
     asked,
+    tooled,
     daily: async (symbol) => daily(symbol),
     events: async () => ({ deals: [], filings: [], news: [], notes: [], fetchedAt: 0 }),
     riskFree: async () => ({ what: 'rate', reason: 'no key' }),
@@ -60,8 +64,18 @@ function deps(over: Partial<RunDeps> = {}, answer = 'Der Kurs [1] ist da.'): Run
     record: async () => null,
     saved: async () => null,
     book: books(),
+    // By default the model may use tools and asks for nothing more.
+    canUseTools: async () => ({ ok: true }),
+    chatTools: async (r) => (tooled.push(r), toolStep([], 0)),
+    waitForModel: async () => {},
     ...over
   }
+}
+const toolStep = (calls: ToolCall[], tokens = 5): ToolStep => ({ calls, text: calls.length ? '' : 'DONE', stop: calls.length ? 'tools' : 'end', tokensIn: tokens, tokensOut: tokens })
+// One scripted answer per follow-up step, then DONE.
+const script = (...steps: ToolCall[][]) => {
+  const asked: ToolRequest[] = []
+  return { asked, chatTools: async (r: ToolRequest) => (asked.push(r), toolStep(steps[asked.length - 1] ?? [])) }
 }
 const req = { method: 'technical', symbols: ['ETHUSDT'], provider: 'lmstudio', model: 'qwen/qwen3-30b-a3b' }
 
@@ -86,7 +100,7 @@ test('a full run checks the figures and adds the sources', async () => {
   assert.equal(r.format, 1)
   assert.match(r.id, /^2026-12-10_\d+$/)
   await runAnalysis(req, d)
-  assert.deepEqual(d.steps, ['data', 'compute', 'write', 'check'])
+  assert.deepEqual(d.steps, ['data', 'compute', 'fetch', 'write', 'check'])
   assert.equal(d.asked[0].maxTokens, 16000)
   assert.equal(d.asked[0].provider, 'lmstudio')
 })
@@ -200,7 +214,7 @@ test("rating makes one book entry with the counter's rating", async () => {
   const a = answers(DRAFT, COUNTER)
   const d = deps({ chat: a.chat })
   const r = await runAnalysis(rating, d)
-  assert.deepEqual(d.steps, ['data', 'settle', 'lessons', 'compute', 'write', 'counter', 'check'])
+  assert.deepEqual(d.steps, ['data', 'settle', 'lessons', 'compute', 'fetch', 'write', 'counter', 'check'])
   // The book's reason is stored with the rating too.
   assert.deepEqual(r.rating, { final: 'Underweight', draft: 'Hold', horizon: 'SHORT', reason: 'The risks weigh more.' })
   // The counter sees the draft's rating line; raw keeps the text without it.
@@ -332,10 +346,11 @@ test('thesis on an old analysis without raw is refused', async () => {
   }
 })
 
-test('thesis refuses a rating or thesis source', async () => {
+test('thesis refuses a rating, thesis or watchlist source', async () => {
   const r = await runAnalysis(rating, deps({ chat: answers(DRAFT, COUNTER).chat }))
   const t = { ...(await runAnalysis(req, deps())), method: 'thesis' as const }
-  for (const saved of [r, t]) await assert.rejects(runAnalysis(thesis, deps({ saved: async () => saved })), /lässt sich nicht prüfen|cannot be reviewed/)
+  const w = await runAnalysis({ ...req, method: 'watchlist', symbols: ['AAPL', 'MSFT', 'NVDA'] }, deps())
+  for (const saved of [r, t, w]) await assert.rejects(runAnalysis(thesis, deps({ saved: async () => saved })), /lässt sich nicht prüfen|cannot be reviewed/)
 })
 
 test('thesis on a compare source uses ALLOWED.compare', async () => {
@@ -521,4 +536,253 @@ test('checkSaved lets a good file through and stops damaged ones', () => {
   delete noSymbols.symbols
   assert.equal(checkSaved(noSymbols), null)
   assert.equal(checkSaved(null), null)
+})
+
+test('checkRunRequest accepts 2 to 20 for watchlist', () => {
+  const syms = (n: number) => Array.from({ length: n }, (_, i) => `AB${String.fromCharCode(65 + i)}`)
+  const w = { ...req, method: 'watchlist' }
+  assert.equal(checkRunRequest({ ...w, symbols: syms(20) }).symbols.length, 20)
+  assert.throws(() => checkRunRequest({ ...w, symbols: syms(21) }))
+  assert.throws(() => checkRunRequest({ ...w, symbols: syms(1) }))
+  assert.throws(() => checkRunRequest({ ...req, method: 'compare', symbols: syms(6) }))
+})
+
+test('inGroups keeps order and limits parallel calls', async () => {
+  let now = 0
+  let peak = 0
+  const out = await inGroups([...Array(10).keys()], 4, async (x) => {
+    peak = Math.max(peak, ++now)
+    await new Promise((r) => setTimeout(r, 5 - (x % 3)))
+    now--
+    return x * 2
+  })
+  assert.ok(peak <= 4)
+  assert.deepEqual(out, [...Array(10).keys()].map((x) => x * 2))
+})
+
+test('watchlist run without common index', async () => {
+  const asked: string[] = []
+  const d = deps({ daily: async (s) => (asked.push(s), daily(s)) })
+  const r = await runAnalysis({ ...req, method: 'watchlist', symbols: ['AAPL', 'SAP.DE', 'BTCUSDT'] }, d)
+  assert.deepEqual(asked.sort(), ['AAPL', 'BTCUSDT', 'SAP.DE'])
+  assert.equal(r.sheet.method, 'watchlist')
+  assert.ok(r.sheet.gaps.some((g) => /verschiedenen Märkten|different markets/.test(g.reason)))
+  assert.equal(d.asked.length, 1)
+})
+
+test('watchlist run with common index', async () => {
+  const asked: string[] = []
+  const d = deps({ daily: async (s) => (asked.push(s), daily(s)) })
+  await runAnalysis({ ...req, method: 'watchlist', symbols: ['AAPL', 'MSFT', 'NVDA'] }, d)
+  assert.ok(asked.includes('SPY'))
+})
+
+// ---- Stage 1c: follow-up ----
+
+const peer = (symbol: string): ToolCall => ({ name: 'peer', args: { symbol } })
+const fact = (a: NewAnalysis, id: number) => a.sheet.facts.find((f) => f.id === id)!
+const NEWS: EventsResult = {
+  deals: [],
+  filings: [],
+  news: [{ time: NOW / 1000 - 86400, headline: 'Apple rises', source: 'Reuters', url: 'https://example.com' }],
+  notes: [],
+  source: 'Finnhub',
+  fetchedAt: 0
+}
+
+test('technical run follows up before writing', async () => {
+  const s = script([peer('MSFT')])
+  const d = deps({ chatTools: s.chatTools })
+  const a = await runAnalysis(req, d)
+  assert.deepEqual(d.steps, ['data', 'compute', 'fetch', 'write', 'check'])
+  assert.equal(a.followUp?.added, 1)
+  const f = fact(a, a.followUp!.calls[0].ids[0])
+  assert.match(f.label, /MSFT/)
+  assert.ok(d.asked[0].messages[1].content.includes(`[${f.id}] ${f.label}:`))
+  assert.equal(s.asked.length, 2)
+  // A local model waits the local step time; the follow-up has its own token limit and the three tools.
+  assert.equal(s.asked[0].maxTokens, FOLLOW_UP.maxTokens)
+  assert.equal(s.asked[0].tools, TOOLS)
+  assert.equal(s.asked[0].timeoutMs, FOLLOW_UP.stepMs.local)
+  assert.equal(s.asked[0].provider, 'lmstudio')
+  // Report 10 in, 20 out; two follow-up steps 5 and 5 each.
+  assert.deepEqual(a.tokens, { in: 20, out: 30 })
+})
+
+test('followUp false skips tools', async () => {
+  let can = 0
+  const d = deps({ canUseTools: async () => (can++, { ok: true }) })
+  const a = await runAnalysis({ ...req, followUp: false }, d)
+  assert.equal(d.tooled.length, 0)
+  assert.equal(can, 0)
+  assert.equal(a.followUp, undefined)
+  assert.deepEqual(d.steps, ['data', 'compute', 'write', 'check'])
+  assert.throws(() => checkRunRequest({ ...req, followUp: 'no' }))
+  assert.equal(checkRunRequest({ ...req, followUp: false }).followUp, false)
+})
+
+test('a model without tools writes with a note', async () => {
+  const d = deps({ canUseTools: async () => ({ ok: false, reason: 'No tools for this model' }) })
+  const a = await runAnalysis(req, d)
+  assert.equal(d.tooled.length, 0)
+  assert.match(a.report, /> No tools for this model/)
+  assert.equal(a.followUp, undefined)
+  assert.equal(d.asked.length, 1)
+})
+
+test('a stopped follow-up is a note in the report, never in the sheet', async () => {
+  const d = deps({ chatTools: async () => { throw new Error('LM Studio HTTP 500') } })
+  const a = await runAnalysis(req, d)
+  assert.match(a.report, /> (Nachholen abgebrochen|Follow-up stopped): LM Studio HTTP 500/)
+  assert.doesNotMatch(JSON.stringify(a.sheet), /HTTP 500/)
+  assert.equal(a.followUp?.added, 0)
+})
+
+test('a cancel during the follow-up stops the run', async () => {
+  let cancel = false
+  const d = deps({ cancelled: () => cancel, chatTools: async () => ((cancel = true), toolStep([peer('MSFT')])) })
+  await assert.rejects(runAnalysis(req, d), /abgebrochen|canceled/)
+  assert.equal(d.asked.length, 0)
+})
+
+test('a 429 in the follow-up waits out the pause, then writes: no analysis lost', async () => {
+  const cloud = { provider: 'anthropic', model: 'claude-x' }
+  // As http(): after the 429 the provider answers every request with 429 until the pause is over.
+  const paused = () => {
+    let on = false
+    const waits: unknown[] = []
+    const guard = <T>(chat: (r: ChatRequest) => Promise<T>) => async (r: ChatRequest) => {
+      if (on) throw new Error('Anthropic HTTP 429')
+      return chat(r)
+    }
+    return {
+      waits,
+      guard,
+      chatTools: async (): Promise<ToolStep> => {
+        on = true
+        throw new Error('Anthropic HTTP 429: rate limited')
+      },
+      waitForModel: async (r: unknown) => {
+        waits.push(r)
+        on = false
+      }
+    }
+  }
+  const p = paused()
+  const d = deps({ chatTools: p.chatTools, waitForModel: p.waitForModel })
+  const a = await runAnalysis({ ...req, ...cloud }, { ...d, chat: p.guard(d.chat) })
+  assert.match(a.report, /> (Nachholen abgebrochen|Follow-up stopped): Anthropic HTTP 429/)
+  assert.equal(d.asked.length, 1)
+  assert.equal((p.waits[0] as ChatRequest).provider, 'anthropic')
+  // The rating keeps its book entry.
+  const q = paused()
+  const rd = deps({ chat: q.guard(answers(DRAFT, COUNTER).chat), chatTools: q.chatTools, waitForModel: q.waitForModel })
+  const r = await runAnalysis({ ...rating, ...cloud }, rd)
+  assert.equal(r.bookEntry, true)
+  assert.equal((await rd.book('live').read()).entries.length, 1)
+})
+
+test('a cancel while waiting out the pause stops the run', async () => {
+  let cancel = false
+  const d = deps({
+    cancelled: () => cancel,
+    chatTools: async () => {
+      throw new Error('Anthropic HTTP 429: rate limited')
+    },
+    waitForModel: async () => {
+      cancel = true
+    }
+  })
+  await assert.rejects(runAnalysis({ ...req, provider: 'anthropic', model: 'claude-x' }, d), /^Error: (Analyse abgebrochen|Analysis canceled)$/)
+  assert.equal(d.asked.length, 0)
+})
+
+test('scenarios, watchlist and thesis never follow up', async () => {
+  let can = 0
+  const canUseTools = async () => (can++, { ok: true as const })
+  await runAnalysis({ ...req, method: 'scenarios' }, deps({ canUseTools, modelReady: async () => true, forecast }))
+  await runAnalysis({ ...req, method: 'watchlist', symbols: ['AAPL', 'MSFT', 'NVDA'] }, deps({ canUseTools }))
+  const saved = await runAnalysis(req, deps({}, 'Draft.'))
+  can = 0
+  await runAnalysis(thesis, deps({ canUseTools, saved: async () => saved }))
+  assert.equal(can, 0)
+})
+
+test('rating marks followUp in the book basis', async () => {
+  const s = script([peer('MSFT')])
+  const d = deps({ chat: answers(DRAFT, COUNTER).chat, chatTools: s.chatTools })
+  const r = await runAnalysis(rating, d)
+  assert.deepEqual((await d.book('live').read()).entries[0].basis.parts, ['candles', 'benchmark', 'followUp'])
+  // Report and counter-review 1 in, 2 out each; two follow-up steps 5 and 5 each.
+  assert.deepEqual(r.tokens, { in: 12, out: 14 })
+  // A refused call adds nothing: no part.
+  const none = deps({ chat: answers(DRAFT, COUNTER).chat, chatTools: script([{ name: 'news', args: { symbol: 'ETHUSDT' } }]).chatTools })
+  const n = await runAnalysis(rating, none)
+  assert.equal(n.followUp?.added, 0)
+  assert.deepEqual((await none.book('live').read()).entries[0].basis.parts, ['candles', 'benchmark'])
+})
+
+test('the counter-review sees the extended sheet', async () => {
+  const a = answers(DRAFT, COUNTER)
+  const r = await runAnalysis(rating, deps({ chat: a.chat, chatTools: script([peer('MSFT')]).chatTools }))
+  const f = fact(r, r.followUp!.calls[0].ids[0])
+  const counterAsk = a.asked.find((x) => x.messages[0].content.startsWith('You write a counter-review'))!
+  assert.ok(counterAsk.messages[1].content.includes(`[${f.id}] ${f.label}:`))
+})
+
+test('events are fetched once per symbol', async () => {
+  let n = 0
+  const news = { chatTools: script([{ name: 'news', args: { symbol: 'AAPL' } }]).chatTools }
+  const a = await runAnalysis({ ...req, method: 'risk', symbols: ['AAPL'] }, deps({ ...news, events: async () => (n++, NEWS) }))
+  assert.equal(n, 1)
+  // The risk sheet holds the headline already: nothing new, no second load.
+  assert.equal(a.followUp?.calls[0].outcome, 'none')
+  assert.equal(a.sheet.notes.filter((x) => x.includes('Apple rises')).length, 1)
+  // A failed first load is not kept as a failure: the follow-up asks again.
+  n = 0
+  const retry = { chatTools: script([{ name: 'news', args: { symbol: 'AAPL' } }]).chatTools }
+  const b = await runAnalysis({ ...req, method: 'risk', symbols: ['AAPL'] }, deps({ ...retry, events: async () => (n++ === 0 ? Promise.reject(new Error('down')) : NEWS) }))
+  assert.equal(n, 2)
+  assert.equal(b.followUp?.calls[0].outcome, 'added')
+  assert.ok(b.sheet.notes.some((x) => x.includes('Apple rises')))
+})
+
+// ---- Final review of 1c ----
+
+test('watchlist: a value that is the index gives the common index', async () => {
+  const asked: string[] = []
+  const d = deps({ daily: async (s) => (asked.push(s), daily(s)) })
+  await runAnalysis({ ...req, method: 'watchlist', symbols: ['AAPL', 'SPY'] }, d)
+  assert.ok(asked.includes('SPY'))
+  const c = await runAnalysis({ ...req, method: 'watchlist', symbols: ['BTCUSDT', 'ETHUSDT', 'SOLUSDT'] }, deps())
+  assert.ok(c.sheet.facts.some((f) => /beta.*BTCUSDT/i.test(f.label)), c.sheet.facts.map((f) => f.label).join('\n'))
+  assert.ok(!c.sheet.gaps.some((g) => /Märkten|markets/.test(g.reason)))
+  const n = await runAnalysis({ ...req, method: 'watchlist', symbols: ['VOD.L', 'BARC.L'] }, deps())
+  assert.ok(n.sheet.gaps.some((g) => /Kein Vergleichsindex|No benchmark/.test(g.reason)))
+  assert.ok(!n.sheet.gaps.some((g) => /Märkten|markets/.test(g.reason)))
+})
+
+test('a failing tool check costs no analysis', async () => {
+  const d = deps({ canUseTools: async () => { throw new Error('ENOENT C:\\Users\\x\\toolModels.json') } })
+  const a = await runAnalysis(req, d)
+  assert.equal(d.asked.length, 1)
+  assert.match(a.report, /> (Nachholen abgebrochen: Abruf fehlgeschlagen|Follow-up stopped: Fetch failed)/)
+  assert.doesNotMatch(a.report, /Users/)
+})
+
+test('a follow-up that throws inside costs no analysis', async () => {
+  const d = deps({ chatTools: async () => ({ ...toolStep([]), calls: null as never }) })
+  const a = await runAnalysis(req, d)
+  assert.equal(d.asked.length, 1)
+  assert.match(a.report, /> (Nachholen abgebrochen|Follow-up stopped): /)
+  // A bad date from the model is refused, not a failed run.
+  const bad = await runAnalysis({ ...req, method: 'risk', symbols: ['AAPL'] }, deps({ chatTools: script([{ name: 'return_between', args: { symbol: 'AAPL', from: '2026-13-01', to: '2026-11-20' } }]).chatTools }))
+  assert.equal(bad.followUp?.calls[0].outcome, 'refused')
+})
+
+test('a cancel during the tool check still stops the run', async () => {
+  let cancel = false
+  const d = deps({ cancelled: () => cancel, canUseTools: async () => { cancel = true; throw new Error('probe broke') } })
+  await assert.rejects(runAnalysis(req, d), /^Error: (Analyse abgebrochen|Analysis canceled)$/)
+  assert.equal(d.asked.length, 0)
 })

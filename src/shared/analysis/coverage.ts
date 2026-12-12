@@ -3,7 +3,7 @@
 import { t } from '../i18n.ts'
 import { alpacaKnows, cryptoQuoteAsset, isCrypto, stockRoute, type StockSource } from '../types.ts'
 
-export type MethodId = 'technical' | 'risk' | 'compare' | 'scenarios' | 'rating' | 'thesis'
+export type MethodId = 'technical' | 'risk' | 'compare' | 'watchlist' | 'scenarios' | 'rating' | 'thesis'
 export type CoverageRow = { part: 'candles' | 'benchmark' | 'events' | 'riskFree' | 'forecast'; symbol?: string; state: 'full' | 'partial' | 'none'; reason?: string }
 export type SourceChoice = { source: StockSource | null; yahooExtra: boolean }
 
@@ -18,6 +18,13 @@ export function benchmarkFor(symbol: string): string | null {
   if (GERMAN.test(symbol)) return '^GDAXI'
   if (alpacaKnows(symbol)) return symbol === 'SPY' ? null : 'SPY'
   return null
+}
+
+/** The one index of a whole list, or why there is none. A value that is itself the index (SPY, BTCUSDT) counts as having it. */
+export function commonBenchmark(symbols: string[]): { symbol: string } | { reason: string } {
+  const b = symbols.map((s) => benchmarkFor(s) ?? (s === 'SPY' || (isCrypto(s) && s === 'BTC' + cryptoQuoteAsset(s)) ? s : null))
+  if (b[0] && b.every((x) => x === b[0])) return { symbol: b[0] }
+  return { reason: new Set(b.filter(Boolean)).size > 1 ? t('Die Werte gehören zu verschiedenen Märkten') : t('Kein Vergleichsindex für diesen Markt') }
 }
 
 /** Whether the chosen price source has a value: stockRoute names Alpaca even for listings Alpaca does not carry. */
@@ -43,10 +50,11 @@ export function coverageOf(method: MethodId, symbols: string[], ctx: SourceChoic
     ? { part: 'forecast', state: 'full' }
     : { part: 'forecast', state: 'none', reason: t('Prognosemodell noch nicht geladen – einmal eine Prognose im Chart starten') }
   if (method === 'scenarios') return [...rows, forecast]
-  const bench = benchmarkFor(symbols[0])
+  const common = method === 'watchlist' ? commonBenchmark(symbols) : null
+  const bench = common ? ('symbol' in common ? common.symbol : null) : benchmarkFor(symbols[0])
   rows.push(
     !bench
-      ? { part: 'benchmark', state: 'none', reason: t('Kein Vergleichsindex für diesen Markt') }
+      ? { part: 'benchmark', state: 'none', reason: common && 'reason' in common ? common.reason : t('Kein Vergleichsindex für diesen Markt') }
       : benchmarkReachable(bench, ctx)
         ? { part: 'benchmark', symbol: bench, state: 'full' }
         : { part: 'benchmark', symbol: bench, state: 'none', reason: t('Die gewählte Kursquelle hat diesen Index nicht') }

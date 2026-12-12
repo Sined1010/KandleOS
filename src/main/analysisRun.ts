@@ -7,21 +7,25 @@ import { MODEL_RE, PROVIDERS, SERVER_URL_RE, type ProviderId } from '../shared/a
 import type { SummaryRow } from '../shared/archive.ts'
 import { asOfDay, isGap, type Daily, type Gap } from '../shared/analysis/asof.ts'
 import { giveUpAt, settleBook, type BookData, type BookEntry, type BookKind } from '../shared/analysis/book.ts'
-import { benchmarkFor, type MethodId } from '../shared/analysis/coverage.ts'
+import { benchmarkFor, commonBenchmark, type MethodId } from '../shared/analysis/coverage.ts'
 import { newSheet, sourceList, type FactSheet } from '../shared/analysis/facts.ts'
 import { acceptLesson, fillLessons, lessonMessages, LESSONS_PER_RUN, visibleLessons } from '../shared/analysis/lessons.ts'
 import { compareSheet, dedupeNotes, fillRisk, fillTechnical, riskSheet, technicalSheet, type Events } from '../shared/analysis/methods.ts'
 import { ALLOWED, checkNumbers } from '../shared/analysis/numberCheck.ts'
+import { FETCH_REASONS, FOLLOW_UP, TOOLS } from '../shared/analysis/tools.ts'
 import { counterMessages, WEIGHING, writeMessages } from '../shared/analysis/prompts.ts'
 import { readRating, type RatingResult } from '../shared/analysis/rating.ts'
+import { WATCH_MAX, WATCH_MIN, watchlistSheet } from '../shared/analysis/watchlist.ts'
 import { fillScenarios, scenarioPlan } from '../shared/analysis/scenarios.ts'
 import type { EventsResult } from '../shared/events.ts'
 import { t } from '../shared/i18n.ts'
 import { isCrypto, SYMBOL_RE } from '../shared/types.ts'
 import type { Book } from './decisionsFile.ts'
-import type { ChatMessage, ChatRequest, ChatResult } from './llm.ts'
+import { followUp, type FollowUpResult } from './followUp.ts'
+import type { ChatMessage, ChatRequest, ChatResult, ToolRequest, ToolStep } from './llm.ts'
+import type { ToolsAnswer } from './toolModels.ts'
 
-export type Step = 'data' | 'compute' | 'write' | 'counter' | 'check' | 'lessons' | 'settle'
+export type Step = 'data' | 'compute' | 'fetch' | 'write' | 'counter' | 'check' | 'lessons' | 'settle'
 
 /** The cut-off is always now (a thesis review keeps its source's); replay (a past cut-off) comes with stage 1d. */
 export interface RunRequest {
@@ -36,6 +40,8 @@ export interface RunRequest {
   calibrate?: boolean
   /** The saved analysis a thesis review checks. */
   sourceId?: string
+  /** Default true: the model may fetch more figures before it writes (not for thesis, scenarios, watchlist). */
+  followUp?: boolean
 }
 
 export interface RunDeps {
@@ -43,6 +49,10 @@ export interface RunDeps {
   events(symbol: string): Promise<EventsResult>
   riskFree(asOf: number): Promise<{ pct: number; date: string } | Gap>
   chat(req: ChatRequest): Promise<ChatResult>
+  chatTools(req: ToolRequest): Promise<ToolStep>
+  /** Resolves once the provider may be asked again after a 429 (http() pauses it), or on a cancel. */
+  waitForModel(req: Pick<ChatRequest, 'provider' | 'model' | 'serverUrl'>): Promise<void>
+  canUseTools(provider: ProviderId, model: string, serverUrl?: string): Promise<ToolsAnswer>
   forecast(series: number[][], groups: number[]): Promise<number[][][]>
   /** Whether the forecast model is on disk: an analysis never downloads it. */
   modelReady(): Promise<boolean>
@@ -82,9 +92,10 @@ export interface NewAnalysis {
   bookEntry?: boolean
   sourceId?: string
   counter?: { untagged: number; mismatched: number; failed?: string }
+  followUp?: FollowUpResult
 }
 
-export const METHODS: MethodId[] = ['technical', 'risk', 'compare', 'scenarios', 'rating', 'thesis']
+export const METHODS: MethodId[] = ['technical', 'risk', 'compare', 'watchlist', 'scenarios', 'rating', 'thesis']
 
 /** A saved file counts as an analysis only when what the model and the number check read from it is well-formed. */
 export function checkSaved(v: unknown): NewAnalysis | null {
@@ -114,11 +125,14 @@ export function checkSaved(v: unknown): NewAnalysis | null {
 export const SOURCE_ID_RE = /^\d{4}-\d{2}-\d{2}_\d{1,15}$/
 const NO_EVENTS: EventsResult = { deals: [], filings: [], news: [], notes: [], fetchedAt: 0 }
 const NO_BOOK: BookData = { entries: [], settled: [], dropped: [], lessons: {} }
+type Fetched = { notes: string[]; followUp?: FollowUpResult }
+const NOT_FETCHED: Fetched = { notes: [] }
 
 export function checkRunRequest(v: unknown): RunRequest {
   const r = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>
   const symbols = Array.isArray(r.symbols) ? r.symbols : []
-  const count = r.method === 'compare' ? symbols.length >= 2 && symbols.length <= 5 : symbols.length === 1
+  const count =
+    r.method === 'compare' ? symbols.length >= 2 && symbols.length <= 5 : r.method === 'watchlist' ? symbols.length >= WATCH_MIN && symbols.length <= WATCH_MAX : symbols.length === 1
   const ok =
     METHODS.includes(r.method as MethodId) &&
     count &&
@@ -130,6 +144,7 @@ export function checkRunRequest(v: unknown): RunRequest {
     (r.serverUrl === undefined || (typeof r.serverUrl === 'string' && SERVER_URL_RE.test(r.serverUrl))) &&
     (r.book === undefined || r.book === 'live' || r.book === 'test') &&
     (r.calibrate === undefined || typeof r.calibrate === 'boolean') &&
+    (r.followUp === undefined || typeof r.followUp === 'boolean') &&
     (r.sourceId === undefined ? r.method !== 'thesis' : typeof r.sourceId === 'string' && SOURCE_ID_RE.test(r.sourceId))
   if (!ok) throw new Error(t('Ungültige Anfrage für die Analyse'))
   return {
@@ -140,7 +155,8 @@ export function checkRunRequest(v: unknown): RunRequest {
     ...(r.serverUrl !== undefined && { serverUrl: r.serverUrl as string }),
     ...(r.book !== undefined && { book: r.book as 'live' | 'test' }),
     ...(r.calibrate !== undefined && { calibrate: r.calibrate as boolean }),
-    ...(r.sourceId !== undefined && { sourceId: r.sourceId as string })
+    ...(r.sourceId !== undefined && { sourceId: r.sourceId as string }),
+    ...(r.followUp !== undefined && { followUp: r.followUp as boolean })
   }
 }
 
@@ -179,6 +195,13 @@ export async function settleDue(book: Book, due: BookEntry[], daily: (symbol: st
   }
 }
 
+/** Runs fn over items with at most size calls at once; the results keep the order of the items. */
+export async function inGroups<T, R>(items: T[], size: number, fn: (x: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = []
+  for (let i = 0; i < items.length; i += size) out.push(...(await Promise.all(items.slice(i, i + size).map(fn))))
+  return out
+}
+
 export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAnalysis> {
   const req = checkRunRequest(reqArg)
   const createdAt = deps.now()
@@ -208,20 +231,57 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
     ...rest
   })
   // One text in, its checked report out (every method but the rating).
-  const single = (asOf: number, sheet: FactSheet, answer: ChatResult, allowed: readonly number[], rest: Partial<NewAnalysis> = {}): NewAnalysis => {
+  const single = (asOf: number, sheet: FactSheet, answer: ChatResult, allowed: readonly number[], rest: Partial<NewAnalysis> = {}, fetched: Fetched = NOT_FETCHED): NewAnalysis => {
     // Stray rating lines are no report text: checked, shown and stored without them.
     const raw = readRating(answer.text).text
     const checked = checkNumbers(raw, sheet.facts, sheet.lang, allowed, sheet.notes)
-    const notes = [...cutNote([answer]), ...markNote(checked.untagged, checked.mismatched)]
+    const notes = [...cutNote([answer]), ...fetched.notes, ...markNote(checked.untagged, checked.mismatched)]
     const check = { untagged: checked.untagged, mismatched: checked.mismatched }
-    return done(asOf, sheet, answer, { report: compose([checked.text], notes, sheet), check, raw, ...rest })
+    const fu = fetched.followUp
+    const extra = fu && { tokens: { in: answer.tokensIn + fu.tokens.in, out: answer.tokensOut + fu.tokens.out }, followUp: fu }
+    return done(asOf, sheet, answer, { report: compose([checked.text], notes, sheet), check, raw, ...extra, ...rest })
+  }
+  // Each symbol's events load at most once per run (risk and follow-up share them); a failed load may be tried again.
+  const eventLoads = new Map<string, Promise<EventsResult>>()
+  const events = (symbol: string): Promise<EventsResult> => {
+    let p = eventLoads.get(symbol)
+    if (!p) {
+      eventLoads.set(symbol, (p = deps.events(symbol)))
+      p.catch(() => eventLoads.delete(symbol))
+    }
+    return p
+  }
+  // The model may fetch a few more figures before it writes; any failure only ends that, with a note for the report.
+  const fetchMore = async (sheet: FactSheet, loaded: Map<string, Daily>): Promise<Fetched> => {
+    if (req.followUp === false) return NOT_FETCHED
+    step('fetch')
+    let r: FollowUpResult
+    try {
+      const can = await deps.canUseTools(req.provider, req.model, req.serverUrl)
+      if (!can.ok) return { notes: [can.reason] }
+      r = await followUp(sheet, loaded, {
+        ask: (messages, timeoutMs) => deps.chatTools({ provider: req.provider, model: req.model, serverUrl: req.serverUrl, messages, maxTokens: FOLLOW_UP.maxTokens, tools: TOOLS, timeoutMs }),
+        daily: (symbol, at) => deps.daily(symbol, at),
+        events,
+        now: () => deps.now(),
+        cancelled: () => deps.cancelled(),
+        local: req.provider === 'ollama' || req.provider === 'lmstudio'
+      })
+    } catch (e) {
+      if (deps.cancelled() || (e as Error)?.message === t('Analyse abgebrochen')) throw new Error(t('Analyse abgebrochen'))
+      // followUp turns errors of the model's answers into a note itself: what lands here is unexpected, and its text may name a local path.
+      return { notes: [t('Nachholen abgebrochen: {reason}', { reason: FETCH_REASONS.failed() })] }
+    }
+    // A 429 in the follow-up pauses the provider in http(): the write waits it out instead of failing (step() sees a cancel).
+    await deps.waitForModel(req).catch(() => {})
+    return { notes: r.stopped ? [r.stopped] : [], followUp: r }
   }
 
   if (req.method === 'thesis') {
     step('data')
     const saved = await deps.saved(req.symbols[0], req.sourceId!)
-    // A rating has its counter-review already; a thesis review is not reviewed again.
-    if (!saved?.raw || saved.method === 'rating' || saved.method === 'thesis') throw new Error(t('Diese Analyse lässt sich nicht prüfen (zu alt oder nicht gefunden)'))
+    // A rating has its counter-review already; a thesis review is not reviewed again; a watchlist holds no thesis.
+    if (!saved?.raw || saved.method === 'rating' || saved.method === 'thesis' || saved.method === 'watchlist') throw new Error(t('Diese Analyse lässt sich nicht prüfen (zu alt oder nicht gefunden)'))
     const sheet = structuredClone(saved.sheet)
     step('write')
     const answer = await ask(counterMessages(sheet, saved.raw))
@@ -232,16 +292,18 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
   const asOf = Math.floor(createdAt / 1000)
   step('data')
   // Technical analysis and the scenarios compare with nothing.
-  const benchSymbol = req.method === 'technical' || req.method === 'scenarios' ? null : benchmarkFor(req.symbols[0])
+  const common = req.method === 'watchlist' ? commonBenchmark(req.symbols) : null
+  const benchSymbol =
+    req.method === 'technical' || req.method === 'scenarios' ? null : common ? ('symbol' in common ? common.symbol : null) : benchmarkFor(req.symbols[0])
   const [values, bench] = await Promise.all([
-    Promise.all(req.symbols.map((s) => deps.daily(s, asOf))),
-    benchSymbol ? deps.daily(benchSymbol, asOf) : Promise.resolve<Gap>({ what: t('Vergleichsindex'), reason: t('Kein Vergleichsindex für diesen Markt') })
+    inGroups(req.symbols, req.method === 'watchlist' ? 4 : req.symbols.length, (s) => deps.daily(s, asOf)),
+    benchSymbol ? deps.daily(benchSymbol, asOf) : Promise.resolve<Gap>({ what: t('Vergleichsindex'), reason: common && 'reason' in common ? common.reason : t('Kein Vergleichsindex für diesen Markt') })
   ])
   const first = values[0]
   const risk =
     (req.method === 'risk' || req.method === 'rating') && !isGap(first)
       ? // Coins have no insiders or filings: their events (exchange flows) are not used.
-        await Promise.all([isCrypto(first.symbol) ? NO_EVENTS : deps.events(first.symbol).catch(() => null), deps.riskFree(asOf)])
+        await Promise.all([isCrypto(first.symbol) ? NO_EVENTS : events(first.symbol).catch(() => null), deps.riskFree(asOf)])
       : null
   const eventsOf = (d: Daily): Events =>
     risk![0]
@@ -297,6 +359,9 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
     const forecast = await addScenarios(sheet, first, req, deps)
     // Lessons alone are no basis for a rating.
     if (!sheet.facts.length) throw new Error(sheet.gaps.map((g) => `${g.what}: ${g.reason}`).join('; '))
+    // Before the lessons: they must not steer the choice of tools.
+    const fetched = await fetchMore(sheet, new Map([[symbol, first], ...(isGap(bench) ? [] : [[bench.symbol, bench] as const])]))
+    const fu = fetched.followUp
     fillLessons(sheet, visibleLessons(await book.read(symbol).catch(() => NO_BOOK), symbol, asOf))
     dedupeNotes(sheet)
 
@@ -326,6 +391,7 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
     const final = r2?.line ?? r1.line
     const notes = [
       ...cutNote(a2 ? [a1, a2] : [a1]),
+      ...fetched.notes,
       ...markNote(c1.untagged + (c2?.untagged ?? 0), c1.mismatched + (c2?.mismatched ?? 0)),
       ...(failed ? [t('Gegenprüfung fehlgeschlagen: {reason}', { reason: failed })] : []),
       ...(r2 && !r2.line && r1.line ? [t('Gegenprüfung ohne gültige Bewertungszeile – Bewertung aus dem ersten Bericht')] : []),
@@ -340,7 +406,8 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
         ...(isGap(bench) ? [] : ['benchmark']),
         ...((ev.missing?.length ?? 0) < 3 ? ['events'] : []),
         ...(isGap(rate) ? [] : ['riskFree']),
-        ...(forecast ? ['forecast'] : [])
+        ...(forecast ? ['forecast'] : []),
+        ...(fu?.added ? ['followUp'] : [])
       ]
       const entry: BookEntry = {
         id,
@@ -369,18 +436,23 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
     return done(asOf, sheet, a1, {
       report: compose(c2 ? [c1.text, `## ${t('Gegenprüfung')}`, c2.text] : [c1.text], notes, sheet),
       check: { untagged: c1.untagged, mismatched: c1.mismatched },
-      tokens: { in: a1.tokensIn + (a2?.tokensIn ?? 0) + lessonTokens.in, out: a1.tokensOut + (a2?.tokensOut ?? 0) + lessonTokens.out },
+      tokens: {
+        in: a1.tokensIn + (a2?.tokensIn ?? 0) + lessonTokens.in + (fu?.tokens.in ?? 0),
+        out: a1.tokensOut + (a2?.tokensOut ?? 0) + lessonTokens.out + (fu?.tokens.out ?? 0)
+      },
       raw: r1.text,
       ...(final && { rating: { final: final.rating, draft: r1.line?.rating ?? null, horizon: final.horizon, reason: reason || null } }),
       book: kind,
       bookEntry,
-      counter: { untagged: c2?.untagged ?? 0, mismatched: c2?.mismatched ?? 0, ...(failed && { failed }) }
+      counter: { untagged: c2?.untagged ?? 0, mismatched: c2?.mismatched ?? 0, ...(failed && { failed }) },
+      ...(fu && { followUp: fu })
     })
   }
 
   step('compute')
   let sheet: FactSheet
   if (req.method === 'compare') sheet = compareSheet(values, bench, asOf, lang)
+  else if (req.method === 'watchlist') sheet = watchlistSheet(values, bench, asOf, lang)
   else if (isGap(first)) throw new Error(`${first.what}: ${first.reason}`)
   else if (req.method === 'technical') sheet = technicalSheet(first, asOf, lang)
   else if (req.method === 'scenarios') {
@@ -388,12 +460,17 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
     await addScenarios(sheet, first, req, deps)
   } else sheet = riskSheet(first, bench, risk![1], eventsOf(first), asOf, lang)
   if (!sheet.facts.length) throw new Error(sheet.gaps.map((g) => `${g.what}: ${g.reason}`).join('; '))
+  // Scenarios and the watchlist have no tool that fits them.
+  const fetched =
+    req.method === 'technical' || req.method === 'risk' || req.method === 'compare'
+      ? await fetchMore(sheet, new Map(values.flatMap((v) => (isGap(v) ? [] : [[v.symbol, v] as const]))))
+      : NOT_FETCHED
 
   step('write')
   const answer = await ask(writeMessages(sheet))
 
   step('check')
-  return single(asOf, sheet, answer, ALLOWED[req.method])
+  return single(asOf, sheet, answer, ALLOWED[req.method], {}, fetched)
 }
 
 /** Fills the price scenarios; true when they came. The model is never downloaded by an analysis. */

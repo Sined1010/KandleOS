@@ -9,6 +9,8 @@ export const ALLOWED: Record<MethodId, readonly number[]> = {
   technical: [20, 30, 50, 70, 80, 200],
   risk: [1, 5, 95, 99],
   compare: [2, 3, 4, 5],
+  // Cluster threshold, count and weights are facts with ids.
+  watchlist: [],
   // Horizons stand as periods ("nach 5 Handelstagen"); quantile levels like 80 % are facts with ids.
   scenarios: [],
   // Technical and risk without 80, so an untagged "80 %" stands out.

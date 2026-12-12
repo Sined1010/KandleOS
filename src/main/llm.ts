@@ -1,8 +1,8 @@
 // Language models for the own analysis, without a package (design 2026-12-10, "Modell-Anschluss"): three formats –
-// OpenAI-compatible (OpenAI, DeepSeek, Qwen, Ollama, LM Studio), Anthropic, Google. Text only for now; stage 1c adds
-// tools to ChatRequest. Main process only: keys never reach the window, and errors are scrubbed of them.
+// OpenAI-compatible (OpenAI, DeepSeek, Qwen, Ollama, LM Studio), Anthropic, Google. `chat` for text, `chatTools` for
+// tool calls (stage 1c, not with Google). Main process only: keys never reach the window, and errors are scrubbed of them.
 // No electron import, so node --test can load it.
-import { http, type Http, type HttpInit } from '../data/http.ts'
+import { http, pauseLeft, type Http, type HttpInit } from '../data/http.ts'
 import { hideSecrets, LMSTUDIO_URL, OLLAMA_URL, serverRoot, type ProviderId } from '../shared/agents.ts'
 import { t } from '../shared/i18n.ts'
 
@@ -116,29 +116,118 @@ const LABEL: Record<ProviderId, string> = {
   lmstudio: 'LM Studio'
 }
 
-/**
- * One request; fails with a readable message (without the key) when the model gives no usable text. `longWait` carries
- * local models: Node's fetch gives up after 300 s without a first byte, a slow local model needs longer (analysis.ts).
- */
-export async function chat(req: ChatRequest, key: string | null, longWait: Http = http): Promise<ChatResult> {
+/** Sends one request and gives the parsed answer; transport and HTTP errors become a message without the key. */
+async function send(provider: ProviderId, url: string, init: HttpInit, key: string | null, longWait: Http): Promise<unknown> {
   const hide = (s: string) => hideSecrets(s, { API_KEY: key ?? '' })
-  const { url, init } = chatHttp(req, key)
   let res
   try {
-    res = await (LOCAL(req.provider) ? longWait : http)(url, init)
+    res = await (LOCAL(provider) ? longWait : http)(url, init)
   } catch (e) {
-    throw new Error(hide(`${LABEL[req.provider]}: ${(e as Error).message}`))
+    throw new Error(hide(`${LABEL[provider]}: ${(e as Error).message}`))
   }
   const body = await res.json().catch(() => null)
   if (!res.ok) {
     const b = obj(body)
     const message = String(b.error?.message ?? b.error ?? b.message ?? '').slice(0, 300)
-    throw new Error(hide(`${LABEL[req.provider]} HTTP ${res.status}${message ? ': ' + message : ''}`))
+    throw new Error(hide(`${LABEL[provider]} HTTP ${res.status}${message ? ': ' + message : ''}`))
   }
-  const result = readChat(req.provider, body)
+  return body
+}
+
+/**
+ * One request; fails with a readable message (without the key) when the model gives no usable text. `longWait` carries
+ * local models: Node's fetch gives up after 300 s without a first byte, a slow local model needs longer (analysis.ts).
+ */
+export async function chat(req: ChatRequest, key: string | null, longWait: Http = http): Promise<ChatResult> {
+  const { url, init } = chatHttp(req, key)
+  const result = readChat(req.provider, await send(req.provider, url, init, key, longWait))
   if (result.stop === 'refusal') throw new Error(t('Das Modell hat die Anfrage abgelehnt'))
   const text = stripThinking(result.text)
   if (!text)
     throw new Error(result.stop === 'length' ? t('Das Modell hat die Längengrenze erreicht, bevor es Text geschrieben hat') : t('Das Modell hat keinen Text geliefert'))
   return { ...result, text }
+}
+
+/**
+ * Waits while http() pauses the provider after a 429 (30 s, up to 5 min), so the write after a refused follow-up step
+ * is not refused at once too; ends early on a cancel.
+ */
+export async function waitForPause(
+  req: Pick<ChatRequest, 'provider' | 'model' | 'serverUrl'>,
+  cancelled: () => boolean,
+  sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
+): Promise<void> {
+  const { url } = chatHttp({ ...req, messages: [], maxTokens: 0 }, null)
+  for (let left = pauseLeft(url); left > 0 && !cancelled(); left = pauseLeft(url)) await sleep(Math.min(left, 500))
+}
+
+export interface ToolSpec {
+  name: string
+  description: string
+  parameters: Record<string, unknown>
+}
+export interface ToolCall {
+  name: string
+  args: unknown
+}
+export interface ToolStep {
+  calls: ToolCall[]
+  text: string
+  stop: ChatResult['stop'] | 'tools'
+  tokensIn: number
+  tokensOut: number
+}
+export interface ToolRequest extends ChatRequest {
+  tools: ToolSpec[]
+  timeoutMs: number
+}
+
+export const TOOL_PROVIDERS: ProviderId[] = ['anthropic', 'openai', 'deepseek', 'qwen', 'ollama', 'lmstudio']
+
+/** The chat request plus the tools. No tool_choice: Anthropic's newer models refuse a forced one, Ollama knows none. */
+export function toolHttp(req: ToolRequest, key: string | null): { url: string; init: HttpInit } {
+  if (req.provider === 'google') throw new Error(t('Werkzeuge mit diesem Anbieter noch nicht möglich'))
+  const { url, init } = chatHttp(req, key)
+  const tools =
+    req.provider === 'anthropic'
+      ? req.tools.map((x) => ({ name: x.name, description: x.description, input_schema: x.parameters }))
+      : req.tools.map((x) => ({ type: 'function', function: { name: x.name, description: x.description, parameters: x.parameters } }))
+  return { url, init: { ...init, timeoutMs: req.timeoutMs, body: JSON.stringify({ ...JSON.parse(init.body as string), tools }) } }
+}
+
+// Ollama may send arguments as an object instead of a JSON string.
+const parseArgs = (a: unknown): unknown => {
+  if (typeof a !== 'string') return a && typeof a === 'object' ? a : null
+  try {
+    return JSON.parse(a)
+  } catch {
+    return null
+  }
+}
+
+/** Tool calls, text, why it stopped and the tokens, from a provider's answer. The arguments are not checked here. */
+export function readToolStep(provider: ProviderId, body: unknown): ToolStep {
+  const b = obj(body)
+  const result = readChat(provider, body)
+  let calls: ToolCall[] = []
+  let tools = false
+  if (provider === 'anthropic') {
+    const blocks: any[] = Array.isArray(b.content) ? b.content : []
+    calls = blocks.filter((c) => c?.type === 'tool_use' && typeof c.name === 'string').map((c) => ({ name: c.name, args: c.input ?? null }))
+    tools = b.stop_reason === 'tool_use'
+  } else if (provider !== 'google') {
+    const choice = obj(Array.isArray(b.choices) ? b.choices[0] : null)
+    const list: any[] = Array.isArray(choice.message?.tool_calls) ? choice.message.tool_calls : []
+    calls = list.filter((c) => typeof c?.function?.name === 'string').map((c) => ({ name: c.function.name, args: parseArgs(c.function.arguments) }))
+    tools = choice.finish_reason === 'tool_calls'
+  }
+  return { calls, text: stripThinking(result.text), stop: tools ? 'tools' : result.stop, tokensIn: result.tokensIn, tokensOut: result.tokensOut }
+}
+
+/** One step with tools: an empty answer without calls is no error (the follow-up then ends), a refusal is. */
+export async function chatTools(req: ToolRequest, key: string | null, longWait: Http = http): Promise<ToolStep> {
+  const { url, init } = toolHttp(req, key)
+  const step = readToolStep(req.provider, await send(req.provider, url, init, key, longWait))
+  if (step.stop === 'refusal') throw new Error(t('Das Modell hat die Anfrage abgelehnt'))
+  return step
 }

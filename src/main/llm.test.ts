@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { setHttp } from '../data/http.ts'
-import { chat, chatHttp, readChat, stripThinking, type ChatRequest } from './llm.ts'
+import { fetchHttp, setHttp } from '../data/http.ts'
+import { chat, chatHttp, chatTools, readChat, readToolStep, stripThinking, toolHttp, waitForPause, type ChatRequest, type ToolRequest } from './llm.ts'
 
 const msgs: ChatRequest['messages'] = [
   { role: 'system', content: 'Regeln' },
@@ -105,4 +105,106 @@ test('a local model goes through the transport for long waits, a cloud model thr
   assert.equal((await chat(req('lmstudio'), null, long)).text, 'aus long')
   assert.equal((await chat(req('openai'), 'K', long)).text, 'aus http')
   assert.deepEqual(used, ['long', 'http'])
+})
+
+const tools: ToolRequest['tools'] = [{ name: 'quote', description: 'Kurs', parameters: { type: 'object', properties: { symbol: { type: 'string' } }, required: ['symbol'], additionalProperties: false } }]
+const toolReq = (provider: ChatRequest['provider']): ToolRequest => ({ ...req(provider), tools, timeoutMs: 60_000 })
+
+test('toolHttp adds anthropic tools', () => {
+  const { url, init } = toolHttp(toolReq('anthropic'), 'KEY')
+  assert.equal(url, 'https://api.anthropic.com/v1/messages')
+  const b = body(init)
+  assert.deepEqual(b.tools[0], { name: 'quote', description: 'Kurs', input_schema: tools[0].parameters })
+  assert.equal('tool_choice' in b, false)
+  assert.equal(b.max_tokens, 100)
+  assert.equal(b.system, 'Regeln')
+  assert.equal(init.timeoutMs, 60_000)
+})
+
+test('toolHttp adds openai-style tools for lmstudio', () => {
+  const { url, init } = toolHttp(toolReq('lmstudio'), null)
+  assert.ok(url.endsWith('/v1/chat/completions'))
+  const b = body(init)
+  assert.equal(b.tools[0].type, 'function')
+  assert.deepEqual(b.tools[0].function, { name: 'quote', description: 'Kurs', parameters: tools[0].parameters })
+  assert.equal('tool_choice' in b, false)
+  assert.equal(b.max_tokens, 100)
+})
+
+test('toolHttp refuses google', () => {
+  assert.throws(() => toolHttp(toolReq('google'), 'K'), /Werkzeuge|Tools/)
+})
+
+test('readToolStep reads anthropic tool_use', () => {
+  const s = readToolStep('anthropic', {
+    content: [
+      { type: 'thinking', thinking: 'geheim' },
+      { type: 'text', text: 'Ich prüfe.' },
+      { type: 'tool_use', id: 'a', name: 'quote', input: { symbol: 'AAPL' } },
+      { type: 'tool_use', id: 'b', name: 'quote', input: { symbol: 'MSFT' } }
+    ],
+    stop_reason: 'tool_use',
+    usage: { input_tokens: 7, output_tokens: 8 }
+  })
+  assert.deepEqual(s, { calls: [{ name: 'quote', args: { symbol: 'AAPL' } }, { name: 'quote', args: { symbol: 'MSFT' } }], text: 'Ich prüfe.', stop: 'tools', tokensIn: 7, tokensOut: 8 })
+})
+
+test('readToolStep reads openai tool_calls and bad json', () => {
+  const s = readToolStep('openai', {
+    choices: [{ message: { content: '<think>x</think>', tool_calls: [{ type: 'function', function: { name: 'quote', arguments: '{"symbol":"AAPL"}' } }, { type: 'function', function: { name: 'quote', arguments: '{bad' } }] }, finish_reason: 'tool_calls' }],
+    usage: { prompt_tokens: 1, completion_tokens: 2 }
+  })
+  assert.deepEqual(s, { calls: [{ name: 'quote', args: { symbol: 'AAPL' } }, { name: 'quote', args: null }], text: '', stop: 'tools', tokensIn: 1, tokensOut: 2 })
+})
+
+test('readToolStep takes arguments already parsed (ollama)', () => {
+  const s = readToolStep('ollama', { choices: [{ message: { content: null, tool_calls: [{ function: { name: 'quote', arguments: { symbol: 'AAPL' } } }] }, finish_reason: 'tool_calls' }] })
+  assert.deepEqual(s.calls, [{ name: 'quote', args: { symbol: 'AAPL' } }])
+})
+
+test('chatTools returns no calls on empty text', async () => {
+  setHttp(async () => reply(200, { choices: [{ message: { content: '' }, finish_reason: 'stop' }] }))
+  assert.deepEqual(await chatTools(toolReq('openai'), 'K'), { calls: [], text: '', stop: 'end', tokensIn: 0, tokensOut: 0 })
+})
+
+test('chatTools hides the key in http errors', async () => {
+  const key = 'sk-0123456789abcdefghij'
+  setHttp(async () => reply(401, { error: { message: `Incorrect API key provided: ${key}` } }))
+  await assert.rejects(chatTools(toolReq('openai'), key), (e: Error) => !e.message.includes(key) && /\*\*\*/.test(e.message) && /401/.test(e.message))
+})
+
+test('chatTools throws on a refusal', async () => {
+  setHttp(async () => reply(200, { content: [], stop_reason: 'refusal' }))
+  await assert.rejects(chatTools(toolReq('anthropic'), 'K'), /abgelehnt|declined/)
+})
+
+test('waitForPause waits while http() pauses the provider after a 429, and ends on a cancel', async () => {
+  setHttp(async () => reply(429, { error: { message: 'rate limited' } }))
+  const real = Date.now
+  let now = 50_000_000
+  Date.now = () => now
+  try {
+    await assert.rejects(chatTools(toolReq('anthropic'), 'K'), /Anthropic HTTP 429/)
+    const slept: number[] = []
+    const sleep = async (ms: number) => {
+      slept.push(ms)
+      now += ms
+    }
+    await waitForPause(req('anthropic'), () => false, sleep)
+    assert.equal(slept.reduce((a, b) => a + b, 0), 30_000)
+    assert.ok(slept.every((ms) => ms <= 500))
+    // Asked again and refused: paused once more; a cancel ends the wait after one slice.
+    await assert.rejects(chat(req('anthropic'), 'K'), /429/)
+    slept.length = 0
+    let n = 0
+    await waitForPause(req('anthropic'), () => n++ > 0, sleep)
+    assert.equal(slept.length, 1)
+    // Other providers are not held up.
+    await waitForPause(req('openai'), () => false, sleep)
+    await waitForPause(req('lmstudio'), () => false, sleep)
+    assert.equal(slept.length, 1)
+  } finally {
+    Date.now = real
+    setHttp(fetchHttp)
+  }
 })

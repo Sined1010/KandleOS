@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { t } from '../shared/i18n.ts'
-import { fetchHttp, http, netError, setHttp } from './http.ts'
+import { fetchHttp, http, netError, pauseLeft, setHttp } from './http.ts'
 
 async function serve(handler: (req: IncomingMessage, res: import('node:http').ServerResponse) => void) {
   const server = createServer(handler)
@@ -212,6 +212,30 @@ test('a pause long over starts again at 30 s, not at its old doubled length', as
     now += 30_000
     await http(y, { timeoutMs: 1 })
     assert.equal(asked, 4)
+  } finally {
+    Date.now = real
+    setHttp(fetchHttp)
+  }
+})
+
+test('pauseLeft says how long http() still answers a server with 429 itself', async () => {
+  setHttp(async () => ({ status: 429, ok: false, json: async () => ({}), text: async () => '', setCookies: [] }))
+  const real = Date.now
+  let now = 20_000_000
+  Date.now = () => now
+  try {
+    const a = 'https://api.anthropic.com/v1/messages'
+    assert.equal(pauseLeft(a), 0)
+    await http(a, { timeoutMs: 1 })
+    assert.equal(pauseLeft(a), 30_000)
+    now += 10_000
+    assert.equal(pauseLeft(a), 20_000)
+    // Another server, or the same server with its own key, is not paused.
+    assert.equal(pauseLeft('https://api.openai.com/v1/chat/completions'), 0)
+    assert.equal(pauseLeft(a, { 'X-Finnhub-Token': 'k' }), 0)
+    // A clock set back: http() would ask again, so no pause is left.
+    now -= 3_600_000
+    assert.equal(pauseLeft(a), 0)
   } finally {
     Date.now = real
     setHttp(fetchHttp)

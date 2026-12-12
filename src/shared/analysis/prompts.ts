@@ -5,6 +5,7 @@
 import type { ChatMessage } from '../../main/llm.ts'
 import type { MethodId } from './coverage.ts'
 import { sheetBlock, type FactSheet } from './facts.ts'
+import { FOLLOW_UP } from './tools.ts'
 
 // The rating line carries no digits: code strips it before the number check and builds the display from it.
 const RATING_LINE = [
@@ -34,6 +35,13 @@ const GUIDE: Record<MethodId, string> = {
     'Compare returns over each window, volatility, deepest drawdown and beta to the index; then how strongly their daily returns move together (correlation) and what that means for holding them together.',
     'Name the period of every ranking: a ranking can reverse over another window. The orders (returns, drawdowns, volatility) are given in the notes; copy them, never rank on your own.',
     'Where a figure is missing for one value, say so in place instead of leaving the value out.'
+  ].join('\n'),
+  watchlist: [
+    'Method: review of an equal-weighted portfolio of the values of one folder. This is a method, not a recommendation.',
+    'Explain the share of portfolio risk: a value can carry more risk than its weight, because it moves more or moves with the others. Explain the effective number of holdings by weight and by risk, and what a lower number by risk means.',
+    'Name the clusters and the pairs with the highest correlation, and what they mean for holding them together.',
+    'The orders and the clusters are given in the notes; copy them, never form your own.',
+    'Give no other weighting and no buy or sell recommendation.'
   ].join('\n'),
   scenarios: [
     'Method: price scenarios of one value from the forecast model Chronos-2.',
@@ -88,6 +96,20 @@ export function counterMessages(sheet: FactSheet, draft: string): ChatMessage[] 
     { role: 'system', content: rules },
     // One user turn: strict local chat templates reject two user messages in a row.
     { role: 'user', content: sheetBlock(sheet) + '\n\nDraft to review:\n\n' + draft }
+  ]
+}
+
+/** The follow-up step: what the sheet lacks may be fetched with the tools; the report is written later. */
+export function followUpMessages(sheet: FactSheet, asked: string): ChatMessage[] {
+  const rules = [
+    `You prepare a ${sheet.method} report on ${sheet.symbols.join(', ')} by fetching what the fact sheet lacks.`,
+    `Call a tool only when the report would clearly gain from it; at most ${FOLLOW_UP.callsPerStep} calls per answer.`,
+    'Never ask for the same thing twice. When the sheet is enough, answer with the single word DONE and call no tool. Do not write the report.'
+  ].join(' ')
+  return [
+    { role: 'system', content: rules },
+    // One user turn: strict local chat templates reject two user messages in a row.
+    { role: 'user', content: sheetBlock(sheet) + '\n\nAlready asked:\n' + (asked || '- nothing yet') }
   ]
 }
 
