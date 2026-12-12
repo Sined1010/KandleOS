@@ -1,12 +1,13 @@
 import { BrainCircuit, ChevronDown, ChevronRight, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { NewAnalysis, RunRequest, Step } from '../../../../main/analysisRun'
-import { modelsFor, providerById, serverUrlFor } from '../../../../shared/agents'
-import { startLine } from '../../../../shared/analysis/cost'
+import { modelsFor, providerById, serverUrlOf } from '../../../../shared/agents'
+import { costText, startLine } from '../../../../shared/analysis/cost'
 import type { CoverageRow, MethodId } from '../../../../shared/analysis/coverage'
 import { HORIZON_LABEL } from '../../../../shared/analysis/rating'
-import { counterLine, headlineOf, plainSentence, shownFor, tally, tallyLine } from '../../../../shared/analysis/simple'
+import { counterLine, headlineOf, plainSentence, replayAsk, runsInView, shownFor, tally, tallyLine } from '../../../../shared/analysis/simple'
 import { locale, t } from '../../../../shared/i18n'
+import { ask } from '../../../../mobile/MessageBox'
 import { fixed, ipcError } from '../../lib/format'
 import { PANEL_CLOSE, SIDE_PANEL } from '../../lib/platform'
 import { useStore } from '../../store/useStore'
@@ -27,7 +28,7 @@ function Row({ label, text }: { label: string; text: string | null }) {
 }
 
 /** The own AI analysis (development builds only, PC only): one start button, then a plain sentence; details fold away. */
-export default function AiAnalysisPanel({ symbol, open, onClose }: { symbol: string; open: boolean; onClose(): void }) {
+export default function AiAnalysisPanel({ symbol, open, replayTime, onClose }: { symbol: string; open: boolean; replayTime?: number; onClose(): void }) {
   const config = useStore((s) => s.agentsConfig)
   const calibrate = useStore((s) => s.forecastRun.calibrate)
   const [rows, setRows] = useState<CoverageRow[]>([])
@@ -46,6 +47,10 @@ export default function AiAnalysisPanel({ symbol, open, onClose }: { symbol: str
   // The chart symbol a run was started for: after a switch the progress row names it.
   const runFor = useRef(symbol)
   const running = step !== null
+  const replay = replayTime !== undefined
+  const asOf = replay ? Math.floor(replayTime) : undefined
+  // Coverage only knows whole days back: one ask per replay day, not one per step.
+  const asOfDay = asOf === undefined ? undefined : Math.floor(asOf / 86400)
 
   useEffect(() => window.api.analysis.onStep(setStep), [])
   useEffect(() => {
@@ -61,14 +66,14 @@ export default function AiAnalysisPanel({ symbol, open, onClose }: { symbol: str
   useEffect(() => {
     if (!open) return
     let live = true
-    void window.api.analysis.coverage('rating', [symbol]).then(
+    void window.api.analysis.coverage('rating', [symbol], asOf).then(
       (r) => live && setRows(r),
       () => live && setRows([])
     )
     return () => {
       live = false
     }
-  }, [open, symbol])
+  }, [open, symbol, asOfDay]) // eslint-disable-line react-hooks/exhaustive-deps -- asOf counts per day (asOfDay)
   useEffect(() => {
     if (!open) return
     let live = true
@@ -87,8 +92,11 @@ export default function AiAnalysisPanel({ symbol, open, onClose }: { symbol: str
 
   // A picked run counts only while it belongs to this symbol. The simple part always shows a rating with a headline
   // (the newest unless one is picked) and notes a newest one without; the tabs show the picked run of any method.
-  const picked = saved.find((a) => a.id === pickedId && a.symbols[0] === symbol)
-  const own = shownFor(symbol, finished, saved)
+  // In replay only runs up to the replay time; outside it a replay run is listed but never the headline on its own.
+  const view = runsInView(saved, replayTime)
+  const picked = view.listed.find((a) => a.id === pickedId && a.symbols[0] === symbol)
+  // The finished run is in `saved` too (run() adds it): the same rule decides whether it may be the headline.
+  const own = shownFor(symbol, view.forHeadline.find((a) => a.id === finished?.id) ?? null, view.forHeadline, replayTime !== undefined)
   const pickedShown = !!picked && headlineOf(picked) !== null
   const shown = pickedShown ? picked : own.shown
   const noUse = !pickedShown && own.newest !== own.shown
@@ -99,7 +107,10 @@ export default function AiAnalysisPanel({ symbol, open, onClose }: { symbol: str
   const model = modelsFor(config.provider, config.models[config.provider]).deep
   // One run path for the simple part and the tabs; a run of another method goes to the tabs, as a pick does.
   // The result only when it is now on top here; null when it failed, was cancelled, or belongs elsewhere.
-  const run = async (req: Omit<RunRequest, 'provider' | 'model'>): Promise<NewAnalysis | null> => {
+  // `past` gives the cost in the replay question (a watchlist's runs are listed under its folder).
+  const run = async (req: Omit<RunRequest, 'provider' | 'model'>, past = saved): Promise<NewAnalysis | null> => {
+    const question = replay ? replayAsk(config.provider, costText(config.provider, model, past, req.method)) : null
+    if (question && !(await ask(question, t('Starten')))) return null
     // Main saves a run under its own symbol: after a switch it belongs to that list, not to this one.
     const mine = () => current.current === symbol
     runFor.current = symbol
@@ -107,7 +118,7 @@ export default function AiAnalysisPanel({ symbol, open, onClose }: { symbol: str
     setPickedId(null)
     setStep('data')
     try {
-      const a = await window.api.analysis.run({ ...req, provider: config.provider, model, calibrate, ...(test ? { book: 'test' as const } : {}), ...(config.followUp !== false ? {} : { followUp: false }), ...serverUrlFor(config) })
+      const a = await window.api.analysis.run({ ...req, provider: config.provider, model, calibrate, ...(asOf !== undefined ? { asOf, book: 'replay' as const } : test ? { book: 'test' as const } : {}), ...(config.followUp !== false ? {} : { followUp: false }), ...serverUrlOf(config) })
       // A folder run is listed under its folder, not this symbol: the tabs show it.
       if (mine() && !a.folderId) {
         if (a.method === 'rating') setFinished(a)
@@ -139,12 +150,14 @@ export default function AiAnalysisPanel({ symbol, open, onClose }: { symbol: str
   )
   const line = (method: MethodId, past: NewAnalysis[]) => startLine(config.provider, model, past, method)
   const modelLine = <p className="text-[11px] leading-snug text-muted">{line('rating', saved)}</p>
-  const testNote = test && <p className="text-[11px] text-muted">{t('Test-Lauf (eigenes Buch)')}</p>
-  const picker = saved.length > 0 && (
+  const testNote = test && !replay && <p className="text-[11px] text-muted">{t('Test-Lauf (eigenes Buch)')}</p>
+  const replayNote = replay && <p className="text-[11px] leading-snug text-muted">{t('Replay-Analyse: nur ein Rückblick (Backtest). Mit einem Cloud-Modell kostet sie trotzdem echtes Geld.')}</p>
+  const listed = view.listed
+  const picker = listed.length > 0 && (
     <select
       value=""
       onChange={(e) => {
-        const a = e.target.value === 'newest' ? undefined : saved.find((x) => x.id === e.target.value)
+        const a = e.target.value === 'newest' ? undefined : listed.find((x) => x.id === e.target.value)
         setPickedId(a?.id ?? null)
         // Without a headline the simple part has nothing to show for it: its report does.
         if (a && !headlineOf(a)) {
@@ -154,15 +167,16 @@ export default function AiAnalysisPanel({ symbol, open, onClose }: { symbol: str
       }}
       disabled={running}
       className={GHOST}
-      aria-label={t('Frühere Analysen ({n})', { n: fixed(saved.length, 0) })}
+      aria-label={t('Frühere Analysen ({n})', { n: fixed(listed.length, 0) })}
     >
       <option value="" disabled>
-        {t('Frühere Analysen ({n})', { n: fixed(saved.length, 0) })}
+        {t('Frühere Analysen ({n})', { n: fixed(listed.length, 0) })}
       </option>
       <option value="newest">{t('Neueste Bewertung')}</option>
-      {saved.map((a) => (
+      {listed.map((a) => (
         <option key={a.id} value={a.id}>
           {dateTime(a.createdAt)} · {t(METHOD[a.method])}
+          {a.replay && !replay && ` · ${t('Replay')}`}
         </option>
       ))}
     </select>
@@ -184,6 +198,7 @@ export default function AiAnalysisPanel({ symbol, open, onClose }: { symbol: str
           {noUse && <p className="leading-snug text-slate-200">{t('Die neueste Analyse ergab keine verwertbare Einschätzung – Details unter „Für Fortgeschrittene“.')}</p>}
           {headline && rating && (
             <>
+              {shown.replay && <p className="text-[11px] leading-snug text-muted">{t('Das Modell kann spätere Ereignisse kennen.')}</p>}
               <div className="rounded-xl bg-accent/10 p-3.5 ring-1 ring-accent/35">
                 <p className="text-[11px] text-accent-soft">
                   {t('KI-Einschätzung')}
@@ -191,17 +206,19 @@ export default function AiAnalysisPanel({ symbol, open, onClose }: { symbol: str
                 </p>
                 <p className="mt-1 text-lg font-semibold leading-tight text-white">{headline}</p>
                 <p className="mt-0.5 text-slate-300">
-                  {[rating.horizon && t('Blick auf {horizon}', { horizon: HORIZON_LABEL[rating.horizon]() }), t('Stand {date}', { date: dateTime(shown.asOf * 1000, 'medium') })].filter(Boolean).join(' · ')}
+                  {[rating.horizon && t('Blick auf {horizon}', { horizon: HORIZON_LABEL[rating.horizon]() }), shown.replay ? t('Stand im Replay: {date}', { date: dateTime(shown.asOf * 1000, 'medium') }) : t('Stand {date}', { date: dateTime(shown.asOf * 1000, 'medium') })].filter(Boolean).join(' · ')}
                 </p>
               </div>
               <Row label={t('Wichtigster Grund')} text={plainSentence(rating.reason)} />
               <Row label={t('Größtes Risiko')} text={plainSentence(rating.risk)} />
               <Row label={t('Gegenprüfung')} text={counterLine(rating, shown.counter?.failed)} />
-              <Row label={t('Bisherige Bilanz')} text={bilanz} />
+              {/* The live book holds results after the replay time. */}
+              {!replay && <Row label={t('Bisherige Bilanz')} text={bilanz} />}
             </>
           )}
           {headline || noUse ? (
             <>
+              {replayNote}
               <div className="flex flex-wrap items-center gap-1.5">
                 {progress || (
                   <button onClick={() => void start()} className={GHOST}>
@@ -227,6 +244,7 @@ export default function AiAnalysisPanel({ symbol, open, onClose }: { symbol: str
                 ))}
               </div>
               {modelLine}
+              {replayNote}
               {progress || (
                 <button onClick={() => void start()} className="w-full rounded-lg bg-brand px-3 py-1.5 font-semibold text-white shadow-glow hover:brightness-110">
                   {t('Analyse starten')}
@@ -249,7 +267,7 @@ export default function AiAnalysisPanel({ symbol, open, onClose }: { symbol: str
           {advanced ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
           {t('Für Fortgeschrittene')}
         </button>
-        {advanced && <AdvancedTabs symbol={symbol} shown={picked ?? own.newest} toReport={toReport} running={running} test={test} onTest={setTest} onRun={run} line={line} />}
+        {advanced && <AdvancedTabs symbol={symbol} shown={picked ?? own.newest} toReport={toReport} running={running} test={test} onTest={setTest} onRun={run} line={line} replayTime={replayTime} />}
       </div>
     </aside>
   )

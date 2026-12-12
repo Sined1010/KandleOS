@@ -141,6 +141,13 @@ export function serverUrlFor(c: { provider: ProviderId; ollamaUrl?: string; lmst
   return {}
 }
 
+/** The same address as one `serverUrl`, the field the own analysis (RunRequest) knows. */
+export const serverUrlOf = (c: Parameters<typeof serverUrlFor>[0]): { serverUrl?: string } => {
+  const u = serverUrlFor(c)
+  const serverUrl = u.ollamaUrl ?? u.lmstudioUrl
+  return serverUrl ? { serverUrl } : {}
+}
+
 /**
  * Provider name and extra environment for the Python bridge. TradingAgents knows LM Studio as its generic
  * OpenAI-compatible endpoint, which has no address of its own: without one the default is used.

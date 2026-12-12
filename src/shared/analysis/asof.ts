@@ -13,6 +13,9 @@ export type Daily = { symbol: string; candles: Candle[]; currency: string; timeZ
 
 export const isGap = (v: unknown): v is Gap => !!v && typeof v === 'object' && 'reason' in v && 'what' in v
 
+/** Whole days a cut-off lies before now (Unix seconds); 1 or more means a past cut-off, a live run is minutes old. */
+export const daysBack = (asOf: number, now: number): number => Math.floor((now - asOf) / 86400)
+
 /** Calendar day (YYYY-MM-DD) of a moment, on the exchange's clock. */
 export const asOfDay = (asOf: number, timeZone = 'UTC'): string => wall(asOf, timeZone).date
 

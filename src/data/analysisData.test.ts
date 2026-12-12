@@ -2,7 +2,9 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { setHttp } from './http.ts'
 import { dailyCandles, eventsAsOf, riskFree } from './analysisData.ts'
+import { setLang } from '../shared/i18n.ts'
 import { isGap } from '../shared/analysis/asof.ts'
+import { riskSheet } from '../shared/analysis/methods.ts'
 import type { Candle } from '../shared/types.ts'
 
 const reply = (status: number, body: unknown, text = '') => ({ status, ok: status < 300, json: async () => body, text: async () => text, setCookies: [] })
@@ -78,4 +80,41 @@ test('a part no source was asked for is missing, never "none"', () => {
   assert.equal(noKey.missing.length, 3)
   assert.match(noKey.gaps[2].reason, /Finnhub/)
   assert.equal(eventsAsOf({ deals: [], filings: [], news: [], notes: [], fetchedAt: 0 }, D, D).missing.length, 3)
+})
+
+const FINN = { deals: [], filings: [], news: [], notes: [], fetchedAt: D, source: 'Finnhub' as const }
+const ago = (days: number) => {
+  setLang('de')
+  try { return eventsAsOf(FINN, D - days * 86400, D) } finally { setLang('en') }
+}
+
+test('eventsAsOf: a cut-off 300 days back loses the insider window', () => {
+  const out = ago(300)
+  assert.ok(out.missing.includes('insider'))
+  assert.ok(!out.missing.includes('filings'))
+  assert.ok(out.gaps.some((g) => g.what === 'Insider' && g.reason === 'Insider-Meldungen gibt es nur für die letzten 12 Monate'))
+})
+
+test('eventsAsOf: 340 days back loses 8-K too', () => {
+  const out = ago(340)
+  assert.ok(out.missing.includes('filings'))
+  assert.ok(out.gaps.some((g) => g.what === '8-K'))
+})
+
+test('eventsAsOf: today keeps all, a live run minutes later too', () => {
+  assert.deepEqual([ago(0).gaps, ago(0).missing], [[], []])
+  assert.deepEqual(eventsAsOf(FINN, D - 600, D).missing, [])
+})
+
+test('eventsAsOf: a cut-off 10 days back says news are partial, no "no headlines" note', () => {
+  const out = ago(10)
+  assert.deepEqual(out.missing, ['news'])
+  assert.equal(out.gaps[0].reason, 'Nachrichten nur teilweise (die Quelle reicht 30 Tage zurück)')
+  const START = Date.UTC(2025, 0, 1) / 1000
+  const d = { symbol: 'AAPL', candles: Array.from({ length: 300 }, (_, i) => ({ time: START + i * 86400, open: 100, high: 101, low: 99, close: 100 + Math.sin(i / 9) * 10, volume: 1 })), currency: 'USD', source: 'x' }
+  const gap = { what: 'r', reason: 'r' }
+  const asOf = START + 299 * 86400
+  const said = (ev: ReturnType<typeof ago>) => riskSheet(d, gap, gap, ev, asOf, 'de').notes.some((n) => /Keine Schlagzeilen|No headlines/.test(n))
+  assert.equal(said(out), false)
+  assert.equal(said(ago(0)), true)
 })

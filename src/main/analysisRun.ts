@@ -28,7 +28,7 @@ import type { ToolsAnswer } from './toolModels.ts'
 
 export type Step = 'data' | 'compute' | 'fetch' | 'write' | 'counter' | 'check' | 'lessons' | 'settle'
 
-/** The cut-off is always now (a thesis review keeps its source's); replay (a past cut-off) comes with stage 1d. */
+/** The cut-off is now unless `asOf` is set (replay, only with the replay book); a thesis review keeps its source's. */
 export interface RunRequest {
   method: MethodId
   symbols: string[]
@@ -36,7 +36,9 @@ export interface RunRequest {
   model: string
   serverUrl?: string
   /** Default `live`. */
-  book?: 'live' | 'test'
+  book?: 'live' | 'test' | 'replay'
+  /** Replay: the past cut-off in Unix seconds; comes together with `book: 'replay'`, never with a thesis review. */
+  asOf?: number
   /** Default false, as `forecastRun.calibrate`. */
   calibrate?: boolean
   /** The saved analysis a thesis review checks. */
@@ -99,6 +101,8 @@ export interface NewAnalysis {
   counter?: { untagged: number; mismatched: number; failed?: string }
   followUp?: FollowUpResult
   folderId?: string
+  /** A run with a past cut-off (replay): its text may know later events. */
+  replay?: true
 }
 
 export const METHODS: MethodId[] = ['technical', 'risk', 'compare', 'watchlist', 'scenarios', 'rating', 'thesis']
@@ -137,6 +141,7 @@ export function checkSaved(v: unknown): NewAnalysis | null {
     typeof sh === 'object' &&
     METHODS.includes(sh.method) &&
     (sh.lang === 'de' || sh.lang === 'en') &&
+    (a.replay === undefined || a.replay === true) &&
     (a.folderId === undefined || (typeof a.folderId === 'string' && FOLDER_ID_RE.test(a.folderId))) &&
     Number.isFinite(a.asOf) &&
     Array.isArray(sh.notes) &&
@@ -146,6 +151,34 @@ export function checkSaved(v: unknown): NewAnalysis | null {
   return ok ? a : null
 }
 
+const OUTCOMES = ['added', 'none', 'refused', 'failed', 'repeat', 'limit']
+const isMarks = (c: unknown) => !!c && typeof c === 'object' && Number.isFinite((c as { untagged: number }).untagged) && Number.isFinite((c as { mismatched: number }).mismatched)
+
+/** A run from a backup: checkSaved plus every field the panel reads unguarded (own older files may lack them). */
+export function checkImported(v: unknown): NewAnalysis | null {
+  const a = checkSaved(v)
+  if (!a) return null
+  const fu = a.followUp as { added: unknown; calls: unknown } | undefined
+  const ok =
+    a.sheet.gaps !== undefined &&
+    Array.isArray(a.sheet.gaps) &&
+    a.sheet.gaps.every((g) => !!g && typeof g.what === 'string' && typeof g.reason === 'string') &&
+    a.sheet.facts.every((f) => typeof f.label === 'string' && typeof f.source === 'string' && typeof f.date === 'string') &&
+    (fu === undefined ||
+      (!!fu &&
+        typeof fu === 'object' &&
+        Number.isFinite(fu.added) &&
+        Array.isArray(fu.calls) &&
+        fu.calls.every((c) => !!c && typeof c.name === 'string' && typeof c.args === 'string' && OUTCOMES.includes(c.outcome)))) &&
+    (a.counter === undefined || (isMarks(a.counter) && textOrNone(a.counter.failed))) &&
+    Number.isFinite(a.createdAt) &&
+    typeof a.model === 'string' &&
+    PROVIDERS.some((p) => p.id === a.provider)
+  return ok ? a : null
+}
+
+/** 2000-01-01: a cut-off before it is no date a person means. */
+const MIN_AS_OF = 946684800
 export const SOURCE_ID_RE = /^\d{4}-\d{2}-\d{2}_\d{1,15}$/
 /** The ids of the watchlist folders (crypto.randomUUID()); also names the results folder, so nothing else may pass. */
 export const FOLDER_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
@@ -168,7 +201,9 @@ export function checkRunRequest(v: unknown): RunRequest {
     typeof r.model === 'string' &&
     MODEL_RE.test(r.model) &&
     (r.serverUrl === undefined || (typeof r.serverUrl === 'string' && SERVER_URL_RE.test(r.serverUrl))) &&
-    (r.book === undefined || r.book === 'live' || r.book === 'test') &&
+    (r.book === undefined || r.book === 'live' || r.book === 'test' || r.book === 'replay') &&
+    // The cut-off and the replay book belong together; a thesis review keeps its source's cut-off.
+    (r.asOf === undefined ? r.book !== 'replay' : r.book === 'replay' && r.method !== 'thesis' && Number.isInteger(r.asOf) && (r.asOf as number) >= MIN_AS_OF) &&
     (r.calibrate === undefined || typeof r.calibrate === 'boolean') &&
     (r.followUp === undefined || typeof r.followUp === 'boolean') &&
     (r.folderId === undefined || (r.method === 'watchlist' && typeof r.folderId === 'string' && FOLDER_ID_RE.test(r.folderId))) &&
@@ -180,7 +215,8 @@ export function checkRunRequest(v: unknown): RunRequest {
     provider: r.provider as ProviderId,
     model: r.model as string,
     ...(r.serverUrl !== undefined && { serverUrl: r.serverUrl as string }),
-    ...(r.book !== undefined && { book: r.book as 'live' | 'test' }),
+    ...(r.book !== undefined && { book: r.book as 'live' | 'test' | 'replay' }),
+    ...(r.asOf !== undefined && { asOf: r.asOf as number }),
     ...(r.calibrate !== undefined && { calibrate: r.calibrate as boolean }),
     ...(r.sourceId !== undefined && { sourceId: r.sourceId as string }),
     ...(r.followUp !== undefined && { followUp: r.followUp as boolean }),
@@ -233,6 +269,7 @@ export async function inGroups<T, R>(items: T[], size: number, fn: (x: T) => Pro
 export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAnalysis> {
   const req = checkRunRequest(reqArg)
   const createdAt = deps.now()
+  if (req.asOf !== undefined && req.asOf > createdAt / 1000) throw new Error(t('Ungültige Anfrage für die Analyse'))
   const lang = deps.lang()
   // shortcut: a cancel takes effect between steps only; http() has no abort signal, add one if local runs hang too long.
   const step = (s: Step) => {
@@ -257,6 +294,7 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
     tokens: { in: answer.tokensIn, out: answer.tokensOut },
     appVersion: deps.appVersion,
     ...(req.folderId && { folderId: req.folderId }),
+    ...(req.asOf !== undefined && { replay: true as const }),
     ...rest
   })
   // One text in, its checked report out (every method but the rating).
@@ -264,7 +302,7 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
     // Stray rating lines are no report text: checked, shown and stored without them.
     const raw = readRating(answer.text).text
     const checked = checkNumbers(raw, sheet.facts, sheet.lang, allowed, sheet.notes)
-    const notes = [...cutNote([answer]), ...fetched.notes, ...markNote(checked.untagged, checked.mismatched)]
+    const notes = [...pastNote(req.asOf !== undefined || rest.replay === true), ...cutNote([answer]), ...fetched.notes, ...markNote(checked.untagged, checked.mismatched)]
     const check = { untagged: checked.untagged, mismatched: checked.mismatched }
     const fu = fetched.followUp
     const extra = fu && { tokens: { in: answer.tokensIn + fu.tokens.in, out: answer.tokensOut + fu.tokens.out }, followUp: fu }
@@ -315,10 +353,10 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
     step('write')
     const answer = await ask(counterMessages(sheet, saved.raw))
     step('check')
-    return single(saved.asOf, sheet, answer, ALLOWED[sheet.method], { symbols: saved.symbols, sourceId: req.sourceId })
+    return single(saved.asOf, sheet, answer, ALLOWED[sheet.method], { symbols: saved.symbols, sourceId: req.sourceId, ...(saved.replay && { replay: true as const }) })
   }
 
-  const asOf = Math.floor(createdAt / 1000)
+  const asOf = req.asOf ?? Math.floor(createdAt / 1000)
   step('data')
   // Technical analysis and the scenarios compare with nothing.
   const common = req.method === 'watchlist' ? commonBenchmark(req.symbols) : null
@@ -336,7 +374,7 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
       : null
   const eventsOf = (d: Daily): Events =>
     risk![0]
-      ? eventsAsOf(risk![0], asOf, asOf, d.timeZone)
+      ? eventsAsOf(risk![0], asOf, Math.floor(deps.now() / 1000), d.timeZone)
       : { deals: [], filings: [], news: [], gaps: [{ what: t('Events'), reason: t('Quelle hat nicht geantwortet') }], missing: ['insider', 'filings', 'news'] }
 
   if (req.method === 'rating') {
@@ -356,7 +394,7 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
     step('lessons')
     const lessonTokens = { in: 0, out: 0 }
     // Without the value's prices the run fails below: no lesson is asked for it.
-    if (!isGap(first)) {
+    if (!isGap(first) && !req.asOf) {
       try {
         const data = await book.read(symbol)
         for (const s20 of data.settled.filter((s) => s.h === 20 && !data.lessons[s.id] && data.entries.some((e) => e.id === s.id && e.basis.version === BOOK_VERSION)).slice(0, LESSONS_PER_RUN)) {
@@ -391,7 +429,8 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
     // Before the lessons: they must not steer the choice of tools.
     const fetched = await fetchMore(sheet, new Map([[symbol, first], ...(isGap(bench) ? [] : [[bench.symbol, bench] as const])]))
     const fu = fetched.followUp
-    fillLessons(sheet, visibleLessons(await book.read(symbol).catch(() => NO_BOOK), symbol, asOf))
+    // Replay reads the live book's lessons settled before the cut-off, never its own.
+    fillLessons(sheet, visibleLessons(await (req.asOf ? deps.book('live') : book).read(symbol).catch(() => NO_BOOK), symbol, asOf))
     dedupeNotes(sheet)
 
     step('write')
@@ -422,6 +461,7 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
     // A counter answer without a rating line is no second rating: the simple part must say so.
     const noLine = r2 && !r2.line && r1.line ? t('Gegenprüfung ohne gültige Bewertungszeile – Bewertung aus dem ersten Bericht') : undefined
     const notes = [
+      ...pastNote(req.asOf !== undefined),
       ...cutNote(a2 ? [a1, a2] : [a1]),
       ...fetched.notes,
       ...markNote(c1.untagged + (c2?.untagged ?? 0), c1.mismatched + (c2?.mismatched ?? 0)),
@@ -527,8 +567,8 @@ async function addScenarios(s: FactSheet, d: Daily, req: RunRequest, deps: RunDe
   const [facts, notes, gaps] = [s.facts.length, s.notes.length, s.gaps.length]
   try {
     const out = await deps.forecast(plan.series, plan.groups)
-    // The archive is only read (the cut-off is now); withholding it for a past cut-off comes with replay (stage 1d).
-    const record = await deps.record(plan.key).catch(() => null)
+    // The archive's hit rates contain later settlements: a past cut-off gets none.
+    const record = req.asOf ? null : await deps.record(plan.key).catch(() => null)
     fillScenarios(s, d, plan, out, { calibrate: req.calibrate ?? false, record })
     return true
   } catch {
@@ -557,6 +597,7 @@ function weighing(text: string, lang: 'de' | 'en'): string | null {
   return para.join(' ') || null
 }
 
+const pastNote = (replay: boolean): string[] => (replay ? [t('Das Modell kann spätere Ereignisse kennen.')] : [])
 const cutNote = (answers: ChatResult[]): string[] => (answers.some((a) => a.stop === 'length') ? [t('Bericht abgeschnitten (Längengrenze des Modells)')] : [])
 const markNote = (u: number, m: number): string[] =>
   u || m ? [t('Markiert: {u} Zahlen ohne Kennung [?], {m} Zahlen, die nicht zum Faktenblatt passen [n≠].', { u, m })] : []

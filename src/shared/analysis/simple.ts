@@ -1,7 +1,7 @@
 // The sentence on top comes from the model's rating, not from a probability; trend(...) (40–60 %) applies to forecasts only.
 import type { NewAnalysis } from '../../main/analysisRun.ts'
 import { fixed } from '../../renderer/src/lib/format.ts'
-import type { Rating } from '../agents.ts'
+import { providerById, type ProviderId, type Rating } from '../agents.ts'
 import { t } from '../i18n.ts'
 import { BOOK_VERSION, type BookData } from './book.ts'
 import type { RatingResult } from './rating.ts'
@@ -89,9 +89,30 @@ export function directionSummary(book: BookData): { dir: Direction; n: number; r
  * (the tabs show it); they differ when the newest gave no usable assessment. The finished run only counts for its own
  * symbol and is the newest; the saved list may still belong to the previous symbol.
  */
-export function shownFor(symbol: string, finished: NewAnalysis | null, saved: NewAnalysis[]): { shown: NewAnalysis | null; newest: NewAnalysis | null } {
+export function shownFor(symbol: string, finished: NewAnalysis | null, saved: NewAnalysis[], replay = false): { shown: NewAnalysis | null; newest: NewAnalysis | null } {
   const mine = (a: NewAnalysis) => a.method === 'rating' && a.symbols[0] === symbol
-  const rest = saved.filter((a) => mine(a) && a.id !== finished?.id).sort((a, b) => b.createdAt - a.createdAt)
-  const all = finished && mine(finished) ? [finished, ...rest] : rest
+  const rest = saved.filter((a) => mine(a) && a.id !== finished?.id)
+  // In replay the latest cut-off leads (a run made later for an earlier day is not the current state), then the newest.
+  const all = replay
+    ? [...(finished && mine(finished) ? [finished] : []), ...rest].sort((a, b) => b.asOf - a.asOf || b.createdAt - a.createdAt)
+    : finished && mine(finished)
+      ? [finished, ...rest.sort((a, b) => b.createdAt - a.createdAt)]
+      : rest.sort((a, b) => b.createdAt - a.createdAt)
   return { shown: all.find((a) => headlineOf(a) !== null) ?? null, newest: all[0] ?? null }
+}
+
+/**
+ * The runs the panel may use: in replay only replay runs up to the replay time (nothing from its future); outside it
+ * all are listed, but a replay run is never the headline on its own.
+ */
+export function runsInView(saved: NewAnalysis[], replayTime: number | undefined): { listed: NewAnalysis[]; forHeadline: NewAnalysis[] } {
+  if (replayTime === undefined) return { listed: saved, forHeadline: saved.filter((a) => !a.replay) }
+  const listed = saved.filter((a) => a.replay === true && a.asOf <= replayTime)
+  return { listed, forHeadline: listed }
+}
+
+/** The question before a replay run: a backtest still costs real money with a cloud model; null for a local one. */
+export function replayAsk(provider: ProviderId, costText: string): string | null {
+  if (provider === 'ollama' || provider === 'lmstudio') return null
+  return t('Replay-Analyse starten? Das ist nur ein Backtest, kostet mit {provider} aber echtes Geld ({cost}).', { provider: t(providerById(provider).label), cost: costText })
 }

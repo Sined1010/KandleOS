@@ -4,7 +4,7 @@ import { getLang, setLang } from '../i18n.ts'
 import type { NewAnalysis } from '../../main/analysisRun.ts'
 import { BOOK_VERSION, type BookData, type BookEntry, type BookSettlement } from './book.ts'
 import type { RatingResult } from './rating.ts'
-import { counterLine, directionOf, directionSummary, headlineOf, plainSentence, shownFor, tally, tallyLine } from './simple.ts'
+import { counterLine, directionOf, directionSummary, headlineOf, plainSentence, replayAsk, runsInView, shownFor, tally, tallyLine } from './simple.ts'
 
 const both = (fn: (lang: 'de' | 'en') => void): void => {
   const before = getLang()
@@ -175,4 +175,52 @@ test('shownFor keeps the newest run with a headline and names the newest without
   assert.deepEqual(shownFor('AAPL', noLine, [v1]), { shown: null, newest: noLine })
   // After a symbol switch neither counts.
   assert.deepEqual(shownFor('MSFT', noLine, [good, v1]), { shown: null, newest: null })
+})
+
+test('runsInView: in replay only replay runs up to the replay time', () => {
+  const an = (id: string, asOf: number, replay?: true): NewAnalysis =>
+    ({ id, method: 'rating', symbols: ['AAPL'], createdAt: asOf, asOf, ratingVersion: BOOK_VERSION, rating: rr('Buy', null), ...(replay && { replay }) }) as NewAnalysis
+  const live = an('l', 50)
+  const r100 = an('a', 100, true)
+  const r200 = an('b', 200, true)
+  assert.deepEqual(runsInView([live, r100, r200], 150), { listed: [r100], forHeadline: [r100] })
+})
+
+test('runsInView: outside replay a replay run is listed but never the headline', () => {
+  const live = { id: 'l', method: 'rating', symbols: ['AAPL'], createdAt: 1, asOf: 1 } as NewAnalysis
+  const rep = { ...live, id: 'r', createdAt: 2, asOf: 2, replay: true } as NewAnalysis
+  assert.deepEqual(runsInView([live, rep], undefined), { listed: [live, rep], forHeadline: [live] })
+})
+
+test('runsInView: a replay run finished after the replay ended is no headline', () => {
+  const fin = { id: 'r', method: 'rating', symbols: ['AAPL'], createdAt: 2, asOf: 2, replay: true, ratingVersion: BOOK_VERSION, rating: rr('Buy', null) } as NewAnalysis
+  const { forHeadline } = runsInView([fin], undefined)
+  // The panel sends the finished run through the same rule before shownFor.
+  const finished = forHeadline.find((a) => a.id === fin.id) ?? null
+  assert.equal(shownFor('AAPL', finished, forHeadline).shown, null)
+})
+
+test('shownFor in replay: the latest cut-off leads, not the newest run', () => {
+  const an = (id: string, asOf: number, createdAt: number): NewAnalysis =>
+    ({ id, method: 'rating', symbols: ['AAPL'], createdAt, asOf, replay: true, ratingVersion: BOOK_VERSION, rating: rr('Buy', null) }) as NewAnalysis
+  const dec10 = an('d10', 100, 1)
+  const dec05 = an('d05', 50, 2)
+  assert.equal(shownFor('AAPL', null, [dec05, dec10], true).shown?.id, 'd10')
+  assert.equal(shownFor('AAPL', dec05, [dec10], true).newest?.id, 'd10')
+  // Same cut-off: the newer run wins; outside replay the newest run still leads.
+  assert.equal(shownFor('AAPL', null, [an('a', 100, 1), an('b', 100, 2)], true).shown?.id, 'b')
+  assert.equal(shownFor('AAPL', null, [dec05, dec10]).shown?.id, 'd05')
+})
+
+test('replayAsk: a question for cloud providers, null for local ones', () => {
+  both((l) => {
+    assert.equal(
+      replayAsk('anthropic', 'Kosten nicht bekannt'),
+      l === 'de'
+        ? 'Replay-Analyse starten? Das ist nur ein Backtest, kostet mit Claude (Anthropic) aber echtes Geld (Kosten nicht bekannt).'
+        : 'Start replay analysis? It is only a backtest, but costs real money with Claude (Anthropic) (Kosten nicht bekannt).'
+    )
+    assert.equal(replayAsk('ollama', 'x'), null)
+    assert.equal(replayAsk('lmstudio', 'x'), null)
+  })
 })

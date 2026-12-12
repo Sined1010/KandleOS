@@ -32,10 +32,9 @@ export default function AnalysisTab({ symbol, onOpenAnalysis, onSetup, onClose }
   const [keys, setKeys] = useState<Record<string, boolean>>({})
   const [saved, setSaved] = useState<Saved>([])
   const [job, setJob] = useState<Job | null>(null)
-  // The own analysis while it is built: offered only where main has it (development builds), never on the phone.
+  // The own analysis while it is built: offered only where main has it (development builds); the phone asks its PC.
   const [dev, setDev] = useState(false)
   useEffect(() => {
-    if (IS_MOBILE) return
     let live = true
     void window.api.analysis.available().then((a) => live && setDev(a))
     return () => {

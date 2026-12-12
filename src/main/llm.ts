@@ -1,6 +1,6 @@
 // Language models for the own analysis, without a package (design 2026-12-10, "Modell-Anschluss"): three formats –
 // OpenAI-compatible (OpenAI, DeepSeek, Qwen, Ollama, LM Studio), Anthropic, Google. `chat` for text, `chatTools` for
-// tool calls (stage 1c, not with Google). Main process only: keys never reach the window, and errors are scrubbed of them.
+// tool calls (stage 1c). Main process only: keys never reach the window, and errors are scrubbed of them.
 // No electron import, so node --test can load it.
 import { http, pauseLeft, type Http, type HttpInit } from '../data/http.ts'
 import { hideSecrets, LMSTUDIO_URL, OLLAMA_URL, serverRoot, type ProviderId } from '../shared/agents.ts'
@@ -182,16 +182,25 @@ export interface ToolRequest extends ChatRequest {
   timeoutMs: number
 }
 
-export const TOOL_PROVIDERS: ProviderId[] = ['anthropic', 'openai', 'deepseek', 'qwen', 'ollama', 'lmstudio']
+export const TOOL_PROVIDERS: ProviderId[] = ['anthropic', 'openai', 'google', 'deepseek', 'qwen', 'ollama', 'lmstudio']
+
+// Google's Schema subset has no additionalProperties.
+export const googleSchema = (s: unknown): unknown =>
+  Array.isArray(s)
+    ? s.map(googleSchema)
+    : s && typeof s === 'object'
+      ? Object.fromEntries(Object.entries(s).filter(([k]) => k !== 'additionalProperties').map(([k, v]) => [k, googleSchema(v)]))
+      : s
 
 /** The chat request plus the tools. No tool_choice: Anthropic's newer models refuse a forced one, Ollama knows none. */
 export function toolHttp(req: ToolRequest, key: string | null): { url: string; init: HttpInit } {
-  if (req.provider === 'google') throw new Error(t('Werkzeuge mit diesem Anbieter noch nicht möglich'))
   const { url, init } = chatHttp(req, key)
   const tools =
     req.provider === 'anthropic'
       ? req.tools.map((x) => ({ name: x.name, description: x.description, input_schema: x.parameters }))
-      : req.tools.map((x) => ({ type: 'function', function: { name: x.name, description: x.description, parameters: x.parameters } }))
+      : req.provider === 'google'
+        ? [{ functionDeclarations: req.tools.map((x) => ({ name: x.name, description: x.description, parameters: googleSchema(x.parameters) })) }]
+        : req.tools.map((x) => ({ type: 'function', function: { name: x.name, description: x.description, parameters: x.parameters } }))
   return { url, init: { ...init, timeoutMs: req.timeoutMs, body: JSON.stringify({ ...JSON.parse(init.body as string), tools }) } }
 }
 
@@ -215,7 +224,14 @@ export function readToolStep(provider: ProviderId, body: unknown): ToolStep {
     const blocks: any[] = Array.isArray(b.content) ? b.content : []
     calls = blocks.filter((c) => c?.type === 'tool_use' && typeof c.name === 'string').map((c) => ({ name: c.name, args: c.input ?? null }))
     tools = b.stop_reason === 'tool_use'
-  } else if (provider !== 'google') {
+  } else if (provider === 'google') {
+    const c = obj(Array.isArray(b.candidates) ? b.candidates[0] : null)
+    const parts: any[] = Array.isArray(c.content?.parts) ? c.content.parts : []
+    const asObject = (v: unknown) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null)
+    calls = parts.filter((p) => typeof p?.functionCall?.name === 'string').map((p) => ({ name: p.functionCall.name, args: asObject(p.functionCall.args) }))
+    // finishReason is STOP even with calls.
+    tools = calls.length > 0
+  } else {
     const choice = obj(Array.isArray(b.choices) ? b.choices[0] : null)
     const list: any[] = Array.isArray(choice.message?.tool_calls) ? choice.message.tool_calls : []
     calls = list.filter((c) => typeof c?.function?.name === 'string').map((c) => ({ name: c.function.name, args: parseArgs(c.function.arguments) }))

@@ -6,11 +6,16 @@ import { writeFileAtomic } from './atomicFile'
 import { allAnalyses, readKeys, saveAnalysis, writeKeys } from './agents'
 import { alpacaKeys, saveAlpacaKeys } from '../data/alpaca'
 import { archive } from './archive'
+import { analysisRoot, book } from './analysis'
+import { allRuns, saveRunIfNew } from './analysisFiles'
+import { checkImported } from './analysisRun'
+import type { BookKind } from '../shared/analysis/book'
 import { practice } from './practice'
 import { MAX_BACKUP_BYTES, MIN_PASSWORD, openKeys, parseBackup, sealKeys, type Backup, type BackupKeys } from './backupFormat'
 import { finnhubKey, saveFinnhubKey } from './keys'
 import { t } from '../shared/i18n'
 
+const KINDS: BookKind[] = ['live', 'replay', 'test']
 const FILTERS = [{ name: 'KandleOS', extensions: ['json'] }]
 
 function currentKeys(): BackupKeys {
@@ -39,7 +44,9 @@ export async function exportBackup(wc: WebContents, store: string | null, opts: 
     analyses: (await allAnalyses()) as Backup['analyses'],
     keys: keys && Object.keys(keys).length ? sealKeys(keys, password as string) : null,
     archive: await archive().exportData(),
-    practice: await practice().exportData()
+    practice: await practice().exportData(),
+    aiAnalyses: await allRuns(analysisRoot()),
+    decisions: Object.fromEntries(await Promise.all(KINDS.map(async (k) => [k, await book(k).exportData()])))
   }
   // The archive's raw lines are capped at 20 MB, but saved analyses share the file's limit: if both together are
   // too much, only the summary goes in, so the file can still be imported.
@@ -93,7 +100,7 @@ export async function pickBackup(wc: WebContents): Promise<BackupSummary | null>
     appVersion: backup.appVersion,
     exportedAt: backup.exportedAt,
     symbols,
-    analyses: backup.analyses.length,
+    analyses: backup.analyses.length + (backup.aiAnalyses?.length ?? 0),
     hasKeys: backup.keys !== null
   }
 }
@@ -116,4 +123,9 @@ export async function applyBackup(password: unknown, writeStore: (text: string) 
   // A backup with an archive replaces it; one from before the archive leaves the current one alone.
   if (backup.archive) await archive().importData(backup.archive)
   if (backup.practice !== undefined) await practice().importData(backup.practice)
+  for (const a of backup.aiAnalyses ?? []) {
+    const run = checkImported(a)
+    if (run) await saveRunIfNew(analysisRoot(), run)
+  }
+  for (const k of KINDS) if (backup.decisions?.[k]) await book(k).merge(backup.decisions[k], k)
 }

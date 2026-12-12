@@ -86,3 +86,14 @@ test('commonBenchmark: a value that is the index counts as having it', () => {
   assert.match(cov?.reason ?? '', none)
   assert.equal(coverageOf('watchlist', ['BTCUSDT', 'ETHUSDT'], ctx).find((r) => r.part === 'benchmark')?.symbol, 'BTCUSDT')
 })
+
+test('coverage: a past cut-off marks events partial', () => {
+  const live = { ...ctx, hasFinnhub: true }
+  const ev = (daysBack?: number) => coverageOf('risk', ['AAPL'], { ...live, daysBack }).find((r) => r.part === 'events')
+  setLang('de')
+  assert.equal(ev(0)?.state, 'full')
+  assert.equal(ev(60)?.state, 'partial')
+  assert.match(ev(60)?.reason ?? '', /30 Tage|30 days/)
+  assert.equal(coverageOf('risk', ['AAPL'], { ...ctx, daysBack: 60 }).find((r) => r.part === 'events')?.reason, 'Kein Finnhub-Schlüssel')
+  setLang('en')
+})

@@ -13,4 +13,5 @@
     <string name="analysis_public">Neues zu einer Analyse von KandleOS</string>
     <string name="analysis_failed">Analyse %1$s abgebrochen</string>
     <string name="analysis_body">Umfassende Analyse auf deinem PC – zum Lesen tippen</string>
+    <string name="analysis_body_own">KI-Analyse auf deinem PC – zum Lesen tippen</string>
 </resources>

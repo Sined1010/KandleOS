@@ -121,7 +121,7 @@ const api = {
   /** The own analysis (development builds only: without its handlers `available` is false and the rest fails). */
   analysis: {
     available: (): Promise<boolean> => ipcRenderer.invoke('analysis:available').catch(() => false),
-    coverage: (method: MethodId, symbols: string[]): Promise<CoverageRow[]> => ipcRenderer.invoke('analysis:coverage', method, symbols),
+    coverage: (method: MethodId, symbols: string[], asOf?: number): Promise<CoverageRow[]> => ipcRenderer.invoke('analysis:coverage', method, symbols, asOf),
     run: (req: RunRequest): Promise<NewAnalysis> => ipcRenderer.invoke('analysis:run', req),
     onStep: (cb: (s: Step | null) => void): (() => void) => listen('analysis:step', cb),
     cancel: (): Promise<void> => ipcRenderer.invoke('analysis:cancel'),

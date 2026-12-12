@@ -177,3 +177,68 @@ test('giveUp of an unknown id is false and writes nothing', async () => {
   assert.equal(await b.giveUp('2026-11-01_1'), false)
   await assert.rejects(readFile(join(d, 'book.jsonl'), 'utf8'))
 })
+
+const J = (...l: object[]) => l.map((x) => JSON.stringify(x)).join('\n') + '\n'
+const lesson = (id: string, text = 'Waiting paid off.') => ({ lesson: id, text, model: 'm', writtenAt: 5 })
+
+test('merge adds new entries, results and lessons, keeps what is there', async () => {
+  const d = await dir()
+  const b = createBook(d)
+  const x = entry(1)
+  const y = entry(2)
+  await b.add(x)
+  await b.settle(x.id, 5, sett(x, 5, 1))
+  const n = await b.merge(J({ entry: { ...x, reason: 'other' } }, { settled: x.id, s: sett(x, 5, 9) }, { settled: x.id, s: sett(x, 20) }, { entry: y }, lesson(x.id)), 'test')
+  assert.equal(n, 3)
+  const r = await createBook(d).read()
+  assert.equal(r.entries.find((e) => e.id === x.id)!.reason, 'because')
+  assert.equal(r.settled.find((s) => s.id === x.id && s.h === 5)!.ret, 1)
+  assert.equal(r.settled.filter((s) => s.id === x.id).length, 2)
+  assert.deepEqual(r.entries.map((e) => e.id), [x.id, y.id])
+  assert.equal(r.lessons[x.id].text, 'Waiting paid off.')
+})
+
+test('merge skips lines of another kind', async () => {
+  const d = await dir()
+  const b = createBook(d)
+  assert.equal(await b.merge(J({ entry: entry(1) }), 'live'), 0)
+  assert.equal(await b.exportData(), '')
+})
+
+test('merge skips broken lines and runs a lesson through acceptLesson', async () => {
+  const d = await dir()
+  const b = createBook(d)
+  const x = entry(1)
+  const n = await b.merge('nonsense\n' + J({ entry: x }, { settled: x.id, s: sett(x, 20) }, lesson(x.id, 'Gain was 42 % here.')), 'test')
+  assert.equal(n, 2)
+  assert.deepEqual((await b.read()).lessons, {})
+})
+
+test('merge writes once and survives a reload', async () => {
+  const d = await dir()
+  const b = createBook(d)
+  const x = entry(1)
+  assert.equal(await b.merge(J({ entry: x }, { entry: entry(2) }), 'test'), 2)
+  assert.equal(await b.merge(J({ entry: x }), 'test'), 0)
+  assert.equal((await readFile(join(d, 'book.jsonl'), 'utf8')).split('\n').filter(Boolean).length, 2)
+  assert.equal((await createBook(d).read()).entries.length, 2)
+})
+
+test('merge into an empty book restores entry, results and lesson together', async () => {
+  const d = await dir()
+  const x = entry(1)
+  assert.equal(await createBook(d).merge(J({ entry: x }, { settled: x.id, s: sett(x, 5) }, { settled: x.id, s: sett(x, 20) }, lesson(x.id)), 'test'), 4)
+  const r = await createBook(d).read()
+  assert.equal(r.entries.length, 1)
+  assert.equal(r.settled.length, 2)
+  assert.equal(r.lessons[x.id].text, 'Waiting paid off.')
+})
+
+test('exportData returns the file text', async () => {
+  const d = await dir()
+  const b = createBook(d)
+  assert.equal(await b.exportData(), '')
+  await b.add(entry(1))
+  assert.equal(await b.exportData(), await readFile(join(d, 'book.jsonl'), 'utf8'))
+  assert.equal((await b.exportData()).split('\n').filter(Boolean).length, 1)
+})

@@ -2,6 +2,7 @@
 // A backup may come from someone else, so everything read from it is checked here before backup.ts writes it.
 import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from 'node:crypto'
 import type { SavedAnalysis } from './agents'
+import type { BookKind } from '../shared/analysis/book.ts'
 import { keyEnvFor } from '../shared/agents.ts'
 import { t } from '../shared/i18n.ts'
 import { checkAnalyses } from '../shared/savedAnalysis.ts'
@@ -46,6 +47,10 @@ export interface Backup {
   archive?: { archive: string; summary: unknown }
   /** Paper-trading lines as one text; missing in older files, checked line by line when main imports it. */
   practice?: string
+  /** Saved own-analysis runs; each is checked by checkSaved when main imports it. */
+  aiAnalyses?: unknown[]
+  /** Decision book files by kind as text; checked line by line when main merges them. */
+  decisions?: Partial<Record<BookKind, string>>
 }
 
 // Fixed cost: an imported file cannot pick parameters that make deriving the key hang.
@@ -149,6 +154,8 @@ export function parseBackup(text: string): Backup {
   // A store the app would trip over at every start never gets in.
   if (store !== null && !(isObj(store) && storeShapeOk(store.state, store.version) && syncable(store.state as Record<string, unknown>, store.version as number))) return fail()
   if (!Array.isArray(v.analyses) || v.analyses.length > 10_000) return fail()
+  if (v.aiAnalyses !== undefined && (!Array.isArray(v.aiAnalyses) || v.aiAnalyses.length > 10_000)) return fail()
+  if (v.decisions !== undefined && !(isObj(v.decisions) && Object.entries(v.decisions).every(([k, x]) => (k === 'live' || k === 'replay' || k === 'test') && typeof x === 'string'))) return fail()
   const keys = v.keys
   if (keys !== null) {
     if (!isObj(keys) || keys.kdf !== 'scrypt' || keys.n !== N || keys.r !== R || keys.p !== P) return fail()
@@ -184,6 +191,8 @@ export function parseBackup(text: string): Backup {
     analyses: checkAnalyses(v.analyses),
     keys: keys as SealedKeys | null,
     ...(isObj(v.archive) && typeof v.archive.archive === 'string' && { archive: { archive: v.archive.archive, summary: v.archive.summary } }),
-    ...(typeof v.practice === 'string' && { practice: v.practice })
+    ...(typeof v.practice === 'string' && { practice: v.practice }),
+    ...(v.aiAnalyses !== undefined && { aiAnalyses: v.aiAnalyses }),
+    ...(v.decisions !== undefined && { decisions: v.decisions as Backup['decisions'] })
   }
 }

@@ -38,7 +38,7 @@ function served(symbol: string, src: SourceChoice): boolean {
 export const benchmarkReachable = (bench: string, src: SourceChoice): boolean => served(bench, src)
 const candlesOk = served
 
-export function coverageOf(method: MethodId, symbols: string[], ctx: SourceChoice & { hasFinnhub: boolean; hasFred: boolean; hasModel: boolean }): CoverageRow[] {
+export function coverageOf(method: MethodId, symbols: string[], ctx: SourceChoice & { hasFinnhub: boolean; hasFred: boolean; hasModel: boolean; daysBack?: number }): CoverageRow[] {
   // The thesis review works on a saved fact sheet and fetches nothing.
   if (method === 'thesis') return []
   const rows: CoverageRow[] = symbols.map((symbol) =>
@@ -61,17 +61,21 @@ export function coverageOf(method: MethodId, symbols: string[], ctx: SourceChoic
   )
   if (method !== 'risk' && method !== 'rating') return rows
   const s = symbols[0]
-  rows.push(
-    isCrypto(s)
-      ? { part: 'events', state: 'none', reason: t('Keine Insider-Daten für Krypto') }
-      : GERMAN.test(s)
-        ? { part: 'events', state: 'partial', reason: t('Insider nur bei deutschen Unternehmen (BaFin), keine Schlagzeilen') }
-        : alpacaKnows(s)
-          ? ctx.hasFinnhub
-            ? { part: 'events', state: 'full' }
-            : { part: 'events', state: 'partial', reason: t('Kein Finnhub-Schlüssel') }
-          : { part: 'events', state: 'none', reason: t('Für diese Börse gibt es keine offene Quelle.') }
-  )
+  const events: CoverageRow = isCrypto(s)
+    ? { part: 'events', state: 'none', reason: t('Keine Insider-Daten für Krypto') }
+    : GERMAN.test(s)
+      ? { part: 'events', state: 'partial', reason: t('Insider nur bei deutschen Unternehmen (BaFin), keine Schlagzeilen') }
+      : alpacaKnows(s)
+        ? ctx.hasFinnhub
+          ? { part: 'events', state: 'full' }
+          : { part: 'events', state: 'partial', reason: t('Kein Finnhub-Schlüssel') }
+        : { part: 'events', state: 'none', reason: t('Für diese Börse gibt es keine offene Quelle.') }
+  // Past cut-off: news reach 30 days back and insider/8-K 12 months from today, so a full row is only partial.
+  if (events.state === 'full' && (ctx.daysBack ?? 0) >= 1) {
+    events.state = 'partial'
+    events.reason = t('Nachrichten nur für die letzten 30 Tage, Insider und 8-K für 12 Monate')
+  }
+  rows.push(events)
   rows.push(ctx.hasFred ? { part: 'riskFree', state: 'full' } : { part: 'riskFree', state: 'none', reason: t('Kein FRED-Schlüssel: Kennzahlen ohne Zins') })
   return method === 'rating' ? [...rows, forecast] : rows
 }

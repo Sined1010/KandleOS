@@ -2,7 +2,7 @@
 // forecast archive and TradingAgents. A fixed list; everything else (setup, LLM keys, clearing the archive) is
 // refused. The callees check their inputs as they do for the window's IPC.
 import { isinValid } from '../data/isin.ts'
-import { modelsFor, serverUrlFor, type ProviderId } from '../shared/agents.ts'
+import { modelsFor, serverUrlFor, serverUrlOf, type ProviderId } from '../shared/agents.ts'
 import { t } from '../shared/i18n.ts'
 import { TF_SECONDS, type Timeframe } from '../shared/types.ts'
 
@@ -17,6 +17,7 @@ interface PcAgentsConfig {
   debateRounds?: unknown
   ollamaUrl?: string
   lmstudioUrl?: string
+  followUp?: boolean
 }
 
 export interface RemoteDeps {
@@ -36,6 +37,20 @@ export interface RemoteDeps {
     job(started?: number): unknown
     cancel(): void
     results(symbol: unknown): Promise<unknown[]>
+  }
+  /** Own AI analysis (development builds only); without it every analysis.* op is unknown. */
+  analysis?: {
+    /** The PC window's forecast setting "calibrate". */
+    calibrate(): boolean
+    start(req: unknown, device: string): { started: number }
+    job(started?: number): unknown
+    cancel(): void
+    coverage(method: unknown, symbols: unknown): Promise<unknown>
+    list(symbol: unknown): Promise<unknown>
+    listFolder(id: unknown): Promise<unknown>
+    book(kind: unknown): Promise<unknown>
+    settle(kind: unknown): Promise<unknown>
+    giveUp(kind: unknown, id: unknown): Promise<unknown>
   }
   /** BaFin's insider dealings of a German ISIN, fetched for a phone whose own request BaFin's headers break. */
   bafin(isin: string): Promise<unknown>
@@ -124,6 +139,43 @@ export function createRemoteOps(deps: RemoteDeps): (op: string, args: unknown, d
       if (typeof isin !== 'string' || !isin.startsWith('DE') || !isinValid(isin)) throw new Error('bad-isin')
       return deps.bafin(isin)
     }
+  }
+
+  const an = deps.analysis
+  if (an) {
+    const o = (v: unknown) => (v ?? {}) as Record<string, unknown>
+    Object.assign(ops, {
+      'analysis.available': () => true,
+      'analysis.coverage': (a: unknown) => an.coverage(o(a).method, o(a).symbols),
+      'analysis.start': (req: unknown, device: string) => {
+        // Provider, model, server, follow-up and calibration are the PC's; replay dates and the live book never come from a phone.
+        const c = deps.agents.config() as PcAgentsConfig | null
+        if (!c?.provider) throw new Error(t('KI-Analyse am PC noch nicht eingerichtet'))
+        const r = o(req)
+        return an.start(
+          {
+            method: r.method,
+            symbols: r.symbols,
+            sourceId: r.sourceId,
+            folderId: r.folderId,
+            ...(r.book === 'test' && { book: 'test' }),
+            provider: c.provider,
+            model: modelsFor(c.provider, c.models?.[c.provider]).deep,
+            ...serverUrlOf({ ...c, provider: c.provider }),
+            ...(c.followUp === false && { followUp: false }),
+            calibrate: an.calibrate()
+          },
+          device
+        )
+      },
+      'analysis.job': (started: unknown) => an.job(Number.isFinite(started) ? (started as number) : undefined),
+      'analysis.cancel': () => an.cancel(),
+      'analysis.list': (symbol: unknown) => an.list(symbol),
+      'analysis.listFolder': (id: unknown) => an.listFolder(id),
+      'analysis.book': (kind: unknown) => an.book(kind),
+      'analysis.settle': (kind: unknown) => an.settle(kind),
+      'analysis.giveUp': (a: unknown) => an.giveUp(o(a).kind, o(a).id)
+    })
   }
 
   return async (op, args, device) => {

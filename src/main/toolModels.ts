@@ -35,7 +35,7 @@ export function createToolModels(
 
   return {
     async can(provider: ProviderId, model: string, serverUrl?: string): Promise<ToolsAnswer> {
-      // The provider is the cause here (Google), not the model.
+      // The provider is the cause here (one outside TOOL_PROVIDERS), not the model.
       if (!TOOL_PROVIDERS.includes(provider)) return { ok: false, reason: t('Werkzeuge mit diesem Anbieter noch nicht möglich') }
       if (provider !== 'ollama' && provider !== 'lmstudio') return { ok: true }
       const key = `${provider}|${model}`

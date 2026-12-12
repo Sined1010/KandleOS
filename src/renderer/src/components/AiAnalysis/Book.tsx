@@ -3,6 +3,7 @@ import { canGiveUp, type BookKind, type BookView } from '../../../../shared/anal
 import { RATING_LABEL } from '../../../../shared/analysis/rating'
 import { directionSummary, type Direction } from '../../../../shared/analysis/simple'
 import { locale, msg, t } from '../../../../shared/i18n'
+import { ask } from '../../../../mobile/MessageBox'
 import { fixed, formatChange, ipcError } from '../../lib/format'
 import { basisText } from './labels'
 
@@ -46,7 +47,7 @@ export default function Book({ running }: { running: boolean }) {
   useEffect(() => load(kind, !running), [running]) // eslint-disable-line react-hooks/exhaustive-deps -- reloads on start and end of a run
 
   const giveUp = async (id: string) => {
-    if (!confirm(t('Eintrag aufgeben? Er wird dann nie abgerechnet.'))) return
+    if (!(await ask(t('Eintrag aufgeben? Er wird dann nie abgerechnet.'), t('Aufgeben')))) return
     try {
       await window.api.analysis.giveUp(kind, id)
     } catch (e) {

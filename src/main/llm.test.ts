@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { fetchHttp, setHttp } from '../data/http.ts'
-import { chat, chatHttp, chatTools, readChat, readToolStep, stripThinking, toolHttp, waitForPause, type ChatRequest, type ToolRequest } from './llm.ts'
+import { chat, chatHttp, chatTools, readChat, readToolStep, stripThinking, toolHttp, googleSchema, waitForPause, type ChatRequest, type ToolRequest } from './llm.ts'
 
 const msgs: ChatRequest['messages'] = [
   { role: 'system', content: 'Regeln' },
@@ -131,8 +131,41 @@ test('toolHttp adds openai-style tools for lmstudio', () => {
   assert.equal(b.max_tokens, 100)
 })
 
-test('toolHttp refuses google', () => {
-  assert.throws(() => toolHttp(toolReq('google'), 'K'), /Werkzeuge|Tools/)
+const noAdditional = { type: 'object', properties: { symbol: { type: 'string' } }, required: ['symbol'] }
+
+test('toolHttp sends Google function declarations', () => {
+  const { url, init } = toolHttp(toolReq('google'), 'K')
+  assert.equal(url, chatHttp(req('google'), 'K').url)
+  assert.equal(init.timeoutMs, 60_000)
+  const b = body(init)
+  assert.deepEqual(b.tools, [{ functionDeclarations: tools.map((x) => ({ name: x.name, description: x.description, parameters: noAdditional })) }])
+  assert.equal('toolConfig' in b, false)
+})
+
+test('googleSchema drops additionalProperties at every level', () => {
+  const s = { type: 'object', properties: { a: { type: 'object', properties: {}, additionalProperties: false } }, required: ['a'], additionalProperties: false }
+  assert.deepEqual(googleSchema(s), { type: 'object', properties: { a: { type: 'object', properties: {} } }, required: ['a'] })
+})
+
+test('readToolStep reads Google function calls', () => {
+  const s = readToolStep('google', {
+    candidates: [{ content: { parts: [{ text: 'x' }, { functionCall: { id: '8f2b', name: 'news', args: { symbol: 'MSFT' } }, thoughtSignature: 'abc' }] }, finishReason: 'STOP' }],
+    usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5 }
+  })
+  assert.deepEqual(s, { calls: [{ name: 'news', args: { symbol: 'MSFT' } }], text: 'x', stop: 'tools', tokensIn: 10, tokensOut: 5 })
+})
+
+test('Google without calls is a plain stop', () => {
+  const s = readToolStep('google', { candidates: [{ content: { parts: [{ text: 'fertig' }] }, finishReason: 'STOP' }] })
+  assert.deepEqual([s.calls, s.stop], [[], 'end'])
+})
+
+test('a malformed Google call ends the follow-up', () => {
+  const s = readToolStep('google', { candidates: [{ finishReason: 'MALFORMED_FUNCTION_CALL' }] })
+  assert.deepEqual([s.calls, s.stop], [[], 'other'])
+  const part = (functionCall: unknown) => readToolStep('google', { candidates: [{ content: { parts: [{ functionCall }] }, finishReason: 'STOP' }] }).calls
+  assert.deepEqual(part({ name: 'news' }), [{ name: 'news', args: null }])
+  assert.deepEqual(part({ name: 'news', args: 'text' }), [{ name: 'news', args: null }])
 })
 
 test('readToolStep reads anthropic tool_use', () => {

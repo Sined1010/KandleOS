@@ -1,7 +1,7 @@
 // The follow-up after the first fact sheet: the model may ask for a few more figures with the tools of tools.ts.
 // It never costs the analysis: an error, a timeout or a reached limit only ends it, with a note for the report.
 import { eventsAsOf } from '../data/analysisData.ts'
-import { asOfDay, isGap, type Daily, type Gap } from '../shared/analysis/asof.ts'
+import { asOfDay, daysBack, isGap, type Daily, type Gap } from '../shared/analysis/asof.ts'
 import type { FactSheet } from '../shared/analysis/facts.ts'
 import { followUpMessages } from '../shared/analysis/prompts.ts'
 import { alreadyAsked, checkCall, FETCH_REASONS, fillNews, fillPeer, fillReturn, FOLLOW_UP, type CallLog } from '../shared/analysis/tools.ts'
@@ -69,6 +69,7 @@ export async function followUp(sheet: FactSheet, loaded: Map<string, Daily>, dep
     // Some local servers send calls with a plain stop: only the calls decide.
     if (!step.calls.length) {
       if (step.stop === 'length') stopped = t('Nachholen abgebrochen: Antwort zu lang')
+      else if (step.stop === 'other') stopped = t('Nachholen abgebrochen: Antwort des Modells nicht lesbar')
       break
     }
 
@@ -109,10 +110,11 @@ export async function followUp(sheet: FactSheet, loaded: Map<string, Daily>, dep
         } else if (ok.name === 'news') {
           // A second ask for the same symbol is a repeat above, so its events are loaded at most once per run.
           const tz = loaded.get(ok.symbol)?.timeZone
-          const ev = eventsAsOf(await deps.events(ok.symbol), sheet.asOf, sheet.asOf, tz)
-          // Missing is unknown, never "no further headlines".
-          if (ev.missing.includes('news')) done([], FETCH_REASONS.newsUnavailable())
-          else if (fillNews(sheet, ev.news, tz)) log('added', [], undefined, args)
+          const now = Math.floor(deps.now() / 1000)
+          const ev = eventsAsOf(await deps.events(ok.symbol), sheet.asOf, now, tz)
+          // A partial window still holds headlines up to the cut-off; only when there are none, missing is unknown, never "no further headlines".
+          if (fillNews(sheet, ev.news, tz)) log('added', [], undefined, args)
+          else if (ev.missing.includes('news')) done([], (daysBack(sheet.asOf, now) >= 1 && ev.gaps[ev.missing.indexOf('news')]?.reason) || FETCH_REASONS.newsUnavailable())
           else done([], FETCH_REASONS.noMoreNews())
         } else {
           const d = loaded.get(ok.symbol)

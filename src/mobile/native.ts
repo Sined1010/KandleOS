@@ -18,7 +18,7 @@ export interface KandleNativePlugin {
   /** Triggers the background check found since the last call. */
   takeTriggered(): Promise<{ list: NativeTrigger[] }>
   /** Background check "analysis done?" for a run this phone started on the PC (AnalysisWorker.java). */
-  watchAnalysis(o: { symbol: string; started: number }): Promise<void>
+  watchAnalysis(o: { symbol: string; started: number; op?: 'agents.job' | 'analysis.job' }): Promise<void>
   unwatchAnalysis(): Promise<void>
   /** Empties a text clipboard after pairing with a pasted code (it holds the pairing secret). */
   clearClipboard(): Promise<void>

@@ -212,3 +212,12 @@ test('the reply to each answered op names that op', async () => {
   assert.equal(await op(job), 'agents.job')
   assert.equal(await op(hello), 'hello')
 })
+
+test('analysis.job does not use up its counter either', async () => {
+  const { state, seal } = await paired()
+  const job = await handleRequest(await seal(10, 'analysis.job'), state, jobCtx())
+  assert.ok(job.reply)
+  assert.equal(job.state, state)
+  const hello = await handleRequest(await seal(9, 'hello'), job.state, ctx(700))
+  assert.ok(hello.reply)
+})

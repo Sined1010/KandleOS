@@ -3,7 +3,8 @@
 // tests can point it at a temporary folder.
 import { appendFile, mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { parseBookEntry, parseBookSettlement, type BookData, type BookEntry, type BookSettlement } from '../shared/analysis/book.ts'
+import { parseBookEntry, parseBookSettlement, type BookData, type BookEntry, type BookKind, type BookSettlement } from '../shared/analysis/book.ts'
+import { acceptLesson } from '../shared/analysis/lessons.ts'
 
 type Lesson = { text: string; model: string; writtenAt: number }
 type Line =
@@ -85,14 +86,14 @@ export function createBook(dir: string) {
     }
   }
 
-  async function append(line: Line): Promise<void> {
+  async function append(...lines: Line[]): Promise<void> {
     await mkdir(dir, { recursive: true })
-    const text = (endsWithNewline ? '' : '\n') + JSON.stringify(line) + '\n'
+    const text = (endsWithNewline ? '' : '\n') + lines.map((l) => JSON.stringify(l) + '\n').join('')
     // A write that fails half way may leave a torn line; the next one then starts on a fresh line (blank lines are skipped).
     endsWithNewline = false
     await appendFile(file, text, 'utf8')
     endsWithNewline = true
-    apply(line)
+    for (const l of lines) apply(l)
   }
 
   const open = (e: BookEntry, h: 5 | 20) => !results.has(`${e.id}#${h}`)
@@ -138,6 +139,48 @@ export function createBook(dir: string) {
         if (!t || !lessonOk(id)) return
         const line = parseLine(JSON.stringify({ lesson: id, text: t, model, writtenAt }))
         if (line) await append(line)
+      }),
+    /** The file text as it is, for a backup; '' without a file. */
+    exportData: () =>
+      serial(() =>
+        readFile(file, 'utf8').catch((e: NodeJS.ErrnoException) => {
+          if (e.code === 'ENOENT') return ''
+          throw e
+        })
+      ),
+    /** Takes the new, fitting lines of a backup text (own kind only); nothing there is overwritten. Returns how many were new. */
+    merge: (text: string, kind: BookKind) =>
+      serial(async () => {
+        // Lines taken earlier in this text count for later ones.
+        const ids = new Set(entries.keys())
+        const res = new Set(results.keys())
+        const les = new Set(lessons.keys())
+        const s20 = new Set([...results].filter(([k, r]) => k.endsWith('#20') && 's' in r).map(([k]) => k.slice(0, -3)))
+        const fresh: Line[] = []
+        for (const l of text.split('\n')) {
+          const line = l.trim() ? parseLine(l) : null
+          if (!line) continue
+          if ('entry' in line) {
+            if (line.entry.book !== kind || ids.has(line.entry.id)) continue
+            ids.add(line.entry.id)
+            fresh.push(line)
+          } else if ('settled' in line || 'dropped' in line) {
+            const id = 'settled' in line ? line.settled : line.dropped
+            const key = `${id}#${'settled' in line ? line.s.h : line.h}`
+            if (!ids.has(id) || res.has(key)) continue
+            res.add(key)
+            if ('settled' in line && line.s.h === 20) s20.add(id)
+            fresh.push(line)
+          } else {
+            // The language of a lesson is unknown: either one may accept it.
+            const t = acceptLesson(line.text, 'de') ?? acceptLesson(line.text, 'en')
+            if (!t || les.has(line.lesson) || !s20.has(line.lesson)) continue
+            les.add(line.lesson)
+            fresh.push({ ...line, text: t })
+          }
+        }
+        if (fresh.length) await append(...fresh)
+        return fresh.length
       }),
     read: (symbol?: string) =>
       serial(async (): Promise<BookData> => {

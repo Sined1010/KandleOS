@@ -141,3 +141,87 @@ test('events.bafin: German ISINs only', async () => {
   for (const bad of ['US0378331005', 'DE0007164601', '', null, { isin: 'DE0007164600' }]) await assert.rejects(ops('events.bafin', bad, 'phone'))
   assert.deepEqual(asked, ['DE0007164600'])
 })
+
+function analysisDeps(over: Record<string, unknown> = {}) {
+  const calls: unknown[][] = []
+  const rec = (name: string, ret: unknown = null) => (...a: unknown[]) => (calls.push([name, ...a]), ret)
+  const analysis = {
+    calibrate: () => true,
+    start: rec('start', { started: 7 }),
+    job: rec('job'),
+    cancel: rec('cancel'),
+    coverage: rec('coverage', []),
+    list: rec('list', []),
+    listFolder: rec('listFolder', []),
+    book: rec('book'),
+    settle: rec('settle'),
+    giveUp: rec('giveUp', true),
+    ...over
+  }
+  return { calls, analysis: analysis as unknown as NonNullable<RemoteDeps['analysis']> }
+}
+
+test('without analysis deps every analysis op is unknown', async () => {
+  const op = createRemoteOps(deps())
+  for (const n of ['available', 'start', 'job', 'cancel', 'coverage', 'list', 'listFolder', 'book', 'settle', 'giveUp'])
+    await assert.rejects(op(`analysis.${n}`, null, 'dev'), /unknown-op/)
+})
+
+test('analysis.available is true when the deps exist', async () => {
+  assert.equal(await createRemoteOps(deps({ analysis: analysisDeps().analysis }))('analysis.available', null, 'dev'), true)
+})
+
+test('analysis.start takes provider, model, server and follow-up from the PC', async () => {
+  const { calls, analysis } = analysisDeps()
+  const config = { provider: 'ollama', models: {}, followUp: false, ollamaUrl: 'http://localhost:11434' }
+  const op = createRemoteOps(deps({ analysis, agents: { ...deps().agents, config: () => config } }))
+  const phone = { method: 'single', symbols: ['AAPL'], sourceId: 's1', folderId: 'f1', provider: 'openai', model: 'x', serverUrl: 'http://evil', ollamaUrl: 'http://evil', asOf: 1, book: 'replay', followUp: true, calibrate: false }
+  assert.deepEqual(await op('analysis.start', phone, 'phone-1'), { started: 7 })
+  assert.deepEqual(calls, [['start', { method: 'single', symbols: ['AAPL'], sourceId: 's1', folderId: 'f1', provider: 'ollama', model: 'glm-4.7-flash:latest', serverUrl: 'http://localhost:11434', followUp: false, calibrate: true }, 'phone-1']])
+})
+
+test('analysis.start leaves follow-up out unless the PC turned it off, and lets book test through', async () => {
+  const { calls, analysis } = analysisDeps({ calibrate: () => false })
+  const op = createRemoteOps(deps({ analysis, agents: { ...deps().agents, config: () => ({ provider: 'ollama', models: {} }) } }))
+  await op('analysis.start', { method: 'single', symbols: ['AAPL'], book: 'test' }, 'p')
+  await op('analysis.start', { method: 'single', symbols: ['AAPL'], book: 'live' }, 'p')
+  const [a, b] = calls.map((c) => c[1] as Record<string, unknown>)
+  assert.equal(a.book, 'test')
+  assert.equal('followUp' in a, false)
+  assert.equal(a.calibrate, false)
+  assert.equal('book' in b, false)
+})
+
+test('analysis.start without PC setup says so', async () => {
+  const { calls, analysis } = analysisDeps()
+  const op = createRemoteOps(deps({ analysis, agents: { ...deps().agents, config: () => null } }))
+  await assert.rejects(op('analysis.start', { method: 'single', symbols: ['AAPL'] }, 'p'), /KI-Analyse am PC noch nicht eingerichtet|AI analysis not set up on the PC yet/)
+  assert.equal(calls.length, 0)
+})
+
+test('analysis ops pass only what they need and take no asOf from the phone', async () => {
+  const { calls, analysis } = analysisDeps()
+  const op = createRemoteOps(deps({ analysis }))
+  await op('analysis.job', 1700, 'p')
+  await op('analysis.job', { evil: 1 }, 'p')
+  await op('analysis.coverage', { method: 'single', symbols: ['AAPL'], asOf: 5 }, 'p')
+  await op('analysis.list', 'AAPL', 'p')
+  await op('analysis.listFolder', 'f1', 'p')
+  await op('analysis.book', 'test', 'p')
+  await op('analysis.settle', 'test', 'p')
+  await op('analysis.giveUp', { kind: 'test', id: 'a1', extra: 1 }, 'p')
+  await op('analysis.cancel', null, 'p')
+  assert.deepEqual(calls, [
+    ['job', 1700], ['job', undefined], ['coverage', 'single', ['AAPL']], ['list', 'AAPL'], ['listFolder', 'f1'],
+    ['book', 'test'], ['settle', 'test'], ['giveUp', 'test', 'a1'], ['cancel']
+  ])
+})
+
+test('analysis.start sends a custom LM Studio address as serverUrl, the field the own analysis reads', async () => {
+  const { calls, analysis } = analysisDeps()
+  const op = createRemoteOps(deps({ analysis, agents: { ...deps().agents, config: () => ({ provider: 'lmstudio', models: {}, lmstudioUrl: 'http://192.168.1.5:4321' }) } }))
+  await op('analysis.start', { method: 'single', symbols: ['AAPL'] }, 'p')
+  const sent = calls[0][1] as Record<string, unknown>
+  assert.equal(sent.serverUrl, 'http://192.168.1.5:4321')
+  assert.equal('lmstudioUrl' in sent, false)
+})

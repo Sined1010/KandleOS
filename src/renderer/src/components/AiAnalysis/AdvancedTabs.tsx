@@ -4,7 +4,7 @@ import { providerById } from '../../../../shared/agents'
 import { BOOK_VERSION } from '../../../../shared/analysis/book'
 import type { MethodId } from '../../../../shared/analysis/coverage'
 import { HORIZON_LABEL, RATING_LABEL } from '../../../../shared/analysis/rating'
-import { plainSentence } from '../../../../shared/analysis/simple'
+import { plainSentence, runsInView } from '../../../../shared/analysis/simple'
 import { locale, msg, t } from '../../../../shared/i18n'
 import { fixed } from '../../lib/format'
 import { renderMarkdown } from '../../lib/markdown'
@@ -40,7 +40,7 @@ function Line({ label, text, missing }: { label: string; text: string | null | u
 }
 
 /** „Für Fortgeschrittene“: report, its fact sheet, the decision book and the other methods. */
-export default function AdvancedTabs({ symbol, shown, toReport, running, test, onTest, onRun, line }: { symbol: string; shown: NewAnalysis | null; toReport: number; running: boolean; test: boolean; onTest(on: boolean): void; onRun(req: Omit<RunRequest, 'provider' | 'model'>): Promise<NewAnalysis | null>; line(method: MethodId, past: NewAnalysis[]): string }) {
+export default function AdvancedTabs({ symbol, shown, toReport, running, test, onTest, onRun, line, replayTime }: { symbol: string; shown: NewAnalysis | null; toReport: number; running: boolean; test: boolean; onTest(on: boolean): void; onRun(req: Omit<RunRequest, 'provider' | 'model'>, past?: NewAnalysis[]): Promise<NewAnalysis | null>; line(method: MethodId, past: NewAnalysis[]): string; replayTime?: number }) {
   const [tab, setTab] = useState<Tab>('report')
   // A watchlist run is not listed under the chart's symbol: it overrides `shown` until that changes.
   const [folderShown, setFolderShown] = useState<NewAnalysis | null>(null)
@@ -52,7 +52,8 @@ export default function AdvancedTabs({ symbol, shown, toReport, running, test, o
     setFolderShown(null)
   }, [toReport])
 
-  const a = folderShown ?? shown
+  // A live watchlist run, or one after the replay time, must not stay shown in replay.
+  const a = (folderShown && runsInView([folderShown], replayTime).listed[0]) ?? shown
   const html = useMemo(() => (a ? renderMarkdown(a.report) : ''), [a])
   const r = a?.rating
   // Only runs with the simple part (current rating version) had the lines asked for.
@@ -138,7 +139,7 @@ export default function AdvancedTabs({ symbol, shown, toReport, running, test, o
         </div>
       )}
 
-      {tab === 'book' && <Book running={running} />}
+      {tab === 'book' && (replayTime === undefined ? <Book running={running} /> : <p className="text-muted">{t('Im Replay ausgeblendet – das Buch enthält Ergebnisse nach dem Stichtag.')}</p>)}
 
       {/* Stays mounted, so a watchlist run started here still finds its result when another tab is open. */}
       <div hidden={tab !== 'more'}>
@@ -148,8 +149,9 @@ export default function AdvancedTabs({ symbol, shown, toReport, running, test, o
           test={test}
           onTest={onTest}
           line={line}
+          replayTime={replayTime}
           // A failed or cancelled run leaves the tab as it is; a watchlist result comes through onShow.
-          onRun={(req) => void onRun(req).then((x) => x && setTab('report'))}
+          onRun={(req, past) => void onRun(req, past).then((x) => x && setTab('report'))}
           onShow={(x) => {
             setFolderShown(x)
             setTab('report')

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { NewAnalysis, RunRequest } from '../../../../main/analysisRun'
 import type { CoverageRow, MethodId } from '../../../../shared/analysis/coverage'
+import { runsInView } from '../../../../shared/analysis/simple'
 import { WATCH_MAX, WATCH_MIN } from '../../../../shared/analysis/watchlist'
 import { locale, msg, t } from '../../../../shared/i18n'
 import { fixed } from '../../lib/format'
@@ -24,10 +25,16 @@ const dateOf = (sec: number) => new Date(sec * 1000).toLocaleDateString(locale()
 const dateTime = (ms: number) => new Date(ms).toLocaleString(locale(), { dateStyle: 'short', timeStyle: 'short' })
 
 /** The other methods with their inputs; a watchlist run is listed under its folder, and picking one shows it. */
-export default function MoreAnalyses({ symbol, running, test, onTest, onRun, onShow, line }: { symbol: string; running: boolean; test: boolean; onTest(on: boolean): void; onRun(req: Omit<RunRequest, 'provider' | 'model'>): void; onShow(a: NewAnalysis): void; line(method: MethodId, past: NewAnalysis[]): string }) {
+export default function MoreAnalyses({ symbol, running, test, onTest, onRun, onShow, line, replayTime }: { symbol: string; running: boolean; test: boolean; onTest(on: boolean): void; onRun(req: Omit<RunRequest, 'provider' | 'model'>, past: NewAnalysis[]): void; onShow(a: NewAnalysis): void; line(method: MethodId, past: NewAnalysis[]): string; replayTime?: number }) {
   const followUpOn = useStore((s) => s.agentsConfig.followUp !== false)
   const folders = useStore((s) => s.folders)
-  const [method, setMethod] = useState<MethodId>('technical')
+  const [chosen, setMethod] = useState<MethodId>('technical')
+  const replay = replayTime !== undefined
+  const asOf = replay ? Math.floor(replayTime) : undefined
+  // Coverage only knows whole days back: one ask per replay day, not one per step.
+  const asOfDay = asOf === undefined ? undefined : Math.floor(asOf / 86400)
+  // A thesis review keeps its source's cut-off, so there is none in replay (also when it was chosen before).
+  const method = replay && chosen === 'thesis' ? 'technical' : chosen
   const [others, setOthers] = useState('')
   const [folderId, setFolderId] = useState('')
   const [rows, setRows] = useState<CoverageRow[]>([])
@@ -47,14 +54,14 @@ export default function MoreAnalyses({ symbol, running, test, onTest, onRun, onS
   useEffect(() => setSourceId(null), [symbol])
   useEffect(() => {
     let live = true
-    void window.api.analysis.coverage(method, symbols).then(
+    void window.api.analysis.coverage(method, symbols, asOf).then(
       (r) => live && setRows(r),
       () => live && setRows([])
     )
     return () => {
       live = false
     }
-  }, [method, symbols])
+  }, [method, symbols, asOfDay]) // eslint-disable-line react-hooks/exhaustive-deps -- asOf counts per day (asOfDay)
   useEffect(() => {
     if (running) return
     let live = true
@@ -89,20 +96,24 @@ export default function MoreAnalyses({ symbol, running, test, onTest, onRun, onS
   const reviewable = saved.filter((a) => a.raw && REVIEWABLE.includes(a.method))
   const needsSource = method === 'thesis' && !reviewable.some((a) => a.id === sourceId)
   const blocked = running || (method === 'compare' && symbols.length < 2) || (method === 'watchlist' && (!folder || symbols.length < WATCH_MIN || symbols.length > WATCH_MAX)) || needsSource
+  const shownFolderRuns = runsInView(folderRuns, replayTime).listed
   const start = () => {
     if (method === 'watchlist' && folder) before.current = { folder: folder.id, ids: new Set(folderRuns.map((a) => a.id)) }
-    onRun({
-      method,
-      symbols,
-      ...(method === 'thesis' && sourceId ? { sourceId } : {}),
-      ...(method === 'watchlist' && folder ? { folderId: folder.id } : {})
-    })
+    onRun(
+      {
+        method,
+        symbols,
+        ...(method === 'thesis' && sourceId ? { sourceId } : {}),
+        ...(method === 'watchlist' && folder ? { folderId: folder.id } : {})
+      },
+      method === 'watchlist' ? folderRuns : saved
+    )
   }
 
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap gap-1" role="radiogroup" aria-label={t('Methode')}>
-        {METHODS.map((id) => (
+        {(replay ? METHODS.filter((id) => id !== 'thesis') : METHODS).map((id) => (
           <button key={id} role="radio" aria-checked={method === id} disabled={running} onClick={() => setMethod(id)} className={CHIP(method === id)}>
             {t(METHOD[id])}
           </button>
@@ -137,6 +148,7 @@ export default function MoreAnalyses({ symbol, running, test, onTest, onRun, onS
           {reviewable.map((a) => (
             <button key={a.id} role="radio" aria-checked={sourceId === a.id} disabled={running} onClick={() => setSourceId(a.id)} className={CHIP(sourceId === a.id)}>
               {t(METHOD[a.method])} · {dateOf(a.asOf)}
+              {a.replay && ` · ${t('Replay')}`}
             </button>
           ))}
         </div>
@@ -154,24 +166,29 @@ export default function MoreAnalyses({ symbol, running, test, onTest, onRun, onS
           </p>
         ))}
       </div>
-      <label className="flex items-center gap-2 text-slate-300" data-hint={t('Läufe gehen in ein eigenes Test-Buch und liefern den Live-Läufen nie Lehren.')} aria-description={t('Läufe gehen in ein eigenes Test-Buch und liefern den Live-Läufen nie Lehren.')}>
-        <input type="checkbox" checked={test} disabled={running} onChange={(e) => onTest(e.target.checked)} />
-        {t('Test-Lauf (eigenes Buch)')}
-      </label>
+      {/* A replay run goes to the replay book. */}
+      {!replay && (
+        <label className="flex items-center gap-2 text-slate-300" data-hint={t('Läufe gehen in ein eigenes Test-Buch und liefern den Live-Läufen nie Lehren.')} aria-description={t('Läufe gehen in ein eigenes Test-Buch und liefern den Live-Läufen nie Lehren.')}>
+          <input type="checkbox" checked={test} disabled={running} onChange={(e) => onTest(e.target.checked)} />
+          {t('Test-Lauf (eigenes Buch)')}
+        </label>
+      )}
       {!NO_FOLLOW_UP.includes(method) && <p className="text-[11px] text-muted">{followUpOn ? t('Nachholen: an (Einstellungen)') : t('Nachholen: aus (Einstellungen)')}</p>}
       {/* Watchlist runs are listed under their folder, not this symbol. */}
       <p className="text-[11px] leading-snug text-muted">{line(method, method === 'watchlist' ? folderRuns : saved)}</p>
+      {replay && <p className="text-[11px] leading-snug text-muted">{t('Replay-Analyse: nur ein Rückblick (Backtest). Mit einem Cloud-Modell kostet sie trotzdem echtes Geld.')}</p>}
       <button onClick={start} disabled={blocked} className="w-full rounded-lg bg-brand px-3 py-1.5 font-semibold text-white shadow-glow hover:brightness-110 disabled:opacity-50">
         {t('Analyse starten')}
       </button>
-      {method === 'watchlist' && folderRuns.length > 0 && (
-        <select value="" onChange={(e) => onShow(folderRuns.find((a) => a.id === e.target.value)!)} className={FIELD} aria-label={t('Gespeicherte Analysen')}>
+      {method === 'watchlist' && shownFolderRuns.length > 0 && (
+        <select value="" onChange={(e) => onShow(shownFolderRuns.find((a) => a.id === e.target.value)!)} className={FIELD} aria-label={t('Gespeicherte Analysen')}>
           <option value="" disabled>
             {t('Gespeicherte Analysen')}
           </option>
-          {folderRuns.map((a) => (
+          {shownFolderRuns.map((a) => (
             <option key={a.id} value={a.id}>
               {dateTime(a.createdAt)} · {a.symbols.join(', ')}
+              {a.replay && !replay && ` · ${t('Replay')}`}
             </option>
           ))}
         </select>

@@ -167,6 +167,10 @@ export function riskSheet(d: Daily, bench: Daily | Gap, rf: Rate, ev: Events, as
   return s
 }
 
+/** Look-back windows of fillRisk, in days; the data window check of eventsAsOf uses the same. */
+export const INSIDER_DAYS = 90
+export const FILING_DAYS = 30
+
 export function fillRisk(s: FactSheet, d: Daily, bench: Daily | Gap, rf: Rate, ev: Events, asOf: number): void {
   const series = yearSeries(d)
   const rate = isGap(rf) ? 0 : rf.pct
@@ -220,13 +224,13 @@ export function fillRisk(s: FactSheet, d: Daily, bench: Daily | Gap, rf: Rate, e
   const day = asOfDay(asOf, d.timeZone)
   const since = (days: number) => asOfDay(asOf - days * 86400, d.timeZone)
   if (!isCrypto(d.symbol)) {
-    const recent = ev.deals.filter((x) => x.published > since(90) && x.published <= day)
+    const recent = ev.deals.filter((x) => x.published > since(INSIDER_DAYS) && x.published <= day)
     const evAt = { source: recent[0]?.source ?? t('Insider'), date: day }
     if (!ev.missing?.includes('insider')) {
       addFact(s, { label: t('Insider-Käufe, 90 Tage vor dem Stichtag'), value: recent.filter((x) => x.side === 'buy').length, unit: 'count', ...evAt })
       addFact(s, { label: t('Insider-Verkäufe, 90 Tage vor dem Stichtag'), value: recent.filter((x) => x.side === 'sell').length, unit: 'count', ...evAt })
     }
-    const filings = ev.filings.filter((f) => f.date > since(30) && f.date <= day)
+    const filings = ev.filings.filter((f) => f.date > since(FILING_DAYS) && f.date <= day)
     if (filings.length) addFact(s, { label: t('8-K-Meldungen, 30 Tage vor dem Stichtag'), value: filings.length, unit: 'count', source: 'Finnhub', date: day })
   }
   for (const n of [...ev.news].sort((a, b) => b.time - a.time).slice(0, 5))

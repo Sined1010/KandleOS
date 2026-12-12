@@ -224,3 +224,40 @@ test('model text in the log stays on one line', async () => {
   assert.equal(r.calls[0].name, 'pe er')
   assert.doesNotMatch(d.asked[1][1].content.split('Already asked')[1], /\n(?!- )/)
 })
+
+test('the news tool reports the 30-day gap for a past cut-off', async () => {
+  const s = newSheet('risk', ['AAPL'], AS_OF - 60 * 86400, 'de')
+  const r = await followUp(s, loaded(), deps([answer([call('news', { symbol: 'AAPL' })])]))
+  assert.equal(r.calls[0].outcome, 'none')
+  assert.equal(r.calls[0].reason, 'Nachrichten gibt es nur für die letzten 30 Tage')
+})
+
+test('a cut-off of today reports no news gap', async () => {
+  const r = await followUp(sheet(), loaded(), deps([answer([call('news', { symbol: 'AAPL' })])]))
+  assert.notEqual(r.calls[0].reason, 'Nachrichten gibt es nur für die letzten 30 Tage')
+  assert.equal(r.calls[0].outcome, 'added')
+})
+
+test('the news tool reports the partial-news reason for a recent past cut-off', async () => {
+  const s = newSheet('risk', ['AAPL'], AS_OF - 10 * 86400, 'de')
+  const r = await followUp(s, loaded(), deps([answer([call('news', { symbol: 'AAPL' })])]))
+  assert.equal(r.calls[0].outcome, 'none')
+  assert.equal(r.calls[0].reason, 'Nachrichten nur teilweise (die Quelle reicht 30 Tage zurück)')
+})
+
+test('the news tool adds headlines before a recent past cut-off, the partial reason when there are none', async () => {
+  const at = AS_OF - 10 * 86400
+  const item = (n: number) => ({ time: at - n * 3600, headline: 'Old news ' + n, source: 'Reuters', url: 'https://example.com/' + n })
+  const withNews = async () => ({ deals: [], filings: [], news: [item(1), item(2)], notes: [], fetchedAt: AS_OF, source: 'Finnhub' as const })
+  const s = newSheet('risk', ['AAPL'], at, 'de')
+  const r = await followUp(s, loaded(), deps([answer([call('news', { symbol: 'AAPL' })])], { events: withNews }))
+  assert.equal(r.calls[0].outcome, 'added')
+  assert.equal(s.notes.filter((n) => n.includes('Old news')).length, 2)
+})
+
+test('a malformed answer without calls ends the follow-up with a note, a plain end stays silent', async () => {
+  const r = await followUp(sheet(), loaded(), deps([{ calls: [], text: '', stop: 'other', tokensIn: 10, tokensOut: 1 }]))
+  assert.equal(r.stopped, 'Nachholen abgebrochen: Antwort des Modells nicht lesbar')
+  const q = await followUp(sheet(), loaded(), deps([{ calls: [], text: 'DONE', stop: 'end', tokensIn: 10, tokensOut: 1 }]))
+  assert.equal(q.stopped, undefined)
+})

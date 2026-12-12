@@ -16,4 +16,5 @@
     <string name="analysis_public">Analysis update from KandleOS</string>
     <string name="analysis_failed">Analysis %1$s stopped</string>
     <string name="analysis_body">Comprehensive analysis on your PC – tap to read it</string>
+    <string name="analysis_body_own">AI analysis on your PC – tap to read it</string>
 </resources>

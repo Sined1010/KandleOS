@@ -158,3 +158,26 @@ test('a backup cannot point the analysis at a foreign LM Studio server either', 
   assert.equal(url('http://localhost:1234'), 'http://localhost:1234')
   assert.equal(url('http://localhost:1234/v1'), 'http://localhost:1234/v1')
 })
+
+test('parseBackup keeps aiAnalyses and decisions', () => {
+  const p = parseBackup(backup({ aiAnalyses: [{ id: 'x' }], decisions: { live: 'a\n', test: '' } }))
+  assert.deepEqual(p.aiAnalyses, [{ id: 'x' }])
+  assert.deepEqual(p.decisions, { live: 'a\n', test: '' })
+})
+
+test('a decisions part that is not a string per known kind rejects the file', () => {
+  for (const decisions of [{ live: 5 }, { other: 'x' }, [], 'x', null])
+    assert.throws(() => parseBackup(backup({ decisions })), JSON.stringify(decisions))
+  assert.throws(() => parseBackup(backup({ aiAnalyses: {} })))
+})
+
+test('more than 10 000 aiAnalyses rejects the file', () => {
+  assert.throws(() => parseBackup(backup({ aiAnalyses: new Array(10_001).fill({}) })))
+  assert.equal(parseBackup(backup({ aiAnalyses: new Array(10_000).fill({}) })).aiAnalyses?.length, 10_000)
+})
+
+test('an old backup without both parts still loads', () => {
+  const p = parseBackup(backup())
+  assert.equal(p.aiAnalyses, undefined)
+  assert.equal(p.decisions, undefined)
+})

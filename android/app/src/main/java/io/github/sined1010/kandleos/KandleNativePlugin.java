@@ -120,8 +120,11 @@ public class KandleNativePlugin extends Plugin {
     public void watchAnalysis(PluginCall call) {
         String symbol = call.getString("symbol");
         Long started = call.getLong("started");
+        // Without op: the TradingAgents run (api.ts agents.run).
+        String op = call.getString("op", "agents.job");
         if (symbol == null || started == null) { call.reject("symbol or started missing"); return; }
-        AnalysisWorker.watch(getContext(), symbol, started);
+        if (!AnalysisWorker.knownOp(op)) { call.reject("unknown op"); return; }
+        AnalysisWorker.watch(getContext(), symbol, started, op);
         call.resolve();
     }
 

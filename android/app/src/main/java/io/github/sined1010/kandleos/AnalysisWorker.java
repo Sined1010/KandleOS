@@ -25,7 +25,7 @@ import java.util.concurrent.TimeUnit;
 /**
  * "Analysis done?" (Android Abschnitt 3): only while an analysis this phone started runs on the PC. Asks the PC
  * after 15, 30 and then every 60 minutes, at most 3 hours, and notifies once it has ended. Same sealed request as
- * src/mobile/linkClient.ts, op agents.job.
+ * src/mobile/linkClient.ts, op agents.job (TradingAgents) or analysis.job (own analysis).
  */
 public class AnalysisWorker extends Worker {
     private static final String NAME = "kandleos-analysis";
@@ -39,11 +39,17 @@ public class AnalysisWorker extends Worker {
         super(context, params);
     }
 
+    /** Only the two read-only job ops, which the PC does not count (linkHandler.ts UNCOUNTED). */
+    static boolean knownOp(String op) {
+        return "agents.job".equals(op) || "analysis.job".equals(op);
+    }
+
     /** Starts the checks for a run the PC began at `started` (PC clock); replaces any earlier one. */
-    static void watch(Context c, String symbol, long started) {
+    static void watch(Context c, String symbol, long started, String op) {
         Data d = new Data.Builder()
                 .putString("symbol", symbol)
                 .putLong("started", started)
+                .putString("op", op)
                 .putInt("attempt", 0)
                 .putLong("until", System.currentTimeMillis() + MAX_MS)
                 .build();
@@ -69,12 +75,14 @@ public class AnalysisWorker extends Worker {
         Data d = getInputData();
         String symbol = d.getString("symbol");
         long started = d.getLong("started", 0);
-        JSONObject job = ask(c, started);
+        // Work queued before the op was stored watched TradingAgents.
+        String op = knownOp(d.getString("op")) ? d.getString("op") : "agents.job";
+        JSONObject job = ask(c, started, op);
         // Cancelled while asking (the app saw the end itself, or watches a newer run): no report, no next check.
         if (isStopped()) return Result.success();
         JSONObject last = job == null ? null : job.optJSONObject("last");
         if (last != null && last.optLong("started") == started) {
-            report(c, symbol, last);
+            report(c, symbol, last, op);
             return Result.success();
         }
         // Not done, or the PC was not reachable: ask again later; the last check falls on the 3 hours themselves.
@@ -88,7 +96,7 @@ public class AnalysisWorker extends Worker {
         return Result.success();
     }
 
-    private static void report(Context c, String symbol, JSONObject last) {
+    private static void report(Context c, String symbol, JSONObject last, String op) {
         String error = last.optString("error", "");
         if (!error.isEmpty()) {
             // Only the first line, short: the full text (Python output, paths) is for the app, not the lock screen.
@@ -99,11 +107,11 @@ public class AnalysisWorker extends Worker {
         }
         // No verdict in the push: "Buy" on the lock screen reads like an order (the app shows it with its caveat).
         Notifier.show(c, NOTIFICATION_ID, c.getString(R.string.analysis_done, symbol),
-                c.getString(R.string.analysis_body), Notifier.ANALYSES);
+                c.getString("analysis.job".equals(op) ? R.string.analysis_body_own : R.string.analysis_body), Notifier.ANALYSES);
     }
 
-    /** The PC's answer to agents.job for the run begun at `started`, or null (not paired, PC off, not ours). */
-    private static JSONObject ask(Context c, long started) {
+    /** The PC's answer to `op` for the run begun at `started`, or null (not paired, PC off, not ours). */
+    private static JSONObject ask(Context c, long started, String op) {
         try {
             SecureStore store = new SecureStore(c);
             String raw = store.get("link");
@@ -112,9 +120,9 @@ public class AnalysisWorker extends Worker {
             String device = p.getString("deviceId");
             byte[] key = LinkCrypto.fromB64url(p.getString("key"));
             // Above the app's last counter (linkClient.ts saves it before sending), but not saved: the PC does not count
-            // agents.job (linkHandler.ts UNCOUNTED), and writing "link" back could restore a pairing just removed.
+            // the job ops (linkHandler.ts UNCOUNTED), and writing "link" back could restore a pairing just removed.
             long ctr = Math.max(System.currentTimeMillis(), p.optLong("lastCtr", 0) + 1);
-            String[] nc = LinkCrypto.seal(key, device, new JSONObject().put("ctr", ctr).put("op", "agents.job").put("args", started).toString(), "req");
+            String[] nc = LinkCrypto.seal(key, device, new JSONObject().put("ctr", ctr).put("op", op).put("args", started).toString(), "req");
             String env = new JSONObject().put("d", device).put("n", nc[0]).put("c", nc[1]).toString();
             JSONArray addrs = p.getJSONArray("addrs");
             int port = p.getInt("port");
@@ -127,7 +135,7 @@ public class AnalysisWorker extends Worker {
                 if (body == null) continue;
                 JSONObject b = new JSONObject(body);
                 // Only the answer to this very message counts: same counter and, if stamped (not by a 1.0.1 PC), same op.
-                if (b.optLong("ctr") != ctr || (b.has("op") && !"agents.job".equals(b.opt("op")))) continue;
+                if (b.optLong("ctr") != ctr || (b.has("op") && !op.equals(b.opt("op")))) continue;
                 return b.optJSONObject("res");
             }
         } catch (Exception e) {

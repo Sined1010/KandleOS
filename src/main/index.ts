@@ -19,7 +19,7 @@ import { setLang, t } from '../shared/i18n'
 import { FINNHUB_KEY_RE } from '../shared/types'
 import { VERSION_RE } from '../shared/version'
 import { archive } from './archive'
-import { registerAnalysisIpc } from './analysis'
+import { bookView, cancelRun, coverage, giveUp, jobView, list, listFolder, registerAnalysisIpc, settleView, startRun } from './analysis'
 import { practice } from './practice'
 import { isBusy, readOrSetAside, writeFileAtomic } from './atomicFile'
 import { checkName, checkRect, holdPicture, takePicture } from './chartImage'
@@ -106,7 +106,28 @@ const remote = createRemoteOps({
     cancel: cancelAgents,
     results: listAnalyses
   },
-  bafin: (isin) => bafinDeals(isin)
+  bafin: (isin) => bafinDeals(isin),
+  analysis: app.isPackaged
+    ? undefined
+    : {
+        // The window keeps the forecast setting in its store file, like the analysis settings above.
+        calibrate: () => {
+          try {
+            return JSON.parse(readStore() ?? 'null')?.state?.forecastRun?.calibrate === true
+          } catch {
+            return false
+          }
+        },
+        start: startRun,
+        job: jobView,
+        cancel: cancelRun,
+        coverage: (method, symbols) => coverage(method, symbols),
+        list,
+        listFolder,
+        book: bookView,
+        settle: settleView,
+        giveUp
+      }
 })
 configureLink({
   keys: () => ({ finnhub: finnhubKey(), alpaca: alpacaKeysFromDisk(), ...source }),

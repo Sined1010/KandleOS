@@ -20,13 +20,10 @@ async function setup(answers: Array<ToolStep | Error>, now = () => Date.now()) {
   return { file, calls: () => n, models: createToolModels(file, probe, now) }
 }
 
-test('cloud providers need no probe', async () => {
+test('cloud providers need no probe, google can use tools', async () => {
   const s = await setup([ping])
   assert.deepEqual(await s.models.can('anthropic', 'm'), { ok: true })
-  const g = await s.models.can('google', 'm')
-  assert.equal(g.ok, false)
-  // The provider is the cause, not the model.
-  assert.match(g.ok ? '' : g.reason, /^(Werkzeuge mit diesem Anbieter noch nicht möglich|Tools are not available with this provider yet)$/)
+  assert.deepEqual(await s.models.can('google', 'm'), { ok: true })
   assert.equal(s.calls(), 0)
 })
 

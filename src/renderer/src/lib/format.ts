@@ -1,4 +1,4 @@
-import { locale } from '../../../shared/i18n.ts'
+import { locale, t } from '../../../shared/i18n.ts'
 
 /** Whole coins without sign, e.g. exchange flows: "23.581". */
 export const wholeCoins = (v: number): string => Math.round(Math.abs(v)).toLocaleString(locale())
@@ -16,7 +16,11 @@ export const fixed = (v: number, digits: number): string => decimal(v.toFixed(di
 export const formatChange = (pct: number): string => `${pct >= 0 ? '+' : ''}${fixed(pct, 2)}%`
 
 /** Error text from the main process without Electron's "Error invoking remote method 'x': Error: " prefix. */
-export const ipcError = (e: unknown): string => (e as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
+export const ipcError = (e: unknown): string => {
+  const m = (e as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
+  // Link codes from the phone's way to the PC (src/mobile/api.ts, linkClient) are not for reading.
+  return ['offline', 'not-paired', 'removed', 'unknown-op'].includes(m) ? t('PC nicht erreichbar') : m
+}
 
 /** Typed positive number; null = invalid. grouped: "10.000" is 10000 (thousands), otherwise such text is invalid. */
 export function parseDecimal(text: string, grouped: boolean): number | null {

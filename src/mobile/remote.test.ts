@@ -80,6 +80,31 @@ test('waitForRun asks for its own run and stops on "Abbrechen" even with the PC 
   assert.deepEqual(args, [7, 7, 7])
 })
 
+test('waitForRun asks analysis.job when told', async () => {
+  const call = scripted({ 'analysis.job': [{ running: null, last: { started: 7, symbol: 'AAPL', by: 'p', id: 'a1' } }] })
+  const end = await waitForRun(call, 7, () => {}, noSleep, undefined, undefined, 'analysis.job')
+  assert.deepEqual(call.calls, ['analysis.job'])
+  assert.equal(end.id, 'a1')
+})
+
+test('the phone waits out a lost PC', async () => {
+  const running = { running: { started: 7, method: 'rating', symbols: ['AAPL'], step: 'model', by: 'p' }, last: null }
+  const call = scripted({ 'analysis.job': [null, null, running, { running: null, last: { started: 7, symbol: 'AAPL', by: 'p', id: 'a1' } }] })
+  const steps: string[] = []
+  const end = await waitForRun<{ started: number; step: string }, { started: number; id?: string; error?: string }>(
+    call,
+    7,
+    (j) => steps.push(j.step),
+    noSleep,
+    undefined,
+    undefined,
+    'analysis.job'
+  )
+  assert.deepEqual(steps, ['model'])
+  assert.equal(end.id, 'a1')
+  assert.equal(end.error, undefined)
+})
+
 test('waitForRun gives up after 3 hours of waiting', async () => {
   let now = 0
   const off: Call = async () => {

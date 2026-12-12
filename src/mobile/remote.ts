@@ -38,21 +38,22 @@ const MAX_WAIT_MS = 3 * 60 * 60 * 1000
  * Follows a run started on the PC until it ends; `onJob` gets its progress. Lost connections are waited out:
  * the run goes on on the PC regardless. `stop` ("Abbrechen", even with the PC off) and 3 hours end the wait.
  */
-export async function waitForRun(
+export async function waitForRun<J extends { started: number } = AgentsJob, E extends { started: number; error?: string } = AgentsEnd>(
   call: Call,
   started: number,
-  onJob: (j: AgentsJob) => void,
+  onJob: (j: J) => void,
   sleep = sleepMs,
   stop: () => boolean = () => false,
-  now: () => number = Date.now
-): Promise<AgentsEnd> {
+  now: () => number = Date.now,
+  op: 'agents.job' | 'analysis.job' = 'agents.job'
+): Promise<E> {
   let gone = 0
   const until = now() + MAX_WAIT_MS
   for (;;) {
     if (stop()) throw new Error(t('Abgebrochen'))
     if (now() > until) throw new Error(t('Die Analyse am PC wurde unterbrochen'))
     // Asks for this run's end, so a later run on the PC does not hide it. Offline for a moment: null, ask again.
-    const j = (await call('agents.job', started).catch(() => null)) as { running: AgentsJob | null; last: AgentsEnd | null } | null
+    const j = (await call(op, started).catch(() => null)) as { running: J | null; last: E | null } | null
     if (j) {
       if (j.last?.started === started) return j.last
       if (j.running?.started === started) onJob(j.running)

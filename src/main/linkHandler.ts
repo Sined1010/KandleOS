@@ -58,7 +58,7 @@ export function mergeDevices(current: LinkDevice[], before: LinkDevice[], after:
 // Ops whose counter must still be above lastCtr but is not kept: the Android background check (AnalysisWorker) sends
 // agents.job beside the app and could otherwise take the app's next counter away (R1). Only read-only ops: a replayed
 // message must not change anything on the PC.
-const UNCOUNTED = new Set(['agents.job'])
+const UNCOUNTED = new Set(['agents.job', 'analysis.job'])
 
 export async function handleRequest(env: unknown, state: LinkState, ctx: LinkContext): Promise<{ state: LinkState; reply: Reply }> {
   const e = env as Envelope

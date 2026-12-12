@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { setLang } from '../../../shared/i18n.ts'
-import { decimal, fixed, formatChange, parseDecimal, parsePlainDecimal } from './format.ts'
+import { decimal, fixed, formatChange, ipcError, parseDecimal, parsePlainDecimal } from './format.ts'
 
 test('parseDecimal grouped reads thousands separators', () => {
   for (const [s, n] of [['10.000', 10000], ['10,000', 10000], ['10 000', 10000], ['1.000', 1000], ['2500', 2500], ['2500,50', 2500.5]] as const)
@@ -38,4 +38,10 @@ test('fixed and formatChange write a comma in German, a point in English', () =>
   } finally {
     setLang('en')
   }
+})
+
+test('ipcError strips the Electron prefix and words the phone link codes', () => {
+  setLang('en')
+  assert.equal(ipcError(new Error("Error invoking remote method 'x': Error: boom")), 'boom')
+  for (const c of ['offline', 'not-paired', 'unknown-op']) assert.equal(ipcError(new Error(c)), 'PC not reachable')
 })

@@ -263,8 +263,10 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
   // "Prognose-Qualität" panel (from the forecast card); it takes the same right edge as the analysis panel.
   const [qualityOpen, setQualityOpen] = useState(false)
   // On the phone the panels cover the screen; nothing beside them moves aside.
-  const sideOpen = !IS_MOBILE && !replayOn && (agentsOpen || qualityOpen || aiOpen)
+  // In replay only the AI panel stays: TradingAgents and forecast quality would show the chart's future.
+  const sideOpen = !IS_MOBILE && (replayOn ? aiOpen : agentsOpen || qualityOpen || aiOpen)
   useBack('forecast-menu', fcMenu, () => setFcMenu(false))
+  useBack('ai-analysis', aiOpen, () => setAiOpen(false))
   useBack('agents', agentsOpen, () => setAgentsOpen(false))
   useBack('quality', qualityOpen, () => setQualityOpen(false))
   const pcOff = usePcStatus((s) => IS_MOBILE && s.state !== 'online')
@@ -1971,7 +1973,10 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
         )}
         {!IS_MOBILE && (replayOn || replayPick) && (
           // With its settings menu open above the notice (z-[65], App), which would cover the menu.
-          <div className="snap-hide absolute left-1/2 z-30 w-max max-w-[calc(100%-16px)] -translate-x-1/2 has-[[role=menu]]:z-[66]" style={{ bottom: (api?.chart.timeScale().height() ?? 28) + 8 }}>
+          <div className="snap-hide absolute left-1/2 z-30 w-max max-w-[calc(100%-16px)] -translate-x-1/2 has-[[role=menu]]:z-[66]"
+            // Centred on the chart beside the AI panel, which stays open in replay.
+            style={{ bottom: (api?.chart.timeScale().height() ?? 28) + 8, ...(sideOpen && { left: `calc(50% - ${AGENTS_WIDTH / 2}px)`, maxWidth: `calc(100% - ${AGENTS_WIDTH + 16}px)` }) }}
+          >
             <ReplayBar
               mode={replayOn ? 'on' : 'pick'}
               playing={playing}
@@ -2011,7 +2016,7 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
           onLevels={setAgentLevels}
         />
         {/* The own analysis: development builds only (main offers it only unpackaged). */}
-        {!IS_MOBILE && <AiAnalysisPanel symbol={symbol} open={aiOpen && !replayOn} onClose={() => setAiOpen(false)} />}
+        <AiAnalysisPanel symbol={symbol} open={aiOpen} replayTime={until} onClose={() => setAiOpen(false)} />
         <ForecastQuality
           open={qualityOpen && !replayOn}
           symbol={symbol}

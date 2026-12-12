@@ -920,3 +920,103 @@ test('a watchlist run keeps its folderId, others never get one', async () => {
   assert.equal(checkSaved({ ...a, raw: 'x' })?.folderId, FOLDER)
   assert.equal(checkSaved({ ...a, raw: 'x', folderId: '../x' }), null)
 })
+
+const PAST = NOW / 1000 - 100 * 86400
+const PAST_NOTE = /Das Modell kann spätere Ereignisse kennen\.|The model may know later events\./
+const replayReq = { ...rating, book: 'replay', asOf: PAST }
+
+test('checkRunRequest pairs asOf with the replay book', () => {
+  assert.throws(() => checkRunRequest({ ...req, asOf: PAST }))
+  assert.throws(() => checkRunRequest({ ...rating, book: 'replay' }))
+  assert.throws(() => checkRunRequest({ ...req, method: 'thesis', sourceId: '2026-12-10_123', book: 'replay', asOf: PAST }))
+  assert.throws(() => checkRunRequest({ ...replayReq, asOf: PAST + 0.5 }))
+  assert.throws(() => checkRunRequest({ ...replayReq, asOf: 946684799 }))
+  assert.throws(() => checkRunRequest({ ...replayReq, asOf: '5' }))
+  const ok = checkRunRequest(replayReq)
+  assert.equal(ok.asOf, PAST)
+  assert.equal(ok.book, 'replay')
+  assert.equal(checkRunRequest({ ...req, book: 'replay', asOf: PAST }).asOf, PAST)
+})
+
+test('a replay run uses the cut-off everywhere', async () => {
+  const days: number[] = []
+  let recorded = 0
+  const d = deps({ daily: async (s, at) => (days.push(at), daily(s)), riskFree: async (at) => (days.push(at), { what: 'rate', reason: 'no key' }), modelReady: async () => true, forecast, record: async () => (recorded++, null) })
+  const r = await runAnalysis(replayReq, { ...d, chat: answers(DRAFT, COUNTER).chat, chatTools: script([peer('MSFT')]).chatTools })
+  // Prices, risk-free rate, the index and the follow-up peer.
+  assert.ok(days.length >= 4)
+  assert.ok(days.every((x) => x === PAST))
+  assert.equal(r.asOf, PAST)
+  assert.equal(r.replay, true)
+  assert.equal(r.book, 'replay')
+  assert.equal(recorded, 0)
+  assert.equal((await d.book('replay').read()).entries.length, 1)
+  // Every method carries the flag, not only the rating.
+  assert.equal((await runAnalysis({ ...req, book: 'replay', asOf: PAST }, deps())).replay, true)
+  assert.equal((await runAnalysis(req, deps())).replay, undefined)
+})
+
+test('asOf after now is refused', async () => {
+  await assert.rejects(runAnalysis({ ...replayReq, asOf: NOW / 1000 + 86400 }, deps()), /Ungültige Anfrage|Invalid analysis request/)
+})
+
+test('a replay rating reads live lessons up to the cut-off and writes none', async () => {
+  const mk = (id: string, end: number): BookEntry => ({ ...due, id, asOf: end - 20 * 86400, decidedAt: (end - 20 * 86400) * 1000, baseTime: end - 20 * 86400 })
+  const [early, late] = [mk('2026-08-01_1', PAST - 5 * 86400), mk('2026-11-20_2', PAST + 20 * 86400)]
+  const a = answers(DRAFT, COUNTER)
+  const d = deps({ chat: a.chat })
+  const live = d.book('live')
+  for (const e of [early, late]) {
+    await live.add(e)
+    await live.settle(e.id, 20, { id: e.id, h: 20, entryTime: e.baseTime, entry: 100, exitTime: e.baseTime + 20 * 86400, exit: 105, ret: 0.05, benchRet: 0.01, excess: 0.04 })
+    await live.addLesson(e.id, `Lesson ${e.id}`, 'm', 1)
+  }
+  const before = (await live.read('ETHUSDT')).lessons
+  const r = await runAnalysis(replayReq, d)
+  const text = r.sheet.notes.join('\n')
+  assert.match(text, /Lesson 2026-08-01_1/)
+  assert.doesNotMatch(text, /Lesson 2026-11-20_2/)
+  // Only the report and the counter-review were asked: no lesson call.
+  assert.equal(a.asked.length, 2)
+  assert.deepEqual((await live.read('ETHUSDT')).lessons, before)
+})
+
+test('a replay report carries the past note', async () => {
+  assert.match((await runAnalysis({ ...req, book: 'replay', asOf: PAST }, deps())).report, PAST_NOTE)
+  assert.doesNotMatch((await runAnalysis(req, deps())).report, PAST_NOTE)
+})
+
+test('short history gives gaps, not a crash', async () => {
+  const short = (s: string): Daily => ({ ...daily(s), candles: daily(s).candles.slice(0, 30) })
+  for (const method of ['technical', 'risk', 'rating', 'scenarios']) {
+    await runAnalysis({ ...req, method, book: 'replay', asOf: PAST }, deps({ daily: async (s) => short(s), chat: answers(DRAFT, COUNTER).chat })).then(
+      () => {},
+      (e) => assert.ok(!(e instanceof TypeError), `${method}: ${e}`)
+    )
+  }
+})
+
+test('a thesis review of a replay run is a replay run too', async () => {
+  const saved: NewAnalysis = { ...(await runAnalysis({ ...req, book: 'replay', asOf: PAST }, deps())), method: 'technical' }
+  assert.equal(saved.replay, true)
+  const r = await runAnalysis({ ...req, method: 'thesis', sourceId: '2026-12-05_1' }, deps({ saved: async () => saved }))
+  assert.equal(r.replay, true)
+  assert.equal(r.asOf, PAST)
+  assert.match(r.report, PAST_NOTE)
+  const plain = await runAnalysis({ ...req, method: 'thesis', sourceId: '2026-12-05_1' }, deps({ saved: async () => ({ ...saved, replay: undefined }) }))
+  assert.equal(plain.replay, undefined)
+  assert.doesNotMatch(plain.report, PAST_NOTE)
+})
+
+test('checkSaved takes replay only as true or absent', () => {
+  const base = { format: 1, id: '2026-01-02_1', method: 'technical', symbols: ['AAPL'], raw: 't', asOf: 1, report: 'r', check: { untagged: 0, mismatched: 0 }, sheet: { method: 'technical', lang: 'de', notes: [], facts: [] } }
+  assert.ok(checkSaved({ ...base, replay: true }))
+  for (const bad of [false, 1, 'true']) assert.equal(checkSaved({ ...base, replay: bad }), null)
+})
+
+test('the news gap of a replay risk run fires for a past cut-off', async () => {
+  const stock = (s: string): Daily => ({ ...daily(s), currency: 'USD', source: 'Alpaca' })
+  const events: EventsResult = { deals: [], filings: [], news: [], notes: [], source: 'Finnhub', fetchedAt: 0 }
+  const r = await runAnalysis({ ...req, method: 'risk', symbols: ['AAPL'], book: 'replay', asOf: PAST }, deps({ daily: async (s) => stock(s), events: async () => events}))
+  assert.ok(r.sheet.gaps.some((g) => g.reason === 'Nachrichten gibt es nur für die letzten 30 Tage' || g.reason === 'News only cover the last 30 days'))
+})

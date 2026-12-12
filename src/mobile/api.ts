@@ -1,5 +1,9 @@
 import type { Api } from '../preload'
 import type { AgentsEvent, AgentsStatus, SavedAnalysis } from '../main/agents'
+import type { AnalysisEnd, AnalysisJob } from '../main/analysisJob'
+import type { NewAnalysis, Step } from '../main/analysisRun'
+import type { BookView } from '../shared/analysis/book'
+import type { CoverageRow } from '../shared/analysis/coverage'
 import type { SummaryRow } from '../shared/archive'
 import { setHttp } from '../data/http'
 import { trimSeries, waitForModel, waitForRun, type AgentsEnd, type AgentsJob, type Call } from './remote'
@@ -69,6 +73,14 @@ const progress = new Set<(pct: number) => void>()
 const agentEvents = new Set<(e: AgentsEvent) => void>()
 // "Abbrechen" ends the wait at once, also while the PC cannot be told.
 let cancelRun = false
+const steps = new Set<(s: Step | null) => void>()
+// The same for the own analysis, apart: cancelling one run must not end the wait for the other.
+let cancelOwn = false
+// A PC known to be off is not asked (each address would hold the link 15 s); lists answer empty, the rest throw.
+const pcOff = () => usePcStatus.getState().state === 'offline'
+const pcGone = () => {
+  if (pcOff()) throw new Error('offline')
+}
 
 /** Saved analyses from the PC; each fetch is kept, so they can be read without the PC too. */
 async function results(symbol: string): Promise<SavedAnalysis[]> {
@@ -241,8 +253,45 @@ export async function createMobileApi(): Promise<Api> {
       results: (symbol) => results(symbol),
       localModels: async () => null
     },
-    // The own analysis comes to the phone through the PC in stage 1d; until then it is PC-only.
-    analysis: { available: async () => false, coverage: notHere, run: notHere, onStep: noop, cancel: notHere, list: async () => [], listFolder: async () => [], book: notHere, settle: notHere, giveUp: notHere },
+    // The own analysis runs on the PC, as TradingAgents above; a release PC answers unknown-op, so `available` is false.
+    analysis: {
+      available: async () => !pcOff() && Boolean(await pc('analysis.available').catch(() => false)),
+      coverage: (method, symbols) => (pcOff() ? Promise.resolve([]) : (pc('analysis.coverage', { method, symbols }, 15_000) as Promise<CoverageRow[]>)),
+      run: async (req) => {
+        cancelOwn = false
+        await KandleNative.requestNotify().catch(() => {})
+        // Field by field: replay dates and the live book never go from the phone (the PC drops them too).
+        const sent = { method: req.method, symbols: req.symbols, sourceId: req.sourceId, folderId: req.folderId, ...(req.book === 'test' && { book: 'test' }) }
+        pcGone()
+        const { started } = (await pc('analysis.start', sent, 15_000)) as { started: number }
+        await KandleNative.watchAnalysis({ symbol: req.symbols[0], started, op: 'analysis.job' }).catch(() => {})
+        try {
+          const end = await waitForRun<AnalysisJob, AnalysisEnd>(pc, started, (j) => steps.forEach((cb) => cb(j.step)), undefined, () => cancelOwn, undefined, 'analysis.job')
+          if (end.error) throw new Error(end.error)
+          const list = (await (end.folderId ? pc('analysis.listFolder', end.folderId, 15_000) : pc('analysis.list', req.symbols[0], 15_000))) as NewAnalysis[]
+          const done = list.find((a) => a.id === end.id)
+          if (!done) throw new Error(t('Die Analyse ist fertig, ließ sich aber nicht laden'))
+          return done
+        } finally {
+          steps.forEach((cb) => cb(null))
+          await KandleNative.unwatchAnalysis().catch(() => {})
+        }
+      },
+      onStep: (cb) => {
+        steps.add(cb)
+        return () => void steps.delete(cb)
+      },
+      cancel: async () => {
+        cancelOwn = true
+        await pc('analysis.cancel').catch(() => {})
+      },
+      list: (symbol) => (pcOff() ? Promise.resolve([]) : (pc('analysis.list', symbol, 15_000) as Promise<NewAnalysis[]>)),
+      listFolder: (folderId) => (pcOff() ? Promise.resolve([]) : (pc('analysis.listFolder', folderId, 15_000) as Promise<NewAnalysis[]>)),
+      book: async (kind) => (pcGone(), (await pc('analysis.book', kind, 15_000)) as BookView),
+      // Settling loads candles on the PC.
+      settle: async (kind) => (pcGone(), (await pc('analysis.settle', kind, 60_000)) as BookView),
+      giveUp: async (kind, id) => (pcGone(), (await pc('analysis.giveUp', { kind, id }, 15_000)) as boolean)
+    },
     // Phone access is the PC's side of the link; the phone pairs through src/mobile/link.ts instead.
     link: {
       status: notHere,

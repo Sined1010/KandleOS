@@ -24,7 +24,7 @@ test('first visit notes everything as seen; later visits do not', async () => {
 })
 test('a failed load says so and keeps no old events', async () => {
   await loadEvents('SAP.DE', '', async () => { throw new Error('offline') })
-  assert.deepEqual([useEventsData.getState().state, useEventsData.getState().events, useEventsData.getState().error], ['error', [], 'offline'])
+  assert.deepEqual([useEventsData.getState().state, useEventsData.getState().events, useEventsData.getState().error], ['error', [], 'PC not reachable'])
 })
 test('a first visit whose insider part failed notes nothing until the deals arrive', async () => {
   const seen: Record<string, string[]> = {}

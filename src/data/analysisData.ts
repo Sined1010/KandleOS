@@ -2,10 +2,11 @@
 // fetchers this file calls (stocks.ts, binance.ts, events). Yahoo is only asked when the user chose it: stockCandles
 // refuses otherwise.
 import { hideSecrets } from '../shared/agents.ts'
-import { asOfDay, cutEvents, finishedDaily, type Daily, type Gap } from '../shared/analysis/asof.ts'
+import { asOfDay, cutEvents, daysBack, finishedDaily, type Daily, type Gap } from '../shared/analysis/asof.ts'
 import type { EventsResult, Filing, InsiderDeal, NewsItem, SourceNote } from '../shared/events.ts'
 import { t } from '../shared/i18n.ts'
 import { cryptoQuoteAsset, isCrypto, type Candle, type CandleData } from '../shared/types.ts'
+import { FILING_DAYS, INSIDER_DAYS } from '../shared/analysis/methods.ts'
 import { http } from './http.ts'
 
 export type Loader = { stock(symbol: string): Promise<CandleData>; binance(symbol: string, limit: number): Promise<Candle[]> }
@@ -53,6 +54,9 @@ export async function riskFree(key: string, asOf: number): Promise<{ pct: number
   }
 }
 
+/** How far back each source reaches from today (finnhub.ts span(), BaFin gives 12 months). */
+export const EVENT_DAYS = { insider: 365, filings: 365, news: 30 }
+
 const PART: Record<SourceNote['part'], () => string> = {
   insider: () => t('Insider'),
   filings: () => t('8-K'),
@@ -87,9 +91,16 @@ export function eventsAsOf(
     missing.push(part)
     gaps.push({ what: PART[part](), reason: (note && STATE[note.state]?.()) ?? t('Für diese Börse gibt es keine offene Quelle.') })
   }
-  if (asOf < now - 30 * 86400 && !missing.includes('news')) {
-    missing.push('news')
-    gaps.push({ what: t('Nachrichten'), reason: t('Nachrichten gibt es nur für die letzten 30 Tage') })
+  const back = daysBack(asOf, now)
+  const lose = (part: SourceNote['part'], reason: string) => {
+    if (missing.includes(part)) return
+    missing.push(part)
+    gaps.push({ what: PART[part](), reason })
   }
+  // A past cut-off sees news only partly; beyond the window they are gone.
+  if (back > EVENT_DAYS.news) lose('news', t('Nachrichten gibt es nur für die letzten 30 Tage'))
+  else if (back >= 1) lose('news', t('Nachrichten nur teilweise (die Quelle reicht 30 Tage zurück)'))
+  if (back + INSIDER_DAYS > EVENT_DAYS.insider) lose('insider', t('Insider-Meldungen gibt es nur für die letzten 12 Monate'))
+  if (back + FILING_DAYS > EVENT_DAYS.filings) lose('filings', t('8-K-Meldungen gibt es nur für die letzten 12 Monate'))
   return { ...cutEvents(r, asOf, timeZone), gaps, missing }
 }
