@@ -203,10 +203,10 @@ export function addToSummary(rows: Record<string, SummaryRow>, e: ArchiveEntry, 
 /** Six significant digits: finer than any quote, and the archive stays small. */
 export const roundSig = (v: number, digits = 6): number => Number(v.toPrecision(digits))
 
-const finite = (v: unknown, min = -Infinity, max = Infinity): v is number =>
+export const finite = (v: unknown, min = -Infinity, max = Infinity): v is number =>
   typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max
 
-const validZone = (z: unknown): z is string => {
+export const validZone = (z: unknown): z is string => {
   if (typeof z !== 'string' || z.length > 64) return false
   try {
     new Intl.DateTimeFormat('en', { timeZone: z })

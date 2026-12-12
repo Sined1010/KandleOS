@@ -1,10 +1,18 @@
 // What the model is told: the house rules for every report (figures only from the fact sheet, each with its id) and
 // what a good report of each method contains. The method guides follow the skills technical-analysis,
-// risk-assessment and performance-comparison of TradingAgents v1.0.2 (src/agents/builtin.generated.ts, Tauric
+// risk-assessment, performance-comparison, scenario-analysis and thesis-review of TradingAgents v1.0.2 (src/agents/builtin.generated.ts, Tauric
 // Research, Apache-2.0), rewritten and shortened by KandleOS for figures that come from a fact sheet.
 import type { ChatMessage } from '../../main/llm.ts'
 import type { MethodId } from './coverage.ts'
 import { sheetBlock, type FactSheet } from './facts.ts'
+
+// The rating line carries no digits: code strips it before the number check and builds the display from it.
+const RATING_LINE = [
+  'Close with exactly one rating line, without figures: "KANDLEOS-RATING: <Buy|Overweight|Hold|Underweight|Sell>; HORIZON: <SHORT|MEDIUM|LONG>", where SHORT means weeks, MEDIUM one to three months and LONG longer.',
+  'Follow it with one line "KANDLEOS-REASON: <one sentence without figures>", the sentence in the language of the report.',
+  'Replace each <…> with exactly one of its words, without the brackets, and the reason placeholder with your sentence; keep these English words and the keys even in a German report; write both lines as plain text, without bold or list marks.',
+  'The rating is an AI assessment, not investment advice. Give no price target and no position size.'
+].join('\n')
 
 const GUIDE: Record<MethodId, string> = {
   technical: [
@@ -26,28 +34,72 @@ const GUIDE: Record<MethodId, string> = {
     'Compare returns over each window, volatility, deepest drawdown and beta to the index; then how strongly their daily returns move together (correlation) and what that means for holding them together.',
     'Name the period of every ranking: a ranking can reverse over another window. The orders (returns, drawdowns, volatility) are given in the notes; copy them, never rank on your own.',
     'Where a figure is missing for one value, say so in place instead of leaving the value out.'
+  ].join('\n'),
+  scenarios: [
+    'Method: price scenarios of one value from the forecast model Chronos-2.',
+    'Bear and bull are the edges of a statistical model\'s band, base is its middle: none of them is an event, so never give them causes or stories.',
+    'Always state the track record (backtests and settled forecasts in the archive) with the scenarios; where it is weak or missing, give the scenarios less weight and say so.',
+    'The scenarios are no price targets.'
+  ].join('\n'),
+  rating: [
+    'Method: rating of one value that weighs technical analysis, risk and price scenarios together.',
+    'Say where the three parts agree and where they disagree, and which weighs more; missing parts and a weak track record lower the confidence.',
+    RATING_LINE
+  ].join('\n'),
+  thesis: [
+    'Method: counter-review of the draft analysis that follows the fact sheet.',
+    'Make the strongest case against the draft. Run a pre-mortem: assume the analysis proved wrong after 20 trading days; why?',
+    'Name what would break its thesis and which gaps (missing data, a weak track record) it covers over. Where it holds up, say so briefly instead of repeating it.'
   ].join('\n')
 }
 
 export const methodGuide = (method: MethodId): string => GUIDE[method]
 
 const EXAMPLE = { de: 'Der RSI 14 liegt bei 63,2 [5].', en: 'RSI 14 stands at 63.2 [5].' }
+/** The heading of the rating's weighing in its counter-review, in the report's language. */
+export const WEIGHING = { de: 'Abwägung', en: 'Weighing' }
 
 /** System rules plus the method's guide, then the fact sheet as the user turn. */
 export function writeMessages(sheet: FactSheet): ChatMessage[] {
-  const language = sheet.lang === 'de' ? 'German' : 'English'
   const rules = [
-    `You write an analysis report in ${language} for ${sheet.symbols.join(', ')}, using only the fact sheet in the next message.`,
-    `Every figure you write must come from the fact sheet and be followed right away by its id in square brackets [n], for example: "${EXAMPLE[sheet.lang]}" You may round a figure, but never compute a new one (no differences, sums or ratios of your own) and never use figures from your own knowledge. Dates need no id.`,
-    'Where data is missing ("Fehlt"/"Missing" lines), say so where it matters instead of guessing. Missing data is unknown: never read it as "none", "low" or "minimal".',
-    'Quote headlines word for word in quotation marks.',
-    'Give no buy or sell recommendation, no price target and no advice on positions: this is information, not investment advice.',
-    'Write Markdown with short headings and paragraphs, no HTML. Do not add a list of sources; it is added after your text.',
+    `You write an analysis report in ${language(sheet)} for ${sheet.symbols.join(', ')}, using only the fact sheet in the next message.`,
+    ...houseRules(sheet),
     '',
     methodGuide(sheet.method)
   ].join('\n')
   return [
     { role: 'system', content: rules },
     { role: 'user', content: sheetBlock(sheet) }
+  ]
+}
+
+/** The counter role: the case against a draft, on the same fact sheet; the rating's ends with the weighing and its lines. */
+export function counterMessages(sheet: FactSheet, draft: string): ChatMessage[] {
+  const rules = [
+    `You write a counter-review in ${language(sheet)} for ${sheet.symbols.join(', ')}, using only the fact sheet in the next message; the draft follows after the sheet in the same message.`,
+    ...houseRules(sheet),
+    '',
+    methodGuide('thesis'),
+    ...(sheet.method === 'rating'
+      ? ['', `Then add a section headed "${WEIGHING[sheet.lang]}" that weighs the draft against the case against it. After it, give the rating line and the reason line again, unchanged or changed.`, RATING_LINE]
+      : [])
+  ].join('\n')
+  return [
+    { role: 'system', content: rules },
+    // One user turn: strict local chat templates reject two user messages in a row.
+    { role: 'user', content: sheetBlock(sheet) + '\n\nDraft to review:\n\n' + draft }
+  ]
+}
+
+const language = (sheet: FactSheet): string => (sheet.lang === 'de' ? 'German' : 'English')
+
+/** Rules for every report; the rating may rate, so it gets its guide's rule instead of the advice ban. */
+function houseRules(sheet: FactSheet): string[] {
+  return [
+    `Every figure you write must come from the fact sheet and be followed right away by its id in square brackets [n], for example: "${EXAMPLE[sheet.lang]}" You may round a figure, but never compute a new one (no differences, sums or ratios of your own) and never use figures from your own knowledge. Dates need no id.`,
+    'Where data is missing ("Fehlt"/"Missing" lines), say so where it matters instead of guessing. Missing data is unknown: never read it as "none", "low" or "minimal".',
+    'Quote headlines word for word in quotation marks.',
+    ...(sheet.method === 'rating' ? [] : ['Give no buy or sell recommendation, no price target and no advice on positions: this is information, not investment advice.']),
+    'Write Markdown with short headings and paragraphs, no HTML. Do not add a list of sources; it is added after your text.'
   ]
 }

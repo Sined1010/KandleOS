@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron'
 import type { AgentsEnd, AgentsEvent, AgentsJob, AgentsRequest, AgentsStatus, SavedAnalysis, SetupProgress } from '../main/agents'
 import type { NewAnalysis, RunRequest, Step } from '../main/analysisRun'
 import type { BackupSummary } from '../main/backup'
+import type { BookKind, BookView } from '../shared/analysis/book'
 import type { CoverageRow, MethodId } from '../shared/analysis/coverage'
 import type { LinkStatus } from '../main/link'
 import type { ArchiveEntry, Settlement, SummaryRow } from '../shared/archive'
@@ -124,7 +125,8 @@ const api = {
     run: (req: RunRequest): Promise<NewAnalysis> => ipcRenderer.invoke('analysis:run', req),
     onStep: (cb: (s: Step | null) => void): (() => void) => listen('analysis:step', cb),
     cancel: (): Promise<void> => ipcRenderer.invoke('analysis:cancel'),
-    list: (symbol: string): Promise<NewAnalysis[]> => ipcRenderer.invoke('analysis:list', symbol)
+    list: (symbol: string): Promise<NewAnalysis[]> => ipcRenderer.invoke('analysis:list', symbol),
+    book: (kind: BookKind): Promise<BookView> => ipcRenderer.invoke('analysis:book', kind)
   },
   /** Phone access (main/link.ts): switch, pairing QR, paired phones. Device keys never come back to the window. */
   link: {

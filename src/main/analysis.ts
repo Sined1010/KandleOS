@@ -9,13 +9,17 @@ import { binanceDaily } from '../data/binance'
 import type { Http } from '../data/http'
 import { symbolEvents } from '../data/events/symbolEvents'
 import { stockCandles, stockSourceNow } from '../data/stocks'
+import { bookSummary, type BookKind, type BookView } from '../shared/analysis/book'
 import { coverageOf, type MethodId } from '../shared/analysis/coverage'
 import { getLang, t } from '../shared/i18n'
 import { SYMBOL_RE, symbolFolder } from '../shared/types'
 import { agentsBusy, readKeys, setOtherRun } from './agents'
-import { runAnalysis, type NewAnalysis, type Step } from './analysisRun'
+import { checkSaved, METHODS, runAnalysis, settleDue, SOURCE_ID_RE, type NewAnalysis, type Step } from './analysisRun'
 import { writeFileAtomic } from './atomicFile'
 import { finnhubKey } from './keys'
+import { createBook, type Book } from './decisionsFile'
+import { archive } from './archive'
+import { forecast, modelReady } from './forecast'
 import { chat } from './llm'
 
 const folder = (symbol: string): string => join(app.getPath('userData'), 'analysis', symbolFolder(symbol))
@@ -36,6 +40,18 @@ const longWait: Http = async (url, init) => {
   return { status: res.status, ok: res.ok, json: () => res.json(), text: () => res.text(), setCookies: [] }
 }
 
+// Where the daily candles come from.
+const load = { stock: (s: string) => stockCandles(s, '1D', finnhubKey(), false), binance: binanceDaily }
+
+const books = new Map<BookKind, Book>()
+
+/** The decision book of one kind in the app data folder; created on first use. */
+export const book = (kind: BookKind): Book => {
+  let b = books.get(kind)
+  if (!b) books.set(kind, (b = createBook(join(app.getPath('userData'), 'decisions', kind))))
+  return b
+}
+
 let running = false
 let cancel = false
 
@@ -45,7 +61,6 @@ async function run(req: unknown, onStep: (s: Step) => void): Promise<NewAnalysis
   cancel = false
   try {
     const keys = readKeys()
-    const load = { stock: (s: string) => stockCandles(s, '1D', finnhubKey(), false), binance: binanceDaily }
     const a = await runAnalysis(req, {
       daily: (symbol, asOf) => dailyCandles(symbol, asOf, load),
       events: (symbol) => symbolEvents(symbol, finnhubKey()),
@@ -55,13 +70,29 @@ async function run(req: unknown, onStep: (s: Step) => void): Promise<NewAnalysis
       lang: getLang,
       onStep,
       cancelled: () => cancel,
-      appVersion: app.getVersion()
+      appVersion: app.getVersion(),
+      modelReady,
+      forecast: (s, g) => forecast(s, g, () => {}),
+      // Only read: an analysis never writes into the forecast archive.
+      record: (k) => archive().summary(k).then((r) => r[k] ?? null),
+      saved,
+      book
     })
     await mkdir(folder(a.symbols[0]), { recursive: true })
     await writeFileAtomic(join(folder(a.symbols[0]), `${a.id}.json`), JSON.stringify(a))
     return a
   } finally {
     running = false
+  }
+}
+
+/** One saved run for a thesis review; null when the name or the file is not one this stage wrote. */
+async function saved(symbol: string, id: string): Promise<NewAnalysis | null> {
+  if (!SYMBOL_RE.test(symbol) || !SOURCE_ID_RE.test(id)) return null
+  try {
+    return checkSaved(JSON.parse(await readFile(join(folder(symbol), `${id}.json`), 'utf8')))
+  } catch {
+    return null
   }
 }
 
@@ -79,12 +110,26 @@ async function list(symbol: unknown): Promise<NewAnalysis[]> {
   }
 }
 
-function coverage(method: unknown, symbols: unknown) {
-  const ok = ['technical', 'risk', 'compare'].includes(method as string) && Array.isArray(symbols) && symbols.length >= 1 && symbols.length <= 5
+async function coverage(method: unknown, symbols: unknown) {
+  const ok = METHODS.includes(method as MethodId) && Array.isArray(symbols) && symbols.length >= 1 && symbols.length <= 5
   if (!ok || !(symbols as unknown[]).every((s) => typeof s === 'string' && SYMBOL_RE.test(s))) return []
   const keys = readKeys()
   // Only whether keys exist goes to the window, never the keys.
-  return coverageOf(method as MethodId, symbols as string[], { ...stockSourceNow(), hasFinnhub: !!finnhubKey(), hasFred: !!keys.fred })
+  return coverageOf(method as MethodId, symbols as string[], { ...stockSourceNow(), hasFinnhub: !!finnhubKey(), hasFred: !!keys.fred, hasModel: await modelReady() })
+}
+
+/** The book of one kind with its due entries settled first (a failure leaves them for the next time). */
+async function bookView(kind: unknown): Promise<BookView> {
+  if (kind !== 'live' && kind !== 'replay' && kind !== 'test') return { rows: [], entries: [], settled: [], dropped: [], lessons: {} }
+  const b = book(kind)
+  try {
+    const nowSec = Math.floor(Date.now() / 1000)
+    await settleDue(b, await b.due(), (s) => dailyCandles(s, nowSec, load), nowSec)
+  } catch {
+    // Shown as it is.
+  }
+  const data = await b.read()
+  return { ...data, rows: bookSummary(data.entries, data.settled) }
 }
 
 export function registerAnalysisIpc(): void {
@@ -98,4 +143,5 @@ export function registerAnalysisIpc(): void {
   })
   ipcMain.handle('analysis:cancel', () => void (cancel = true))
   ipcMain.handle('analysis:list', (_e, symbol) => list(symbol))
+  ipcMain.handle('analysis:book', (_e, kind) => bookView(kind))
 }

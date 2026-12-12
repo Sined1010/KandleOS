@@ -1,0 +1,97 @@
+// Price scenarios (bear/base/bull) from Chronos-2 output as fact-sheet facts. Pure: the model call lives in main.
+import { wall } from '../calendar.ts'
+import { backtest, bandScale, checkCutoffs, probabilityAbove, Q, scaleBands, trend } from '../forecast.ts'
+import { summaryKey, type SummaryRow } from '../archive.ts'
+import { t } from '../i18n.ts'
+import { FORECAST_MIN_BARS, forecastSteps } from '../types.ts'
+import { finishedDaily, type Daily, type Gap } from './asof.ts'
+import { addFact, type FactSheet } from './facts.ts'
+
+/** Backtests behind the scenarios, as many as the history allows. */
+export const SCENARIO_RUNS = 30
+/** The model reads at most this much history. */
+export const CONTEXT = 2048
+
+/** `series[0]` is the live context, then one per backtest (as in dailyForecast); `groups` keep each in its own call. */
+export interface ScenarioPlan {
+  closes: number[]
+  steps: number
+  cutoffs: number[]
+  series: number[][]
+  groups: number[]
+  key: string
+}
+
+export function scenarioPlan(d: Daily, asOf: number): ScenarioPlan | Gap {
+  // Second guard of the cut-off: a bar still moving must never reach the model.
+  const candles = finishedDaily(d.candles, d.symbol, d.timeZone, asOf)
+  const n = candles.length
+  if (n < FORECAST_MIN_BARS) return { what: t('Kurs-Szenarien'), reason: t('zu wenig Kurse ({n})', { n: String(n) }) }
+  const closes = candles.map((c) => c.close)
+  const steps = forecastSteps('1D', n, 64)
+  // The last bar is finished here, so n and not n - 1 as in the chart.
+  const cutoffs = checkCutoffs(n, steps, SCENARIO_RUNS)
+  return {
+    closes,
+    steps,
+    cutoffs,
+    series: [closes.slice(-CONTEXT), ...cutoffs.map((c) => closes.slice(Math.max(0, c - CONTEXT), c))],
+    groups: [0, ...cutoffs.map((_, k) => k + 1)],
+    key: summaryKey({ symbol: d.symbol, timeframe: '1D', steps: new Array(steps) })
+  }
+}
+
+export function fillScenarios(
+  s: FactSheet,
+  d: Daily,
+  plan: ScenarioPlan,
+  out: number[][][],
+  opts: { calibrate: boolean; record: SummaryRow | null }
+): void {
+  const { closes, steps, cutoffs } = plan
+  const last = d.candles.length ? finishedDaily(d.candles, d.symbol, d.timeZone, s.asOf).at(-1) : undefined
+  const date = wall(last?.time ?? s.asOf, d.timeZone ?? 'UTC').date
+  const at = { source: 'Chronos-2 (KandleOS)', date }
+  const base = closes[closes.length - 1]
+  const [live, ...past] = out
+  const check = cutoffs.length ? backtest(closes, cutoffs, past, steps) : null
+  const factor = opts.calibrate && cutoffs.length ? bandScale(closes, cutoffs, past, steps) : null
+  const raw = live.slice(0, steps)
+  const bands = factor === null ? raw : scaleBands(raw, factor)
+
+  if (factor === null) s.notes.push(t('Bänder unkalibriert'))
+  else addFact(s, { label: t('Band-Faktor aus Rückblick-Tests'), value: factor, unit: 'ratio', ...at })
+  addFact(s, { label: t('Wahrscheinlichkeit, dass der Kurs im Band Bär bis Bulle endet (laut Modell)'), value: 80, unit: 'pct', digits: 0, ...at })
+  addFact(s, { label: t('Prognose-Horizont'), value: steps, unit: 'count', ...at })
+
+  for (const h of new Set([5, 20, steps].filter((x) => x <= steps))) {
+    const q = bands[h - 1]
+    const rows: [string, string, number][] = [
+      [t('Bär-Szenario nach {h} Handelstagen', { h: String(h) }), t('Bär-Szenario nach {h} Handelstagen: Veränderung zum Schlusskurs', { h: String(h) }), q[Q.p10]],
+      [t('Basis-Szenario nach {h} Handelstagen', { h: String(h) }), t('Basis-Szenario nach {h} Handelstagen: Veränderung zum Schlusskurs', { h: String(h) }), q[Q.median]],
+      [t('Bulle-Szenario nach {h} Handelstagen', { h: String(h) }), t('Bulle-Szenario nach {h} Handelstagen: Veränderung zum Schlusskurs', { h: String(h) }), q[Q.p90]]
+    ]
+    for (const [label, change, value] of rows) {
+      addFact(s, { label, value, unit: 'price', currency: d.currency, ...at })
+      addFact(s, { label: change, value: (value / base - 1) * 100, unit: 'pct', ...at })
+    }
+  }
+
+  const up = probabilityAbove(bands[steps - 1], base)
+  addFact(s, { label: t('Wahrscheinlichkeit für einen höheren Schluss am Ende des Horizonts'), value: up * 100, unit: 'pct', digits: 0, ...at })
+  const dir = trend(up)
+  s.notes.push(dir === 'up' ? t('Richtung laut Modell: eher steigend') : dir === 'down' ? t('Richtung laut Modell: eher fallend') : t('Richtung laut Modell: keine klare Richtung'))
+
+  if (check) {
+    addFact(s, { label: t('Rückblick-Tests'), value: check.runs, unit: 'count', ...at })
+    addFact(s, { label: t('Anteil echter Schlusskurse im Band bei Rückblick-Tests'), value: check.inside80 * 100, unit: 'pct', digits: 0, ...at })
+    const skill = check.naiveError > 0 ? 1 - check.error / check.naiveError : 0
+    addFact(s, { label: t('Genauigkeit gegenüber „Kurs bleibt gleich“'), value: skill * 100, unit: 'pct', digits: 0, ...at })
+  } else s.gaps.push({ what: t('Rückblick-Tests'), reason: t('Zu wenig Kursgeschichte für Rückblick-Tests') })
+
+  if (opts.record) {
+    addFact(s, { label: t('Abgerechnete Prognosen im Archiv'), value: opts.record.settled, unit: 'count', ...at })
+    addFact(s, { label: t('Anteil echter Schlusskurse im Band (Archiv)'), value: (opts.record.sum.shown.in80 / opts.record.settled) * 100, unit: 'pct', digits: 0, ...at })
+  } else s.notes.push(t('Noch keine abgerechneten Prognosen im Archiv'))
+  s.notes.push(t('Chronos-2 kennt nur frühere Schlusskurse, keine Nachrichten oder Firmendaten'))
+}

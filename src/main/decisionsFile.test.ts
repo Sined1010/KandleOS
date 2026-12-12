@@ -1,0 +1,159 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createBook } from './decisionsFile.ts'
+import type { BookEntry, BookSettlement } from '../shared/analysis/book.ts'
+
+const dir = () => mkdtemp(join(tmpdir(), 'kandleos-book-'))
+
+function entry(k: number, over: Partial<BookEntry> = {}): BookEntry {
+  return {
+    id: `2026-11-0${k}_${k}`, book: 'test', symbol: 'AAPL', asOf: 1000 + k, decidedAt: 2000 + k, baseTime: 1000 + k,
+    timeZone: 'America/New_York', rating: 'Buy', draft: null, horizon: 'MEDIUM', reason: 'because', provider: 'anthropic',
+    model: 'm', source: 'yahoo', bench: null, benchSource: null,
+    basis: { methods: ['technical'], parts: ['a'], version: 1 }, appVersion: '0.4.0', ...over
+  }
+}
+const sett = (e: BookEntry, h: 5 | 20, ret = 1): BookSettlement => ({ id: e.id, h, entryTime: 1, entry: 100, exitTime: 2, exit: 101, ret, benchRet: null, excess: null })
+
+test('entries survive a reload', async () => {
+  const d = await dir()
+  const b = createBook(d)
+  const e = entry(1)
+  assert.equal(await b.add(e), true)
+  assert.equal(await b.add(e), false)
+  await b.settle(e.id, 5, sett(e, 5))
+  await b.settle(e.id, 20, 'unsettleable')
+  const r = await createBook(d).read()
+  assert.deepEqual(r.entries, [e])
+  assert.equal(r.settled.length, 1)
+  assert.deepEqual(r.dropped, [{ id: e.id, h: 20 }])
+})
+
+test('broken line is skipped', async () => {
+  const d = await dir()
+  const e = entry(1)
+  await writeFile(join(d, 'book.jsonl'), 'nonsense\n' + JSON.stringify({ entry: e }) + '\n{"entry":{"id":"x"}}\n{"lesson":"zz","text":"x","model":"m","writtenAt":1}\n' + JSON.stringify({ entry: entry(2) }))
+  const r = await createBook(d).read()
+  assert.deepEqual(r.entries.map((x) => x.id), [e.id, entry(2).id])
+  assert.deepEqual(r.lessons, {})
+  // an unterminated last line gets a newline before the next append
+  const b = createBook(d)
+  await b.add(entry(3))
+  assert.equal((await createBook(d).read()).entries.length, 3)
+})
+
+test('half settled stays due', async () => {
+  const b = createBook(await dir())
+  const e1 = entry(1)
+  const e2 = entry(2, { symbol: 'MSFT', baseTime: 500 })
+  await b.add(e1)
+  await b.add(e2)
+  assert.deepEqual((await b.due()).map((e) => e.id), [e2.id, e1.id])
+  assert.deepEqual((await b.due('AAPL')).map((e) => e.id), [e1.id])
+  await b.settle(e1.id, 5, sett(e1, 5))
+  assert.equal((await b.due('AAPL')).length, 1)
+  await b.settle(e1.id, 20, sett(e1, 20))
+  assert.equal((await b.due('AAPL')).length, 0)
+  await b.settle(e2.id, 5, 'unsettleable')
+  await b.settle(e2.id, 20, 'unsettleable')
+  assert.equal((await b.due()).length, 0)
+})
+
+test('second settlement of the same horizon is ignored', async () => {
+  const d = await dir()
+  const b = createBook(d)
+  const e = entry(1)
+  await b.add(e)
+  await b.settle(e.id, 5, sett(e, 5, 1))
+  await b.settle(e.id, 5, sett(e, 5, 9))
+  await b.settle(e.id, 5, 'unsettleable')
+  await b.settle(e.id, 20, 'unsettleable')
+  await b.settle(e.id, 20, sett(e, 20))
+  await b.settle(e.id, 5, sett(e, 20)) // wrong h
+  await b.settle('nope', 5, sett(e, 5)) // unknown id
+  const r = await createBook(d).read()
+  assert.deepEqual(r.settled.map((s) => s.ret), [1])
+  assert.deepEqual(r.dropped, [{ id: e.id, h: 20 }])
+  assert.equal((await readFile(join(d, 'book.jsonl'), 'utf8')).trim().split('\n').length, 3)
+})
+
+test('lesson only after the 20-day settlement', async () => {
+  const b = createBook(await dir())
+  const e = entry(1)
+  await b.add(e)
+  await b.addLesson(e.id, 'early', 'm', 1)
+  assert.deepEqual((await b.read()).lessons, {})
+  await b.settle(e.id, 20, 'unsettleable')
+  await b.addLesson(e.id, 'dropped', 'm', 1)
+  assert.deepEqual((await b.read()).lessons, {})
+  const f = entry(2)
+  await b.add(f)
+  await b.settle(f.id, 20, sett(f, 20))
+  await b.addLesson(f.id, '   ', 'm', 1)
+  assert.deepEqual((await b.read()).lessons, {})
+  await b.addLesson(f.id, ' ' + 'x'.repeat(900) + ' ', 'm', 5)
+  await b.addLesson(f.id, 'second', 'm', 6)
+  const l = (await b.read()).lessons[f.id]
+  assert.equal(l.text.length, 800)
+  assert.equal(l.writtenAt, 5)
+})
+
+test('read gives copies and filters by symbol', async () => {
+  const b = createBook(await dir())
+  const a = entry(1)
+  const m = entry(2, { symbol: 'MSFT' })
+  await b.add(a)
+  await b.add(m)
+  await b.settle(m.id, 20, sett(m, 20))
+  const r = await b.read('AAPL')
+  assert.deepEqual(r.entries.map((e) => e.id), [a.id])
+  assert.equal(r.settled.length, 0)
+  r.entries.pop()
+  assert.equal((await b.read('AAPL')).entries.length, 1)
+  assert.equal((await b.read('MSFT')).settled.length, 1)
+})
+
+test('books are separate folders', async () => {
+  const root = await dir()
+  const test_ = createBook(join(root, 'test'))
+  const live = createBook(join(root, 'live'))
+  await test_.add(entry(1))
+  assert.equal((await live.read()).entries.length, 0)
+  assert.equal((await test_.read()).entries.length, 1)
+})
+
+test('rejected lessons write no line', async () => {
+  const d = await dir()
+  const b = createBook(d)
+  const e = entry(1)
+  await b.add(e)
+  const lines = async () => (await readFile(join(d, 'book.jsonl'), 'utf8')).trim().split('\n').length
+  await b.addLesson(e.id, 'early', 'm', 1)
+  await b.addLesson('nope', 'x', 'm', 1)
+  await b.settle(e.id, 20, 'unsettleable')
+  await b.addLesson(e.id, 'dropped', 'm', 1)
+  assert.equal(await lines(), 2)
+  const f = entry(2)
+  await b.add(f)
+  await b.settle(f.id, 20, sett(f, 20))
+  await b.addLesson(f.id, 'one', 'm', 1)
+  await b.addLesson(f.id, 'two', 'm', 2)
+  assert.equal(await lines(), 5)
+})
+
+test('due gives copies', async () => {
+  const b = createBook(await dir())
+  const e = entry(1)
+  await b.add(e)
+  ;(await b.due())[0].symbol = 'XXX'
+  assert.equal((await b.due())[0].symbol, 'AAPL')
+})
+
+test('an unreadable book file fails instead of looking empty', async () => {
+  const d = await dir()
+  await mkdir(join(d, 'book.jsonl')) // reading a folder fails with EISDIR, not ENOENT
+  await assert.rejects(createBook(d).read())
+})

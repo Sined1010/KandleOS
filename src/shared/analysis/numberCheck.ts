@@ -8,7 +8,13 @@ import type { MethodId } from './coverage.ts'
 export const ALLOWED: Record<MethodId, readonly number[]> = {
   technical: [20, 30, 50, 70, 80, 200],
   risk: [1, 5, 95, 99],
-  compare: [2, 3, 4, 5]
+  compare: [2, 3, 4, 5],
+  // Horizons stand as periods ("nach 5 Handelstagen"); quantile levels like 80 % are facts with ids.
+  scenarios: [],
+  // Technical and risk without 80, so an untagged "80 %" stands out.
+  rating: [1, 5, 20, 30, 50, 70, 95, 99, 200],
+  // Never used: the thesis review checks with ALLOWED of the analysis it reviews.
+  thesis: []
 }
 
 /** A figure as written in the report's language: German 1.234,56, English 1,234.56; both minus signs. */

@@ -306,3 +306,19 @@ test('found by review: a time phrase, a range with decimals and a bare count are
   assert.equal(checkNumbers('Rund 3 Analysten sehen Rückgang [7].', sheet, 'de').untagged, 1)
   assert.equal(checkNumbers('| 3,1 % | Abstand [7] |', sheet, 'de').untagged, 1)
 })
+
+test('scenario and rating sentences from real reports pass the check', () => {
+  const sheet = [fact(2, 80), fact(4, 20, 'ratio'), fact(5, 171.2, 'price'), fact(6, -6.1), fact(7, 1234.5, 'price')]
+  const de = 'Im Bär-Szenario nach 20 Handelstagen [4] liegt der Kurs bei 171,20 USD [5], das sind −6,1 % [6].'
+  for (const text of [de, 'Das Modell erwartet 80 % [2] der Ausgänge im Band.']) {
+    const r = checkNumbers(text, sheet, 'de', ALLOWED.scenarios)
+    assert.deepEqual([r.untagged, r.mismatched], [0, 0], text)
+  }
+  const en = checkNumbers('The base case after 5 trading days is 1,234.50 USD [7].', sheet, 'en', ALLOWED.scenarios)
+  assert.deepEqual([en.untagged, en.mismatched], [0, 0])
+  // 80 is no fixed figure of these methods: without an id it stands out.
+  for (const allowed of [ALLOWED.scenarios, ALLOWED.rating]) {
+    const r = checkNumbers('In 80 % of backtests the close stayed inside the band.', sheet, 'en', allowed)
+    assert.deepEqual([r.untagged, r.mismatched], [1, 0])
+  }
+})

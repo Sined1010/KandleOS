@@ -2,8 +2,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { getLang, setLang } from '../i18n.ts'
 import type { Daily, Gap } from './asof.ts'
-import { sheetBlock } from './facts.ts'
-import { compareSheet, lastYear, noteOf, riskSheet, technicalSheet, toPriceSeries } from './methods.ts'
+import { newSheet, sheetBlock } from './facts.ts'
+import { compareSheet, dedupeNotes, fillRisk, fillTechnical, lastYear, noteOf, riskSheet, technicalSheet, toPriceSeries } from './methods.ts'
 import type { InsiderDeal } from '../events.ts'
 
 const START = Date.UTC(2025, 0, 1) / 1000
@@ -18,6 +18,20 @@ const asOf = START + 400 * 86400
 const noEvents = { deals: [], filings: [], news: [], gaps: [] }
 const noRate: Gap = { what: 'rate', reason: 'no key' }
 const finite = (block: string) => !/NaN|Infinity/.test(block)
+
+test('technical and risk fill one sheet with running ids', () => {
+  const d = daily('AAPL', wave(300))
+  const s = newSheet('technical', ['AAPL'], asOf, 'en')
+  fillTechnical(s, d)
+  const techCount = s.facts.length
+  fillRisk(s, d, noRate, noRate, noEvents, asOf)
+  dedupeNotes(s)
+  assert.ok(s.facts.length > techCount)
+  assert.deepEqual(s.facts.map((f) => f.id), s.facts.map((_, i) => i + 1))
+  assert.equal(s.notes.filter((n) => n.includes('Splits') || n.includes('split')).length, 1)
+  const alone = technicalSheet(d, asOf, 'en')
+  assert.deepEqual(s.facts.slice(0, techCount), alone.facts)
+})
 
 test('toPriceSeries dates the closes and knows crypto runs all year', () => {
   const s = toPriceSeries(daily('ETHUSDT', [1, 2, 3]), 2)

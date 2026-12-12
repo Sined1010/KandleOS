@@ -13,9 +13,9 @@ import { benchmarkFor } from './coverage.ts'
 import { addFact, newSheet, type FactSheet } from './facts.ts'
 
 type Lang = 'de' | 'en'
-type Rate = { pct: number; date: string } | Gap
+export type Rate = { pct: number; date: string } | Gap
 /** `missing`: parts whose source gave nothing (no key, no source, no answer); their empty lists mean unknown, not none. */
-type Events = { deals: InsiderDeal[]; filings: Filing[]; news: NewsItem[]; gaps: Gap[]; missing?: string[] }
+export type Events = { deals: InsiderDeal[]; filings: Filing[]; news: NewsItem[]; gaps: Gap[]; missing?: string[] }
 
 const dayOf = (d: Daily, time: number): string => wall(time, d.timeZone ?? 'UTC').date
 
@@ -74,12 +74,22 @@ function adjustNote(s: FactSheet, d: Daily): void {
   if (!isCrypto(d.symbol)) s.notes.push(t('Kurse um Splits bereinigt, Dividenden nicht eingerechnet; die Quelle kann die Bereinigung rückwirkend ändern'))
 }
 
+/** For a sheet several methods fill: the ids run on, so each fill adds to the facts already there. */
+export function dedupeNotes(s: FactSheet): void {
+  s.notes = [...new Set(s.notes)]
+}
+
 export function technicalSheet(d: Daily, asOf: number, lang: Lang): FactSheet {
   const s = newSheet('technical', [d.symbol], asOf, lang)
+  fillTechnical(s, d)
+  return s
+}
+
+export function fillTechnical(s: FactSheet, d: Daily): void {
   const c = d.candles
   if (c.length < 30) {
     s.gaps.push({ what: t('Technische Analyse {symbol}', { symbol: d.symbol }), reason: tooFew(c.length) })
-    return s
+    return
   }
   const at = { source: d.source, date: dayOf(d, lastOf(c.map((x) => x.time))) }
   const closes = c.map((x) => x.close)
@@ -149,17 +159,21 @@ export function technicalSheet(d: Daily, asOf: number, lang: Lang): FactSheet {
   const hits = currentPatterns(findPatterns(c, c.length - 1), c.length - 1)
   if (hits.length) s.notes.push(t('Kerzenmuster der letzten Tage: {names}', { names: [...new Set(hits.map((h) => PATTERN_NAME[h.id]))].join(', ') }))
   adjustNote(s, d)
-  return s
 }
 
 export function riskSheet(d: Daily, bench: Daily | Gap, rf: Rate, ev: Events, asOf: number, lang: Lang): FactSheet {
   const s = newSheet('risk', [d.symbol], asOf, lang)
+  fillRisk(s, d, bench, rf, ev, asOf)
+  return s
+}
+
+export function fillRisk(s: FactSheet, d: Daily, bench: Daily | Gap, rf: Rate, ev: Events, asOf: number): void {
   const series = yearSeries(d)
   const rate = isGap(rf) ? 0 : rf.pct
   const r = riskOf(series, rate)
   if ('error' in r) {
     s.gaps.push({ what: t('Risiko-Kennzahlen {symbol}', { symbol: d.symbol }), reason: reasonOf(r.error) })
-    return s
+    return
   }
   const at = { source: d.source, date: r.to }
   const pct = (label: string, value: number | null | undefined) => addFact(s, { label, value, unit: 'pct', ...at })
@@ -220,7 +234,6 @@ export function riskSheet(d: Daily, bench: Daily | Gap, rf: Rate, ev: Events, as
   if (!isCrypto(d.symbol) && !ev.news.length && !ev.missing?.includes('news')) s.notes.push(t('Keine Schlagzeilen in den 30 Tagen vor dem Stichtag'))
   s.gaps.push(...ev.gaps)
   adjustNote(s, d)
-  return s
 }
 
 const WINDOWS: [string, () => string][] = [
@@ -297,6 +310,6 @@ export function compareSheet(items: (Daily | Gap)[], bench: Daily | Gap, asOf: n
           date: corr.to ?? asOfDay(asOf)
         })
   for (const d of usable) adjustNote(s, d)
-  s.notes = [...new Set(s.notes)]
+  dedupeNotes(s)
   return s
 }

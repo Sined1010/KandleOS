@@ -1,0 +1,60 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { setLang } from '../i18n.ts'
+import { HORIZON_LABEL, RATING_LABEL, readRating } from './rating.ts'
+
+test('reads the last valid line', () => {
+  const r = readRating('Text\nKANDLEOS-RATING: Hold; HORIZON: SHORT\nmore\n**KANDLEOS-RATING:** Overweight; HORIZON: MEDIUM')
+  assert.equal(r.line?.rating, 'Overweight')
+  assert.equal(r.line?.horizon, 'MEDIUM')
+})
+test('German word is not a rating', () => {
+  assert.equal(readRating('KANDLEOS-RATING: Kaufen').line, null)
+})
+test('echoed template is not a rating', () => {
+  assert.equal(readRating('KANDLEOS-RATING: Buy|Overweight|Hold|Underweight|Sell; HORIZON: SHORT|MEDIUM|LONG').line, null)
+})
+test('missing line gives null, never Hold', () => {
+  assert.equal(readRating('Just a report.').line, null)
+})
+test('invalid horizon gives null horizon, rating still counts', () => {
+  const r = readRating('KANDLEOS-RATING: sell; HORIZON: SOON')
+  assert.equal(r.line?.rating, 'Sell')
+  assert.equal(r.line?.horizon, null)
+  assert.equal(readRating('KANDLEOS-RATING: Buy; HORIZON: long').line?.horizon, 'LONG')
+})
+test('lines are removed from the text', () => {
+  const r = readRating('Body one.\n\nBody two.\n\nKANDLEOS-RATING: Hold; HORIZON: LONG\nKANDLEOS-REASON: Fine.\nKANDLEOS-RATING: Buy|Hold\n\n')
+  assert.equal(r.text, 'Body one.\n\nBody two.')
+  assert.ok(!r.text.includes('KANDLEOS-'))
+})
+test('reason is read', () => {
+  const r = readRating('x\nKANDLEOS-RATING: Hold; HORIZON: LONG\n**KANDLEOS-REASON:** Trend intakt, Risiko erhöht.  ')
+  assert.equal(r.line?.reason, 'Trend intakt, Risiko erhöht.')
+  assert.equal(readRating('KANDLEOS-RATING: Hold\nKANDLEOS-REASON:   ').line?.reason, null)
+})
+test('labels follow the language at call time', () => {
+  setLang('en')
+  assert.equal(RATING_LABEL.Buy(), 'Buy')
+  assert.equal(HORIZON_LABEL.MEDIUM(), 'one to three months')
+  setLang('de')
+  assert.equal(RATING_LABEL.Buy(), 'Kaufen')
+  assert.equal(HORIZON_LABEL.SHORT(), 'Wochen')
+})
+
+test('horizon survives bold, trailing dot and backticks', () => {
+  for (const [l, h] of [
+    ['**KANDLEOS-RATING:** Overweight; **HORIZON:** MEDIUM', 'MEDIUM'],
+    ['KANDLEOS-RATING: Hold; HORIZON: LONG.', 'LONG'],
+    ['`KANDLEOS-RATING: Hold; HORIZON: SHORT`', 'SHORT']
+  ]) {
+    const r = readRating(l)
+    assert.ok(r.line, l)
+    assert.equal(r.line.horizon, h, l)
+  }
+  assert.equal(readRating('KANDLEOS-RATING: Hold; HORIZON: SHORT|MEDIUM|LONG').line?.horizon, null)
+})
+test('rating line in the middle is dropped, surrounding text kept', () => {
+  const r = readRating('Before.\nKANDLEOS-RATING: Hold; HORIZON: LONG\nAfter.')
+  assert.equal(r.text, 'Before.\nAfter.')
+})

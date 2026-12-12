@@ -3,8 +3,8 @@
 import { t } from '../i18n.ts'
 import { alpacaKnows, cryptoQuoteAsset, isCrypto, stockRoute, type StockSource } from '../types.ts'
 
-export type MethodId = 'technical' | 'risk' | 'compare'
-export type CoverageRow = { part: 'candles' | 'benchmark' | 'events' | 'riskFree'; symbol?: string; state: 'full' | 'partial' | 'none'; reason?: string }
+export type MethodId = 'technical' | 'risk' | 'compare' | 'scenarios' | 'rating' | 'thesis'
+export type CoverageRow = { part: 'candles' | 'benchmark' | 'events' | 'riskFree' | 'forecast'; symbol?: string; state: 'full' | 'partial' | 'none'; reason?: string }
 export type SourceChoice = { source: StockSource | null; yahooExtra: boolean }
 
 const GERMAN = /\.(DE|F)$/
@@ -31,12 +31,18 @@ function served(symbol: string, src: SourceChoice): boolean {
 export const benchmarkReachable = (bench: string, src: SourceChoice): boolean => served(bench, src)
 const candlesOk = served
 
-export function coverageOf(method: MethodId, symbols: string[], ctx: SourceChoice & { hasFinnhub: boolean; hasFred: boolean }): CoverageRow[] {
+export function coverageOf(method: MethodId, symbols: string[], ctx: SourceChoice & { hasFinnhub: boolean; hasFred: boolean; hasModel: boolean }): CoverageRow[] {
+  // The thesis review works on a saved fact sheet and fetches nothing.
+  if (method === 'thesis') return []
   const rows: CoverageRow[] = symbols.map((symbol) =>
     candlesOk(symbol, ctx)
       ? { part: 'candles', symbol, state: 'full' }
       : { part: 'candles', symbol, state: 'none', reason: t('Die gewählte Kursquelle hat diesen Wert nicht') }
   )
+  const forecast: CoverageRow = ctx.hasModel
+    ? { part: 'forecast', state: 'full' }
+    : { part: 'forecast', state: 'none', reason: t('Prognosemodell noch nicht geladen – einmal eine Prognose im Chart starten') }
+  if (method === 'scenarios') return [...rows, forecast]
   const bench = benchmarkFor(symbols[0])
   rows.push(
     !bench
@@ -45,7 +51,7 @@ export function coverageOf(method: MethodId, symbols: string[], ctx: SourceChoic
         ? { part: 'benchmark', symbol: bench, state: 'full' }
         : { part: 'benchmark', symbol: bench, state: 'none', reason: t('Die gewählte Kursquelle hat diesen Index nicht') }
   )
-  if (method !== 'risk') return rows
+  if (method !== 'risk' && method !== 'rating') return rows
   const s = symbols[0]
   rows.push(
     isCrypto(s)
@@ -59,5 +65,5 @@ export function coverageOf(method: MethodId, symbols: string[], ctx: SourceChoic
           : { part: 'events', state: 'none', reason: t('Für diese Börse gibt es keine offene Quelle.') }
   )
   rows.push(ctx.hasFred ? { part: 'riskFree', state: 'full' } : { part: 'riskFree', state: 'none', reason: t('Kein FRED-Schlüssel: Kennzahlen ohne Zins') })
-  return rows
+  return method === 'rating' ? [...rows, forecast] : rows
 }

@@ -1,28 +1,41 @@
-// One run of the own analysis (stage 1a): data up to the cut-off → fact sheet → the model writes → figures checked.
+// One run of the own analysis: data up to the cut-off → fact sheet → the model writes → figures checked. The rating
+// adds a counter-review and an entry in the decision book; the thesis review re-reads a saved analysis.
 // Everything it needs from outside comes in as RunDeps, so it runs in tests without network or Electron
 // (analysis.ts wires the real sources). The window or a phone sends the request: it is checked here.
 import { eventsAsOf } from '../data/analysisData.ts'
 import { MODEL_RE, PROVIDERS, SERVER_URL_RE, type ProviderId } from '../shared/agents.ts'
+import type { SummaryRow } from '../shared/archive.ts'
 import { asOfDay, isGap, type Daily, type Gap } from '../shared/analysis/asof.ts'
+import { giveUpAt, settleBook, type BookData, type BookEntry, type BookKind } from '../shared/analysis/book.ts'
 import { benchmarkFor, type MethodId } from '../shared/analysis/coverage.ts'
-import { sourceList, type FactSheet } from '../shared/analysis/facts.ts'
-import { compareSheet, riskSheet, technicalSheet } from '../shared/analysis/methods.ts'
+import { newSheet, sourceList, type FactSheet } from '../shared/analysis/facts.ts'
+import { acceptLesson, fillLessons, lessonMessages, LESSONS_PER_RUN, visibleLessons } from '../shared/analysis/lessons.ts'
+import { compareSheet, dedupeNotes, fillRisk, fillTechnical, riskSheet, technicalSheet, type Events } from '../shared/analysis/methods.ts'
 import { ALLOWED, checkNumbers } from '../shared/analysis/numberCheck.ts'
-import { writeMessages } from '../shared/analysis/prompts.ts'
+import { counterMessages, WEIGHING, writeMessages } from '../shared/analysis/prompts.ts'
+import { readRating, type RatingResult } from '../shared/analysis/rating.ts'
+import { fillScenarios, scenarioPlan } from '../shared/analysis/scenarios.ts'
 import type { EventsResult } from '../shared/events.ts'
 import { t } from '../shared/i18n.ts'
 import { isCrypto, SYMBOL_RE } from '../shared/types.ts'
-import type { ChatRequest, ChatResult } from './llm.ts'
+import type { Book } from './decisionsFile.ts'
+import type { ChatMessage, ChatRequest, ChatResult } from './llm.ts'
 
-export type Step = 'data' | 'compute' | 'write' | 'check'
+export type Step = 'data' | 'compute' | 'write' | 'counter' | 'check' | 'lessons' | 'settle'
 
-/** The cut-off is always now in stage 1a; replay (a past cut-off) comes with stage 1d. */
+/** The cut-off is always now (a thesis review keeps its source's); replay (a past cut-off) comes with stage 1d. */
 export interface RunRequest {
   method: MethodId
   symbols: string[]
   provider: ProviderId
   model: string
   serverUrl?: string
+  /** Default `live`. */
+  book?: 'live' | 'test'
+  /** Default false, as `forecastRun.calibrate`. */
+  calibrate?: boolean
+  /** The saved analysis a thesis review checks. */
+  sourceId?: string
 }
 
 export interface RunDeps {
@@ -30,6 +43,12 @@ export interface RunDeps {
   events(symbol: string): Promise<EventsResult>
   riskFree(asOf: number): Promise<{ pct: number; date: string } | Gap>
   chat(req: ChatRequest): Promise<ChatResult>
+  forecast(series: number[][], groups: number[]): Promise<number[][][]>
+  /** Whether the forecast model is on disk: an analysis never downloads it. */
+  modelReady(): Promise<boolean>
+  record(key: string): Promise<SummaryRow | null>
+  saved(symbol: string, id: string): Promise<NewAnalysis | null>
+  book(kind: BookKind): Book
   /** Milliseconds. */
   now(): number
   lang(): 'de' | 'en'
@@ -38,6 +57,7 @@ export interface RunDeps {
   appVersion: string
 }
 
+/** The new fields are optional, so files of stage 1a still list. */
 export interface NewAnalysis {
   format: 1
   id: string
@@ -55,10 +75,45 @@ export interface NewAnalysis {
   stop: ChatResult['stop']
   tokens: { in: number; out: number }
   appVersion: string
+  /** The model's text after `readRating`, without marks; for a rating its first text (the draft). */
+  raw?: string
+  rating?: RatingResult
+  book?: BookKind
+  bookEntry?: boolean
+  sourceId?: string
+  counter?: { untagged: number; mismatched: number; failed?: string }
 }
 
-const METHODS: MethodId[] = ['technical', 'risk', 'compare']
+export const METHODS: MethodId[] = ['technical', 'risk', 'compare', 'scenarios', 'rating', 'thesis']
+
+/** A saved file counts as an analysis only when what the model and the number check read from it is well-formed. */
+export function checkSaved(v: unknown): NewAnalysis | null {
+  const a = v as NewAnalysis | null
+  const sh = a?.sheet
+  const ok =
+    a?.format === 1 &&
+    METHODS.includes(a.method) &&
+    typeof a.id === 'string' &&
+    SOURCE_ID_RE.test(a.id) &&
+    Array.isArray(a.symbols) &&
+    a.symbols.length > 0 &&
+    a.symbols.every((x) => typeof x === 'string' && SYMBOL_RE.test(x)) &&
+    typeof a.raw === 'string' &&
+    !!sh &&
+    typeof sh === 'object' &&
+    METHODS.includes(sh.method) &&
+    (sh.lang === 'de' || sh.lang === 'en') &&
+    Number.isFinite(a.asOf) &&
+    Array.isArray(sh.notes) &&
+    sh.notes.every((n) => typeof n === 'string') &&
+    Array.isArray(sh.facts) &&
+    sh.facts.every((f) => !!f && Number.isInteger(f.id) && Number.isFinite(f.value) && typeof f.unit === 'string' && typeof f.text === 'string')
+  return ok ? a : null
+}
+
+export const SOURCE_ID_RE = /^\d{4}-\d{2}-\d{2}_\d{1,15}$/
 const NO_EVENTS: EventsResult = { deals: [], filings: [], news: [], notes: [], fetchedAt: 0 }
+const NO_BOOK: BookData = { entries: [], settled: [], dropped: [], lessons: {} }
 
 export function checkRunRequest(v: unknown): RunRequest {
   const r = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>
@@ -72,71 +127,73 @@ export function checkRunRequest(v: unknown): RunRequest {
     PROVIDERS.some((p) => p.id === r.provider) &&
     typeof r.model === 'string' &&
     MODEL_RE.test(r.model) &&
-    (r.serverUrl === undefined || (typeof r.serverUrl === 'string' && SERVER_URL_RE.test(r.serverUrl)))
+    (r.serverUrl === undefined || (typeof r.serverUrl === 'string' && SERVER_URL_RE.test(r.serverUrl))) &&
+    (r.book === undefined || r.book === 'live' || r.book === 'test') &&
+    (r.calibrate === undefined || typeof r.calibrate === 'boolean') &&
+    (r.sourceId === undefined ? r.method !== 'thesis' : typeof r.sourceId === 'string' && SOURCE_ID_RE.test(r.sourceId))
   if (!ok) throw new Error(t('Ungültige Anfrage für die Analyse'))
   return {
     method: r.method as MethodId,
     symbols: symbols as string[],
     provider: r.provider as ProviderId,
     model: r.model as string,
-    ...(r.serverUrl !== undefined && { serverUrl: r.serverUrl as string })
+    ...(r.serverUrl !== undefined && { serverUrl: r.serverUrl as string }),
+    ...(r.book !== undefined && { book: r.book as 'live' | 'test' }),
+    ...(r.calibrate !== undefined && { calibrate: r.calibrate as boolean }),
+    ...(r.sourceId !== undefined && { sourceId: r.sourceId as string })
+  }
+}
+
+/**
+ * Settles the due entries of a book against fresh candles; `now` in Unix seconds, as the book's times. Each symbol
+ * (value or index) is asked once; an error leaves its entry pending for the next run.
+ */
+export async function settleDue(book: Book, due: BookEntry[], daily: (symbol: string) => Promise<Daily | Gap>, now: number): Promise<void> {
+  // All loads first: a failed symbol only counts as gone when another symbol of its own source loaded, so being
+  // offline, or one source being down while another answers, drops nothing.
+  const loaded = new Map<string, Daily | null>()
+  for (const s of new Set(due.flatMap((e) => (e.bench ? [e.symbol, e.bench] : [e.symbol]))))
+    loaded.set(s, await daily(s).then((d) => (isGap(d) ? null : d), () => null))
+  const reachable = (source: string | null) => [...loaded.values()].some((d) => d?.source === source)
+  for (const e of due) {
+    try {
+      const value = loaded.get(e.symbol)
+      if (!value) {
+        // A value that cannot be loaded any more (delisted) is given up as settleBook would.
+        if (reachable(e.source)) for (const h of [5, 20] as const) if (now > giveUpAt(e, h)) await book.settle(e.id, h, 'unsettleable')
+        continue
+      }
+      // Prices or an index from another source (e.g. a quiet fall-back from Finnhub to Yahoo), or a missing index, wait
+      // while their own source answered nothing this run; once it answered, settleBook gives them up after BOOK_GIVE_UP.
+      if (value.source !== e.source && !reachable(e.source)) continue
+      const bench = e.bench ? (loaded.get(e.bench) ?? null) : null
+      if (e.bench && bench?.source !== e.benchSource && !reachable(e.benchSource)) continue
+      // book.settle ignores a horizon that is already closed.
+      for (const h of [5, 20] as const) {
+        const r = settleBook(e, h, value, bench, now)
+        if (r !== 'pending') await book.settle(e.id, h, r)
+      }
+    } catch {
+      // One entry must not keep the others from settling.
+    }
   }
 }
 
 export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAnalysis> {
   const req = checkRunRequest(reqArg)
   const createdAt = deps.now()
-  const asOf = Math.floor(createdAt / 1000)
   const lang = deps.lang()
   // shortcut: a cancel takes effect between steps only; http() has no abort signal, add one if local runs hang too long.
   const step = (s: Step) => {
     if (deps.cancelled()) throw new Error(t('Analyse abgebrochen'))
     deps.onStep(s)
   }
-
-  step('data')
-  // Technical analysis compares with nothing.
-  const benchSymbol = req.method === 'technical' ? null : benchmarkFor(req.symbols[0])
-  const [values, bench] = await Promise.all([
-    Promise.all(req.symbols.map((s) => deps.daily(s, asOf))),
-    benchSymbol ? deps.daily(benchSymbol, asOf) : Promise.resolve<Gap>({ what: t('Vergleichsindex'), reason: t('Kein Vergleichsindex für diesen Markt') })
-  ])
-  const first = values[0]
-  const risk =
-    req.method === 'risk' && !isGap(first)
-      ? // Coins have no insiders or filings: their events (exchange flows) are not used.
-        await Promise.all([isCrypto(first.symbol) ? NO_EVENTS : deps.events(first.symbol).catch(() => null), deps.riskFree(asOf)])
-      : null
-
-  step('compute')
-  let sheet: FactSheet
-  if (req.method === 'compare') sheet = compareSheet(values, bench, asOf, lang)
-  else if (isGap(first)) throw new Error(`${first.what}: ${first.reason}`)
-  else if (req.method === 'technical') sheet = technicalSheet(first, asOf, lang)
-  else {
-    const [events, rate] = risk!
-    const ev = events
-      ? eventsAsOf(events, asOf, asOf, first.timeZone)
-      : { deals: [], filings: [], news: [], gaps: [{ what: t('Events'), reason: t('Quelle hat nicht geantwortet') }], missing: ['insider', 'filings', 'news'] }
-    sheet = riskSheet(first, bench, rate, ev, asOf, lang)
-  }
-  if (!sheet.facts.length) throw new Error(sheet.gaps.map((g) => `${g.what}: ${g.reason}`).join('; '))
-
-  step('write')
-  const answer = await deps.chat({ provider: req.provider, model: req.model, messages: writeMessages(sheet), maxTokens: 16000, serverUrl: req.serverUrl })
-
-  step('check')
-  const checked = checkNumbers(answer.text, sheet.facts, lang, ALLOWED[req.method], sheet.notes)
-  const notes = [
-    ...(answer.stop === 'length' ? [t('Bericht abgeschnitten (Längengrenze des Modells)')] : []),
-    ...(checked.untagged || checked.mismatched
-      ? [t('Markiert: {u} Zahlen ohne Kennung [?], {m} Zahlen, die nicht zum Faktenblatt passen [n≠].', { u: checked.untagged, m: checked.mismatched })]
-      : [])
-  ]
-  const report = [checked.text, ...notes.map((n) => `> ${n}`), sourceList(sheet)].join('\n\n')
-  return {
+  // The day of the run, also for a thesis review, so the saved list (sorted by name) keeps it among the newest.
+  const id = `${asOfDay(Math.floor(createdAt / 1000))}_${createdAt}`
+  const ask = (messages: ChatMessage[]) => deps.chat({ provider: req.provider, model: req.model, messages, maxTokens: 16000, serverUrl: req.serverUrl })
+  const done = (asOf: number, sheet: FactSheet, answer: ChatResult, rest: Pick<NewAnalysis, 'report' | 'check'> & Partial<NewAnalysis>): NewAnalysis => ({
     format: 1,
-    id: `${asOfDay(asOf)}_${createdAt}`,
+    id,
     method: req.method,
     symbols: req.symbols,
     asOf,
@@ -145,10 +202,245 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
     provider: req.provider,
     model: req.model,
     sheet,
-    report,
-    check: { untagged: checked.untagged, mismatched: checked.mismatched },
     stop: answer.stop,
     tokens: { in: answer.tokensIn, out: answer.tokensOut },
-    appVersion: deps.appVersion
+    appVersion: deps.appVersion,
+    ...rest
+  })
+  // One text in, its checked report out (every method but the rating).
+  const single = (asOf: number, sheet: FactSheet, answer: ChatResult, allowed: readonly number[], rest: Partial<NewAnalysis> = {}): NewAnalysis => {
+    // Stray rating lines are no report text: checked, shown and stored without them.
+    const raw = readRating(answer.text).text
+    const checked = checkNumbers(raw, sheet.facts, sheet.lang, allowed, sheet.notes)
+    const notes = [...cutNote([answer]), ...markNote(checked.untagged, checked.mismatched)]
+    const check = { untagged: checked.untagged, mismatched: checked.mismatched }
+    return done(asOf, sheet, answer, { report: compose([checked.text], notes, sheet), check, raw, ...rest })
+  }
+
+  if (req.method === 'thesis') {
+    step('data')
+    const saved = await deps.saved(req.symbols[0], req.sourceId!)
+    // A rating has its counter-review already; a thesis review is not reviewed again.
+    if (!saved?.raw || saved.method === 'rating' || saved.method === 'thesis') throw new Error(t('Diese Analyse lässt sich nicht prüfen (zu alt oder nicht gefunden)'))
+    const sheet = structuredClone(saved.sheet)
+    step('write')
+    const answer = await ask(counterMessages(sheet, saved.raw))
+    step('check')
+    return single(saved.asOf, sheet, answer, ALLOWED[sheet.method], { symbols: saved.symbols, sourceId: req.sourceId })
+  }
+
+  const asOf = Math.floor(createdAt / 1000)
+  step('data')
+  // Technical analysis and the scenarios compare with nothing.
+  const benchSymbol = req.method === 'technical' || req.method === 'scenarios' ? null : benchmarkFor(req.symbols[0])
+  const [values, bench] = await Promise.all([
+    Promise.all(req.symbols.map((s) => deps.daily(s, asOf))),
+    benchSymbol ? deps.daily(benchSymbol, asOf) : Promise.resolve<Gap>({ what: t('Vergleichsindex'), reason: t('Kein Vergleichsindex für diesen Markt') })
+  ])
+  const first = values[0]
+  const risk =
+    (req.method === 'risk' || req.method === 'rating') && !isGap(first)
+      ? // Coins have no insiders or filings: their events (exchange flows) are not used.
+        await Promise.all([isCrypto(first.symbol) ? NO_EVENTS : deps.events(first.symbol).catch(() => null), deps.riskFree(asOf)])
+      : null
+  const eventsOf = (d: Daily): Events =>
+    risk![0]
+      ? eventsAsOf(risk![0], asOf, asOf, d.timeZone)
+      : { deals: [], filings: [], news: [], gaps: [{ what: t('Events'), reason: t('Quelle hat nicht geantwortet') }], missing: ['insider', 'filings', 'news'] }
+
+  if (req.method === 'rating') {
+    const kind = req.book ?? 'live'
+    const book = deps.book(kind)
+    const symbol = req.symbols[0]
+
+    step('settle')
+    try {
+      // The value and its index are loaded already; the book is not allowed to stop the analysis.
+      const loaded = new Map<string, Daily | Gap>([[symbol, first], ...(benchSymbol ? [[benchSymbol, bench] as const] : [])])
+      await settleDue(book, await book.due(symbol), (s) => loaded.get(s) ? Promise.resolve(loaded.get(s)!) : deps.daily(s, asOf), asOf)
+    } catch {
+      // Settled again next run.
+    }
+
+    step('lessons')
+    const lessonTokens = { in: 0, out: 0 }
+    // Without the value's prices the run fails below: no lesson is asked for it.
+    if (!isGap(first)) {
+      try {
+        const data = await book.read(symbol)
+        for (const s20 of data.settled.filter((s) => s.h === 20 && !data.lessons[s.id]).slice(0, LESSONS_PER_RUN)) {
+          const e = data.entries.find((x) => x.id === s20.id)
+          if (!e) continue
+          try {
+            const a = await ask(lessonMessages(e, s20, lang))
+            lessonTokens.in += a.tokensIn
+            lessonTokens.out += a.tokensOut
+            const text = acceptLesson(a.text, lang)
+            if (text) await book.addLesson(s20.id, text, req.model, deps.now())
+          } catch {
+            // A missing lesson is asked again next run.
+          }
+        }
+      } catch {
+        // Same: the book never costs the analysis.
+      }
+    }
+
+    step('compute')
+    if (isGap(first)) throw new Error(`${first.what}: ${first.reason}`)
+    const [, rate] = risk!
+    const ev = eventsOf(first)
+    const sheet = newSheet('rating', [symbol], asOf, lang)
+    fillTechnical(sheet, first)
+    fillRisk(sheet, first, bench, rate, ev, asOf)
+    const ownFacts = sheet.facts.length
+    const forecast = await addScenarios(sheet, first, req, deps)
+    // Lessons alone are no basis for a rating.
+    if (!sheet.facts.length) throw new Error(sheet.gaps.map((g) => `${g.what}: ${g.reason}`).join('; '))
+    fillLessons(sheet, visibleLessons(await book.read(symbol).catch(() => NO_BOOK), symbol, asOf))
+    dedupeNotes(sheet)
+
+    step('write')
+    const a1 = await ask(writeMessages(sheet))
+    const r1 = readRating(a1.text)
+
+    step('counter')
+    let a2: ChatResult | null = null
+    let failed: string | undefined
+    try {
+      // The counter sees the draft's rating lines, so it can keep or change that rating.
+      a2 = await ask(counterMessages(sheet, a1.text))
+      if (!a2.text.trim() && (a2.stop === 'refusal' || a2.stop === 'length')) {
+        failed = a2.stop === 'refusal' ? t('Das Modell hat die Anfrage abgelehnt') : t('Das Modell hat die Längengrenze erreicht, bevor es Text geschrieben hat')
+        a2 = null
+      }
+    } catch (e) {
+      failed = (e as Error).message
+    }
+    const r2 = a2 && readRating(a2.text)
+
+    step('check')
+    const check = (text: string) => checkNumbers(text, sheet.facts, lang, ALLOWED.rating, sheet.notes)
+    const c1 = check(r1.text)
+    const c2 = r2 && check(r2.text)
+    const final = r2?.line ?? r1.line
+    const notes = [
+      ...cutNote(a2 ? [a1, a2] : [a1]),
+      ...markNote(c1.untagged + (c2?.untagged ?? 0), c1.mismatched + (c2?.mismatched ?? 0)),
+      ...(failed ? [t('Gegenprüfung fehlgeschlagen: {reason}', { reason: failed })] : []),
+      ...(r2 && !r2.line && r1.line ? [t('Gegenprüfung ohne gültige Bewertungszeile – Bewertung aus dem ersten Bericht')] : []),
+      ...(final ? [] : [t('Keine gültige Bewertung erkannt – kein Eintrag im Entscheidungs-Buch')])
+    ]
+    let bookEntry = false
+    // Cut before the check, so a mark is never cut in half; the marks may add a little (book.ts allows 440).
+    const reason = final && check((final.reason ?? weighing(r2?.text ?? '', lang) ?? weighing(r1.text, lang) ?? '').slice(0, 400)).text.slice(0, 440)
+    if (final) {
+      const parts = [
+        ...(ownFacts ? ['candles'] : []),
+        ...(isGap(bench) ? [] : ['benchmark']),
+        ...((ev.missing?.length ?? 0) < 3 ? ['events'] : []),
+        ...(isGap(rate) ? [] : ['riskFree']),
+        ...(forecast ? ['forecast'] : [])
+      ]
+      const entry: BookEntry = {
+        id,
+        book: kind,
+        symbol,
+        asOf,
+        decidedAt: createdAt,
+        baseTime: first.candles.at(-1)?.time ?? asOf,
+        timeZone: first.timeZone ?? 'UTC',
+        rating: final.rating,
+        draft: r1.line?.rating ?? null,
+        horizon: final.horizon,
+        reason: reason!,
+        provider: req.provider,
+        model: req.model,
+        source: first.source,
+        // The book only takes an index together with its source.
+        bench: isGap(bench) ? null : bench.symbol,
+        benchSource: isGap(bench) ? null : bench.source,
+        basis: { methods: ['technical', 'risk', 'scenarios'], parts, version: 1 },
+        appVersion: deps.appVersion
+      }
+      bookEntry = await book.add(entry).catch(() => false)
+      if (!bookEntry) notes.push(t('Kein Eintrag im Entscheidungs-Buch (Speichern fehlgeschlagen)'))
+    }
+    return done(asOf, sheet, a1, {
+      report: compose(c2 ? [c1.text, `## ${t('Gegenprüfung')}`, c2.text] : [c1.text], notes, sheet),
+      check: { untagged: c1.untagged, mismatched: c1.mismatched },
+      tokens: { in: a1.tokensIn + (a2?.tokensIn ?? 0) + lessonTokens.in, out: a1.tokensOut + (a2?.tokensOut ?? 0) + lessonTokens.out },
+      raw: r1.text,
+      ...(final && { rating: { final: final.rating, draft: r1.line?.rating ?? null, horizon: final.horizon, reason: reason || null } }),
+      book: kind,
+      bookEntry,
+      counter: { untagged: c2?.untagged ?? 0, mismatched: c2?.mismatched ?? 0, ...(failed && { failed }) }
+    })
+  }
+
+  step('compute')
+  let sheet: FactSheet
+  if (req.method === 'compare') sheet = compareSheet(values, bench, asOf, lang)
+  else if (isGap(first)) throw new Error(`${first.what}: ${first.reason}`)
+  else if (req.method === 'technical') sheet = technicalSheet(first, asOf, lang)
+  else if (req.method === 'scenarios') {
+    sheet = newSheet('scenarios', req.symbols, asOf, lang)
+    await addScenarios(sheet, first, req, deps)
+  } else sheet = riskSheet(first, bench, risk![1], eventsOf(first), asOf, lang)
+  if (!sheet.facts.length) throw new Error(sheet.gaps.map((g) => `${g.what}: ${g.reason}`).join('; '))
+
+  step('write')
+  const answer = await ask(writeMessages(sheet))
+
+  step('check')
+  return single(asOf, sheet, answer, ALLOWED[req.method])
+}
+
+/** Fills the price scenarios; true when they came. The model is never downloaded by an analysis. */
+async function addScenarios(s: FactSheet, d: Daily, req: RunRequest, deps: RunDeps): Promise<boolean> {
+  if (!(await deps.modelReady().catch(() => false))) {
+    s.gaps.push({ what: t('Kurs-Szenarien'), reason: t('Prognosemodell noch nicht geladen – einmal eine Prognose im Chart starten') })
+    return false
+  }
+  const plan = scenarioPlan(d, s.asOf)
+  if (isGap(plan)) {
+    s.gaps.push(plan)
+    return false
+  }
+  const [facts, notes, gaps] = [s.facts.length, s.notes.length, s.gaps.length]
+  try {
+    const out = await deps.forecast(plan.series, plan.groups)
+    // The archive is only read (the cut-off is now); withholding it for a past cut-off comes with replay (stage 1d).
+    const record = await deps.record(plan.key).catch(() => null)
+    fillScenarios(s, d, plan, out, { calibrate: req.calibrate ?? false, record })
+    return true
+  } catch {
+    // Malformed output can throw inside fillScenarios after its first facts: none of them may stay.
+    s.facts.length = facts
+    s.notes.length = notes
+    s.gaps.length = gaps
+    // No error text: the sheet may go to a cloud model, and an error can name a local path.
+    s.gaps.push({ what: t('Kurs-Szenarien'), reason: t('Prognose fehlgeschlagen') })
+    return false
   }
 }
+
+/** The first paragraph under the weighing heading of a counter-review, as the book's reason when no reason line came. */
+function weighing(text: string, lang: 'de' | 'en'): string | null {
+  const lines = text.split(/\r?\n/)
+  const i = lines.findIndex((l) => l.replace(/[#*_:]/g, '').trim().toLowerCase() === WEIGHING[lang].toLowerCase())
+  if (i < 0) return null
+  const para: string[] = []
+  for (const l of lines.slice(i + 1)) {
+    if (!l.trim()) {
+      if (para.length) break
+    } else if (l.trim().startsWith('#')) break
+    else para.push(l.trim())
+  }
+  return para.join(' ') || null
+}
+
+const cutNote = (answers: ChatResult[]): string[] => (answers.some((a) => a.stop === 'length') ? [t('Bericht abgeschnitten (Längengrenze des Modells)')] : [])
+const markNote = (u: number, m: number): string[] =>
+  u || m ? [t('Markiert: {u} Zahlen ohne Kennung [?], {m} Zahlen, die nicht zum Faktenblatt passen [n≠].', { u, m })] : []
+const compose = (texts: string[], notes: string[], sheet: FactSheet): string => [...texts, ...notes.map((n) => `> ${n}`), sourceList(sheet)].join('\n\n')

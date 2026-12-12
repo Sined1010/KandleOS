@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { benchmarkFor, benchmarkReachable, coverageOf } from './coverage.ts'
+import { setLang } from '../i18n.ts'
 
 test('benchmarkFor picks the index of the market', () => {
   assert.equal(benchmarkFor('AAPL'), 'SPY')
@@ -20,7 +21,7 @@ test('the DAX needs Yahoo', () => {
   assert.equal(benchmarkReachable('BTCUSDT', { source: 'none', yahooExtra: false }), true)
 })
 
-const ctx = { source: 'alpaca' as const, yahooExtra: false, hasFinnhub: false, hasFred: false }
+const ctx = { source: 'alpaca' as const, yahooExtra: false, hasFinnhub: false, hasFred: false, hasModel: false }
 
 test('a German share without Yahoo has no prices', () => {
   const rows = coverageOf('risk', ['SAP.DE'], ctx)
@@ -39,4 +40,20 @@ test('US events without a Finnhub key are partial', () => {
   const rows = coverageOf('risk', ['AAPL'], ctx)
   assert.equal(rows.find((r) => r.part === 'events')?.state, 'partial')
   assert.equal(coverageOf('risk', ['AAPL'], { ...ctx, hasFinnhub: true }).find((r) => r.part === 'events')?.state, 'full')
+})
+
+test('coverage of scenarios without model says why', () => {
+  setLang('de')
+  const rows = coverageOf('scenarios', ['AAPL'], ctx)
+  setLang('en')
+  assert.deepEqual(rows.map((r) => r.part), ['candles', 'forecast'])
+  const forecast = rows.find((r) => r.part === 'forecast')
+  assert.equal(forecast?.state, 'none')
+  assert.match(forecast?.reason ?? '', /Prognosemodell/)
+  assert.equal(coverageOf('scenarios', ['AAPL'], { ...ctx, hasModel: true }).find((r) => r.part === 'forecast')?.state, 'full')
+})
+
+test('rating covers all parts', () => {
+  assert.deepEqual(coverageOf('rating', ['AAPL'], ctx).map((r) => r.part), ['candles', 'benchmark', 'events', 'riskFree', 'forecast'])
+  assert.deepEqual(coverageOf('thesis', ['AAPL'], ctx), [])
 })

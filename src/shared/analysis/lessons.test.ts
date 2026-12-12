@@ -1,0 +1,78 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { setLang } from '../i18n.ts'
+import type { BookData, BookEntry, BookSettlement } from './book.ts'
+import { checkNumbers } from './numberCheck.ts'
+import { newSheet } from './facts.ts'
+import { acceptLesson, fillLessons, lessonMessages, visibleLessons } from './lessons.ts'
+
+const DAY = 86400
+const entry = (id: string, symbol = 'AAPL', decidedAt = 1000, bench: string | null = 'SPY'): BookEntry => ({
+  id, book: 'test', symbol, asOf: 1_700_000_000, decidedAt, baseTime: 1_700_000_000, timeZone: 'UTC', rating: 'Buy', draft: null, horizon: 'MEDIUM',
+  reason: 'Trend intact', provider: 'anthropic', model: 'm', source: 'Alpaca', bench, benchSource: bench ? 'Alpaca' : null,
+  basis: { methods: ['technical'], parts: [], version: 1 }, appVersion: '1'
+})
+const settle = (id: string, exitTime: number, h: 5 | 20 = 20, excess: number | null = 3.1): BookSettlement => ({
+  id, h, entryTime: exitTime - 28 * DAY, entry: 100, exitTime, exit: 105, ret: 5, benchRet: excess === null ? null : 5 - excess, excess
+})
+const book = (entries: BookEntry[], settled: BookSettlement[], lessons: BookData['lessons'] = {}): BookData => ({ entries, settled, dropped: [], lessons })
+
+test('lesson with digits is refused', () => {
+  assert.equal(acceptLesson('Die Aktie stieg um 4 %.', 'de'), null)
+  assert.equal(acceptLesson('Die Aktie stieg um 4 % [2]', 'de'), null)
+  assert.equal(acceptLesson('  ', 'de'), null)
+  assert.equal(acceptLesson(' Der Trend hielt, das Risiko war überschätzt. ', 'de'), 'Der Trend hielt, das Risiko war überschätzt.')
+  assert.equal(acceptLesson('a'.repeat(900), 'en')?.length, 800)
+})
+
+test('only settled before the cut-off', () => {
+  const exit = 1_710_000_000
+  const b = book([entry('a')], [settle('a', exit)])
+  assert.equal(visibleLessons(b, 'AAPL', exit + DAY - 1).length, 0)
+  assert.equal(visibleLessons(b, 'AAPL', exit + DAY).length, 1)
+  assert.equal(visibleLessons(b, 'AAPL', exit + 2 * DAY).length, 1)
+  // a 5-day settlement alone gives no lesson
+  assert.equal(visibleLessons(book([entry('a')], [settle('a', exit, 5)]), 'AAPL', exit + 9 * DAY).length, 0)
+})
+
+test('other symbols are not shown; newest first, capped', () => {
+  const es = [entry('a', 'AAPL', 1), entry('b', 'MSFT', 2), ...[3, 4, 5, 6, 7, 8].map((n) => entry(`c${n}`, 'AAPL', n))]
+  const b = book(es, es.map((e) => settle(e.id, 1_710_000_000)), { c8: { text: 'Lehre', model: 'm', writtenAt: 1 } })
+  const v = visibleLessons(b, 'AAPL', 1_720_000_000)
+  assert.equal(v.length, 5)
+  assert.ok(v.every((x) => x.e.symbol === 'AAPL'))
+  assert.deepEqual(v.map((x) => x.e.id), ['c8', 'c7', 'c6', 'c5', 'c4'])
+  assert.equal(v[0].lesson, 'Lehre')
+  assert.equal(v[1].lesson, null)
+})
+
+test('lessonMessages tell the model to write no digits and hand over the result', () => {
+  const m = lessonMessages(entry('a'), settle('a', 1_710_000_000), 'de')
+  assert.equal(m[0].role, 'system')
+  assert.match(m[0].content, /German/)
+  assert.match(m[0].content, /no digits/i)
+  assert.match(m[1].content, /Buy/)
+  assert.match(m[1].content, /Trend intact/)
+  assert.match(m[1].content, /SPY/)
+  assert.match(lessonMessages(entry('a', 'AAPL', 1, null), settle('a', 1_710_000_000, 20, null), 'en')[1].content, /no index/i)
+})
+
+test('fillLessons adds facts with ids and lesson notes without figures', () => {
+  setLang('de')
+  const s = newSheet('rating', ['AAPL'], 0, 'de')
+  const e = entry('a')
+  fillLessons(s, [
+    { e, s20: settle('a', 1_710_000_000), lesson: 'Der Trend hielt, das Risiko war überschätzt.' },
+    { e: entry('b', 'AAPL', 2, null), s20: settle('b', 1_710_000_000, 20, null), lesson: null }
+  ])
+  assert.equal(s.facts.length, 2)
+  assert.match(s.facts[0].label, /Überrendite/)
+  assert.equal(s.facts[0].value, 3.1)
+  assert.equal(s.facts[0].unit, 'pct')
+  assert.match(s.facts[1].label, /^Rendite/)
+  assert.equal(s.facts[1].value, 5)
+  assert.equal(s.notes.length, 1)
+  const note = checkNumbers(s.notes.join('\n') + `\n${s.facts[0].label} ${s.facts[0].text} [1]`, s.facts, 'de')
+  assert.equal(note.untagged, 0)
+  assert.equal(note.mismatched, 0)
+})

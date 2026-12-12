@@ -242,7 +242,7 @@ export async function createMobileApi(): Promise<Api> {
       localModels: async () => null
     },
     // The own analysis comes to the phone through the PC in stage 1d; until then it is PC-only.
-    analysis: { available: async () => false, coverage: notHere, run: notHere, onStep: noop, cancel: notHere, list: async () => [] },
+    analysis: { available: async () => false, coverage: notHere, run: notHere, onStep: noop, cancel: notHere, list: async () => [], book: notHere },
     // Phone access is the PC's side of the link; the phone pairs through src/mobile/link.ts instead.
     link: {
       status: notHere,
