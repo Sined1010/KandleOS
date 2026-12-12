@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import icon from '../../resources/icon.png?asset'
 import { t } from '../shared/i18n'
 import { agentsRunning } from './agents'
+import { analysisRunning } from './analysis'
 import { linkEnabled, linkStatus, setLinkAutostart, setLinkEnabled, takeFirstHideHint } from './link'
 
 let tray: Tray | null = null
@@ -32,7 +33,7 @@ export function notify(title: unknown, body: unknown): void {
 
 /** Asks first while an analysis runs, since quitting stops it. */
 async function quit(): Promise<void> {
-  if (agentsRunning()) {
+  if (agentsRunning() || analysisRunning()) {
     const { response } = await dialog.showMessageBox({
       type: 'question',
       buttons: [t('Beenden'), t('Abbrechen')],

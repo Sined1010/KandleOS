@@ -15,7 +15,7 @@ import { WATCH_MAX } from '../shared/analysis/watchlist'
 import { getLang, t } from '../shared/i18n'
 import { SYMBOL_RE, symbolFolder } from '../shared/types'
 import { agentsBusy, readKeys, setOtherRun } from './agents'
-import { checkSaved, METHODS, runAnalysis, settleDue, SOURCE_ID_RE, type NewAnalysis, type Step } from './analysisRun'
+import { checkSaved, FOLDER_ID_RE, METHODS, runAnalysis, settleDue, SOURCE_ID_RE, type NewAnalysis, type Step } from './analysisRun'
 import { writeFileAtomic } from './atomicFile'
 import { finnhubKey } from './keys'
 import { createBook, type Book } from './decisionsFile'
@@ -25,6 +25,8 @@ import { chat, chatTools, waitForPause } from './llm'
 import { createToolModels, PROBE, PROBE_TOOL, probeMessages } from './toolModels'
 
 const folder = (symbol: string): string => join(app.getPath('userData'), 'analysis', symbolFolder(symbol))
+// The "_" prefix cannot come from symbolFolder (SYMBOL_RE starts with a letter, digit or ^), so a folder never meets a symbol.
+const watchFolder = (id: string): string => join(app.getPath('userData'), 'analysis', `_folder-${id}`)
 
 // Local models through Chromium's network stack: Node's fetch gives up after 300 s without a first byte (tested), a
 // slow local model answering 16 000 tokens in one piece needs longer; llm.ts sets the wait (15 min) as the signal.
@@ -62,6 +64,7 @@ const tools = () =>
   ))
 
 let running = false
+export const analysisRunning = (): boolean => running
 let cancel = false
 
 async function run(req: unknown, onStep: (s: Step) => void): Promise<NewAnalysis> {
@@ -90,8 +93,9 @@ async function run(req: unknown, onStep: (s: Step) => void): Promise<NewAnalysis
       saved,
       book
     })
-    await mkdir(folder(a.symbols[0]), { recursive: true })
-    await writeFileAtomic(join(folder(a.symbols[0]), `${a.id}.json`), JSON.stringify(a))
+    const dir = a.folderId ? watchFolder(a.folderId) : folder(a.symbols[0])
+    await mkdir(dir, { recursive: true })
+    await writeFileAtomic(join(dir, `${a.id}.json`), JSON.stringify(a))
     return a
   } finally {
     running = false
@@ -110,13 +114,20 @@ async function saved(symbol: string, id: string): Promise<NewAnalysis | null> {
 
 /** Saved runs of a symbol (the first of a comparison), newest first; damaged files are left out. */
 async function list(symbol: unknown): Promise<NewAnalysis[]> {
-  if (typeof symbol !== 'string' || !SYMBOL_RE.test(symbol)) return []
+  return typeof symbol === 'string' && SYMBOL_RE.test(symbol) ? listDir(folder(symbol)) : []
+}
+
+/** Saved runs of one watchlist folder, newest first. */
+async function listFolder(id: unknown): Promise<NewAnalysis[]> {
+  return typeof id === 'string' && FOLDER_ID_RE.test(id) ? listDir(watchFolder(id)) : []
+}
+
+async function listDir(dir: string): Promise<NewAnalysis[]> {
   try {
-    const dir = folder(symbol)
     const files = (await readdir(dir)).filter((f) => f.endsWith('.json')).sort().reverse().slice(0, 20)
-    const read = (f: string) => readFile(join(dir, f), 'utf8').then(JSON.parse).catch(() => null)
-    // Only files this stage wrote: anything else in the folder would break the panel.
-    return (await Promise.all(files.map(read))).filter((a) => a?.format === 1 && typeof a.report === 'string' && a.check && a.sheet)
+    // Only well-formed files: anything else in the folder would break the panel.
+    const read = (f: string) => readFile(join(dir, f), 'utf8').then((s) => checkSaved(JSON.parse(s))).catch(() => null)
+    return (await Promise.all(files.map(read))).filter((a): a is NewAnalysis => a !== null)
   } catch {
     return []
   }
@@ -130,18 +141,31 @@ async function coverage(method: unknown, symbols: unknown) {
   return coverageOf(method as MethodId, symbols as string[], { ...stockSourceNow(), hasFinnhub: !!finnhubKey(), hasFred: !!keys.fred, hasModel: await modelReady() })
 }
 
-/** The book of one kind with its due entries settled first (a failure leaves them for the next time). */
+const isKind = (kind: unknown): kind is BookKind => kind === 'live' || kind === 'replay' || kind === 'test'
+
+/** The book of one kind as it is on disk (settling is its own call). */
 async function bookView(kind: unknown): Promise<BookView> {
-  if (kind !== 'live' && kind !== 'replay' && kind !== 'test') return { rows: [], entries: [], settled: [], dropped: [], lessons: {} }
-  const b = book(kind)
-  try {
-    const nowSec = Math.floor(Date.now() / 1000)
-    await settleDue(b, await b.due(), (s) => dailyCandles(s, nowSec, load), nowSec)
-  } catch {
-    // Shown as it is.
-  }
-  const data = await b.read()
+  if (!isKind(kind)) return { rows: [], entries: [], settled: [], dropped: [], lessons: {} }
+  const data = await book(kind).read()
   return { ...data, rows: bookSummary(data.entries, data.settled) }
+}
+
+/** Settles the due entries of one kind (a failure leaves them for the next time), then returns the book. */
+async function settleView(kind: unknown): Promise<BookView> {
+  if (isKind(kind)) {
+    const b = book(kind)
+    try {
+      const nowSec = Math.floor(Date.now() / 1000)
+      await settleDue(b, await b.due(), (s) => dailyCandles(s, nowSec, load), nowSec)
+    } catch {
+      // Shown as it is.
+    }
+  }
+  return bookView(kind)
+}
+
+async function giveUp(kind: unknown, id: unknown): Promise<boolean> {
+  return isKind(kind) && typeof id === 'string' && SOURCE_ID_RE.test(id) ? book(kind).giveUp(id) : false
 }
 
 export function registerAnalysisIpc(): void {
@@ -155,5 +179,8 @@ export function registerAnalysisIpc(): void {
   })
   ipcMain.handle('analysis:cancel', () => void (cancel = true))
   ipcMain.handle('analysis:list', (_e, symbol) => list(symbol))
+  ipcMain.handle('analysis:listFolder', (_e, id) => listFolder(id))
   ipcMain.handle('analysis:book', (_e, kind) => bookView(kind))
+  ipcMain.handle('analysis:settle', (_e, kind) => settleView(kind))
+  ipcMain.handle('analysis:giveUp', (_e, kind, id) => giveUp(kind, id))
 }

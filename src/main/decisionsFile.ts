@@ -9,7 +9,7 @@ type Lesson = { text: string; model: string; writtenAt: number }
 type Line =
   | { entry: BookEntry }
   | { settled: string; s: BookSettlement }
-  | { dropped: string; h: 5 | 20 }
+  | { dropped: string; h: 5 | 20; manual?: true }
   | ({ lesson: string } & Lesson)
 
 const LESSON_MAX = 800
@@ -30,7 +30,7 @@ function parseLine(text: string): Line | null {
     const s = parseBookSettlement(v.s, v.settled)
     return s && { settled: v.settled, s }
   }
-  if (typeof v.dropped === 'string') return v.h === 5 || v.h === 20 ? { dropped: v.dropped, h: v.h } : null
+  if (typeof v.dropped === 'string') return v.h === 5 || v.h === 20 ? { dropped: v.dropped, h: v.h, ...(v.manual === true && { manual: true as const }) } : null
   const { text: t, model, writtenAt } = v
   if (typeof v.lesson === 'string' && typeof t === 'string' && t.length >= 1 && t.length <= LESSON_MAX && typeof model === 'string' && model.length <= 200 && typeof writtenAt === 'number' && Number.isFinite(writtenAt) && writtenAt >= 0)
     return { lesson: v.lesson, text: t, model, writtenAt }
@@ -41,7 +41,7 @@ export function createBook(dir: string) {
   const file = join(dir, 'book.jsonl')
   const entries = new Map<string, BookEntry>()
   // Keyed `${id}#${h}`: a settlement or a give-up, whichever came first.
-  const results = new Map<string, { s: BookSettlement } | { dropped: true }>()
+  const results = new Map<string, { s: BookSettlement } | { dropped: true; manual?: true }>()
   const lessons = new Map<string, Lesson>()
   let endsWithNewline = true
   let loaded: Promise<void> | null = null
@@ -66,7 +66,7 @@ export function createBook(dir: string) {
     } else if ('settled' in line) {
       if (entries.has(line.settled) && !results.has(`${line.settled}#${line.s.h}`)) results.set(`${line.settled}#${line.s.h}`, { s: line.s })
     } else if ('dropped' in line) {
-      if (entries.has(line.dropped) && !results.has(`${line.dropped}#${line.h}`)) results.set(`${line.dropped}#${line.h}`, { dropped: true })
+      if (entries.has(line.dropped) && !results.has(`${line.dropped}#${line.h}`)) results.set(`${line.dropped}#${line.h}`, { dropped: true, ...(line.manual && { manual: true as const }) })
     } else if (lessonOk(line.lesson)) {
       lessons.set(line.lesson, { text: line.text, model: line.model, writtenAt: line.writtenAt })
     }
@@ -123,6 +123,14 @@ export function createBook(dir: string) {
         const s = parseBookSettlement(r, id)
         if (s && s.h === h) await append({ settled: id, s })
       }),
+    /** Gives up every open horizon of an entry by hand; false when the id is unknown or nothing is open. */
+    giveUp: (id: string) =>
+      serial(async () => {
+        const e = entries.get(id)
+        const hs = e ? ([5, 20] as const).filter((h) => open(e, h)) : []
+        for (const h of hs) await append({ dropped: id, h, manual: true })
+        return hs.length > 0
+      }),
     /** One lesson per entry, only once its 20-day result is in (not when it was given up). */
     addLesson: (id: string, text: string, model: string, writtenAt: number) =>
       serial(async () => {
@@ -139,7 +147,7 @@ export function createBook(dir: string) {
           for (const h of [5, 20] as const) {
             const r = results.get(`${e.id}#${h}`)
             if (r && 's' in r) data.settled.push({ ...r.s })
-            else if (r) data.dropped.push({ id: e.id, h })
+            else if (r) data.dropped.push({ id: e.id, h, ...(r.manual && { manual: true as const }) })
           }
           const l = lessons.get(e.id)
           if (l) data.lessons[e.id] = { ...l }

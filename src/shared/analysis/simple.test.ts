@@ -1,0 +1,178 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { getLang, setLang } from '../i18n.ts'
+import type { NewAnalysis } from '../../main/analysisRun.ts'
+import { BOOK_VERSION, type BookData, type BookEntry, type BookSettlement } from './book.ts'
+import type { RatingResult } from './rating.ts'
+import { counterLine, directionOf, directionSummary, headlineOf, plainSentence, shownFor, tally, tallyLine } from './simple.ts'
+
+const both = (fn: (lang: 'de' | 'en') => void): void => {
+  const before = getLang()
+  try {
+    for (const l of ['de', 'en'] as const) {
+      setLang(l)
+      fn(l)
+    }
+  } finally {
+    setLang(before)
+  }
+}
+
+const rr = (final: RatingResult['final'], draft: RatingResult['draft']): RatingResult => ({ final, draft, horizon: null, reason: null, risk: null })
+
+test('directionOf maps the five ratings to three directions, null for anything else', () => {
+  assert.deepEqual(
+    (['Buy', 'Overweight', 'Hold', 'Underweight', 'Sell'] as const).map(directionOf),
+    ['up', 'up', 'flat', 'down', 'down']
+  )
+  for (const x of ['Foo', '', 'toString']) assert.equal(directionOf(x as RatingResult['final']), null)
+})
+
+test('headlineOf: verbatim sentence, null without rating or version 2', () => {
+  const a = (final: RatingResult['final'], v?: typeof BOOK_VERSION): Pick<NewAnalysis, 'rating' | 'ratingVersion'> => ({ rating: rr(final, null), ratingVersion: v })
+  const de = ['Die Daten deuten eher auf steigende Kurse hin.', 'Die Daten zeigen keine klare Richtung.', 'Die Daten deuten eher auf fallende Kurse hin.']
+  const en = ['The data points rather to rising prices.', 'The data shows no clear direction.', 'The data points rather to falling prices.']
+  both((l) => {
+    assert.deepEqual([a('Buy', BOOK_VERSION), a('Hold', BOOK_VERSION), a('Sell', BOOK_VERSION)].map(headlineOf), l === 'de' ? de : en)
+  })
+  assert.equal(headlineOf(a('Buy')), null)
+  assert.equal(headlineOf({ ratingVersion: BOOK_VERSION }), null)
+  assert.equal(headlineOf(a('Foo' as RatingResult['final'], BOOK_VERSION)), null)
+})
+
+test('plainSentence refuses empty text and any digit', () => {
+  assert.equal(plainSentence('RSI 72 [9] ist hoch'), null)
+  assert.equal(plainSentence('up 4.2 %'), null)
+  assert.equal(plainSentence('  '), null)
+  assert.equal(plainSentence(null), null)
+  assert.equal(plainSentence(undefined), null)
+  assert.equal(plainSentence(' Der Trend ist intakt. '), 'Der Trend ist intakt.')
+})
+
+test('plainSentence drops action and rating words, keeps ordinary sentences', () => {
+  for (const s of ['Jetzt kaufen.', 'Verkaufen wäre klug.', 'Übergewichten lohnt sich.', 'Untergewicht im Depot.', 'Du solltest warten.', 'Wir empfehlen Vorsicht.', 'Go long now.', 'A SHORT squeeze looms.', 'Buy the dip.', 'Sell into strength.', 'Stay overweight.', 'Underweight tech.', 'We recommend caution.', 'You should wait.'])
+    assert.equal(plainSentence(s), null, s)
+  for (const s of ['Trend und Risiko halten sich die Waage.', 'Der Kurs steigt seit Wochen.', 'Prices hold up well.', 'The trend is intact.', 'Es gibt wenig Nachrichten.'])
+    assert.equal(plainSentence(s), s, s)
+})
+
+test('plainSentence also drops umlaut, plural and polite forms, keeps harmless compounds', () => {
+  for (const s of ['Käufe überwiegen.', 'Verkäufe nehmen zu.', 'Zukäufe stützen.', 'Longs werden aufgelöst.', 'Shorts are covered.', 'Sie sollten warten.', 'Warten sollten Sie.', 'SIE SOLLTEN warten.', 'You should hold back.', 'Der Kaufdruck steigt, jetzt kaufen.'])
+    assert.equal(plainSentence(s), null, s)
+  for (const s of ['The long-term trend is intact.', 'Short-term momentum fades.', 'Die Kaufkraft sinkt.', 'Der Kaufdruck lässt nach.', 'Der Verkaufsdruck steigt.', 'Buying pressure fades.', 'Selling pressure grows.', 'The move lasts longer.', 'Swings get shorter.'])
+    assert.equal(plainSentence(s), s, s)
+})
+
+// The review's probes (I1: advice that got through, M1: risk sentences that were dropped) plus the ruled words.
+const DROP = [
+  'Anleger sollten abwarten.', 'Investors should stay on the sidelines.', 'Man sollte jetzt einsteigen.', 'Jetzt aussteigen.', 'Steig jetzt ein.',
+  'Gewinne mitnehmen ist ratsam.', 'Positionen abbauen.', 'Accumulate on dips.', 'Halten Sie die Aktie.', 'Hold the stock.',
+  'Ein guter Einstieg ist möglich.', 'Der Ausstieg drängt sich auf.', 'Das sollte man beachten.', 'Sollten die Zinsen steigen, leidet der Kurs.',
+  'Jetzt kaufen.', 'Kaufen Sie die Aktie.', 'Konsumenten kaufen weniger, jetzt kaufen.', 'Als Kunden kaufen Sie jetzt.', 'A sell-off is coming, sell now.',
+  'Steigen Sie jetzt ein.', 'Steigen Sie aus.', 'Steige jetzt aus.', 'Bauen Sie Positionen ab.', 'Warten Sie ab.', 'Der Trend ist stabil, sichern Sie Gewinne ab.'
+]
+const KEEP = [
+  'A broad market sell-off could drag the stock down.', 'Ein Ausverkauf am Gesamtmarkt könnte den Kurs belasten.', 'Aktienrückkäufe stützen den Kurs.',
+  'Buybacks support the price.', 'As long as rates stay high, the pressure remains.', 'So long as demand holds, the trend is intact.',
+  'Earnings could fall short of expectations.', 'Sales keep falling short.', 'The company is short of cash.', 'Der Einkaufsmanagerindex fällt.',
+  'Konsumenten kaufen weniger.', 'Verbraucher kaufen seltener Autos.', 'Trend und Risiko halten sich die Waage.', 'Der Kurs hält sich gut.', 'Prices hold up well.',
+  'Die Kaufkraft sinkt.', 'Der Kaufdruck lässt nach.', 'Der Verkaufsdruck steigt.', 'Buying pressure fades.', 'Selling pressure grows.',
+  'The long-term trend is intact.', 'Short-term momentum fades.', 'Der Kurs steigt seit Wochen.', 'Der Markteinstieg eines Konkurrenten droht.',
+  'Der Kurs steigt auf ein neues Hoch.', 'Die Kurse steigen, die Umsätze auch.', 'Wenn sie die Prognose verfehlen, droht Druck.', 'Die Marktposition ist stark.', 'Das Unternehmen will Schulden abbauen.'
+]
+
+test('plainSentence drop/keep table in DE and EN', () => {
+  for (const s of DROP) assert.equal(plainSentence(s), null, s)
+  for (const s of KEEP) assert.equal(plainSentence(s), s, s)
+})
+
+test('plainSentence drops any digit and spelled percent', () => {
+  for (const s of ['Ein Rückschlag von ７２ Punkten.', 'Ein Rückschlag von ٧٢ Punkten.', 'Der Kurs könnte um zehn Prozent fallen.', 'A drop of ten percent is possible.', 'Ein Minus im Bereich von % ist drin.'])
+    assert.equal(plainSentence(s), null, s)
+  for (const s of ['Die Marge schrumpft.', 'Demand is weakening.']) assert.equal(plainSentence(s), s, s)
+})
+
+test('counterLine: same, changed with the short word of the draft, not possible', () => {
+  both((l) => {
+    const de = l === 'de'
+    assert.equal(counterLine(rr('Overweight', 'Buy')), de ? 'Eine zweite Runde hat die Einschätzung hinterfragt und kam zum selben Ergebnis.' : 'A second round questioned the assessment and reached the same result.')
+    assert.equal(counterLine(rr('Hold', 'Buy')), de ? 'Eine zweite Runde hat die Einschätzung hinterfragt und sie geändert (vorher: eher steigend).' : 'A second round questioned the assessment and changed it (before: leaning up).')
+    assert.equal(counterLine(rr('Buy', 'Hold')), de ? 'Eine zweite Runde hat die Einschätzung hinterfragt und sie geändert (vorher: keine klare Richtung).' : 'A second round questioned the assessment and changed it (before: no clear direction).')
+    assert.equal(counterLine(rr('Buy', 'Sell')), de ? 'Eine zweite Runde hat die Einschätzung hinterfragt und sie geändert (vorher: eher fallend).' : 'A second round questioned the assessment and changed it (before: leaning down).')
+    const none = de ? 'Gegenprüfung nicht möglich.' : 'Counter-review not possible.'
+    assert.equal(counterLine(rr('Buy', null)), none)
+    assert.equal(counterLine(rr('Buy', 'Buy'), 'timeout'), none)
+    // Two unknown values must not read as "same result".
+    assert.equal(counterLine(rr('Foo' as RatingResult['final'], 'Bar' as RatingResult['final'])), none)
+  })
+})
+
+const entry = (id: string, rating: BookEntry['rating'], version: 1 | 2 = BOOK_VERSION): BookEntry => ({
+  id, book: 'live', symbol: 'AAPL', asOf: 1, decidedAt: 1, baseTime: 1, timeZone: 'UTC', rating, draft: null, horizon: null,
+  reason: '', provider: 'anthropic', model: 'm', source: 's', bench: null, benchSource: null,
+  basis: { methods: ['technical'], parts: [], version }, appVersion: '1'
+})
+const settle = (id: string, h: 5 | 20, ret: number, excess: number | null): BookSettlement => ({ id, h, entryTime: 1, entry: 1, exitTime: 2, exit: 2, ret, benchRet: null, excess })
+const book = (entries: BookEntry[], settled: BookSettlement[]): BookData => ({ entries, settled, dropped: [], lessons: {} })
+
+test('tally counts only v2 entries with a 20-day settlement', () => {
+  const b = book(
+    [entry('a', 'Buy'), entry('b', 'Sell'), entry('c', 'Hold'), entry('d', 'Buy', 1), entry('e', 'Buy')],
+    [settle('a', 20, 1, 1), settle('b', 20, -1, -1), settle('c', 20, 0, 0), settle('d', 20, 1, 1), settle('e', 5, 1, 1)]
+  )
+  assert.deepEqual(tally(b), { settled: 3, up: 1, down: 1, enough: false })
+  const many = book(
+    Array.from({ length: 40 }, (_, i) => entry(`x${i}`, i < 20 ? 'Buy' : 'Sell')),
+    Array.from({ length: 40 }, (_, i) => settle(`x${i}`, 20, 1, 1))
+  )
+  assert.deepEqual(tally(many), { settled: 40, up: 20, down: 20, enough: true })
+})
+
+test('tallyLine in DE and EN', () => {
+  both((l) => {
+    const de = l === 'de'
+    assert.equal(tallyLine({ settled: 3, up: 1, down: 1, enough: false }), de ? 'Noch zu wenige abgerechnete Einschätzungen (3), um etwas zu sagen.' : 'Still too few settled assessments (3) to say anything.')
+    assert.equal(tallyLine({ settled: 40, up: 20, down: 20, enough: true }), de ? '40 Einschätzungen abgerechnet – Auswertung im Reiter Buch.' : '40 assessments settled – results in the Book tab.')
+  })
+})
+
+test('directionSummary: means per direction, v2 and 20 days only', () => {
+  const b = book(
+    [entry('a', 'Buy'), entry('b', 'Overweight'), entry('c', 'Sell'), entry('d', 'Buy', 1)],
+    [settle('a', 20, 2, 1), settle('b', 20, 4, null), settle('c', 20, -3, -2), settle('d', 20, 99, 99)]
+  )
+  assert.deepEqual(directionSummary(b), [
+    { dir: 'up', n: 2, ret: 3, excess: 1, nExcess: 1 },
+    { dir: 'down', n: 1, ret: -3, excess: -2, nExcess: 1 }
+  ])
+  assert.equal(directionSummary(book([entry('a', 'Hold')], [settle('a', 20, 1, null)]))[0].excess, null)
+})
+
+test('shownFor after a symbol switch', () => {
+  const an = (id: string, symbol: string, createdAt: number): NewAnalysis =>
+    ({ id, method: 'rating', symbols: [symbol], createdAt, ratingVersion: BOOK_VERSION, rating: rr('Buy', null) }) as NewAnalysis
+  const fin = an('f', 'AAPL', 5)
+  const saved = [an('o', 'AAPL', 1), an('n', 'AAPL', 9), an('m', 'MSFT', 20), { ...an('t', 'AAPL', 30), method: 'technical' } as NewAnalysis]
+  assert.deepEqual(shownFor('AAPL', fin, saved), { shown: fin, newest: fin })
+  assert.equal(shownFor('AAPL', null, saved).shown?.id, 'n')
+  assert.equal(shownFor('AAPL', fin, []).shown?.id, 'f')
+  // finished run belongs to the old symbol, saved list too: nothing shown
+  assert.deepEqual(shownFor('TSLA', fin, saved), { shown: null, newest: null })
+  assert.equal(shownFor('MSFT', fin, saved).shown?.id, 'm')
+})
+
+test('shownFor keeps the newest run with a headline and names the newest without one', () => {
+  const an = (id: string, createdAt: number, extra: Partial<NewAnalysis>): NewAnalysis =>
+    ({ id, method: 'rating', symbols: ['AAPL'], createdAt, ratingVersion: BOOK_VERSION, rating: rr('Hold', null), ...extra }) as NewAnalysis
+  const good = an('g', 1, {})
+  const noLine = an('x', 5, { rating: undefined })
+  const v1 = an('v', 3, { ratingVersion: undefined })
+  // A finished run without a rating line: the earlier one stays shown, the finished one is the newest.
+  assert.deepEqual(shownFor('AAPL', noLine, [good, v1]), { shown: good, newest: noLine })
+  // The same from the saved list alone (an old v1 run is no headline either).
+  assert.deepEqual(shownFor('AAPL', null, [good, v1]), { shown: good, newest: v1 })
+  // No run with a headline at all.
+  assert.deepEqual(shownFor('AAPL', noLine, [v1]), { shown: null, newest: noLine })
+  // After a symbol switch neither counts.
+  assert.deepEqual(shownFor('MSFT', noLine, [good, v1]), { shown: null, newest: null })
+})

@@ -1,0 +1,49 @@
+// Prices in USD per 1 million tokens. Source: Anthropic API price list (claude-api skill), as of 2026-11-03.
+// Only Anthropic models have a row; every other model gets "cost not known".
+import { fixed } from '../../renderer/src/lib/format.ts'
+import type { NewAnalysis } from '../../main/analysisRun.ts'
+import { providerById, type ProviderId } from '../agents.ts'
+import { t } from '../i18n.ts'
+import type { MethodId } from './coverage.ts'
+
+export const PRICES: Record<string, { in: number; out: number; asOf: string; source: string }> = Object.fromEntries(
+  (
+    [
+      ['anthropic/claude-opus-5-5', 4, 20],
+      ['anthropic/claude-fable-5-1', 10, 50],
+      ['anthropic/claude-sonnet-5', 2, 10]
+    ] as const
+  ).map(([key, i, o]) => [key, { in: i, out: o, asOf: '2026-11-03', source: 'Anthropic API price list (claude-api skill)' }])
+)
+
+/** The cost of one analysis, estimated as the mean of the (up to 5) newest earlier runs of the same method and model. */
+export function costText(provider: ProviderId, model: string, past: NewAnalysis[], method: MethodId): string {
+  if (provider === 'ollama' || provider === 'lmstudio') return t('Kostenlos, läuft auf deinem Rechner')
+  const p = PRICES[`${provider}/${model}`]
+  if (!p) return t('Kosten nicht bekannt')
+  const runs = recent(provider, model, past, method)
+  if (!runs.length) return t('Kosten nicht bekannt (noch kein Lauf)')
+  const mean = runs.reduce((s, a) => s + (a.tokens.in / 1e6) * p.in + (a.tokens.out / 1e6) * p.out, 0) / runs.length
+  return t('etwa {x} $ je Analyse', { x: fixed(mean, 2) })
+}
+
+/** The duration of one analysis from the same runs as costText; empty without an earlier run. */
+export function durationText(provider: ProviderId, model: string, past: NewAnalysis[], method: MethodId): string {
+  const runs = recent(provider, model, past, method)
+  const sec = runs.reduce((s, a) => s + a.durationSec, 0) / runs.length
+  if (!Number.isFinite(sec)) return ''
+  return sec >= 120 ? t('dauert etwa {n} min', { n: fixed(Math.round(sec / 60), 0) }) : t('dauert etwa {n} s', { n: fixed(Math.round(sec), 0) })
+}
+
+/** The line before every start: the model, the cost and the duration of one analysis of `method`. */
+export function startLine(provider: ProviderId, model: string, past: NewAnalysis[], method: MethodId): string {
+  const d = durationText(provider, model, past, method)
+  return `${t('Modell: {model} über {provider}', { model, provider: t(providerById(provider).label) })} · ${costText(provider, model, past, method)}${d ? ` · ${d}` : ''}`
+}
+
+const recent = (provider: ProviderId, model: string, past: NewAnalysis[], method: MethodId): NewAnalysis[] =>
+  past
+    .filter((a) => a.method === method && a.provider === provider && a.model === model)
+    .filter((a) => Number.isFinite(a.tokens?.in) && Number.isFinite(a.tokens?.out))
+    .sort((a, b) => b.createdAt - a.createdAt)
+    .slice(0, 5)

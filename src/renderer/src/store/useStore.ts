@@ -92,6 +92,8 @@ export interface AgentsConfig {
   models: Partial<Record<ProviderId, { deep: string; quick: string }>>
   analysts: AnalystId[]
   debateRounds: number
+  /** Own analysis: the model may fetch more data during a run; undefined = on. */
+  followUp?: boolean
   ollamaUrl: string
   /** LM Studio's local server (shared/agents.ts LMSTUDIO_URL by default). */
   lmstudioUrl: string

@@ -4,10 +4,12 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { getLang } from '../shared/i18n.ts'
-import { checkRunRequest, checkSaved, inGroups, runAnalysis, settleDue, type NewAnalysis, type RunDeps, type Step } from './analysisRun.ts'
+import { SYMBOL_RE, symbolFolder } from '../shared/types.ts'
+import { checkRunRequest, checkSaved, FOLDER_ID_RE, inGroups, runAnalysis, settleDue, type NewAnalysis, type RunDeps, type Step } from './analysisRun.ts'
 import type { Daily } from '../shared/analysis/asof.ts'
-import type { BookEntry, BookKind } from '../shared/analysis/book.ts'
+import { BOOK_VERSION, type BookEntry, type BookKind } from '../shared/analysis/book.ts'
 import { WEIGHING } from '../shared/analysis/prompts.ts'
+import { counterLine } from '../shared/analysis/simple.ts'
 import { createBook, type Book } from './decisionsFile.ts'
 import type { EventsResult } from '../shared/events.ts'
 import { FOLLOW_UP, TOOLS } from '../shared/analysis/tools.ts'
@@ -215,8 +217,8 @@ test("rating makes one book entry with the counter's rating", async () => {
   const d = deps({ chat: a.chat })
   const r = await runAnalysis(rating, d)
   assert.deepEqual(d.steps, ['data', 'settle', 'lessons', 'compute', 'fetch', 'write', 'counter', 'check'])
-  // The book's reason is stored with the rating too.
-  assert.deepEqual(r.rating, { final: 'Underweight', draft: 'Hold', horizon: 'SHORT', reason: 'The risks weigh more.' })
+  // Without a reason line the book takes the weighing; the saved rating (the simple part) shows no reason.
+  assert.deepEqual(r.rating, { final: 'Underweight', draft: 'Hold', horizon: 'SHORT', reason: null, risk: null })
   // The counter sees the draft's rating line; raw keeps the text without it.
   const counterAsk = a.asked.find((x) => x.messages[0].content.startsWith('You write a counter-review'))!
   assert.match(counterAsk.messages[1].content, /KANDLEOS-RATING: Hold; HORIZON: MEDIUM/)
@@ -241,7 +243,7 @@ test("rating makes one book entry with the counter's rating", async () => {
   assert.equal(e.source, 'Binance')
   assert.equal(e.timeZone, 'UTC')
   assert.equal(e.baseTime, daily('ETHUSDT').candles.at(-1)!.time)
-  assert.deepEqual(e.basis, { methods: ['technical', 'risk', 'scenarios'], parts: ['candles', 'benchmark'], version: 1 })
+  assert.deepEqual(e.basis, { methods: ['technical', 'risk', 'scenarios'], parts: ['candles', 'benchmark'], version: 2 })
 })
 
 test('a ready model adds the forecast part; a failing one leaves a gap and the run goes on', async () => {
@@ -270,10 +272,30 @@ test('counter failure keeps the first report', async () => {
   assert.ok((await runAnalysis(rating, empty)).counter?.failed)
 })
 
+test('a counter throwing an empty error or a non-error still counts as failed', async () => {
+  const { chat } = answers(DRAFT, COUNTER)
+  for (const thrown of [new Error(''), 'boom', undefined]) {
+    const r = await runAnalysis(rating, deps({ chat: async (q) => (q.messages[0].content.startsWith('You write a counter-review') ? Promise.reject(thrown) : chat(q)) }))
+    assert.ok(r.counter?.failed, String(thrown))
+    assert.match(counterLine(r.rating!, r.counter?.failed), /Gegenprüfung nicht möglich|Counter-review not possible/)
+  }
+})
+
 test('a counter without its line falls back to the draft with a note', async () => {
   const r = await runAnalysis(rating, deps({ chat: answers(DRAFT, 'Nothing to add.').chat }))
   assert.equal(r.rating?.final, 'Hold')
-  assert.match(r.report, /ohne gültige Bewertungszeile|without a valid rating line/)
+  assert.equal(r.report.match(/ohne gültige Bewertungszeile|without a valid rating line/g)?.length, 1)
+  assert.doesNotMatch(r.report, /Gegenprüfung fehlgeschlagen|Counter-review failed/)
+  // No second rating came: the simple part must not claim the same result.
+  assert.match(r.counter?.failed ?? '', /ohne gültige Bewertungszeile|without a valid rating line/)
+  assert.match(counterLine(r.rating!, r.counter?.failed), /Gegenprüfung nicht möglich|Counter-review not possible/)
+})
+
+test('figures in the reason and risk lines count in the check', async () => {
+  const draft = `Draft.\n${line('Hold')}\nKANDLEOS-REASON: Es gibt 777 Gründe.\nKANDLEOS-RISK: Ein Rückschlag auf 555 ist möglich.`
+  const r = await runAnalysis(rating, deps({ chat: answers(draft, new Error('HTTP 500')).chat }))
+  assert.match(r.rating?.risk ?? '', /555 \[\?\]/)
+  assert.deepEqual(r.check, { untagged: 2, mismatched: 0 })
 })
 
 test('no rating line, no entry', async () => {
@@ -304,7 +326,7 @@ const DUE_AT = NOW / 1000 - 30 * 86400
 const due: BookEntry = {
   id: '2026-11-10_1', book: 'live', symbol: 'ETHUSDT', asOf: DUE_AT, decidedAt: DUE_AT * 1000, baseTime: DUE_AT, timeZone: 'UTC',
   rating: 'Buy', draft: null, horizon: 'MEDIUM', reason: 'Trend intact', provider: 'lmstudio', model: 'm', source: 'Binance',
-  bench: 'BTCUSDT', benchSource: 'Binance', basis: { methods: ['technical'], parts: [], version: 1 }, appVersion: '1'
+  bench: 'BTCUSDT', benchSource: 'Binance', basis: { methods: ['technical'], parts: [], version: 2 }, appVersion: '1'
 }
 
 test('a due entry is settled and gets a lesson before the sheet', async () => {
@@ -324,6 +346,34 @@ test('a due entry is settled and gets a lesson before the sheet', async () => {
   const before = a.asked.length
   await runAnalysis(rating, d)
   assert.equal(a.asked.length - before, 2)
+})
+
+const RISK = 'KANDLEOS-RISK: Ein Rückschlag ist möglich.'
+test('a rating run stores ratingVersion 2 and basis version 2', async () => {
+  const d = deps({ chat: answers(`Draft.\n${line('Hold')}\nKANDLEOS-REASON: Gemischt.\n${RISK}`, `Counter.\n${line('Buy')}\nKANDLEOS-REASON: Klar.\nKANDLEOS-RISK: Ein Einbruch droht.`).chat })
+  const a = await runAnalysis(rating, d)
+  assert.equal(a.ratingVersion, 2)
+  assert.equal(a.ratingVersion, BOOK_VERSION)
+  assert.equal((await d.book('live').read()).entries[0].basis.version, BOOK_VERSION)
+  assert.equal(a.rating?.risk, 'Ein Einbruch droht.')
+  assert.equal((await runAnalysis({ ...req, method: 'technical' }, deps())).ratingVersion, undefined)
+})
+
+test("counter without risk line keeps the draft's risk only for the same direction", async () => {
+  const draft = `Draft.\n${line('Overweight')}\nKANDLEOS-REASON: Gemischt.\n${RISK}`
+  const same = await runAnalysis(rating, deps({ chat: answers(draft, `Counter.\n${line('Buy')}`).chat }))
+  assert.equal(same.rating?.risk, 'Ein Rückschlag ist möglich.')
+  const other = await runAnalysis(rating, deps({ chat: answers(draft, `Counter.\n${line('Sell')}`).chat }))
+  assert.equal(other.rating?.risk, null)
+})
+
+test('no lesson is asked for a version 1 entry', async () => {
+  const a = answers(DRAFT, COUNTER)
+  const d = deps({ chat: a.chat })
+  await d.book('live').add({ ...due, basis: { ...due.basis, version: 1 } })
+  await runAnalysis(rating, d)
+  assert.ok(!a.asked.some((x) => x.messages[0].content.startsWith('Write 2 to 4 sentences')))
+  assert.equal((await d.book('live').read('ETHUSDT')).lessons[due.id], undefined)
 })
 
 test('lesson failure never loses the analysis', async () => {
@@ -519,13 +569,20 @@ test('a long reason is cut before its marks, a failed save gets a note', async (
 
 test('checkSaved lets a good file through and stops damaged ones', () => {
   const good = () => ({
-    format: 1, id: '2026-01-02_1', method: 'technical', symbols: ['AAPL'], raw: 'text', asOf: 1,
+    format: 1, id: '2026-01-02_1', method: 'technical', symbols: ['AAPL'], raw: 'text', asOf: 1, report: 'r', check: { untagged: 0, mismatched: 0 },
     sheet: { method: 'technical', lang: 'de', notes: ['n'], facts: [{ id: 1, value: 2.5, unit: 'pct', text: '2,5 %' }] }
   })
   assert.ok(checkSaved(good()))
+  // Stage 1a files have no raw; they still list (a thesis review refuses them itself).
   const noRaw: Record<string, unknown> = good()
   delete noRaw.raw
-  assert.equal(checkSaved(noRaw), null)
+  assert.ok(checkSaved(noRaw))
+  assert.equal(checkSaved({ ...good(), raw: 5 }), null)
+  const noReport: Record<string, unknown> = good()
+  delete noReport.report
+  assert.equal(checkSaved(noReport), null)
+  assert.equal(checkSaved({ ...good(), check: null }), null)
+  assert.equal(checkSaved({ ...good(), check: { untagged: '0', mismatched: 0 } }), null)
   const strValue = good()
   ;(strValue.sheet.facts[0] as { value: unknown }).value = '2'
   assert.equal(checkSaved(strValue), null)
@@ -536,6 +593,39 @@ test('checkSaved lets a good file through and stops damaged ones', () => {
   delete noSymbols.symbols
   assert.equal(checkSaved(noSymbols), null)
   assert.equal(checkSaved(null), null)
+})
+
+test('checkSaved checks the rating the panel shows', () => {
+  const base = {
+    format: 1, id: '2026-01-02_1', method: 'rating', symbols: ['AAPL'], raw: 'text', asOf: 1, report: 'r', check: { untagged: 0, mismatched: 0 },
+    sheet: { method: 'rating', lang: 'de', notes: [], facts: [] }
+  }
+  const r = { final: 'Buy', draft: 'Hold', horizon: 'SHORT', reason: 'Trend.', risk: null }
+  assert.ok(checkSaved({ ...base, rating: r, ratingVersion: 2 }))
+  // A 1b/1c (v1) rating: no risk field, no ratingVersion.
+  assert.ok(checkSaved({ ...base, rating: { final: 'Overweight', draft: null, horizon: null, reason: null } }))
+  for (const bad of [{ final: 'Foo' }, { final: 'toString' }, { draft: 'Bar' }, { horizon: 'SOON' }, { reason: 5 }, { risk: {} }])
+    assert.equal(checkSaved({ ...base, rating: { ...r, ...bad } }), null, JSON.stringify(bad))
+  assert.equal(checkSaved({ ...base, rating: null }), null)
+  assert.equal(checkSaved({ ...base, rating: 'Buy' }), null)
+})
+
+test('every kind of saved run reads back through checkSaved', async () => {
+  const runs = [
+    await runAnalysis(req, deps()),
+    await runAnalysis({ ...req, method: 'risk' }, deps()),
+    await runAnalysis({ ...req, method: 'compare', symbols: ['ETHUSDT', 'SOLUSDT'] }, deps()),
+    await runAnalysis({ ...req, method: 'scenarios' }, deps({ modelReady: async () => true, forecast })),
+    await runAnalysis({ ...req, method: 'watchlist', symbols: ['AAPL', 'MSFT', 'NVDA'], folderId: '0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e' }, deps()),
+    await runAnalysis(thesis, deps({ saved: async () => runAnalysis(req, deps()) })),
+    await runAnalysis(rating, deps({ chat: answers(DRAFT, COUNTER).chat })),
+    // The I2 cases: no rating line at all, and a failed counter.
+    await runAnalysis(rating, deps({ chat: answers('Draft without a line.', 'Counter without a line.').chat })),
+    await runAnalysis(rating, deps({ chat: answers(DRAFT, new Error('timeout')).chat }))
+  ]
+  assert.equal(runs[7].rating, undefined)
+  assert.ok(runs[8].counter?.failed)
+  for (const a of runs) assert.ok(checkSaved(JSON.parse(JSON.stringify(a))), a.method)
 })
 
 test('checkRunRequest accepts 2 to 20 for watchlist', () => {
@@ -785,4 +875,48 @@ test('a cancel during the tool check still stops the run', async () => {
   const d = deps({ cancelled: () => cancel, canUseTools: async () => { cancel = true; throw new Error('probe broke') } })
   await assert.rejects(runAnalysis(req, d), /^Error: (Analyse abgebrochen|Analysis canceled)$/)
   assert.equal(d.asked.length, 0)
+})
+
+test('settleDue loads symbols in groups', async () => {
+  const b = books()('test')
+  const syms = ['A1', 'A2', 'A3', 'A4', 'A5', 'A6', 'A7', 'A8', 'A9']
+  syms.forEach((symbol, i) => void b.add({ ...due, id: `2026-11-10_${i + 1}`, book: 'test', symbol, bench: null, benchSource: null }))
+  let now = 0, peak = 0
+  const asked: string[] = []
+  await settleDue(b, await b.due(), async (s) => {
+    asked.push(s)
+    peak = Math.max(peak, ++now)
+    await new Promise((r) => setTimeout(r, 5))
+    now--
+    return daily(s)
+  }, NOW / 1000)
+  assert.ok(peak <= 4 && peak > 1)
+  assert.deepEqual(asked.sort(), syms)
+})
+
+const FOLDER = '0b7f3c1e-5d2a-4c8e-9a41-6f2d8e1b7a90'
+const wl = { ...req, method: 'watchlist', symbols: ['AAPL', 'MSFT', 'NVDA'] }
+
+test('folderId is only taken for a watchlist', () => {
+  assert.throws(() => checkRunRequest({ ...req, folderId: FOLDER }), /Ungültige Anfrage|Invalid analysis request/)
+  assert.equal(checkRunRequest({ ...wl, folderId: FOLDER }).folderId, FOLDER)
+  assert.equal(checkRunRequest(wl).folderId, undefined)
+})
+
+test('folderId must be a UUID', () => {
+  for (const bad of ['../x', 'abc', 5, FOLDER.toUpperCase()]) assert.throws(() => checkRunRequest({ ...wl, folderId: bad }), /Ungültige Anfrage|Invalid analysis request/)
+})
+
+test('the folder prefix cannot be a symbol', () => {
+  assert.equal(SYMBOL_RE.test(`_folder-${FOLDER}`), false)
+  assert.equal(FOLDER_ID_RE.test(FOLDER), true)
+  for (const s of ['AAPL', 'BTCUSDT', '^GSPC', 'SAP.DE', 'EURUSD=X', 'CON', 'A-B']) assert.equal(symbolFolder(s).startsWith('_'), false)
+})
+
+test('a watchlist run keeps its folderId, others never get one', async () => {
+  const a = await runAnalysis({ ...wl, folderId: FOLDER }, deps())
+  assert.equal(a.folderId, FOLDER)
+  assert.equal((await runAnalysis(wl, deps())).folderId, undefined)
+  assert.equal(checkSaved({ ...a, raw: 'x' })?.folderId, FOLDER)
+  assert.equal(checkSaved({ ...a, raw: 'x', folderId: '../x' }), null)
 })

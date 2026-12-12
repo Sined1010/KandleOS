@@ -157,3 +157,23 @@ test('an unreadable book file fails instead of looking empty', async () => {
   await mkdir(join(d, 'book.jsonl')) // reading a folder fails with EISDIR, not ENOENT
   await assert.rejects(createBook(d).read())
 })
+
+test('giveUp drops only open horizons and marks them manual', async () => {
+  const d = await dir()
+  const b = createBook(d)
+  const e = entry(1)
+  await b.add(e)
+  await b.settle(e.id, 5, sett(e, 5))
+  assert.equal(await b.giveUp(e.id), true)
+  const expected = [{ id: e.id, h: 20, manual: true }]
+  assert.deepEqual((await b.read()).dropped, expected)
+  assert.deepEqual((await createBook(d).read()).dropped, expected)
+  assert.equal(await b.giveUp(e.id), false)
+})
+
+test('giveUp of an unknown id is false and writes nothing', async () => {
+  const d = await dir()
+  const b = createBook(d)
+  assert.equal(await b.giveUp('2026-11-01_1'), false)
+  await assert.rejects(readFile(join(d, 'book.jsonl'), 'utf8'))
+})

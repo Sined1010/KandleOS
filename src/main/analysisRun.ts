@@ -3,10 +3,10 @@
 // Everything it needs from outside comes in as RunDeps, so it runs in tests without network or Electron
 // (analysis.ts wires the real sources). The window or a phone sends the request: it is checked here.
 import { eventsAsOf } from '../data/analysisData.ts'
-import { MODEL_RE, PROVIDERS, SERVER_URL_RE, type ProviderId } from '../shared/agents.ts'
+import { MODEL_RE, PROVIDERS, RATINGS, SERVER_URL_RE, type ProviderId, type Rating } from '../shared/agents.ts'
 import type { SummaryRow } from '../shared/archive.ts'
 import { asOfDay, isGap, type Daily, type Gap } from '../shared/analysis/asof.ts'
-import { giveUpAt, settleBook, type BookData, type BookEntry, type BookKind } from '../shared/analysis/book.ts'
+import { BOOK_VERSION, giveUpAt, settleBook, type BookData, type BookEntry, type BookKind } from '../shared/analysis/book.ts'
 import { benchmarkFor, commonBenchmark, type MethodId } from '../shared/analysis/coverage.ts'
 import { newSheet, sourceList, type FactSheet } from '../shared/analysis/facts.ts'
 import { acceptLesson, fillLessons, lessonMessages, LESSONS_PER_RUN, visibleLessons } from '../shared/analysis/lessons.ts'
@@ -14,7 +14,8 @@ import { compareSheet, dedupeNotes, fillRisk, fillTechnical, riskSheet, technica
 import { ALLOWED, checkNumbers } from '../shared/analysis/numberCheck.ts'
 import { FETCH_REASONS, FOLLOW_UP, TOOLS } from '../shared/analysis/tools.ts'
 import { counterMessages, WEIGHING, writeMessages } from '../shared/analysis/prompts.ts'
-import { readRating, type RatingResult } from '../shared/analysis/rating.ts'
+import { directionOf } from '../shared/analysis/simple.ts'
+import { HORIZON_LABEL, readRating, type RatingResult } from '../shared/analysis/rating.ts'
 import { WATCH_MAX, WATCH_MIN, watchlistSheet } from '../shared/analysis/watchlist.ts'
 import { fillScenarios, scenarioPlan } from '../shared/analysis/scenarios.ts'
 import type { EventsResult } from '../shared/events.ts'
@@ -42,6 +43,8 @@ export interface RunRequest {
   sourceId?: string
   /** Default true: the model may fetch more figures before it writes (not for thesis, scenarios, watchlist). */
   followUp?: boolean
+  /** A watchlist run only: the user's watchlist folder it is saved under. */
+  folderId?: string
 }
 
 export interface RunDeps {
@@ -88,16 +91,31 @@ export interface NewAnalysis {
   /** The model's text after `readRating`, without marks; for a rating its first text (the draft). */
   raw?: string
   rating?: RatingResult
+  /** 2: the rating is the direction of the price itself; absent in older files. */
+  ratingVersion?: 2
   book?: BookKind
   bookEntry?: boolean
   sourceId?: string
   counter?: { untagged: number; mismatched: number; failed?: string }
   followUp?: FollowUpResult
+  folderId?: string
 }
 
 export const METHODS: MethodId[] = ['technical', 'risk', 'compare', 'watchlist', 'scenarios', 'rating', 'thesis']
 
-/** A saved file counts as an analysis only when what the model and the number check read from it is well-formed. */
+const isRating = (v: unknown): v is Rating => RATINGS.includes(v as Rating)
+const textOrNone = (v: unknown) => v == null || typeof v === 'string'
+
+/** A saved rating the panel can show: known ratings and horizon, the sentences text or absent (older files lack the risk). */
+function checkRating(r: RatingResult | undefined): boolean {
+  if (r === undefined) return true
+  return !!r && typeof r === 'object' && isRating(r.final) && (r.draft == null || isRating(r.draft)) && (r.horizon == null || Object.hasOwn(HORIZON_LABEL, r.horizon)) && textOrNone(r.reason) && textOrNone(r.risk)
+}
+
+/**
+ * A saved file counts as an analysis only when what the model, the number check and the panel read from it is
+ * well-formed. `raw` is absent in stage 1a files; a thesis review refuses those itself.
+ */
 export function checkSaved(v: unknown): NewAnalysis | null {
   const a = v as NewAnalysis | null
   const sh = a?.sheet
@@ -109,11 +127,17 @@ export function checkSaved(v: unknown): NewAnalysis | null {
     Array.isArray(a.symbols) &&
     a.symbols.length > 0 &&
     a.symbols.every((x) => typeof x === 'string' && SYMBOL_RE.test(x)) &&
-    typeof a.raw === 'string' &&
+    (a.raw === undefined || typeof a.raw === 'string') &&
+    typeof a.report === 'string' &&
+    !!a.check &&
+    Number.isFinite(a.check.untagged) &&
+    Number.isFinite(a.check.mismatched) &&
+    checkRating(a.rating) &&
     !!sh &&
     typeof sh === 'object' &&
     METHODS.includes(sh.method) &&
     (sh.lang === 'de' || sh.lang === 'en') &&
+    (a.folderId === undefined || (typeof a.folderId === 'string' && FOLDER_ID_RE.test(a.folderId))) &&
     Number.isFinite(a.asOf) &&
     Array.isArray(sh.notes) &&
     sh.notes.every((n) => typeof n === 'string') &&
@@ -123,6 +147,8 @@ export function checkSaved(v: unknown): NewAnalysis | null {
 }
 
 export const SOURCE_ID_RE = /^\d{4}-\d{2}-\d{2}_\d{1,15}$/
+/** The ids of the watchlist folders (crypto.randomUUID()); also names the results folder, so nothing else may pass. */
+export const FOLDER_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const NO_EVENTS: EventsResult = { deals: [], filings: [], news: [], notes: [], fetchedAt: 0 }
 const NO_BOOK: BookData = { entries: [], settled: [], dropped: [], lessons: {} }
 type Fetched = { notes: string[]; followUp?: FollowUpResult }
@@ -145,6 +171,7 @@ export function checkRunRequest(v: unknown): RunRequest {
     (r.book === undefined || r.book === 'live' || r.book === 'test') &&
     (r.calibrate === undefined || typeof r.calibrate === 'boolean') &&
     (r.followUp === undefined || typeof r.followUp === 'boolean') &&
+    (r.folderId === undefined || (r.method === 'watchlist' && typeof r.folderId === 'string' && FOLDER_ID_RE.test(r.folderId))) &&
     (r.sourceId === undefined ? r.method !== 'thesis' : typeof r.sourceId === 'string' && SOURCE_ID_RE.test(r.sourceId))
   if (!ok) throw new Error(t('Ungültige Anfrage für die Analyse'))
   return {
@@ -156,7 +183,8 @@ export function checkRunRequest(v: unknown): RunRequest {
     ...(r.book !== undefined && { book: r.book as 'live' | 'test' }),
     ...(r.calibrate !== undefined && { calibrate: r.calibrate as boolean }),
     ...(r.sourceId !== undefined && { sourceId: r.sourceId as string }),
-    ...(r.followUp !== undefined && { followUp: r.followUp as boolean })
+    ...(r.followUp !== undefined && { followUp: r.followUp as boolean }),
+    ...(r.folderId !== undefined && { folderId: r.folderId as string })
   }
 }
 
@@ -168,8 +196,8 @@ export async function settleDue(book: Book, due: BookEntry[], daily: (symbol: st
   // All loads first: a failed symbol only counts as gone when another symbol of its own source loaded, so being
   // offline, or one source being down while another answers, drops nothing.
   const loaded = new Map<string, Daily | null>()
-  for (const s of new Set(due.flatMap((e) => (e.bench ? [e.symbol, e.bench] : [e.symbol]))))
-    loaded.set(s, await daily(s).then((d) => (isGap(d) ? null : d), () => null))
+  const symbols = [...new Set(due.flatMap((e) => (e.bench ? [e.symbol, e.bench] : [e.symbol])))]
+  await inGroups(symbols, 4, async (s) => void loaded.set(s, await daily(s).then((d) => (isGap(d) ? null : d), () => null)))
   const reachable = (source: string | null) => [...loaded.values()].some((d) => d?.source === source)
   for (const e of due) {
     try {
@@ -228,6 +256,7 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
     stop: answer.stop,
     tokens: { in: answer.tokensIn, out: answer.tokensOut },
     appVersion: deps.appVersion,
+    ...(req.folderId && { folderId: req.folderId }),
     ...rest
   })
   // One text in, its checked report out (every method but the rating).
@@ -330,7 +359,7 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
     if (!isGap(first)) {
       try {
         const data = await book.read(symbol)
-        for (const s20 of data.settled.filter((s) => s.h === 20 && !data.lessons[s.id]).slice(0, LESSONS_PER_RUN)) {
+        for (const s20 of data.settled.filter((s) => s.h === 20 && !data.lessons[s.id] && data.entries.some((e) => e.id === s.id && e.basis.version === BOOK_VERSION)).slice(0, LESSONS_PER_RUN)) {
           const e = data.entries.find((x) => x.id === s20.id)
           if (!e) continue
           try {
@@ -380,7 +409,8 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
         a2 = null
       }
     } catch (e) {
-      failed = (e as Error).message
+      // Never empty: an empty `failed` would let the simple part claim the second round agreed.
+      failed = (e instanceof Error && e.message) || t('unbekannt')
     }
     const r2 = a2 && readRating(a2.text)
 
@@ -389,17 +419,26 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
     const c1 = check(r1.text)
     const c2 = r2 && check(r2.text)
     const final = r2?.line ?? r1.line
+    // A counter answer without a rating line is no second rating: the simple part must say so.
+    const noLine = r2 && !r2.line && r1.line ? t('Gegenprüfung ohne gültige Bewertungszeile – Bewertung aus dem ersten Bericht') : undefined
     const notes = [
       ...cutNote(a2 ? [a1, a2] : [a1]),
       ...fetched.notes,
       ...markNote(c1.untagged + (c2?.untagged ?? 0), c1.mismatched + (c2?.mismatched ?? 0)),
       ...(failed ? [t('Gegenprüfung fehlgeschlagen: {reason}', { reason: failed })] : []),
-      ...(r2 && !r2.line && r1.line ? [t('Gegenprüfung ohne gültige Bewertungszeile – Bewertung aus dem ersten Bericht')] : []),
+      ...(noLine ? [noLine] : []),
       ...(final ? [] : [t('Keine gültige Bewertung erkannt – kein Eintrag im Entscheidungs-Buch')])
     ]
     let bookEntry = false
     // Cut before the check, so a mark is never cut in half; the marks may add a little (book.ts allows 440).
-    const reason = final && check((final.reason ?? weighing(r2?.text ?? '', lang) ?? weighing(r1.text, lang) ?? '').slice(0, 400)).text.slice(0, 440)
+    const reasonCheck = final && check((final.reason ?? weighing(r2?.text ?? '', lang) ?? weighing(r1.text, lang) ?? '').slice(0, 400))
+    const reason = reasonCheck && reasonCheck.text.slice(0, 440)
+    // The draft's risk only fits a counter-review that kept its direction.
+    const riskText = final && (final.risk ?? (r1.line && directionOf(r1.line.rating) === directionOf(final.rating) ? r1.line.risk : null))
+    const riskCheck = riskText ? check(riskText.slice(0, 400)) : null
+    const riskLine = riskCheck && riskCheck.text.slice(0, 440)
+    // The saved rating feeds the simple part: its reason only from the reason line (the book keeps the weighing).
+    const lineReason = final?.reason ? reasonCheck : null
     if (final) {
       const parts = [
         ...(ownFacts ? ['candles'] : []),
@@ -427,7 +466,7 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
         // The book only takes an index together with its source.
         bench: isGap(bench) ? null : bench.symbol,
         benchSource: isGap(bench) ? null : bench.source,
-        basis: { methods: ['technical', 'risk', 'scenarios'], parts, version: 1 },
+        basis: { methods: ['technical', 'risk', 'scenarios'], parts, version: BOOK_VERSION },
         appVersion: deps.appVersion
       }
       bookEntry = await book.add(entry).catch(() => false)
@@ -435,16 +474,17 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
     }
     return done(asOf, sheet, a1, {
       report: compose(c2 ? [c1.text, `## ${t('Gegenprüfung')}`, c2.text] : [c1.text], notes, sheet),
-      check: { untagged: c1.untagged, mismatched: c1.mismatched },
+      // The reason and risk lines are not in the report text, so their marks are counted here.
+      check: { untagged: c1.untagged + (lineReason?.untagged ?? 0) + (riskCheck?.untagged ?? 0), mismatched: c1.mismatched + (lineReason?.mismatched ?? 0) + (riskCheck?.mismatched ?? 0) },
       tokens: {
         in: a1.tokensIn + (a2?.tokensIn ?? 0) + lessonTokens.in + (fu?.tokens.in ?? 0),
         out: a1.tokensOut + (a2?.tokensOut ?? 0) + lessonTokens.out + (fu?.tokens.out ?? 0)
       },
       raw: r1.text,
-      ...(final && { rating: { final: final.rating, draft: r1.line?.rating ?? null, horizon: final.horizon, reason: reason || null } }),
+      ...(final && { rating: { final: final.rating, draft: r1.line?.rating ?? null, horizon: final.horizon, reason: (lineReason && reason) || null, risk: riskLine }, ratingVersion: BOOK_VERSION }),
       book: kind,
       bookEntry,
-      counter: { untagged: c2?.untagged ?? 0, mismatched: c2?.mismatched ?? 0, ...(failed && { failed }) },
+      counter: { untagged: c2?.untagged ?? 0, mismatched: c2?.mismatched ?? 0, ...((failed ?? noLine) && { failed: failed ?? noLine }) },
       ...(fu && { followUp: fu })
     })
   }

@@ -10,7 +10,7 @@ const DAY = 86400
 const entry = (id: string, symbol = 'AAPL', decidedAt = 1000, bench: string | null = 'SPY'): BookEntry => ({
   id, book: 'test', symbol, asOf: 1_700_000_000, decidedAt, baseTime: 1_700_000_000, timeZone: 'UTC', rating: 'Buy', draft: null, horizon: 'MEDIUM',
   reason: 'Trend intact', provider: 'anthropic', model: 'm', source: 'Alpaca', bench, benchSource: bench ? 'Alpaca' : null,
-  basis: { methods: ['technical'], parts: [], version: 1 }, appVersion: '1'
+  basis: { methods: ['technical'], parts: [], version: 2 }, appVersion: '1'
 })
 const settle = (id: string, exitTime: number, h: 5 | 20 = 20, excess: number | null = 3.1): BookSettlement => ({
   id, h, entryTime: exitTime - 28 * DAY, entry: 100, exitTime, exit: 105, ret: 5, benchRet: excess === null ? null : 5 - excess, excess
@@ -65,14 +65,30 @@ test('fillLessons adds facts with ids and lesson notes without figures', () => {
     { e, s20: settle('a', 1_710_000_000), lesson: 'Der Trend hielt, das Risiko war überschätzt.' },
     { e: entry('b', 'AAPL', 2, null), s20: settle('b', 1_710_000_000, 20, null), lesson: null }
   ])
-  assert.equal(s.facts.length, 2)
-  assert.match(s.facts[0].label, /Überrendite/)
-  assert.equal(s.facts[0].value, 3.1)
-  assert.equal(s.facts[0].unit, 'pct')
-  assert.match(s.facts[1].label, /^Rendite/)
-  assert.equal(s.facts[1].value, 5)
+  assert.equal(s.facts.length, 3)
+  assert.match(s.facts[0].label, /^Rendite/)
+  assert.equal(s.facts[0].value, 5)
+  assert.match(s.facts[1].label, /Überrendite/)
+  assert.equal(s.facts[1].value, 3.1)
+  assert.equal(s.facts[1].unit, 'pct')
+  assert.match(s.facts[2].label, /^Rendite/)
+  assert.equal(s.facts[2].value, 5)
   assert.equal(s.notes.length, 1)
   const note = checkNumbers(s.notes.join('\n') + `\n${s.facts[0].label} ${s.facts[0].text} [1]`, s.facts, 'de')
   assert.equal(note.untagged, 0)
   assert.equal(note.mismatched, 0)
+})
+
+test('visibleLessons skips version 1 entries', () => {
+  const old = entry('o')
+  old.basis.version = 1
+  const es = [old, entry('n')]
+  const v = visibleLessons(book(es, es.map((e) => settle(e.id, 1_710_000_000))), 'AAPL', 1_720_000_000)
+  assert.deepEqual(v.map((x) => x.e.id), ['n'])
+})
+
+test('lessonMessages judges by the price direction, return first', () => {
+  const m = lessonMessages(entry('a'), settle('a', 1_710_000_000), 'en')
+  assert.match(m[0].content, /judge the rating by the value's own return/i)
+  assert.ok(m[1].content.indexOf('return 5.00 %') < m[1].content.indexOf('index SPY'))
 })

@@ -10,8 +10,11 @@ import { FOLLOW_UP } from './tools.ts'
 // The rating line carries no digits: code strips it before the number check and builds the display from it.
 const RATING_LINE = [
   'Close with exactly one rating line, without figures: "KANDLEOS-RATING: <Buy|Overweight|Hold|Underweight|Sell>; HORIZON: <SHORT|MEDIUM|LONG>", where SHORT means weeks, MEDIUM one to three months and LONG longer.',
-  'Follow it with one line "KANDLEOS-REASON: <one sentence without figures>", the sentence in the language of the report.',
-  'Replace each <…> with exactly one of its words, without the brackets, and the reason placeholder with your sentence; keep these English words and the keys even in a German report; write both lines as plain text, without bold or list marks.',
+  'The rating is the expected direction of the price itself over the horizon, not relative to the market: Buy = clearly rising, Overweight = rather rising, Hold = no clear direction, Underweight = rather falling, Sell = clearly falling.',
+  'Follow it with one line "KANDLEOS-REASON: <one sentence without figures>" and one line "KANDLEOS-RISK: <one sentence without figures>" (the biggest risk to this view), both sentences in the language of the report.',
+  'Write both sentences in everyday words without technical terms (no RSI, MACD, beta, volatility figures).',
+  'Neither sentence advises to buy, sell or hold, and neither contains a rating word (Buy, Overweight, Hold, Underweight, Sell, long, short).',
+  'Replace each <…> with exactly one of its words, without the brackets, and the reason and risk placeholders with your sentences; keep these English words and the keys even in a German report; write both lines as plain text, without bold or list marks.',
   'The rating is an AI assessment, not investment advice. Give no price target and no position size.'
 ].join('\n')
 
@@ -89,7 +92,7 @@ export function counterMessages(sheet: FactSheet, draft: string): ChatMessage[] 
     '',
     methodGuide('thesis'),
     ...(sheet.method === 'rating'
-      ? ['', `Then add a section headed "${WEIGHING[sheet.lang]}" that weighs the draft against the case against it. After it, give the rating line and the reason line again, unchanged or changed.`, RATING_LINE]
+      ? ['', `Then add a section headed "${WEIGHING[sheet.lang]}" that weighs the draft against the case against it. After it, give the rating, reason and risk lines again, unchanged or changed.`, RATING_LINE]
       : [])
   ].join('\n')
   return [

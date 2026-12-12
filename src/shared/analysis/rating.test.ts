@@ -58,3 +58,21 @@ test('rating line in the middle is dropped, surrounding text kept', () => {
   const r = readRating('Before.\nKANDLEOS-RATING: Hold; HORIZON: LONG\nAfter.')
   assert.equal(r.text, 'Before.\nAfter.')
 })
+
+const HEAD = 'KANDLEOS-RATING: Hold; HORIZON: MEDIUM\nKANDLEOS-REASON: Gemischte Signale.'
+test('readRating reads the risk line', () => {
+  const r = readRating(`Body.\n${HEAD}\nKANDLEOS-RISK: Ein Rückschlag ist möglich.`)
+  assert.equal(r.line?.risk, 'Ein Rückschlag ist möglich.')
+  assert.equal(r.text, 'Body.')
+  assert.ok(!r.text.includes('KANDLEOS-'))
+})
+test('a template risk line counts as none', () => {
+  const r = readRating(`${HEAD}\nKANDLEOS-RISK: <one sentence without figures>`)
+  assert.equal(r.line?.risk, null)
+  assert.equal(readRating('KANDLEOS-RATING: Hold\nKANDLEOS-REASON: <one sentence without figures>').line?.reason, null)
+})
+test('no risk line gives null, not a failure', () => {
+  const r = readRating(HEAD)
+  assert.equal(r.line?.risk, null)
+  assert.equal(r.line?.rating, 'Hold')
+})

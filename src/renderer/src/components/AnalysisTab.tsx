@@ -6,7 +6,9 @@ import { usePcStatus } from '../lib/pcStatus'
 import { IS_MOBILE } from '../lib/platform'
 import { useStore } from '../store/useStore'
 import { PC_SETUP, ratingLabel, useRun } from './AgentsPanel'
-import { OPEN_ANALYSIS_DEV } from './AnalysisDev'
+
+/** Opens the own AI analysis panel (from this tab, whose menu closes meanwhile); ChartArea holds the open state. */
+export const OPEN_AI_ANALYSIS = 'kandleos:analysis-dev'
 
 type Status = Awaited<ReturnType<typeof window.api.agents.status>>
 type Saved = Awaited<ReturnType<typeof window.api.agents.results>>
@@ -183,11 +185,11 @@ export default function AnalysisTab({ symbol, onOpenAnalysis, onSetup, onClose }
         <button
           onClick={() => {
             onClose()
-            window.dispatchEvent(new Event(OPEN_ANALYSIS_DEV))
+            window.dispatchEvent(new Event(OPEN_AI_ANALYSIS))
           }}
           className="mt-2 w-full rounded-lg px-3 py-1.5 text-slate-300 ring-1 ring-line hover:bg-line hover:text-white"
         >
-          {t('KI-Analyse (Entwicklung)')}
+          {t('KI-Analyse öffnen (in Entwicklung)')}
         </button>
       )}
     </div>

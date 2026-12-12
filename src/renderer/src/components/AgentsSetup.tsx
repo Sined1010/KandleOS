@@ -100,10 +100,12 @@ export default function AgentsSetup({ onClose }: { onClose: () => void }) {
   // Models the local server (Ollama or LM Studio) offers; undefined while asking, null without an answer.
   const local = answer?.asked === asked ? answer.models : undefined
   const models = modelsFor(config.provider, config.models[config.provider])
+  const [ownAnalysis, setOwnAnalysis] = useState(false)
 
   // Once per opening: the caller passes a new onClose on every chart render (several a second on a busy chart),
   // and each keys() call decrypts the key file in main.
   useEffect(() => {
+    window.api.analysis.available().then(setOwnAnalysis)
     window.api.agents.status().then(setStatus)
     window.api.agents.keys().then(setKeys)
   }, [])
@@ -361,6 +363,13 @@ export default function AgentsSetup({ onClose }: { onClose: () => void }) {
           </select>
           <span className="text-[11px]">{t('mehr Runden = gründlicher, aber länger und teurer')}</span>
         </label>
+        {ownAnalysis && (
+          <label className="mt-2 flex cursor-pointer items-center gap-2 text-xs text-slate-200">
+            <input type="checkbox" checked={config.followUp !== false} onChange={(e) => setConfig({ followUp: e.target.checked })} className="accent-accent" />
+            {t('Nachholen (Modell holt Daten nach)')}
+            <span className="text-[11px] text-muted">{t('Gilt für die eigene KI-Analyse (in Entwicklung)')}</span>
+          </label>
+        )}
 
         <div className="mt-5 flex justify-end">
           <button type="button" onClick={onClose} className="rounded-lg bg-brand px-4 py-1.5 text-sm font-medium text-white shadow-glow hover:brightness-110">

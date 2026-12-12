@@ -126,7 +126,10 @@ const api = {
     onStep: (cb: (s: Step | null) => void): (() => void) => listen('analysis:step', cb),
     cancel: (): Promise<void> => ipcRenderer.invoke('analysis:cancel'),
     list: (symbol: string): Promise<NewAnalysis[]> => ipcRenderer.invoke('analysis:list', symbol),
-    book: (kind: BookKind): Promise<BookView> => ipcRenderer.invoke('analysis:book', kind)
+    listFolder: (folderId: string): Promise<NewAnalysis[]> => ipcRenderer.invoke('analysis:listFolder', folderId),
+    book: (kind: BookKind): Promise<BookView> => ipcRenderer.invoke('analysis:book', kind),
+    settle: (kind: BookKind): Promise<BookView> => ipcRenderer.invoke('analysis:settle', kind),
+    giveUp: (kind: BookKind, id: string): Promise<boolean> => ipcRenderer.invoke('analysis:giveUp', kind, id)
   },
   /** Phone access (main/link.ts): switch, pairing QR, paired phones. Device keys never come back to the window. */
   link: {

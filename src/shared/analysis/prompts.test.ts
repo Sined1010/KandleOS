@@ -49,9 +49,17 @@ test('counterMessages carries the draft', () => {
   assert.match(rating, /"Abwägung"/)
   assert.match(counterMessages(newSheet('rating', ['AAPL'], 0, 'en'), 'x')[0].content, /"Weighing"/)
   assert.match(rating, /KANDLEOS-RATING/)
+  assert.match(rating, /give the rating, reason and risk lines again/)
+  assert.match(rating, /Neither sentence advises to buy, sell or hold/)
   assert.doesNotMatch(rating, /no buy or sell recommendation/)
 })
 
 test('the watchlist guide forbids other weightings', () => {
   assert.match(methodGuide('watchlist'), /weighting/)
+})
+
+test('rating guide defines the steps as the price direction', () => {
+  const g = methodGuide('rating')
+  assert.match(g, /KANDLEOS-RISK/)
+  assert.match(g, /direction of the price itself/)
 })

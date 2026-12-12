@@ -1,0 +1,193 @@
+import { Fragment, useEffect, useRef, useState } from 'react'
+import { canGiveUp, type BookKind, type BookView } from '../../../../shared/analysis/book'
+import { RATING_LABEL } from '../../../../shared/analysis/rating'
+import { directionSummary, type Direction } from '../../../../shared/analysis/simple'
+import { locale, msg, t } from '../../../../shared/i18n'
+import { fixed, formatChange, ipcError } from '../../lib/format'
+import { basisText } from './labels'
+
+const KINDS: [BookKind, string][] = [
+  ['live', msg('Live')],
+  ['replay', msg('Replay')],
+  ['test', msg('Test')]
+]
+const DIRECTION: Record<Direction, string> = { up: msg('eher steigend'), flat: msg('keine klare Richtung'), down: msg('eher fallend') }
+const TAB = (on: boolean) => `rounded-md px-2 py-1 ${on ? 'bg-accent/14 text-accent-soft' : 'text-muted hover:bg-line hover:text-white'}`
+const GHOST = 'rounded-md px-2 py-1 text-muted ring-1 ring-line hover:bg-line hover:text-white disabled:opacity-50'
+
+/** Count 0 shows a dash, never a 0 %. */
+const avg = (v: number | null, n: number) => (v !== null && n > 0 ? formatChange(v) : '–')
+const count = (n: number) => (n > 0 ? ` (${fixed(n, 0)})` : '')
+
+/** The decision book: the direction table, the table by basis and rating, then the entries, newest first. */
+export default function Book({ running }: { running: boolean }) {
+  const [kind, setKind] = useState<BookKind>('live')
+  const [book, setBook] = useState<BookView | null>(null)
+  const [error, setError] = useState('')
+  const req = useRef(0)
+
+  // Shows the book as it is on disk, then settles due entries in the background; only the newest request may set it.
+  const load = (k: BookKind, settle: boolean) => {
+    const n = ++req.current
+    if (k !== kind) setBook(null)
+    setKind(k)
+    setError('')
+    window.api.analysis.book(k).then(
+      (b) => {
+        if (n !== req.current) return
+        setBook(b)
+        // A failed settling keeps the book shown.
+        if (settle) window.api.analysis.settle(k).then((s) => n === req.current && setBook(s), () => {})
+      },
+      (e) => n === req.current && setError(ipcError(e))
+    )
+  }
+  // A run settles the book itself (and adds to it): no settling of our own meanwhile, a reload after it.
+  useEffect(() => load(kind, !running), [running]) // eslint-disable-line react-hooks/exhaustive-deps -- reloads on start and end of a run
+
+  const giveUp = async (id: string) => {
+    if (!confirm(t('Eintrag aufgeben? Er wird dann nie abgerechnet.'))) return
+    try {
+      await window.api.analysis.giveUp(kind, id)
+    } catch (e) {
+      setError(ipcError(e))
+      return
+    }
+    load(kind, false)
+  }
+
+  const settled = (id: string, h: 5 | 20) => book?.settled.find((x) => x.id === id && x.h === h)
+  const dropped = (id: string, h: 5 | 20) => book?.dropped.find((d) => d.id === id && d.h === h)
+  const open = (id: string, h: 5 | 20) => !settled(id, h) && !dropped(id, h)
+  const now = Date.now() / 1000
+  const result = (id: string, h: 5 | 20) => {
+    const s = settled(id, h)
+    if (s) return s.excess !== null ? t('Überrendite {v}', { v: formatChange(s.excess) }) : `${formatChange(s.ret)} ${t('ohne Index')}`
+    const d = dropped(id, h)
+    return d ? (d.manual ? t('von Hand aufgegeben') : t('nicht abrechenbar')) : t('offen')
+  }
+  const dirs = book ? directionSummary(book) : []
+
+  return (
+    <div>
+      <div className="flex items-center gap-1" role="radiogroup" aria-label={t('Entscheidungs-Buch')}>
+        {KINDS.map(([k, label]) => (
+          <button key={k} role="radio" aria-checked={kind === k} onClick={() => load(k, !running)} className={TAB(kind === k)}>
+            {t(label)}
+          </button>
+        ))}
+        <button onClick={() => load(kind, !running)} className={`ml-auto ${GHOST}`}>
+          {t('Aktualisieren')}
+        </button>
+      </div>
+      {error && <p className="mt-2 whitespace-pre-wrap text-down">{error}</p>}
+      {book && book.entries.length === 0 && <p className="mt-2 text-muted">{t('Noch keine Einträge')}</p>}
+      {book && book.entries.length > 0 && (
+        <div className="mt-2 space-y-2">
+          {dirs.length > 0 && (
+            <div className="overflow-x-auto">
+              <p className="text-[11px] text-muted">{t('{h} Tage', { h: fixed(20, 0) })}</p>
+              <table className="w-full whitespace-nowrap text-left text-[11px] [&_td]:pr-3 [&_th]:pr-3">
+                <thead className="text-muted">
+                  <tr>
+                    <th className="font-normal">{t('Richtung')}</th>
+                    <th className="font-normal">{t('Ø Rendite')}</th>
+                    <th className="font-normal">{t('Ø Überrendite')}</th>
+                    <th className="font-normal">{t('Anzahl')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {dirs.map((d) => (
+                    <tr key={d.dir} className="text-slate-300">
+                      <td>{t(DIRECTION[d.dir])}</td>
+                      <td>{formatChange(d.ret)}</td>
+                      <td>
+                        {avg(d.excess, d.nExcess)}
+                        {count(d.nExcess)}
+                      </td>
+                      <td>{fixed(d.n, 0)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {book.rows.length > 0 && (
+            <div className="overflow-x-auto">
+              <table className="w-full whitespace-nowrap text-left text-[11px] [&_td]:pr-2 [&_th]:pr-2 [&_th]:whitespace-normal">
+                <thead className="text-muted">
+                  <tr>
+                    <th rowSpan={2} className="align-bottom font-normal">
+                      {t('Bewertung')}
+                    </th>
+                    <th colSpan={2} className="font-normal">
+                      {t('Ø Überrendite')}
+                    </th>
+                    <th className="font-normal">{t('Ø Rendite')}</th>
+                  </tr>
+                  <tr>
+                    <th className="font-normal">{t('{h} T.', { h: fixed(5, 0) })}</th>
+                    <th className="font-normal">{t('{h} T.', { h: fixed(20, 0) })}</th>
+                    <th className="font-normal">{t('{h} T. ohne Index', { h: fixed(20, 0) })}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {book.rows.map((r, i) => (
+                    <Fragment key={i}>
+                      {/* Rows come sorted by basis: its label once, full width, above its ratings. */}
+                      {r.basis !== book.rows[i - 1]?.basis && (
+                        <tr>
+                          <td colSpan={4} className="whitespace-normal break-words pt-1.5 text-muted">
+                            {basisText(r.basis)}
+                          </td>
+                        </tr>
+                      )}
+                      <tr className="text-slate-300">
+                        <td>{RATING_LABEL[r.rating]()}</td>
+                        <td>
+                          {avg(r.excess5, r.n5)}
+                          {count(r.n5)}
+                        </td>
+                        <td>
+                          {avg(r.excess20, r.n20)}
+                          {count(r.n20)}
+                        </td>
+                        <td>
+                          {avg(r.abs20, r.nAbs20)}
+                          {count(r.nAbs20)}
+                        </td>
+                      </tr>
+                    </Fragment>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <ul className="space-y-1.5">
+            {[...book.entries]
+              .sort((a, b) => b.decidedAt - a.decidedAt)
+              .slice(0, 50)
+              .map((e) => (
+                <li key={e.id} className="leading-snug">
+                  <span className="text-slate-300">
+                    {new Date(e.decidedAt).toLocaleDateString(locale())} · {e.symbol} · {RATING_LABEL[e.rating]()}
+                    {e.basis.version === 1 && ` · ${t('v1 (gegen den Markt)')}`}
+                  </span>
+                  <span className="text-muted">
+                    {' '}
+                    · {t('{h} Tage', { h: fixed(5, 0) })}: {result(e.id, 5)} · {t('{h} Tage', { h: fixed(20, 0) })}: {result(e.id, 20)}
+                  </span>
+                  {canGiveUp(e, ([5, 20] as const).filter((h) => open(e.id, h)), now) && (
+                    <button onClick={() => void giveUp(e.id)} disabled={running} className={`ml-1.5 ${GHOST} py-0 text-[11px]`}>
+                      {t('Eintrag aufgeben')}
+                    </button>
+                  )}
+                  {book.lessons[e.id]?.text && <p className="text-[11px] text-muted">{book.lessons[e.id].text}</p>}
+                </li>
+              ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  )
+}

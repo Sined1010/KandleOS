@@ -1,0 +1,97 @@
+// The sentence on top comes from the model's rating, not from a probability; trend(...) (40–60 %) applies to forecasts only.
+import type { NewAnalysis } from '../../main/analysisRun.ts'
+import { fixed } from '../../renderer/src/lib/format.ts'
+import type { Rating } from '../agents.ts'
+import { t } from '../i18n.ts'
+import { BOOK_VERSION, type BookData } from './book.ts'
+import type { RatingResult } from './rating.ts'
+
+export type Direction = 'up' | 'flat' | 'down'
+
+/** Settled live assessments needed per side (up and down) before a tally is meaningful. */
+export const BILANZ_MIN = 20
+
+/** Null for a value that is no rating (a damaged or foreign file). */
+export function directionOf(r: Rating): Direction | null {
+  return r === 'Buy' || r === 'Overweight' ? 'up' : r === 'Hold' ? 'flat' : r === 'Underweight' || r === 'Sell' ? 'down' : null
+}
+
+export function headlineOf(a: Pick<NewAnalysis, 'rating' | 'ratingVersion'>): string | null {
+  if (!a.rating || a.ratingVersion !== BOOK_VERSION) return null
+  const d = directionOf(a.rating.final)
+  if (!d) return null
+  return d === 'up' ? t('Die Daten deuten eher auf steigende Kurse hin.') : d === 'down' ? t('Die Daten deuten eher auf fallende Kurse hin.') : t('Die Daten zeigen keine klare Richtung.')
+}
+
+// halten/hold only as an imperative, so "halten sich die Waage" and "hold up" stay. sollte/should, a clause that opens
+// with "<verb>en Sie" and "steigt … aus." also drop a harmless "sollten die Zinsen steigen" or "Fallen sie weiter" (the safe side).
+const ACTION_WORDS =
+  /kauf|käuf|übergewicht|untergewicht|sollte|empfehl|einsteig|aussteig|\beinstieg|\bausstieg|\bsteig(?:e|en|t)?\b[^.!?,;]*\b(?:ein|aus)\s*(?:[.!?,;]|$)|mitnehmen|positionen?\s+(?:ab|auf)bauen|positionen?\b[^.!?,;]*\b(?:ab|auf)\s*(?:[.!?,;]|$)|(?:^|[.!?,;:]\s*)[a-zäöüß]+(?:e|er|el)n\s+sie\b|\bhalten sie\b|\blongs?\b|\bshorts?\b|\bbuy|\bsell|overweight|underweight|recommend|\bshould\b|accumulate|\bhold the\b/i
+// Market words that only contain an action word; removed before the check. Buying by named third parties is demand, not advice.
+const HARMLESS =
+  /long-term|short-term|verkaufsdruck|kaufdruck|kaufkraft|buying pressure|selling pressure|as long as|so long as|fall(?:s|ing)? short|short of|sell-?off|ausverkauf|rückkäuf|buyback|einkaufsmanager|(?<=\b(?:konsumenten|verbraucher|kunden|haushalte)\s)kauf(?:en|t|ten)\b(?!\s+sie\b)/gi
+
+/** Plain-language reason or risk: no figures (nothing unchecked without a mark) and no action or rating words. */
+export function plainSentence(s: string | null | undefined): string | null {
+  const x = s?.trim()
+  return x && !/\p{Nd}|%|prozent|percent/iu.test(x) && !ACTION_WORDS.test(x.replace(HARMLESS, ' ')) ? x : null
+}
+
+const shortWord = (d: Direction): string => (d === 'up' ? t('eher steigend') : d === 'down' ? t('eher fallend') : t('keine klare Richtung'))
+
+export function counterLine(r: RatingResult, failed?: string): string {
+  const before = r.draft && directionOf(r.draft)
+  const after = directionOf(r.final)
+  if (failed || !before || !after) return t('Gegenprüfung nicht möglich.')
+  return before === after
+    ? t('Eine zweite Runde hat die Einschätzung hinterfragt und kam zum selben Ergebnis.')
+    : t('Eine zweite Runde hat die Einschätzung hinterfragt und sie geändert (vorher: {kurz}).', { kurz: shortWord(before) })
+}
+
+/** Settled 20-day results of current-version entries, with the direction of each. */
+function settled20(book: BookData): { dir: Direction; ret: number; excess: number | null }[] {
+  const byId = new Map(book.entries.map((e) => [e.id, e]))
+  const out: { dir: Direction; ret: number; excess: number | null }[] = []
+  for (const s of book.settled) {
+    const e = byId.get(s.id)
+    const dir = e && directionOf(e.rating)
+    if (s.h === 20 && dir && e.basis.version === BOOK_VERSION) out.push({ dir, ret: s.ret, excess: s.excess })
+  }
+  return out
+}
+
+export function tally(book: BookData): { settled: number; up: number; down: number; enough: boolean } {
+  const all = settled20(book)
+  const up = all.filter((x) => x.dir === 'up').length
+  const down = all.filter((x) => x.dir === 'down').length
+  return { settled: all.length, up, down, enough: up >= BILANZ_MIN && down >= BILANZ_MIN }
+}
+
+export function tallyLine(x: ReturnType<typeof tally>): string {
+  return x.enough
+    ? t('{n} Einschätzungen abgerechnet – Auswertung im Reiter Buch.', { n: fixed(x.settled, 0) })
+    : t('Noch zu wenige abgerechnete Einschätzungen ({n}), um etwas zu sagen.', { n: fixed(x.settled, 0) })
+}
+
+export function directionSummary(book: BookData): { dir: Direction; n: number; ret: number; excess: number | null; nExcess: number }[] {
+  const all = settled20(book)
+  const mean = (v: number[]): number => v.reduce((a, b) => a + b, 0) / v.length
+  return (['up', 'flat', 'down'] as const).flatMap((dir) => {
+    const g = all.filter((x) => x.dir === dir)
+    if (!g.length) return []
+    const ex = g.flatMap((x) => (x.excess === null ? [] : [x.excess]))
+    return [{ dir, n: g.length, ret: mean(g.map((x) => x.ret)), excess: ex.length ? mean(ex) : null, nExcess: ex.length }]
+  })
+}
+
+/**
+ * The rating runs of this symbol for the simple part: `shown` is the newest with a headline, `newest` the newest at all
+ * (the tabs show it); they differ when the newest gave no usable assessment. The finished run only counts for its own
+ * symbol and is the newest; the saved list may still belong to the previous symbol.
+ */
+export function shownFor(symbol: string, finished: NewAnalysis | null, saved: NewAnalysis[]): { shown: NewAnalysis | null; newest: NewAnalysis | null } {
+  const mine = (a: NewAnalysis) => a.method === 'rating' && a.symbols[0] === symbol
+  const rest = saved.filter((a) => mine(a) && a.id !== finished?.id).sort((a, b) => b.createdAt - a.createdAt)
+  const all = finished && mine(finished) ? [finished, ...rest] : rest
+  return { shown: all.find((a) => headlineOf(a) !== null) ?? null, newest: all[0] ?? null }
+}

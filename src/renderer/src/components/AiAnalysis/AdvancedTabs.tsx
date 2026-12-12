@@ -1,0 +1,161 @@
+import { useEffect, useMemo, useState } from 'react'
+import type { NewAnalysis, RunRequest } from '../../../../main/analysisRun'
+import { providerById } from '../../../../shared/agents'
+import { BOOK_VERSION } from '../../../../shared/analysis/book'
+import type { MethodId } from '../../../../shared/analysis/coverage'
+import { HORIZON_LABEL, RATING_LABEL } from '../../../../shared/analysis/rating'
+import { plainSentence } from '../../../../shared/analysis/simple'
+import { locale, msg, t } from '../../../../shared/i18n'
+import { fixed } from '../../lib/format'
+import { renderMarkdown } from '../../lib/markdown'
+import Book from './Book'
+import { METHOD, OUTCOME } from './labels'
+import MoreAnalyses from './MoreAnalyses'
+
+type Tab = 'report' | 'sources' | 'book' | 'more'
+const TABS: [Tab, string][] = [
+  ['report', msg('Bericht')],
+  ['sources', msg('Daten & Quellen')],
+  ['book', msg('Buch')],
+  ['more', msg('Weitere Analysen')]
+]
+const marks = (c: { untagged: number; mismatched: number }) => t('Zahlen ohne Kennung: {u} · abweichend: {m}', { u: fixed(c.untagged, 0), m: fixed(c.mismatched, 0) })
+
+/** A reason or risk of the rating; what the simple part leaves out (figures, action words, a missing line) is said here. */
+function Line({ label, text, missing }: { label: string; text: string | null | undefined; missing: boolean }) {
+  if (!text?.trim() && !missing) return null
+  return (
+    <div>
+      <p className="text-[11px] uppercase tracking-wide text-muted">{label}</p>
+      {text?.trim() ? (
+        <>
+          <p className="leading-snug text-slate-300">{text}</p>
+          {!plainSentence(text) && <p className="text-[11px] text-muted">{t('Satz nur im Bericht (Zahlen oder Handlungswörter)')}</p>}
+        </>
+      ) : (
+        <p className="text-[11px] text-muted">{t('Das Modell hat diese Zeile nicht geliefert.')}</p>
+      )}
+    </div>
+  )
+}
+
+/** „Für Fortgeschrittene“: report, its fact sheet, the decision book and the other methods. */
+export default function AdvancedTabs({ symbol, shown, toReport, running, test, onTest, onRun, line }: { symbol: string; shown: NewAnalysis | null; toReport: number; running: boolean; test: boolean; onTest(on: boolean): void; onRun(req: Omit<RunRequest, 'provider' | 'model'>): Promise<NewAnalysis | null>; line(method: MethodId, past: NewAnalysis[]): string }) {
+  const [tab, setTab] = useState<Tab>('report')
+  // A watchlist run is not listed under the chart's symbol: it overrides `shown` until that changes.
+  const [folderShown, setFolderShown] = useState<NewAnalysis | null>(null)
+  useEffect(() => setFolderShown(null), [symbol, shown?.id])
+  // A pick in the simple part asks for its report, also when the same run is picked again.
+  useEffect(() => {
+    if (!toReport) return
+    setTab('report')
+    setFolderShown(null)
+  }, [toReport])
+
+  const a = folderShown ?? shown
+  const html = useMemo(() => (a ? renderMarkdown(a.report) : ''), [a])
+  const r = a?.rating
+  // Only runs with the simple part (current rating version) had the lines asked for.
+  const lines = !!r && a?.ratingVersion === BOOK_VERSION
+
+  return (
+    <div className="space-y-2 px-3 pb-4">
+      <div className="flex flex-wrap gap-1 border-b border-line pb-2" role="tablist">
+        {TABS.map(([id, label]) => (
+          <button key={id} role="tab" aria-selected={tab === id} onClick={() => setTab(id)} className={`rounded-md px-2 py-1 ${tab === id ? 'bg-accent/14 text-accent-soft' : 'text-muted hover:bg-line hover:text-white'}`}>
+            {t(label)}
+          </button>
+        ))}
+      </div>
+
+      {(tab === 'report' || tab === 'sources') && !a && <p className="text-muted">{t('Noch keine Analyse für {symbol}.', { symbol })}</p>}
+
+      {tab === 'report' && a && (
+        <div className="space-y-1.5">
+          <p className="text-[11px] text-muted">
+            {t(METHOD[a.method])} · {new Date(a.createdAt).toLocaleString(locale(), { dateStyle: 'short', timeStyle: 'short' })} · {a.symbols.join(', ')}
+          </p>
+          {r && (
+            <div>
+              <p className="font-semibold text-white">
+                {r.horizon ? t('Bewertung: {rating} · Horizont {horizon}', { rating: RATING_LABEL[r.final](), horizon: HORIZON_LABEL[r.horizon]() }) : t('Bewertung: {rating}', { rating: RATING_LABEL[r.final]() })}
+                {/* In v1 the rating was relative to the market. */}
+                {a.ratingVersion !== BOOK_VERSION && <span className="font-normal text-muted"> · {t('v1 (gegen den Markt)')}</span>}
+              </p>
+              {r.draft && (
+                <p className="text-[11px] text-muted">
+                  {/* A failed counter (or one without a line) gave no rating of its own. */}
+                  {a.counter?.failed ? t('erster Bericht: {draft} · Gegenprüfung ohne Bewertung', { draft: RATING_LABEL[r.draft]() }) : t('erster Bericht: {draft} · nach Gegenprüfung: {final}', { draft: RATING_LABEL[r.draft](), final: RATING_LABEL[r.final]() })}
+                </p>
+              )}
+            </div>
+          )}
+          <Line label={t('Wichtigster Grund')} text={r?.reason} missing={lines} />
+          <Line label={t('Größtes Risiko')} text={r?.risk} missing={lines} />
+          <p className={`text-[11px] ${a.check.untagged || a.check.mismatched ? 'text-amber-300' : 'text-muted'}`}>{marks(a.check)}</p>
+          {a.counter && (
+            <p className={`text-[11px] ${a.counter.failed || a.counter.untagged || a.counter.mismatched ? 'text-amber-300' : 'text-muted'}`}>
+              {/* A counter without a rating line failed, but its text is in the report with its marks. */}
+              {[a.counter.failed && t('Gegenprüfung fehlgeschlagen: {reason}', { reason: a.counter.failed }), (!a.counter.failed || a.counter.untagged || a.counter.mismatched) && `${t('Gegenprüfung')}: ${marks(a.counter)}`].filter(Boolean).join(' · ')}
+            </p>
+          )}
+          {a.followUp && <p className="text-[11px] text-muted">{t('Nachgeholt: {n} von {m} Aufrufen', { n: fixed(a.followUp.added, 0), m: fixed(a.followUp.calls.length, 0) })}</p>}
+          {a.sheet.gaps.length > 0 && (
+            <ul className="text-[11px] leading-snug text-amber-300">
+              {a.sheet.gaps.map((g, i) => (
+                <li key={i}>
+                  {t('Fehlt')}: {g.what} – {g.reason}
+                </li>
+              ))}
+            </ul>
+          )}
+          <div className="md select-text" dangerouslySetInnerHTML={{ __html: html }} />
+          <p className="text-[11px] text-muted">{t('KI-Einschätzung · {model} über {provider}', { model: a.model, provider: t(providerById(a.provider).label) })}</p>
+        </div>
+      )}
+
+      {tab === 'sources' && a && (
+        <div className="space-y-1 text-[11px] leading-snug">
+          {a.sheet.facts.map((f) => (
+            <p key={f.id} className="select-text">
+              <span className="text-muted">[{f.id}]</span> <span className="text-slate-300">{f.label}:</span> <span className="text-white">{f.text}</span>
+              <span className="text-muted">
+                {' '}
+                – {f.source}, {t('Stand {date}', { date: f.date })}
+              </span>
+            </p>
+          ))}
+          {a.followUp && (
+            <div className="border-t border-line pt-1.5 text-muted">
+              <p>{t('Nachgeholt: {n} von {m} Aufrufen', { n: fixed(a.followUp.added, 0), m: fixed(a.followUp.calls.length, 0) })}</p>
+              {a.followUp.calls.map((c, i) => (
+                <p key={i} className="pl-2">
+                  {c.name} {c.args} – {t(OUTCOME[c.outcome])}
+                </p>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {tab === 'book' && <Book running={running} />}
+
+      {/* Stays mounted, so a watchlist run started here still finds its result when another tab is open. */}
+      <div hidden={tab !== 'more'}>
+        <MoreAnalyses
+          symbol={symbol}
+          running={running}
+          test={test}
+          onTest={onTest}
+          line={line}
+          // A failed or cancelled run leaves the tab as it is; a watchlist result comes through onShow.
+          onRun={(req) => void onRun(req).then((x) => x && setTab('report'))}
+          onShow={(x) => {
+            setFolderShown(x)
+            setTab('report')
+          }}
+        />
+      </div>
+    </div>
+  )
+}

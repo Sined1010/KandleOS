@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Candle } from '../types.ts'
 import type { Daily } from './asof.ts'
-import { BOOK_GIVE_UP, bookSummary, parseBookEntry, parseBookSettlement, settleBook, type BookEntry, type BookSettlement } from './book.ts'
+import { BOOK_GIVE_UP, bookSummary, canGiveUp, expectedEnd, parseBookEntry, parseBookSettlement, settleBook, type BookEntry, type BookSettlement } from './book.ts'
 
 const DAY = 86400
 const FRI = Date.UTC(2026, 0, 2) / 1000 // Friday 2026-01-02
@@ -144,6 +144,21 @@ test('a history that starts after the decision day waits, then gives up', () => 
   assert.equal(settleBook(entry(), 5, value, bench, late), 'unsettleable')
 })
 
+test('giving up by hand only once every open horizon is past its expected end', () => {
+  const e = entry()
+  const end5 = FRI + (5 * 7 / 5 + 10) * DAY
+  const end20 = FRI + (20 * 7 / 5 + 10) * DAY
+  assert.equal(expectedEnd(e, 5), end5)
+  assert.equal(expectedEnd(e, 20), end20)
+  assert.equal(canGiveUp(e, [5, 20], end5), false)
+  // 5 days due, 20 still running: giving up would drop the fresh 20 too.
+  assert.equal(canGiveUp(e, [5, 20], end5 + 1), false)
+  assert.equal(canGiveUp(e, [5], end5 + 1), true)
+  assert.equal(canGiveUp(e, [20], end5 + 1), false)
+  assert.equal(canGiveUp(e, [5, 20], end20 + 1), true)
+  assert.equal(canGiveUp(e, [], end20 + 1), false)
+})
+
 test('summary groups by basis and rating', () => {
   const other = { methods: ['technical' as const], parts: ['candles'], version: 1 as const }
   const entries = [
@@ -195,7 +210,7 @@ test('parseBookEntry refuses NaN and unknown ratings', () => {
   assert.equal(parseBookEntry({ ...entry(), timeZone: 'Mars/Base' }), null)
   assert.equal(parseBookEntry({ ...entry(), reason: 'x'.repeat(441) }), null)
   assert.equal(parseBookEntry({ ...entry(), basis: { methods: ['magic'], parts: [], version: 1 } }), null)
-  assert.equal(parseBookEntry({ ...entry(), basis: { methods: ['risk'], parts: [], version: 2 } }), null)
+  assert.equal(parseBookEntry({ ...entry(), basis: { methods: ['risk'], parts: [], version: 3 } }), null)
   assert.equal(parseBookEntry({ ...entry(), bench: 'spy' }), null)
   assert.equal(parseBookEntry({ ...entry(), bench: 'SPY', benchSource: null }), null)
   assert.equal(parseBookEntry({ ...entry(), bench: null, benchSource: 'Yahoo' }), null)
@@ -213,4 +228,9 @@ test('parseBookSettlement checks numbers', () => {
   assert.equal(parseBookSettlement({ ...s, entry: 0 }, 'a'), null)
   assert.equal(parseBookSettlement({ ...s, excess: null }, 'a'), null)
   assert.equal(parseBookSettlement(undefined, 'a'), null)
+})
+
+test('parseBookEntry keeps version 1 and 2, refuses 3', () => {
+  for (const version of [1, 2]) assert.equal(parseBookEntry({ ...entry(), basis: { methods: ['risk'], parts: [], version } })?.basis.version, version)
+  assert.equal(parseBookEntry({ ...entry(), basis: { methods: ['risk'], parts: [], version: 3 } }), null)
 })

@@ -99,6 +99,7 @@ export function checkAgentsConfig(v: unknown): Partial<AgentsConfig> {
   if (Number.isInteger(c.debateRounds) && (c.debateRounds as number) >= 1 && (c.debateRounds as number) <= 3) out.debateRounds = c.debateRounds as number
   if (typeof c.ollamaUrl === 'string' && c.ollamaUrl.length <= 200) out.ollamaUrl = c.ollamaUrl
   if (typeof c.lmstudioUrl === 'string' && c.lmstudioUrl.length <= 200) out.lmstudioUrl = c.lmstudioUrl
+  if (typeof c.followUp === 'boolean') out.followUp = c.followUp
   return out
 }
 

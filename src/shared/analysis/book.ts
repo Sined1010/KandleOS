@@ -30,7 +30,7 @@ export interface BookEntry {
   bench: string | null
   benchSource: string | null
   /** `parts` are the coverage parts that had data. */
-  basis: { methods: MethodId[]; parts: string[]; version: 1 }
+  basis: { methods: MethodId[]; parts: string[]; version: 1 | 2 }
   appVersion: string
 }
 
@@ -63,13 +63,16 @@ export interface BookRow {
 export interface BookData {
   entries: BookEntry[]
   settled: BookSettlement[]
-  dropped: { id: string; h: 5 | 20 }[]
+  dropped: { id: string; h: 5 | 20; manual?: true }[]
   /** `writtenAt` in milliseconds, as `decidedAt`. */
   lessons: Record<string, { text: string; model: string; writtenAt: number }>
 }
 
 /** What the window gets of a book: the table plus the raw lines it lists. */
 export type BookView = BookData & { rows: BookRow[] }
+
+/** Version 2: the rating means the direction of the price itself (version 1 was relative to the market). */
+export const BOOK_VERSION = 2
 
 /** After the expected end: an entry still open then is given up. */
 export const BOOK_GIVE_UP = 60 * 86400
@@ -79,8 +82,14 @@ const METHODS: MethodId[] = ['technical', 'risk', 'compare', 'scenarios', 'ratin
 const HORIZONS: Horizon[] = ['SHORT', 'MEDIUM', 'LONG']
 const INDEX_DAYS_BACK = 3
 
+/** When (Unix seconds) the result for `h` is expected at the latest: h trading days plus ten days of slack. */
+export const expectedEnd = (e: BookEntry, h: 5 | 20): number => e.baseTime + ((h * 7) / 5 + 10) * 86400
+
 /** After this moment (Unix seconds) an entry still open for `h` is given up. */
-export const giveUpAt = (e: BookEntry, h: 5 | 20): number => e.baseTime + ((h * 7) / 5 + 10) * 86400 + BOOK_GIVE_UP
+export const giveUpAt = (e: BookEntry, h: 5 | 20): number => expectedEnd(e, h) + BOOK_GIVE_UP
+
+/** By hand only when every open horizon is past its expected end: giving up drops all of them, and a fresh one would leave the tally. */
+export const canGiveUp = (e: BookEntry, open: (5 | 20)[], now: number): boolean => open.length > 0 && open.every((h) => now > expectedEnd(e, h))
 
 const pct = (from: number, to: number): number => (to / from - 1) * 100
 const price = (c: { close: number } | undefined): c is { close: number } => !!c && finite(c.close) && c.close > 0
@@ -195,13 +204,13 @@ export function parseBookEntry(v: unknown): BookEntry | null {
     Array.isArray(parts) &&
     parts.length <= 20 &&
     parts.every((p) => text(p, 20)) &&
-    b.version === 1 &&
+    (b.version === 1 || b.version === 2) &&
     text(e.appVersion, 20)
   if (!ok) return null
   const { id, book, symbol, asOf, decidedAt, baseTime, timeZone, draft, horizon, reason, provider, model, source, bench, benchSource, appVersion } = e
   return {
     id, book, symbol, asOf, decidedAt, baseTime, timeZone, rating: e.rating, draft, horizon, reason, provider, model, source, bench, benchSource,
-    basis: { methods: [...methods], parts: [...parts], version: 1 },
+    basis: { methods: [...methods], parts: [...parts], version: b.version },
     appVersion
   } as BookEntry
 }

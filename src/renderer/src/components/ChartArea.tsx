@@ -67,7 +67,8 @@ import { notice, PartLines, type TextPart } from '../../../mobile/Notice'
 import { alarmClock, isArmed } from '../../../shared/alarms'
 import { drawingOf, lineNow } from '../lib/lineAlarms'
 import AgentsPanel from './AgentsPanel'
-import AnalysisDev, { OPEN_ANALYSIS_DEV } from './AnalysisDev'
+import AiAnalysisPanel from './AiAnalysis/AiAnalysisPanel'
+import { OPEN_AI_ANALYSIS } from './AnalysisTab'
 import ForecastQuality from './ForecastQuality'
 import { archiveForecast, settleDue, type ArchiveContext } from '../services/archive'
 import AgentsSetup from './AgentsSetup'
@@ -248,21 +249,21 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
   // Comprehensive analysis with TradingAgents (opened from the KI-Prognose menu): side panel, its setup
   // dialog and the levels of the analysis shown.
   const [agentsOpen, setAgentsOpen] = useState(false)
-  // The own analysis while it is built (AnalysisDev): opened from the analysis tab, replaces the other side panels.
-  const [devOpen, setDevOpen] = useState(false)
+  // The own AI analysis: opened from the analysis tab. Each of the three side panels closes the other two.
+  const [aiOpen, setAiOpen] = useState(false)
   useEffect(() => {
     const show = () => {
       setAgentsOpen(false)
       setQualityOpen(false)
-      setDevOpen(true)
+      setAiOpen(true)
     }
-    window.addEventListener(OPEN_ANALYSIS_DEV, show)
-    return () => window.removeEventListener(OPEN_ANALYSIS_DEV, show)
+    window.addEventListener(OPEN_AI_ANALYSIS, show)
+    return () => window.removeEventListener(OPEN_AI_ANALYSIS, show)
   }, [])
   // "Prognose-Qualität" panel (from the forecast card); it takes the same right edge as the analysis panel.
   const [qualityOpen, setQualityOpen] = useState(false)
   // On the phone the panels cover the screen; nothing beside them moves aside.
-  const sideOpen = !IS_MOBILE && !replayOn && (agentsOpen || qualityOpen || devOpen)
+  const sideOpen = !IS_MOBILE && !replayOn && (agentsOpen || qualityOpen || aiOpen)
   useBack('forecast-menu', fcMenu, () => setFcMenu(false))
   useBack('agents', agentsOpen, () => setAgentsOpen(false))
   useBack('quality', qualityOpen, () => setQualityOpen(false))
@@ -1734,6 +1735,7 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
       onOpenAnalysis={() => {
         if (replayOn) return notice(t('Im Replay nicht verfügbar'))
         setQualityOpen(false)
+        setAiOpen(false)
         setAgentsOpen(true)
       }}
     />
@@ -1748,11 +1750,13 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
       onDetails={() => {
         if (replayOn) return notice(t('Im Replay nicht verfügbar'))
         setAgentsOpen(false)
+        setAiOpen(false)
         setQualityOpen(true)
       }}
       onOpenAnalysis={() => {
         if (replayOn) return notice(t('Im Replay nicht verfügbar'))
         setQualityOpen(false)
+        setAiOpen(false)
         setAgentsOpen(true)
       }}
     />
@@ -2006,8 +2010,8 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
           onSetup={() => setAgentsSetup(true)}
           onLevels={setAgentLevels}
         />
-        {/* The own analysis while it is built: development builds only (main offers it only unpackaged). */}
-        {!IS_MOBILE && <AnalysisDev symbol={symbol} open={devOpen && !replayOn} onClose={() => setDevOpen(false)} />}
+        {/* The own analysis: development builds only (main offers it only unpackaged). */}
+        {!IS_MOBILE && <AiAnalysisPanel symbol={symbol} open={aiOpen && !replayOn} onClose={() => setAiOpen(false)} />}
         <ForecastQuality
           open={qualityOpen && !replayOn}
           symbol={symbol}

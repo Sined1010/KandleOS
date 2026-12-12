@@ -135,6 +135,12 @@ test('checkAgentsConfig takes over only known settings of the right kind', () =>
   assert.deepEqual(checkAgentsConfig({ lmstudioUrl: 1234 }), {})
 })
 
+test('checkAgentsConfig keeps a boolean followUp only', () => {
+  assert.deepEqual(checkAgentsConfig({ followUp: false }), { followUp: false })
+  assert.deepEqual(checkAgentsConfig({ followUp: true }), { followUp: true })
+  assert.deepEqual(checkAgentsConfig({ followUp: 'no' }), {})
+})
+
 test('doneFromBridge cuts a long rating and huge reports to what a backup and the phone take back', () => {
   const d = doneFromBridge({ rating: '<think>' + 'x'.repeat(100) + '</think> BUY', reports: { market: 'y'.repeat(600_000) } })
   assert.equal(d.rating.length, 40)
