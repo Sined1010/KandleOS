@@ -1,7 +1,7 @@
 import type { Api } from '../preload'
 import type { AgentsEvent, AgentsStatus, SavedAnalysis } from '../main/agents'
 import type { AnalysisEnd, AnalysisJob } from '../main/analysisJob'
-import type { NewAnalysis, Step } from '../main/analysisRun'
+import type { NewAnalysis, RunRequest, Step } from '../main/analysisRun'
 import type { BookView } from '../shared/analysis/book'
 import type { CoverageRow } from '../shared/analysis/coverage'
 import type { SummaryRow } from '../shared/archive'
@@ -15,6 +15,7 @@ import {
   setStockSource,
   stockCandles,
   stockQuotes,
+  stockSourceNow,
   symbolName,
   warmSearch
 } from '../data/stocks'
@@ -31,6 +32,9 @@ import { tell } from './MessageBox'
 import { appFiles } from './files'
 import { KandleNative } from './native'
 import { readStore, writeAtomic } from './storeFile'
+import { cancelsPc, chooseRoute, keptRoute, runPath, useAiRoute } from './aiRoute'
+import { ownAllowed } from './ownGate'
+import type { OwnStore } from './ownStore'
 
 // window.api on the phone: the same contract the desktop preload offers (src/preload/index.ts), so the
 // store, services and components run unchanged. Stock data runs right here (src/data/*) over native HTTP;
@@ -76,11 +80,30 @@ let cancelRun = false
 const steps = new Set<(s: Step | null) => void>()
 // The same for the own analysis, apart: cancelling one run must not end the wait for the other.
 let cancelOwn = false
+// The way of the analysis run in flight: cancel and the shown route follow it, not a later check.
+let inFlight: 'pc' | 'own' | null = null
 // A PC known to be off is not asked (each address would hold the link 15 s); lists answer empty, the rest throw.
 const pcOff = () => usePcStatus.getState().state === 'offline'
 const pcGone = () => {
   if (pcOff()) throw new Error('offline')
 }
+
+// The phone's own analysis (debug build, no PC that offers it): loaded on first use, it pulls in the whole run.
+const ownRun = () => import('./ownRun')
+let ownStore: Promise<OwnStore> | undefined
+/** The one store of the own runs (its queue is per instance): the run and the transfer to the PC share it. */
+export const appOwnStore = (): Promise<OwnStore> =>
+  (ownStore ??= import('./ownStore').then(
+    (m) => m.createOwnStore(appFiles),
+    // A failed load is tried again next time, not kept.
+    (e) => {
+      ownStore = undefined
+      throw e
+    }
+  ))
+const ownWay = () => useAiRoute.getState().route === 'own'
+// Shares the id of AnalysisWorker.java: a newer "done" replaces the older one.
+const DONE_NOTIFICATION = 0x10000001
 
 /** Saved analyses from the PC; each fetch is kept, so they can be read without the PC too. */
 async function results(symbol: string): Promise<SavedAnalysis[]> {
@@ -126,6 +149,49 @@ export async function createMobileApi(): Promise<Api> {
       else await KandleNative.secureRemove({ name: 'alpaca' })
     }
   )
+
+  // One analysis run on the way it was started on (analysis.run below sets inFlight around it).
+  const runOn = async (path: 'pc' | 'own', req: RunRequest): Promise<NewAnalysis> => {
+    cancelOwn = false
+    await KandleNative.requestNotify().catch(() => {})
+    if (path === 'own') {
+      const { runOwn } = await ownRun()
+      const o = {
+        store: await appOwnStore(),
+        key: (p: string) => secret(`ai-${p}`),
+        finnhub: () => finnhub,
+        cancelled: () => cancelOwn,
+        onStep: (s: Step) => steps.forEach((cb) => cb(s)),
+        used: { in: 0, out: 0 },
+        // async: a synchronous throw of the plugin must not replace the run's result.
+        screen: async (on: boolean) => KandleNative.keepScreenOn({ on })
+      }
+      try {
+        const a = await runOwn(req, o)
+        // No verdict in the notification.
+        if (document.visibilityState === 'hidden')
+          await KandleNative.showNotification({ id: DONE_NOTIFICATION, title: t('Analyse {symbol} fertig', { symbol: req.symbols[0] }), body: '' }).catch(() => {})
+        return a
+      } finally {
+        steps.forEach((cb) => cb(null))
+      }
+    }
+    // Field by field: replay dates and the live book never go from the phone (the PC drops them too).
+    const sent = { method: req.method, symbols: req.symbols, sourceId: req.sourceId, folderId: req.folderId, ...(req.book === 'test' && { book: 'test' }) }
+    const { started } = (await pc('analysis.start', sent, 15_000)) as { started: number }
+    await KandleNative.watchAnalysis({ symbol: req.symbols[0], started, op: 'analysis.job' }).catch(() => {})
+    try {
+      const end = await waitForRun<AnalysisJob, AnalysisEnd>(pc, started, (j) => steps.forEach((cb) => cb(j.step)), undefined, () => cancelOwn, undefined, 'analysis.job')
+      if (end.error) throw new Error(end.error)
+      const list = (await (end.folderId ? pc('analysis.listFolder', end.folderId, 15_000) : pc('analysis.list', req.symbols[0], 15_000))) as NewAnalysis[]
+      const done = list.find((a) => a.id === end.id)
+      if (!done) throw new Error(t('Die Analyse ist fertig, ließ sich aber nicht laden'))
+      return done
+    } finally {
+      steps.forEach((cb) => cb(null))
+      await KandleNative.unwatchAnalysis().catch(() => {})
+    }
+  }
 
   return {
     storeGet: () => {
@@ -253,28 +319,36 @@ export async function createMobileApi(): Promise<Api> {
       results: (symbol) => results(symbol),
       localModels: async () => null
     },
-    // The own analysis runs on the PC, as TradingAgents above; a release PC answers unknown-op, so `available` is false.
+    // The own analysis runs on the PC, as TradingAgents above (a release PC answers unknown-op), or, in a debug build
+    // without such a PC, on this phone. `available` chooses the way and the panel shows it; every call below follows it.
     analysis: {
-      available: async () => !pcOff() && Boolean(await pc('analysis.available').catch(() => false)),
-      coverage: (method, symbols) => (pcOff() ? Promise.resolve([]) : (pc('analysis.coverage', { method, symbols }, 15_000) as Promise<CoverageRow[]>)),
+      available: async () => {
+        const route = await chooseRoute(
+          !pcOff(),
+          async () => (await pc('analysis.available')) === true,
+          () => ownAllowed(() => KandleNative.buildInfo())
+        )
+        const shown = keptRoute(useAiRoute.getState().route, route, inFlight)
+        useAiRoute.setState({ route: shown })
+        return shown !== 'none'
+      },
+      coverage: async (method, symbols) =>
+        ownWay()
+          ? (await ownRun()).ownCoverage(method, symbols, { ...stockSourceNow(), hasFinnhub: !!finnhub })
+          : pcOff()
+            ? []
+            : ((await pc('analysis.coverage', { method, symbols }, 15_000)) as CoverageRow[]),
       run: async (req) => {
-        cancelOwn = false
-        await KandleNative.requestNotify().catch(() => {})
-        // Field by field: replay dates and the live book never go from the phone (the PC drops them too).
-        const sent = { method: req.method, symbols: req.symbols, sourceId: req.sourceId, folderId: req.folderId, ...(req.book === 'test' && { book: 'test' }) }
-        pcGone()
-        const { started } = (await pc('analysis.start', sent, 15_000)) as { started: number }
-        await KandleNative.watchAnalysis({ symbol: req.symbols[0], started, op: 'analysis.job' }).catch(() => {})
+        // The way shown, never chosen again: a run shown as "on your PC" must not become a paid run here.
+        const path = runPath(useAiRoute.getState().route, pcOff())
+        if (path instanceof Error) throw path
+        // Before anything else: a refused second run must not reset the first one's cancel or end its progress.
+        if (inFlight) throw new Error(t('Es läuft bereits eine Analyse'))
+        inFlight = path
         try {
-          const end = await waitForRun<AnalysisJob, AnalysisEnd>(pc, started, (j) => steps.forEach((cb) => cb(j.step)), undefined, () => cancelOwn, undefined, 'analysis.job')
-          if (end.error) throw new Error(end.error)
-          const list = (await (end.folderId ? pc('analysis.listFolder', end.folderId, 15_000) : pc('analysis.list', req.symbols[0], 15_000))) as NewAnalysis[]
-          const done = list.find((a) => a.id === end.id)
-          if (!done) throw new Error(t('Die Analyse ist fertig, ließ sich aber nicht laden'))
-          return done
+          return await runOn(path, req)
         } finally {
-          steps.forEach((cb) => cb(null))
-          await KandleNative.unwatchAnalysis().catch(() => {})
+          inFlight = null
         }
       },
       onStep: (cb) => {
@@ -283,14 +357,18 @@ export async function createMobileApi(): Promise<Api> {
       },
       cancel: async () => {
         cancelOwn = true
-        await pc('analysis.cancel').catch(() => {})
+        if (cancelsPc(inFlight, useAiRoute.getState().route)) await pc('analysis.cancel').catch(() => {})
       },
-      list: (symbol) => (pcOff() ? Promise.resolve([]) : (pc('analysis.list', symbol, 15_000) as Promise<NewAnalysis[]>)),
-      listFolder: (folderId) => (pcOff() ? Promise.resolve([]) : (pc('analysis.listFolder', folderId, 15_000) as Promise<NewAnalysis[]>)),
-      book: async (kind) => (pcGone(), (await pc('analysis.book', kind, 15_000)) as BookView),
-      // Settling loads candles on the PC.
-      settle: async (kind) => (pcGone(), (await pc('analysis.settle', kind, 60_000)) as BookView),
-      giveUp: async (kind, id) => (pcGone(), (await pc('analysis.giveUp', { kind, id }, 15_000)) as boolean)
+      // On the own way a reachable PC is a release PC without analysis.*: the lists are the phone's own.
+      list: async (symbol) =>
+        ownWay() ? (await ownRun()).ownList(await appOwnStore(), symbol) : pcOff() ? [] : ((await pc('analysis.list', symbol, 15_000)) as NewAnalysis[]),
+      listFolder: async (folderId) =>
+        ownWay() ? (await ownRun()).ownListFolder(await appOwnStore(), folderId) : pcOff() ? [] : ((await pc('analysis.listFolder', folderId, 15_000)) as NewAnalysis[]),
+      book: async (kind) => (ownWay() ? (await ownRun()).ownBook(await appOwnStore(), kind) : (pcGone(), (await pc('analysis.book', kind, 15_000)) as BookView)),
+      // Settling loads candles on the PC; the phone only shows its book.
+      settle: async (kind) => (ownWay() ? (await ownRun()).ownBook(await appOwnStore(), kind) : (pcGone(), (await pc('analysis.settle', kind, 60_000)) as BookView)),
+      giveUp: async (kind, id) =>
+        ownWay() ? (await ownRun()).ownGiveUp(await appOwnStore(), kind, id) : (pcGone(), (await pc('analysis.giveUp', { kind, id }, 15_000)) as boolean)
     },
     // Phone access is the PC's side of the link; the phone pairs through src/mobile/link.ts instead.
     link: {

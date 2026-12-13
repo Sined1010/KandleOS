@@ -24,6 +24,10 @@ export interface KandleNativePlugin {
   clearClipboard(): Promise<void>
   /** What the screen shows in this rectangle (CSS px) as a PNG in the app's cache, for sharing (share.ts). */
   snapshot(o: { x: number; y: number; width: number; height: number; dpr: number }): Promise<{ uri: string }>
+  /** Whether this is the debug APK (BuildConfig.DEBUG); the phone's own analysis is allowed only there (ownGate.ts). */
+  buildInfo(): Promise<{ debug: boolean }>
+  /** Keeps the screen on during a cloud call: with the screen off the app has no internet and the call would die. */
+  keepScreenOn(o: { on: boolean }): Promise<void>
 }
 export type NativeAlarm = {
   id: string
@@ -76,6 +80,10 @@ class KandleNativeWeb extends WebPlugin implements KandleNativePlugin {
   async watchAnalysis() {}
   async unwatchAnalysis() {}
   async clearClipboard() {}
+  async buildInfo() {
+    return { debug: import.meta.env.DEV }
+  }
+  async keepScreenOn() {}
   async snapshot(): Promise<{ uri: string }> {
     throw new Error('no screen picture in the browser')
   }

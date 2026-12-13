@@ -12,7 +12,6 @@ import { STORE_VERSION, storeShapeOk } from '../shared/storeShape.ts'
 import { isObj } from '../shared/types.ts'
 
 const FILE = 'store.json'
-const TMP = FILE + '.tmp'
 
 /** Readable for this app: JSON in the right shape, or one from a newer version (kept; the app asks to update). */
 const isJson = (s: string | null): s is string => {
@@ -39,7 +38,7 @@ export async function readOrMissing(read: () => Promise<string>, exists: () => P
 export async function readStore(f: Files, now = Date.now(), setAside = () => {}): Promise<string | null> {
   const main = await f.read(FILE)
   if (isJson(main)) return main
-  const tmp = await f.read(TMP)
+  const tmp = await f.read(FILE + '.tmp')
   if (isJson(tmp)) return tmp
   // The app starts with its defaults and saves them: keep the unreadable file for the user instead of overwriting it.
   if (main !== null) {
@@ -49,14 +48,17 @@ export async function readStore(f: Files, now = Date.now(), setAside = () => {})
   return null
 }
 
+/** A whole file as temp file + rename, so a kill mid-write never leaves a half file at `path`. */
+export async function writeFileAtomic(f: Files, path: string, s: string): Promise<void> {
+  await f.write(path + '.tmp', s)
+  await f.rename(path + '.tmp', path)
+}
+
 let queue: Promise<unknown> = Promise.resolve()
 
 /** Writes in call order; each write finishes before the next starts. */
 export function writeAtomic(f: Files, s: string): Promise<void> {
-  const run = queue.then(async () => {
-    await f.write(TMP, s)
-    await f.rename(TMP, FILE)
-  })
+  const run = queue.then(() => writeFileAtomic(f, FILE, s))
   queue = run.catch(() => {})
   return run
 }

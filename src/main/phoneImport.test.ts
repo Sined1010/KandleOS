@@ -1,0 +1,191 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { bookOn, type BookIo } from '../shared/analysis/bookStore.ts'
+import type { BookEntry } from '../shared/analysis/book.ts'
+import type { NewAnalysis } from './analysisRun.ts'
+import { CLOUD } from '../mobile/aiRoute.ts'
+import { checkPhoneBatch, checkPhoneRun, importBatch, noSourceIds, PHONE_PROVIDERS } from './phoneImport.ts'
+
+const run = (id: string, over: Record<string, unknown> = {}) =>
+  ({ format: 1, method: 'technical', id, symbols: ['AAPL'], report: 'r', check: { untagged: 0, mismatched: 0 }, sheet: { method: 'technical', lang: 'de', notes: [], facts: [], gaps: [] }, asOf: 1, createdAt: 1, model: 'm', provider: 'anthropic', ...over })
+
+// Unix seconds; decidedAt is in milliseconds, as in runAnalysis.
+const BASE = 1_700_000_000
+const NOW = (BASE + 1000) * 1000
+
+function entry(k: number, over: Partial<BookEntry> = {}): BookEntry {
+  return {
+    id: `2026-11-0${k}_${k}`, book: 'test', symbol: 'AAPL', asOf: BASE + k, decidedAt: (BASE + 100 + k) * 1000, baseTime: BASE + k,
+    timeZone: 'America/New_York', rating: 'Buy', draft: null, horizon: 'MEDIUM', reason: 'because', provider: 'anthropic',
+    model: 'm', source: 'Alpaca', bench: null, benchSource: null,
+    basis: { methods: ['technical'], parts: ['a'], version: 1 }, appVersion: '0.4.0', ...over
+  }
+}
+
+test('checkPhoneRun refuses replay, local providers, the replay book and what checkImported refuses', () => {
+  assert.equal(checkPhoneRun(run('2026-01-01_1', { replay: true })), null)
+  assert.equal(checkPhoneRun(run('2026-01-01_1', { provider: 'ollama' })), null)
+  assert.equal(checkPhoneRun(run('2026-01-01_1', { provider: 'lmstudio' })), null)
+  assert.equal(checkPhoneRun(run('2026-01-01_1', { book: 'replay' })), null)
+  assert.equal(checkPhoneRun(run('2026-01-01_1', { book: 'other' })), null)
+  assert.equal(checkPhoneRun(run('2026-01-01_1', { sheet: { method: 'technical', lang: 'de', notes: [], facts: [] } })), null)
+  assert.equal(checkPhoneRun(run('../evil')), null)
+  assert.equal(checkPhoneRun(null), null)
+})
+
+test('checkPhoneRun takes a Claude run with the test book and a technical run without a book', () => {
+  assert.ok(checkPhoneRun(run('2026-01-01_1', { book: 'test' })))
+  assert.ok(checkPhoneRun(run('2026-01-01_2', { book: 'live' })))
+  assert.ok(checkPhoneRun(run('2026-01-01_3')))
+})
+
+test('checkPhoneBatch: at most 10 runs, book texts of live/test up to 2 MB', () => {
+  const runs = (n: number) => Array.from({ length: n }, (_, i) => run(`2026-01-01_${i}`))
+  assert.ok(checkPhoneBatch({ runs: runs(10), books: { live: '', test: 'x' } }))
+  assert.equal(checkPhoneBatch({ runs: runs(11), books: {} }), null)
+  assert.equal(checkPhoneBatch({ runs: [], books: { test: 'x'.repeat(2 * 1024 * 1024 + 1) } }), null)
+  assert.ok(checkPhoneBatch({ runs: [], books: { test: 'x'.repeat(2 * 1024 * 1024) } }))
+  assert.equal(checkPhoneBatch({ runs: [], books: { replay: '' } }), null)
+  assert.equal(checkPhoneBatch({ runs: [], books: { test: 5 } }), null)
+  assert.equal(checkPhoneBatch({ runs: [], books: [] }), null)
+  assert.equal(checkPhoneBatch({ runs: 'x', books: {} }), null)
+  assert.equal(checkPhoneBatch(null), null)
+})
+
+const memory = (start = '') => {
+  let text = start
+  const io: BookIo = { read: async () => text, append: async (t) => void (text += t) }
+  return { io, text: () => text }
+}
+
+/** The rating run that wrote this entry, as runAnalysis saves it (same id, symbol, book and time). */
+const ratingOf = (e: BookEntry, over: Record<string, unknown> = {}) =>
+  run(e.id, { method: 'rating', sheet: { method: 'rating', lang: 'de', notes: [], facts: [], gaps: [] }, symbols: [e.symbol], book: e.book, createdAt: e.decidedAt, ...over })
+
+/** `onPc`: runs already on the PC before this batch. */
+function fakeIo(testBook = '', onPc: unknown[] = []) {
+  const saved = new Map<string, NewAnalysis>()
+  const files = { live: memory(), test: memory(testBook) }
+  const books = { live: bookOn(files.live.io), test: bookOn(files.test.io) }
+  return {
+    saved,
+    files,
+    io: {
+      saveRun: async (a: NewAnalysis) => (saved.has(a.id) ? false : (saved.set(a.id, a), true)),
+      runOf: async (_symbol: string, id: string) => saved.get(id) ?? (onPc as NewAnalysis[]).find((r) => r.id === id) ?? null,
+      book: (kind: 'live' | 'test') => books[kind]
+    }
+  }
+}
+
+test('importBatch keeps checked runs and only the entry lines of a book; a repeat adds nothing', async () => {
+  const e = entry(1)
+  const book = [
+    JSON.stringify({ entry: e }),
+    JSON.stringify({ settled: e.id, s: { id: e.id, h: 20, entryTime: 1, entry: 100, exitTime: 2, exit: 101, ret: 1, benchRet: null, excess: null } }),
+    JSON.stringify({ lesson: e.id, text: 'Eine Lehre aus dem Lauf.', model: 'm', writtenAt: 1 })
+  ].join('\n')
+  const batch = { runs: [ratingOf(e), run('2026-01-01_2', { replay: true }), { id: 5 }, null], books: { test: book } }
+  const { io, saved, files } = fakeIo()
+  assert.deepEqual(await importBatch(batch, io, NOW), { kept: [e.id], refused: ['2026-01-01_2'], lines: 1 })
+  assert.deepEqual([...saved.keys()], [e.id])
+  assert.equal(files.test.text(), JSON.stringify({ entry: e }) + '\n')
+  assert.equal(files.live.text(), '')
+  assert.deepEqual(await importBatch(batch, io, NOW), { kept: [e.id], refused: ['2026-01-01_2'], lines: 0 })
+})
+
+test('importBatch refuses a malformed batch before writing anything', async () => {
+  const { io, saved } = fakeIo()
+  await assert.rejects(importBatch({ runs: [run('2026-01-01_1')], books: { replay: '' } }, io))
+  assert.equal(saved.size, 0)
+})
+
+test('importBatch drops phone entries with a local provider, a bar after the decision or a decision in the future', async () => {
+  const es = [
+    entry(1, { provider: 'ollama' }),
+    entry(2, { provider: 'lmstudio' }),
+    entry(3, { baseTime: BASE + 200, decidedAt: (BASE + 100) * 1000 }),
+    entry(4, { decidedAt: NOW + 2 * 86400 * 1000 }),
+    entry(5, { decidedAt: NOW + 3600 * 1000 })
+  ]
+  const lines = es.map((e) => JSON.stringify({ entry: e }))
+  // Each with its matching run on the PC, so only the rule named in the title can drop it.
+  const { io, files } = fakeIo('', es.map((e) => ratingOf(e)))
+  assert.deepEqual(await importBatch({ runs: [], books: { test: lines.join('\n') } }, io, NOW), { kept: [], refused: [], lines: 1 })
+  assert.equal(files.test.text(), lines[4] + '\n')
+})
+
+test('importBatch takes a batch without books', async () => {
+  const { io, saved } = fakeIo()
+  assert.deepEqual(await importBatch({ runs: [run('2026-01-01_1')] }, io, NOW), { kept: ['2026-01-01_1'], refused: [], lines: 0 })
+  assert.equal(saved.size, 1)
+  await assert.rejects(importBatch({ runs: [], books: 'x' }, io, NOW), /bad-batch/)
+})
+
+test('importBatch merges manual give-ups only, skips other-kind entries and never changes a PC entry', async () => {
+  const pc = entry(1)
+  const manual = JSON.stringify({ dropped: pc.id, h: 5, manual: true })
+  const text = [
+    JSON.stringify({ entry: { ...pc, rating: 'Sell' } }),
+    JSON.stringify({ entry: entry(2, { book: 'live' }) }),
+    JSON.stringify({ dropped: pc.id, h: 20 }),
+    manual
+  ].join('\n')
+  const { io, files } = fakeIo(JSON.stringify({ entry: pc }) + '\n')
+  assert.deepEqual(await importBatch({ runs: [], books: { test: text } }, io, NOW), { kept: [], refused: [], lines: 1 })
+  assert.equal(files.test.text(), JSON.stringify({ entry: pc }) + '\n' + manual + '\n')
+  const read = await io.book('test').read()
+  assert.equal(read.entries[0].rating, 'Buy')
+  assert.deepEqual(read.dropped, [{ id: pc.id, h: 5, manual: true }])
+})
+
+test('noSourceIds: open entries whose source or index source the PC does not use now', () => {
+  const pick = (s: string) => (s.endsWith('USDT') ? ['Binance'] : ['Yahoo'])
+  const es = [
+    entry(1, { source: 'Alpaca' }),
+    entry(2, { symbol: 'BTCUSDT', source: 'Binance' }),
+    entry(3, { source: 'Yahoo', bench: 'SPY', benchSource: 'Alpaca' }),
+    entry(4, { source: 'Yahoo', bench: 'SPY', benchSource: 'Yahoo' }),
+    entry(5, { source: 'Alpaca' })
+  ]
+  assert.deepEqual(noSourceIds(es, (id) => id !== es[4].id, pick), [es[0].id, es[2].id])
+  assert.deepEqual(noSourceIds([entry(1)], () => true, () => []), [entry(1).id])
+})
+
+test('importBatch takes an entry only when its run is on the PC: sent now, or earlier (a lines-only resend)', async () => {
+  const [now, earlier, none] = [entry(1), entry(2), entry(3)]
+  const text = [now, earlier, none].map((e) => JSON.stringify({ entry: e })).join('\n')
+  const { io, files } = fakeIo('', [ratingOf(earlier)])
+  assert.deepEqual(await importBatch({ runs: [ratingOf(now)], books: { test: text } }, io, NOW), { kept: [now.id], refused: [], lines: 2 })
+  assert.deepEqual((await io.book('test').read()).entries.map((e) => e.id), [now.id, earlier.id])
+  assert.ok(!files.test.text().includes(none.id))
+})
+
+test('checkPhoneRun refuses a run made in the future or with a cut-off after it was made; an old cut-off passes', () => {
+  const made = NOW - 3600 * 1000
+  assert.ok(checkPhoneRun(run('2026-01-01_1', { createdAt: made, asOf: Math.floor(made / 1000) }), NOW))
+  assert.ok(checkPhoneRun(run('2026-01-01_2', { createdAt: NOW + 3600 * 1000, asOf: 1 }), NOW))
+  assert.equal(checkPhoneRun(run('2026-01-01_3', { createdAt: NOW + 2 * 86400 * 1000, asOf: 1 }), NOW), null)
+  assert.equal(checkPhoneRun(run('2026-01-01_4', { createdAt: made, asOf: Math.floor(made / 1000) + 2 * 86400 }), NOW), null)
+  // A thesis review keeps its source's cut-off, weeks before the run.
+  assert.ok(checkPhoneRun(run('2026-01-01_5', { createdAt: made, asOf: Math.floor(made / 1000) - 30 * 86400 }), NOW))
+})
+
+test('the PC takes exactly the providers the phone offers (an allowlist, not "anything but local")', () => {
+  assert.deepEqual([...PHONE_PROVIDERS].sort(), [...CLOUD].sort())
+})
+
+test('importBatch drops an entry whose run on the PC is not the rating that wrote it', async () => {
+  const es = [1, 2, 3, 4, 5].map((k) => entry(k))
+  const runs = [
+    ratingOf(es[0], { method: 'technical', sheet: { method: 'technical', lang: 'de', notes: [], facts: [], gaps: [] } }),
+    ratingOf(es[1], { book: 'live' }),
+    ratingOf(es[2], { symbols: ['MSFT'] }),
+    ratingOf(es[3], { createdAt: es[3].decidedAt - 86400 * 1000 }),
+    ratingOf(es[4])
+  ]
+  const { io, files } = fakeIo('', runs)
+  const text = es.map((e) => JSON.stringify({ entry: e })).join('\n')
+  assert.deepEqual(await importBatch({ runs: [], books: { test: text } }, io, NOW), { kept: [], refused: [], lines: 1 })
+  assert.equal(files.test.text(), JSON.stringify({ entry: es[4] }) + '\n')
+})

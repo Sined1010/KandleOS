@@ -57,3 +57,11 @@ test('privacy: no spell checker on the desktop, in the window and the session (i
   assert.match(main, /session\.defaultSession\.setSpellCheckerEnabled\(false\)/)
   assert.match(main, /session\.defaultSession\.setSpellCheckerLanguages\(\[\]\)/)
 })
+
+test('own analysis on the phone: debug flag from our BuildConfig, and the screen stays on during a cloud call', () => {
+  const plugin = java('KandleNativePlugin')
+  assert.match(plugin, /buildInfo/)
+  assert.match(plugin, /BuildConfig\.DEBUG/)
+  assert.match(plugin, /keepScreenOn/)
+  assert.match(plugin, /FLAG_KEEP_SCREEN_ON/)
+})

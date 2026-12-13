@@ -1900,5 +1900,16 @@ export const EN: Record<string, string> = {
   'Ø Überrendite': 'Avg. excess return',
   Anzahl: 'Count',
   'Nachholen: an (Einstellungen)': 'Follow-up: on (settings)',
-  'Nachholen: aus (Einstellungen)': 'Follow-up: off (settings)'
+  'Nachholen: aus (Einstellungen)': 'Follow-up: off (settings)',
+  'Kursquelle am PC nicht vorhanden': 'Price source not available on the PC',
+  'Nur mit dem PC möglich': 'Only possible with the PC',
+  'Kurs-Szenarien nur mit dem PC': 'Price scenarios only with the PC',
+  'Bereits verbrauchte Tokens (werden berechnet): {in} ein, {out} aus': 'Tokens already used (billed): {in} in, {out} out',
+  'Erst mit dem PC verbinden: {n} Analysen warten auf die Übertragung.': 'Connect to the PC first: {n} analyses are waiting to be transferred.',
+  'Analyse {symbol} fertig': 'Analysis {symbol} done',
+  'App während der Analyse offen lassen.': 'Keep the app open during the analysis.',
+  'Rechnet auf diesem Handy': 'Runs on this phone',
+  'Rechnet auf deinem PC': 'Runs on your PC',
+  'KI am Handy (ohne PC)': 'AI on the phone (without the PC)',
+  'Nur Cloud-Anbieter. Der Schlüssel bleibt verschlüsselt auf diesem Handy.': 'Cloud providers only. The key stays encrypted on this phone.'
 }

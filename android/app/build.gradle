@@ -13,6 +13,10 @@ if (signingPath) file(signingPath).withInputStream { signing.load(it) }
 android {
     namespace = "io.github.sined1010.kandleos"
     compileSdk = rootProject.ext.compileSdkVersion
+    // AGP 8 no longer generates BuildConfig by default; KandleNativePlugin.buildInfo reads BuildConfig.DEBUG.
+    buildFeatures {
+        buildConfig = true
+    }
     defaultConfig {
         applicationId "io.github.sined1010.kandleos"
         minSdkVersion rootProject.ext.minSdkVersion

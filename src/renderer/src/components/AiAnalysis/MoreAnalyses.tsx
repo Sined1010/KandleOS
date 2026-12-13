@@ -4,7 +4,9 @@ import type { CoverageRow, MethodId } from '../../../../shared/analysis/coverage
 import { runsInView } from '../../../../shared/analysis/simple'
 import { WATCH_MAX, WATCH_MIN } from '../../../../shared/analysis/watchlist'
 import { locale, msg, t } from '../../../../shared/i18n'
+import { useAiRoute } from '../../../../mobile/aiRoute'
 import { fixed } from '../../lib/format'
+import { IS_MOBILE } from '../../lib/platform'
 import { useStore } from '../../store/useStore'
 import { METHOD, PART } from './labels'
 
@@ -28,6 +30,9 @@ const dateTime = (ms: number) => new Date(ms).toLocaleString(locale(), { dateSty
 export default function MoreAnalyses({ symbol, running, test, onTest, onRun, onShow, line, replayTime }: { symbol: string; running: boolean; test: boolean; onTest(on: boolean): void; onRun(req: Omit<RunRequest, 'provider' | 'model'>, past: NewAnalysis[]): void; onShow(a: NewAnalysis): void; line(method: MethodId, past: NewAnalysis[]): string; replayTime?: number }) {
   const followUpOn = useStore((s) => s.agentsConfig.followUp !== false)
   const folders = useStore((s) => s.folders)
+  const route = useAiRoute((s) => s.route)
+  // The phone's own run has no forecast model.
+  const pcOnly = IS_MOBILE && route === 'own'
   const [chosen, setMethod] = useState<MethodId>('technical')
   const replay = replayTime !== undefined
   const asOf = replay ? Math.floor(replayTime) : undefined
@@ -61,7 +66,7 @@ export default function MoreAnalyses({ symbol, running, test, onTest, onRun, onS
     return () => {
       live = false
     }
-  }, [method, symbols, asOfDay]) // eslint-disable-line react-hooks/exhaustive-deps -- asOf counts per day (asOfDay)
+  }, [method, symbols, asOfDay, route]) // eslint-disable-line react-hooks/exhaustive-deps -- asOf counts per day (asOfDay)
   useEffect(() => {
     if (running) return
     let live = true
@@ -72,7 +77,7 @@ export default function MoreAnalyses({ symbol, running, test, onTest, onRun, onS
     return () => {
       live = false
     }
-  }, [symbol, running])
+  }, [symbol, running, route])
   const folderKey = method === 'watchlist' ? folder?.id : undefined
   useEffect(() => {
     if (!folderKey || running) return
@@ -91,11 +96,12 @@ export default function MoreAnalyses({ symbol, running, test, onTest, onRun, onS
     return () => {
       live = false
     }
-  }, [folderKey, running]) // eslint-disable-line react-hooks/exhaustive-deps -- onShow is a new function each render
+  }, [folderKey, running, route]) // eslint-disable-line react-hooks/exhaustive-deps -- onShow is a new function each render
 
   const reviewable = saved.filter((a) => a.raw && REVIEWABLE.includes(a.method))
   const needsSource = method === 'thesis' && !reviewable.some((a) => a.id === sourceId)
-  const blocked = running || (method === 'compare' && symbols.length < 2) || (method === 'watchlist' && (!folder || symbols.length < WATCH_MIN || symbols.length > WATCH_MAX)) || needsSource
+  const noScenarios = pcOnly && method === 'scenarios'
+  const blocked = running || noScenarios || (method === 'compare' && symbols.length < 2) || (method === 'watchlist' && (!folder || symbols.length < WATCH_MIN || symbols.length > WATCH_MAX)) || needsSource
   const shownFolderRuns = runsInView(folderRuns, replayTime).listed
   const start = () => {
     if (method === 'watchlist' && folder) before.current = { folder: folder.id, ids: new Set(folderRuns.map((a) => a.id)) }
@@ -177,6 +183,7 @@ export default function MoreAnalyses({ symbol, running, test, onTest, onRun, onS
       {/* Watchlist runs are listed under their folder, not this symbol. */}
       <p className="text-[11px] leading-snug text-muted">{line(method, method === 'watchlist' ? folderRuns : saved)}</p>
       {replay && <p className="text-[11px] leading-snug text-muted">{t('Replay-Analyse: nur ein Rückblick (Backtest). Mit einem Cloud-Modell kostet sie trotzdem echtes Geld.')}</p>}
+      {noScenarios && <p className="text-muted">{t('Nur mit dem PC möglich')}</p>}
       <button onClick={start} disabled={blocked} className="w-full rounded-lg bg-brand px-3 py-1.5 font-semibold text-white shadow-glow hover:brightness-110 disabled:opacity-50">
         {t('Analyse starten')}
       </button>

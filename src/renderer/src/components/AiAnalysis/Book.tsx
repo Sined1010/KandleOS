@@ -4,6 +4,7 @@ import { RATING_LABEL } from '../../../../shared/analysis/rating'
 import { directionSummary, type Direction } from '../../../../shared/analysis/simple'
 import { locale, msg, t } from '../../../../shared/i18n'
 import { ask } from '../../../../mobile/MessageBox'
+import { useAiRoute } from '../../../../mobile/aiRoute'
 import { fixed, formatChange, ipcError } from '../../lib/format'
 import { basisText } from './labels'
 
@@ -26,6 +27,8 @@ export default function Book({ running }: { running: boolean }) {
   const [book, setBook] = useState<BookView | null>(null)
   const [error, setError] = useState('')
   const req = useRef(0)
+  // The phone's book or the PC's: a flip of the way reloads it.
+  const route = useAiRoute((s) => s.route)
 
   // Shows the book as it is on disk, then settles due entries in the background; only the newest request may set it.
   const load = (k: BookKind, settle: boolean) => {
@@ -44,7 +47,7 @@ export default function Book({ running }: { running: boolean }) {
     )
   }
   // A run settles the book itself (and adds to it): no settling of our own meanwhile, a reload after it.
-  useEffect(() => load(kind, !running), [running]) // eslint-disable-line react-hooks/exhaustive-deps -- reloads on start and end of a run
+  useEffect(() => load(kind, !running), [running, route]) // eslint-disable-line react-hooks/exhaustive-deps -- reloads on start and end of a run
 
   const giveUp = async (id: string) => {
     if (!(await ask(t('Eintrag aufgeben? Er wird dann nie abgerechnet.'), t('Aufgeben')))) return
@@ -183,6 +186,7 @@ export default function Book({ running }: { running: boolean }) {
                       {t('Eintrag aufgeben')}
                     </button>
                   )}
+                  {book.noSource?.includes(e.id) && <span className="ml-1.5 text-[11px] text-muted">{t('Kursquelle am PC nicht vorhanden')}</span>}
                   {book.lessons[e.id]?.text && <p className="text-[11px] text-muted">{book.lessons[e.id].text}</p>}
                 </li>
               ))}

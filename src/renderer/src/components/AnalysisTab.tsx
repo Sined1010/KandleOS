@@ -40,7 +40,7 @@ export default function AnalysisTab({ symbol, onOpenAnalysis, onSetup, onClose }
     return () => {
       live = false
     }
-  }, [])
+  }, [pcState])
 
   useEffect(() => {
     let live = true

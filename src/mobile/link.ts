@@ -12,6 +12,7 @@ import { notifyAlarm } from './alarmWatch'
 import { capHttp } from './capHttp'
 import { createLinkClient, type Pairing } from './linkClient'
 import { KandleNative } from './native'
+import { afterHello, ownAllowed } from './ownGate'
 
 type Stored = Pairing & { keysVersion?: string }
 const SECURE = 'link'
@@ -75,6 +76,11 @@ export async function hello(): Promise<void> {
     // A box reached elsewhere keeps its hint when the entry was never seen.
     for (const a of await syncWithPc(p.pcId, call)) void notifyAlarm(a, a.box && a.box.entryAt === undefined ? 'no-entry' : undefined)
     usePcStatus.setState({ syncFailed: false })
+    // Loaded only here: the transfer pulls in the analysis code, which the startup path does without.
+    void afterHello(
+      () => ownAllowed(() => KandleNative.buildInfo()),
+      async () => (await import('./transfer')).transfer(call, await (await import('./api')).appOwnStore())
+    )
   } catch (e) {
     const msg = (e as Error).message
     if (/removed|not-paired/.test(msg)) usePcStatus.setState({ state: 'none' })

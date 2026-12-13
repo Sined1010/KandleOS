@@ -156,6 +156,8 @@ function analysisDeps(over: Record<string, unknown> = {}) {
     book: rec('book'),
     settle: rec('settle'),
     giveUp: rec('giveUp', true),
+    importFromPhone: rec('importFromPhone', { kept: [], refused: [], lines: 0 }),
+    bookText: rec('bookText', ''),
     ...over
   }
   return { calls, analysis: analysis as unknown as NonNullable<RemoteDeps['analysis']> }
@@ -163,7 +165,7 @@ function analysisDeps(over: Record<string, unknown> = {}) {
 
 test('without analysis deps every analysis op is unknown', async () => {
   const op = createRemoteOps(deps())
-  for (const n of ['available', 'start', 'job', 'cancel', 'coverage', 'list', 'listFolder', 'book', 'settle', 'giveUp'])
+  for (const n of ['available', 'start', 'job', 'cancel', 'coverage', 'list', 'listFolder', 'book', 'settle', 'giveUp', 'import', 'bookText'])
     await assert.rejects(op(`analysis.${n}`, null, 'dev'), /unknown-op/)
 })
 
@@ -211,9 +213,12 @@ test('analysis ops pass only what they need and take no asOf from the phone', as
   await op('analysis.settle', 'test', 'p')
   await op('analysis.giveUp', { kind: 'test', id: 'a1', extra: 1 }, 'p')
   await op('analysis.cancel', null, 'p')
+  await op('analysis.import', { runs: [], books: {} }, 'p')
+  await op('analysis.bookText', 'live', 'p')
   assert.deepEqual(calls, [
     ['job', 1700], ['job', undefined], ['coverage', 'single', ['AAPL']], ['list', 'AAPL'], ['listFolder', 'f1'],
-    ['book', 'test'], ['settle', 'test'], ['giveUp', 'test', 'a1'], ['cancel']
+    ['book', 'test'], ['settle', 'test'], ['giveUp', 'test', 'a1'], ['cancel'],
+    ['importFromPhone', { runs: [], books: {} }], ['bookText', 'live']
   ])
 })
 

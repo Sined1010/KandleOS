@@ -25,7 +25,8 @@ import { historyKey, replayOf, shownDrawings, withShown, type ReplayTab } from '
 import { addForecast, patchForecast, revealForecasts, settleAtEnd, type ForecastOutcome, type ReplayForecast } from '../lib/replayForecast'
 import { cleanIndicators, emptySync, MAX_TABS, type SyncState } from '../../../shared/sync'
 import { STORE_VERSION, storeShapeOk } from '../../../shared/storeShape'
-import { PERSISTED, persistedOnly } from './persisted'
+import { checkPhoneAi, PERSISTED, persistedOnly } from './persisted'
+import type { CloudProvider } from '../../../mobile/aiRoute'
 import type { FeedStatus } from '../services/marketData'
 import { DEFAULT_INDICATORS } from '../lib/indicatorDefaults'
 
@@ -172,6 +173,9 @@ interface State extends PositionPrefs {
   setForecastRun: (patch: Partial<ForecastRun>) => void
   agentsConfig: AgentsConfig
   setAgentsConfig: (patch: Partial<AgentsConfig>) => void
+  /** The phone's own AI run (provider, model) without the PC; null: the first cloud provider's default. Never synced. */
+  phoneAi: { provider: CloudProvider; model: string } | null
+  setPhoneAi: (v: { provider: CloudProvider; model: string } | null) => void
   /** Interface language; English unless chosen otherwise. */
   language: Lang
   setLanguage: (lang: Lang) => void
@@ -588,6 +592,9 @@ export const useStore = create<State>()(
         lmstudioUrl: LMSTUDIO_URL
       },
       setAgentsConfig: (patch) => set((s) => ({ agentsConfig: { ...s.agentsConfig, ...patch } })),
+      phoneAi: null,
+      // Checked as on load: a value the run would refuse is not kept.
+      setPhoneAi: (v) => set({ phoneAi: checkPhoneAi(v) }),
       language: 'en',
       setLanguage: (language) => set({ language }),
       setName: (symbol, name) =>
@@ -982,6 +989,7 @@ export const useStore = create<State>()(
           // The backtest used to be a display switch of its own; switched off, it now means depth 0.
           forecastRun: { ...current.forecastRun, ...(backtest === false && { backtestRuns: 0 as const }), ...p.forecastRun },
           agentsConfig: { ...current.agentsConfig, ...p.agentsConfig },
+          phoneAi: checkPhoneAi(p.phoneAi),
           eventFilters: { ...current.eventFilters, ...p.eventFilters },
           // Files from before saved charts have none.
           charts: p.charts ?? [],

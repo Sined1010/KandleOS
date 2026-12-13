@@ -19,7 +19,7 @@ import { setLang, t } from '../shared/i18n'
 import { FINNHUB_KEY_RE } from '../shared/types'
 import { VERSION_RE } from '../shared/version'
 import { archive } from './archive'
-import { bookView, cancelRun, coverage, giveUp, jobView, list, listFolder, registerAnalysisIpc, settleView, startRun } from './analysis'
+import { bookText, bookView, cancelRun, coverage, giveUp, importFromPhone, jobView, list, listFolder, registerAnalysisIpc, settleView, startRun } from './analysis'
 import { practice } from './practice'
 import { isBusy, readOrSetAside, writeFileAtomic } from './atomicFile'
 import { checkName, checkRect, holdPicture, takePicture } from './chartImage'
@@ -126,7 +126,9 @@ const remote = createRemoteOps({
         listFolder,
         book: bookView,
         settle: settleView,
-        giveUp
+        giveUp,
+        importFromPhone,
+        bookText
       }
 })
 configureLink({

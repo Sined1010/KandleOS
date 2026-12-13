@@ -204,6 +204,26 @@ public class KandleNativePlugin extends Plugin {
         });
     }
 
+    /** Whether this is the debug APK; the phone's own analysis runs only there. */
+    @PluginMethod
+    public void buildInfo(PluginCall call) {
+        JSObject ret = new JSObject();
+        ret.put("debug", BuildConfig.DEBUG);
+        call.resolve(ret);
+    }
+
+    /** Keeps the screen on during a cloud call (screen off = no internet for the app); a missing or odd "on" means off. */
+    @PluginMethod
+    public void keepScreenOn(PluginCall call) {
+        boolean on = Boolean.TRUE.equals(call.getBoolean("on", false));
+        getActivity().runOnUiThread(() -> {
+            android.view.Window win = getActivity().getWindow();
+            if (on) win.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            else win.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            call.resolve();
+        });
+    }
+
     @PermissionCallback
     private void notifyAnswered(PluginCall call) {
         JSObject ret = new JSObject();

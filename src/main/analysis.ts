@@ -14,7 +14,7 @@ import { bookSummary, type BookKind, type BookView } from '../shared/analysis/bo
 import { coverageOf, type MethodId } from '../shared/analysis/coverage'
 import { WATCH_MAX } from '../shared/analysis/watchlist'
 import { getLang, t } from '../shared/i18n'
-import { SYMBOL_RE } from '../shared/types'
+import { isCrypto, stockRoute, SYMBOL_RE } from '../shared/types'
 import { agentsBusy, readKeys, setOtherRun } from './agents'
 import { createJobs } from './analysisJob'
 import { checkRunRequest, checkSaved, FOLDER_ID_RE, METHODS, runAnalysis, settleDue, SOURCE_ID_RE, type NewAnalysis, type Step } from './analysisRun'
@@ -22,7 +22,8 @@ import { writeFileAtomic } from './atomicFile'
 import { finnhubKey } from './keys'
 import { createBook, type Book } from './decisionsFile'
 import { archive } from './archive'
-import { listRuns, runDir, watchDir } from './analysisFiles'
+import { listRuns, runDir, saveRunIfNew, watchDir } from './analysisFiles'
+import { importBatch, noSourceIds } from './phoneImport'
 import { forecast, modelReady } from './forecast'
 import { chat, chatTools, waitForPause } from './llm'
 import { createToolModels, PROBE, PROBE_TOOL, probeMessages } from './toolModels'
@@ -159,12 +160,36 @@ export async function coverage(method: unknown, symbols: unknown, asOf?: unknown
 
 const isKind = (kind: unknown): kind is BookKind => kind === 'live' || kind === 'replay' || kind === 'test'
 
+/** The names (as Daily.source) the PC loads a value from now. */
+function pcSources(symbol: string, hasFinnhub: boolean): string[] {
+  if (isCrypto(symbol)) return ['Binance']
+  const { source, yahooExtra } = stockSourceNow()
+  const route = stockRoute(source, yahooExtra, symbol)
+  // With a Finnhub key stockCandles may serve the Yahoo route from Finnhub (a paid plan); its entries are the PC's own.
+  return route === 'alpaca' ? ['Alpaca'] : route === 'yahoo' ? (hasFinnhub ? ['Yahoo', 'Finnhub'] : ['Yahoo']) : []
+}
+
 /** The book of one kind as it is on disk (settling is its own call). */
 export async function bookView(kind: unknown): Promise<BookView> {
   if (!isKind(kind)) return { rows: [], entries: [], settled: [], dropped: [], lessons: {} }
   const data = await book(kind).read()
-  return { ...data, rows: bookSummary(data.entries, data.settled) }
+  const closed = new Set([...data.settled, ...data.dropped].map((r) => `${r.id}#${r.h}`))
+  const hasFinnhub = !!finnhubKey()
+  const open = (id: string) => !closed.has(`${id}#5`) || !closed.has(`${id}#20`)
+  return { ...data, rows: bookSummary(data.entries, data.settled), noSource: noSourceIds(data.entries, open, (s) => pcSources(s, hasFinnhub)) }
 }
+
+/** Takes a phone's runs and book lines (checked in phoneImport.ts). */
+export const importFromPhone = (batch: unknown) =>
+  importBatch(batch, {
+    saveRun: (a) => saveRunIfNew(analysisRoot(), a),
+    // A rating (the only method that writes an entry) is never a folder run, so it lies under its symbol.
+    runOf: saved,
+    book
+  })
+
+/** The live or test book as it is on disk, for a phone's copy; '' for anything else. */
+export const bookText = (kind: unknown): Promise<string> => (kind === 'live' || kind === 'test' ? book(kind).exportData() : Promise.resolve(''))
 
 /** Settles the due entries of one kind (a failure leaves them for the next time), then returns the book. */
 export async function settleView(kind: unknown): Promise<BookView> {

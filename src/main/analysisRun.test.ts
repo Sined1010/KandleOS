@@ -1020,3 +1020,30 @@ test('the news gap of a replay risk run fires for a past cut-off', async () => {
   const r = await runAnalysis({ ...req, method: 'risk', symbols: ['AAPL'], book: 'replay', asOf: PAST }, deps({ daily: async (s) => stock(s), events: async () => events}))
   assert.ok(r.sheet.gaps.some((g) => g.reason === 'Nachrichten gibt es nur für die letzten 30 Tage' || g.reason === 'News only cover the last 30 days'))
 })
+
+test('noModelReason is the scenario gap reason when the model is not ready', async () => {
+  const r = await runAnalysis(rating, deps({ chat: answers(DRAFT, COUNTER).chat, noModelReason: 'X' }))
+  assert.deepEqual(r.sheet.gaps.filter((g) => /Kurs-Szenarien|Price scenarios/.test(g.what)).map((g) => g.reason), ['X'])
+})
+
+test('writesBook false neither settles nor asks for lessons, but shows existing ones', async () => {
+  const a = answers(DRAFT, COUNTER)
+  const d = deps({ chat: a.chat, writesBook: false })
+  const live = d.book('live')
+  const calls: string[] = []
+  const spy: Book = { ...live, settle: async (...x) => (calls.push('settle'), live.settle(...x)), addLesson: async (...x) => (calls.push('lesson'), live.addLesson(...x)) }
+  const d2 = { ...d, book: (k: BookKind) => (k === 'live' ? spy : d.book(k)) }
+  const old = { ...due, id: '2026-11-08_1' }
+  const seen = { ...due, id: '2026-11-09_1' }
+  for (const e of [due, old, seen]) await live.add(e)
+  await live.settle(old.id, 20, { ...s20, id: old.id })
+  await live.settle(seen.id, 20, { ...s20, id: seen.id })
+  await live.addLesson(seen.id, 'Seen lesson.', 'm', 1)
+  calls.length = 0
+  const r = await runAnalysis(rating, d2)
+  assert.deepEqual(calls, [])
+  assert.deepEqual(d.steps, ['data', 'compute', 'fetch', 'write', 'counter', 'check'])
+  // Report and counter-review only: no lesson call.
+  assert.equal(a.asked.length, 2)
+  assert.ok(r.sheet.notes.some((n) => n.includes('Seen lesson.')))
+})

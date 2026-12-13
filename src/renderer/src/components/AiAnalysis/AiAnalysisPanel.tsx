@@ -8,8 +8,11 @@ import { HORIZON_LABEL } from '../../../../shared/analysis/rating'
 import { counterLine, headlineOf, plainSentence, replayAsk, runsInView, shownFor, tally, tallyLine } from '../../../../shared/analysis/simple'
 import { locale, t } from '../../../../shared/i18n'
 import { ask } from '../../../../mobile/MessageBox'
+import { CLOUD, useAiRoute } from '../../../../mobile/aiRoute'
+import PhoneAiSettings from '../../../../mobile/PhoneAiSettings'
+import { usePcStatus } from '../../lib/pcStatus'
 import { fixed, ipcError } from '../../lib/format'
-import { PANEL_CLOSE, SIDE_PANEL } from '../../lib/platform'
+import { IS_MOBILE, PANEL_CLOSE, SIDE_PANEL } from '../../lib/platform'
 import { useStore } from '../../store/useStore'
 import AdvancedTabs from './AdvancedTabs'
 import { METHOD, PART, STEP } from './labels'
@@ -31,6 +34,12 @@ function Row({ label, text }: { label: string; text: string | null }) {
 export default function AiAnalysisPanel({ symbol, open, replayTime, onClose }: { symbol: string; open: boolean; replayTime?: number; onClose(): void }) {
   const config = useStore((s) => s.agentsConfig)
   const calibrate = useStore((s) => s.forecastRun.calibrate)
+  const phoneAi = useStore((s) => s.phoneAi)
+  // The phone's way (api.ts sets it); the PC window stays at 'none'.
+  const route = useAiRoute((s) => s.route)
+  const pcState = usePcStatus((s) => s.state)
+  const ownWay = IS_MOBILE && route === 'own'
+  const [settings, setSettings] = useState(false)
   const [rows, setRows] = useState<CoverageRow[]>([])
   const [step, setStep] = useState<Step | null>(null)
   const [error, setError] = useState('')
@@ -53,6 +62,10 @@ export default function AiAnalysisPanel({ symbol, open, replayTime, onClose }: {
   const asOfDay = asOf === undefined ? undefined : Math.floor(asOf / 86400)
 
   useEffect(() => window.api.analysis.onStep(setStep), [])
+  // The phone asks again when its PC comes or goes; during a run api.ts keeps the run's way.
+  useEffect(() => {
+    if (IS_MOBILE && open && !running) void window.api.analysis.available().catch(() => {})
+  }, [open, pcState, running])
   useEffect(() => {
     current.current = symbol
     setSaved([])
@@ -73,7 +86,7 @@ export default function AiAnalysisPanel({ symbol, open, replayTime, onClose }: {
     return () => {
       live = false
     }
-  }, [open, symbol, asOfDay]) // eslint-disable-line react-hooks/exhaustive-deps -- asOf counts per day (asOfDay)
+  }, [open, symbol, asOfDay, route]) // eslint-disable-line react-hooks/exhaustive-deps -- asOf counts per day (asOfDay)
   useEffect(() => {
     if (!open) return
     let live = true
@@ -88,7 +101,7 @@ export default function AiAnalysisPanel({ symbol, open, replayTime, onClose }: {
     return () => {
       live = false
     }
-  }, [open, symbol, running])
+  }, [open, symbol, running, route])
 
   // A picked run counts only while it belongs to this symbol. The simple part always shows a rating with a headline
   // (the newest unless one is picked) and notes a newest one without; the tabs show the picked run of any method.
@@ -104,13 +117,18 @@ export default function AiAnalysisPanel({ symbol, open, replayTime, onClose }: {
   const headline = shown && headlineOf(shown)
   if (!open) return null
 
-  const model = modelsFor(config.provider, config.models[config.provider]).deep
+  // On the phone's own way its own choice (PhoneAiSettings), never a local server.
+  const provider = ownWay ? (phoneAi?.provider ?? CLOUD[0]) : config.provider
+  const model = ownWay ? (phoneAi?.model ?? modelsFor(provider).deep) : modelsFor(config.provider, config.models[config.provider]).deep
   // One run path for the simple part and the tabs; a run of another method goes to the tabs, as a pick does.
   // The result only when it is now on top here; null when it failed, was cancelled, or belongs elsewhere.
   // `past` gives the cost in the replay question (a watchlist's runs are listed under its folder).
   const run = async (req: Omit<RunRequest, 'provider' | 'model'>, past = saved): Promise<NewAnalysis | null> => {
-    const question = replay ? replayAsk(config.provider, costText(config.provider, model, past, req.method)) : null
-    if (question && !(await ask(question, t('Starten')))) return null
+    // The own way skips the question but still sends the replay request, so ownRun refuses it before any paid call. On the PC way a route flip during the question stops the run.
+    const replayHere = replay && !ownWay
+    const routeThen = useAiRoute.getState().route
+    const question = replayHere ? replayAsk(provider, costText(provider, model, past, req.method)) : null
+    if (question && (!(await ask(question, t('Starten'))) || useAiRoute.getState().route !== routeThen)) return null
     // Main saves a run under its own symbol: after a switch it belongs to that list, not to this one.
     const mine = () => current.current === symbol
     runFor.current = symbol
@@ -118,7 +136,7 @@ export default function AiAnalysisPanel({ symbol, open, replayTime, onClose }: {
     setPickedId(null)
     setStep('data')
     try {
-      const a = await window.api.analysis.run({ ...req, provider: config.provider, model, calibrate, ...(asOf !== undefined ? { asOf, book: 'replay' as const } : test ? { book: 'test' as const } : {}), ...(config.followUp !== false ? {} : { followUp: false }), ...serverUrlOf(config) })
+      const a = await window.api.analysis.run({ ...req, provider, model, calibrate, ...(asOf !== undefined && replay ? { asOf, book: 'replay' as const } : test ? { book: 'test' as const } : {}), ...(config.followUp !== false ? {} : { followUp: false }), ...(!ownWay && serverUrlOf(config)) })
       // A folder run is listed under its folder, not this symbol: the tabs show it.
       if (mine() && !a.folderId) {
         if (a.method === 'rating') setFinished(a)
@@ -148,8 +166,24 @@ export default function AiAnalysisPanel({ symbol, open, replayTime, onClose }: {
       </button>
     </div>
   )
-  const line = (method: MethodId, past: NewAnalysis[]) => startLine(config.provider, model, past, method)
-  const modelLine = <p className="text-[11px] leading-snug text-muted">{line('rating', saved)}</p>
+  const line = (method: MethodId, past: NewAnalysis[]) => startLine(provider, model, past, method)
+  const modelLine = (
+    <>
+      <p className="text-[11px] leading-snug text-muted">{line('rating', saved)}</p>
+      {IS_MOBILE && route !== 'none' && <p className="text-[11px] text-muted">{route === 'own' ? t('Rechnet auf diesem Handy') : t('Rechnet auf deinem PC')}</p>}
+    </>
+  )
+  // The phone's own run needs the app open (the screen stays on), and its own provider and key.
+  const ownNote = ownWay && (
+    <>
+      <p className="text-[11px] leading-snug text-slate-300">{t('App während der Analyse offen lassen.')}</p>
+      <button onClick={() => setSettings((v) => !v)} aria-expanded={settings} className={`flex items-center gap-1 ${GHOST}`}>
+        {settings ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+        {t('KI am Handy (ohne PC)')}
+      </button>
+      {settings && <PhoneAiSettings />}
+    </>
+  )
   const testNote = test && !replay && <p className="text-[11px] text-muted">{t('Test-Lauf (eigenes Buch)')}</p>
   const replayNote = replay && <p className="text-[11px] leading-snug text-muted">{t('Replay-Analyse: nur ein Rückblick (Backtest). Mit einem Cloud-Modell kostet sie trotzdem echtes Geld.')}</p>
   const listed = view.listed
@@ -219,6 +253,7 @@ export default function AiAnalysisPanel({ symbol, open, replayTime, onClose }: {
           {headline || noUse ? (
             <>
               {replayNote}
+              {ownNote}
               <div className="flex flex-wrap items-center gap-1.5">
                 {progress || (
                   <button onClick={() => void start()} className={GHOST}>
@@ -245,6 +280,7 @@ export default function AiAnalysisPanel({ symbol, open, replayTime, onClose }: {
               </div>
               {modelLine}
               {replayNote}
+              {ownNote}
               {progress || (
                 <button onClick={() => void start()} className="w-full rounded-lg bg-brand px-3 py-1.5 font-semibold text-white shadow-glow hover:brightness-110">
                   {t('Analyse starten')}

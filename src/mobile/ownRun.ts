@@ -1,0 +1,127 @@
+// The phone's own analysis (debug build, no usable PC): the same run as on the PC, with a cloud model and the phone's
+// own key, no forecast model, no FRED key, and a book it only adds to. api.ts loads this file on first use.
+import { dailyCandles, riskFree } from '../data/analysisData.ts'
+import { binanceDaily } from '../data/binance.ts'
+import { stockCandles } from '../data/stocks.ts'
+import { bookSummary, type BookView } from '../shared/analysis/book.ts'
+import { coverageOf, type MethodId, type SourceChoice } from '../shared/analysis/coverage.ts'
+import { getLang, t } from '../shared/i18n.ts'
+import { SYMBOL_RE, symbolFolder } from '../shared/types.ts'
+import { fixed } from '../renderer/src/lib/format.ts'
+import { checkRunRequest, FOLDER_ID_RE, runAnalysis, SOURCE_ID_RE, type NewAnalysis, type RunDeps, type RunRequest, type Step } from '../main/analysisRun.ts'
+import { chat, chatTools, waitForPause } from '../main/llm.ts'
+import { CLOUD, type CloudProvider } from './aiRoute.ts'
+import { ownRunning, setOwnRunning } from './ownGate.ts'
+import { OUTBOX_MAX, type OwnStore } from './ownStore.ts'
+
+export interface OwnOpts {
+  store: OwnStore
+  /** The phone's key of a provider (SecureStore `ai-<provider>`); never logged, returned or put into a text. */
+  key: (p: CloudProvider) => Promise<string | null>
+  finnhub: () => string
+  cancelled: () => boolean
+  onStep(s: Step): void
+  /** Counted by chat and chatTools: a failed run returns no tokens, but they are billed. */
+  used: { in: number; out: number }
+  /** KandleNative.keepScreenOn: with the screen off the app has no internet. */
+  screen?: (on: boolean) => Promise<void>
+}
+
+const isCloud = (p: string): p is CloudProvider => CLOUD.includes(p as CloudProvider)
+const key = async (o: OwnOpts, p: string) => (isCloud(p) ? o.key(p) : null)
+const load = (o: OwnOpts) => ({ stock: (s: string) => stockCandles(s, '1D', o.finnhub(), false), binance: binanceDaily })
+
+export function ownDeps(o: OwnOpts): RunDeps {
+  return {
+    daily: (symbol, asOf) => dailyCandles(symbol, asOf, load(o)),
+    // Loaded on use: its imports carry no .ts extension, so node (the tests) cannot load it.
+    events: async (symbol) => (await import('../data/events/symbolEvents')).symbolEvents(symbol, o.finnhub()),
+    // The phone has no FRED key.
+    riskFree: (asOf) => riskFree('', asOf),
+    chat: async (r) => {
+      const a = await chat(r, await key(o, r.provider))
+      o.used.in += a.tokensIn
+      o.used.out += a.tokensOut
+      return a
+    },
+    chatTools: async (r) => {
+      const a = await chatTools(r, await key(o, r.provider))
+      o.used.in += a.tokensIn
+      o.used.out += a.tokensOut
+      return a
+    },
+    waitForModel: (r) => waitForPause(r, o.cancelled),
+    canUseTools: async (provider) => (isCloud(provider) ? { ok: true } : { ok: false, reason: t('Werkzeuge mit diesem Anbieter noch nicht möglich') }),
+    forecast: async () => {
+      throw new Error(t('Nur mit dem PC möglich'))
+    },
+    modelReady: async () => false,
+    record: async () => null,
+    saved: (symbol, id) => o.store.saved(symbol, id),
+    book: (kind) => {
+      // Replay runs only on the PC (runOwn refuses them).
+      if (kind === 'replay') throw new Error(t('Nur mit dem PC möglich'))
+      return o.store.book(kind)
+    },
+    now: () => Date.now(),
+    lang: getLang,
+    onStep: (s) => o.onStep(s),
+    cancelled: o.cancelled,
+    appVersion: __APP_VERSION__,
+    writesBook: false,
+    noModelReason: t('Nur mit dem PC möglich')
+  }
+}
+
+/** One own run: every refusal comes before any model call; the result is kept and waits for the PC. */
+export async function runOwn(reqArg: RunRequest, o: OwnOpts, deps: RunDeps = ownDeps(o)): Promise<NewAnalysis> {
+  if (ownRunning()) throw new Error(t('Es läuft bereits eine Analyse'))
+  setOwnRunning(true)
+  try {
+    const req = checkRunRequest(reqArg)
+    if (!isCloud(req.provider) || req.serverUrl !== undefined || req.asOf !== undefined || req.book === 'replay' || req.method === 'scenarios')
+      throw new Error(t('Nur mit dem PC möglich'))
+    const n = await o.store.outboxCount()
+    if (n >= OUTBOX_MAX) throw new Error(t('Erst mit dem PC verbinden: {n} Analysen warten auf die Übertragung.', { n: fixed(n, 0) }))
+    if (!(await o.key(req.provider))) throw new Error(t('Kein API-Key für {provider} hinterlegt', { provider: req.provider }))
+    await o.screen?.(true).catch(() => {})
+    try {
+      const a = await runAnalysis(req, deps)
+      // An outbox error fails like any other (token sentence below); saveRun itself swallows a list-only error.
+      await o.store.saveRun(a)
+      return a
+    } catch (e) {
+      const { in: tin, out } = o.used
+      if (tin + out <= 0) throw e
+      // On a line of its own (the panel keeps line breaks); also after a cancel, as those tokens are billed too.
+      throw new Error(`${(e as Error).message}\n${t('Bereits verbrauchte Tokens (werden berechnet): {in} ein, {out} aus', { in: fixed(tin, 0), out: fixed(out, 0) })}`)
+    } finally {
+      await o.screen?.(false).catch(() => {})
+    }
+  } finally {
+    setOwnRunning(false)
+  }
+}
+
+/** What the phone can load: no forecast model, no FRED key. */
+export function ownCoverage(method: MethodId, symbols: string[], ctx: SourceChoice & { hasFinnhub: boolean }) {
+  return coverageOf(method, symbols, { ...ctx, hasModel: false, hasFred: false }).map((r) => (r.part === 'forecast' ? { ...r, reason: t('Kurs-Szenarien nur mit dem PC') } : r))
+}
+
+/** The phone's runs of a value or a watchlist folder (keys as ownStore names them); the names become file paths. */
+export const ownList = (store: OwnStore, symbol: unknown): Promise<NewAnalysis[]> =>
+  typeof symbol === 'string' && SYMBOL_RE.test(symbol) ? store.list(symbolFolder(symbol)) : Promise.resolve([])
+export const ownListFolder = (store: OwnStore, id: unknown): Promise<NewAnalysis[]> =>
+  typeof id === 'string' && FOLDER_ID_RE.test(id) ? store.list(`_folder-${id}`) : Promise.resolve([])
+
+const isKind = (k: unknown): k is 'live' | 'test' => k === 'live' || k === 'test'
+
+/** The book as the phone sees it (PC copy plus own lines); settling is the PC's. */
+export async function ownBook(store: OwnStore, kind: unknown): Promise<BookView> {
+  if (!isKind(kind)) return { rows: [], entries: [], settled: [], dropped: [], lessons: {} }
+  const data = await store.book(kind).read()
+  return { ...data, rows: bookSummary(data.entries, data.settled) }
+}
+
+export const ownGiveUp = (store: OwnStore, kind: unknown, id: unknown): Promise<boolean> =>
+  isKind(kind) && typeof id === 'string' && SOURCE_ID_RE.test(id) ? store.book(kind).giveUp(id) : Promise.resolve(false)

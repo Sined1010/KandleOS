@@ -51,6 +51,9 @@ export interface RemoteDeps {
     book(kind: unknown): Promise<unknown>
     settle(kind: unknown): Promise<unknown>
     giveUp(kind: unknown, id: unknown): Promise<unknown>
+    /** A phone's own runs and book lines; checked by the callee. */
+    importFromPhone(batch: unknown): Promise<{ kept: string[]; refused: string[]; lines: number }>
+    bookText(kind: unknown): Promise<string>
   }
   /** BaFin's insider dealings of a German ISIN, fetched for a phone whose own request BaFin's headers break. */
   bafin(isin: string): Promise<unknown>
@@ -174,7 +177,9 @@ export function createRemoteOps(deps: RemoteDeps): (op: string, args: unknown, d
       'analysis.listFolder': (id: unknown) => an.listFolder(id),
       'analysis.book': (kind: unknown) => an.book(kind),
       'analysis.settle': (kind: unknown) => an.settle(kind),
-      'analysis.giveUp': (a: unknown) => an.giveUp(o(a).kind, o(a).id)
+      'analysis.giveUp': (a: unknown) => an.giveUp(o(a).kind, o(a).id),
+      'analysis.import': (batch: unknown) => an.importFromPhone(batch),
+      'analysis.bookText': (kind: unknown) => an.bookText(kind)
     })
   }
 

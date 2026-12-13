@@ -21,7 +21,7 @@ import { fillScenarios, scenarioPlan } from '../shared/analysis/scenarios.ts'
 import type { EventsResult } from '../shared/events.ts'
 import { t } from '../shared/i18n.ts'
 import { isCrypto, SYMBOL_RE } from '../shared/types.ts'
-import type { Book } from './decisionsFile.ts'
+import type { Book } from '../shared/analysis/bookStore.ts'
 import { followUp, type FollowUpResult } from './followUp.ts'
 import type { ChatMessage, ChatRequest, ChatResult, ToolRequest, ToolStep } from './llm.ts'
 import type { ToolsAnswer } from './toolModels.ts'
@@ -70,6 +70,10 @@ export interface RunDeps {
   onStep(s: Step): void
   cancelled(): boolean
   appVersion: string
+  /** false: the run neither settles book entries nor writes lessons (phone; only the PC does). */
+  writesBook?: boolean
+  /** The reason of the scenario gap when the model is not ready (default: the PC text). */
+  noModelReason?: string
 }
 
 /** The new fields are optional, so files of stage 1a still list. */
@@ -382,8 +386,9 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
     const book = deps.book(kind)
     const symbol = req.symbols[0]
 
-    step('settle')
-    try {
+    const writes = deps.writesBook !== false
+    if (writes) step('settle')
+    if (writes) try {
       // The value and its index are loaded already; the book is not allowed to stop the analysis.
       const loaded = new Map<string, Daily | Gap>([[symbol, first], ...(benchSymbol ? [[benchSymbol, bench] as const] : [])])
       await settleDue(book, await book.due(symbol), (s) => loaded.get(s) ? Promise.resolve(loaded.get(s)!) : deps.daily(s, asOf), asOf)
@@ -391,10 +396,10 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
       // Settled again next run.
     }
 
-    step('lessons')
+    if (writes) step('lessons')
     const lessonTokens = { in: 0, out: 0 }
     // Without the value's prices the run fails below: no lesson is asked for it.
-    if (!isGap(first) && !req.asOf) {
+    if (writes && !isGap(first) && !req.asOf) {
       try {
         const data = await book.read(symbol)
         for (const s20 of data.settled.filter((s) => s.h === 20 && !data.lessons[s.id] && data.entries.some((e) => e.id === s.id && e.basis.version === BOOK_VERSION)).slice(0, LESSONS_PER_RUN)) {
@@ -556,7 +561,7 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
 /** Fills the price scenarios; true when they came. The model is never downloaded by an analysis. */
 async function addScenarios(s: FactSheet, d: Daily, req: RunRequest, deps: RunDeps): Promise<boolean> {
   if (!(await deps.modelReady().catch(() => false))) {
-    s.gaps.push({ what: t('Kurs-Szenarien'), reason: t('Prognosemodell noch nicht geladen – einmal eine Prognose im Chart starten') })
+    s.gaps.push({ what: t('Kurs-Szenarien'), reason: deps.noModelReason ?? t('Prognosemodell noch nicht geladen – einmal eine Prognose im Chart starten') })
     return false
   }
   const plan = scenarioPlan(d, s.asOf)
