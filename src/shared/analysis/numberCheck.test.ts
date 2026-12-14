@@ -323,6 +323,35 @@ test('scenario and rating sentences from real reports pass the check', () => {
   }
 })
 
+test('a numbered scenario of the pre-mortem is a name, a figure after it still needs its id', () => {
+  // Claude counter-review ASML.AS, 14.12.: "Scenario 2" and "Scenario 3" got [?], "Scenario 1" passed only as an allowed 1.
+  const sheet = [fact(5, -10.35), fact(45, -21.57)]
+  for (const [text, lang] of [
+    ['**Scenario 2: the sector dragged ASML down.** Peer AMAT fell -21.57 % [45].', 'en'],
+    ['### Scenario 3: the shares rebounded sharply', 'en'],
+    ['**Szenario 2: Der Sektor zog ASML mit.** AMAT fiel um −21,57 % [45].', 'de'],
+    ['Szenario 3 – die Aktie erholte sich, obwohl sie −10,35 % [5] unter dem SMA 50 lag.', 'de'],
+    ['**Scenario 2** (bear case) is the more likely one.', 'en'],
+    ['Wir halten Szenario 2.', 'de']
+  ] as const) {
+    const r = checkNumbers(text, sheet, lang, ALLOWED.rating)
+    assert.deepEqual([r.untagged, r.mismatched], [0, 0], text)
+  }
+  // Only a single digit before a heading's colon, bold end, dash or clause end: a value with decimals, a unit or a count
+  // right after "scenario" is still checked (digits outside ALLOWED.rating, so the old rules would mark them too).
+  for (const [text, lang] of [
+    ['Scenario 2: the price falls 8 % in a month.', 'en'],
+    ['Im Szenario 2,5 % tiefer.', 'de'],
+    ['Szenario 8 % Verlust.', 'de'],
+    ['Scenario 12 is the worst.', 'en'],
+    ['Im Szenario 7 € Kursziel.', 'de'],
+    ['In the bear scenario 3 analysts cut their target.', 'en'],
+    ['Im Szenario 2 Mrd. USD Umsatzverlust.', 'de']
+  ] as const) {
+    assert.deepEqual(checkNumbers(text, sheet, lang, ALLOWED.rating).untagged, 1, text)
+  }
+})
+
 test('balance-sheet check sentences: scores with their ids, the F-Score out of 8 or 9 points, periods', () => {
   const sheet = [fact(3, -2.48, 'ratio'), fact(4, 7, 'count'), { ...fact(5, 8, 'count'), label: 'Piotroski F-Score: prüfbare Punkte' }, fact(6, 6, 'count')]
   const pass: [string, 'de' | 'en'][] = [

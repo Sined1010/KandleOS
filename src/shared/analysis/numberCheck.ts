@@ -1,6 +1,6 @@
 // Checks a report against its fact sheet: every figure needs the id of a fact right after it ("12,3 % [4]"), and the
 // figure must be that fact's value as rounded; up to 3 words later in the same clause, the id counts only when it fits. Untagged figures get " [?]", wrong ones "[n≠]"; nothing is deleted.
-// Periods (SMA 200, 20 Tage), dates, years, list numbers, names with digits (8-K, Q3) and quoted text do not count.
+// Periods (SMA 200, 20 Tage), dates, years, list numbers, names with digits (8-K, Q3, Szenario 2) and quoted text do not count.
 import type { Fact } from './facts.ts'
 import type { MethodId } from './coverage.ts'
 
@@ -53,6 +53,9 @@ const skipFor = (lang: 'de' | 'en'): RegExp[] => [
   new RegExp(`\\b\\d{1,2}\\.?\\s?(${MONTHS_DE}|${MONTHS_EN})\\b(\\s\\d{4})?`, 'g'),
   new RegExp(`\\b(${MONTHS_DE}|${MONTHS_EN})\\s\\d{1,2}(,\\s?\\d{4})?\\b`, 'g'),
   /S&P\s?\d+/g,
+  // A pre-mortem's numbered scenario: one digit before a heading's colon, bold end, dash, clause end or a named case
+  // ("Scenario 2:", "Szenario 3 –", "Scenario 2 (bear case)"); "Szenario 7 € …" or "scenario 3 analysts" stay figures.
+  /\b(?:Szenario|Scenario)\s+\d(?=\s*(?:[:)]|\*\*|-\s|[.,](?!\d)|\s\((?=[A-Za-zÄÖÜäöü])|$))/gim,
   // The RSI scale ("Skala von 0 bis 100"), never a range with decimals, thousands or a unit.
   /\b(?:Skala|scale)\s+(?:(?:von|from|of|zwischen|between)\s+)?0\s*(?:bis|to|und|and|-)\s*100(?![.,]?\d|\s*(?:%|Prozent|percent))/gi
 ]
