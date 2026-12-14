@@ -6,6 +6,8 @@ import { join } from 'node:path'
 import { createBook } from './decisionsFile.ts'
 import type { BookEntry, BookSettlement } from '../shared/analysis/book.ts'
 
+// Past every expected end of the entries below.
+const LATE = 1e9
 const dir = () => mkdtemp(join(tmpdir(), 'kandleos-book-'))
 
 function entry(k: number, over: Partial<BookEntry> = {}): BookEntry {
@@ -164,17 +166,17 @@ test('giveUp drops only open horizons and marks them manual', async () => {
   const e = entry(1)
   await b.add(e)
   await b.settle(e.id, 5, sett(e, 5))
-  assert.equal(await b.giveUp(e.id), true)
+  assert.equal(await b.giveUp(e.id, LATE), true)
   const expected = [{ id: e.id, h: 20, manual: true }]
   assert.deepEqual((await b.read()).dropped, expected)
   assert.deepEqual((await createBook(d).read()).dropped, expected)
-  assert.equal(await b.giveUp(e.id), false)
+  assert.equal(await b.giveUp(e.id, LATE), false)
 })
 
 test('giveUp of an unknown id is false and writes nothing', async () => {
   const d = await dir()
   const b = createBook(d)
-  assert.equal(await b.giveUp('2026-11-01_1'), false)
+  assert.equal(await b.giveUp('2026-11-01_1', LATE), false)
   await assert.rejects(readFile(join(d, 'book.jsonl'), 'utf8'))
 })
 

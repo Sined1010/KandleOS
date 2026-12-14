@@ -78,7 +78,7 @@ test('book: PC copy plus outbox lines; giveUp appends to own lines; settle and a
   assert.equal(await s.book('live').add(entry(2)), true)
   const b = s.book('live')
   assert.deepEqual(ids((await b.read()).entries), [entry(1).id, entry(2).id])
-  assert.equal(await b.giveUp(entry(1).id), true)
+  assert.equal(await b.giveUp(entry(1).id, 1e9), true)
   const own = (await s.pending()).books.live
   assert.equal(own, line(2) + JSON.stringify({ dropped: entry(1).id, h: 5, manual: true }) + '\n' + JSON.stringify({ dropped: entry(1).id, h: 20, manual: true }) + '\n')
   const before = new Map(f.disk)

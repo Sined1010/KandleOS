@@ -69,6 +69,7 @@ function opts(over: Partial<OwnOpts> = {}, store: OwnStore = createOwnStore(memF
     cancelled: () => false,
     onStep: (s) => steps.push(s),
     used: { in: 0, out: 0 },
+    secCache: { read: async () => null, write: async () => {} },
     screen: async (on) => void screen.push(on),
     ...over
   }
@@ -164,8 +165,11 @@ test('a rating on the phone is listed, waits in the outbox and adds its entry to
   const view = await ownBook(o.store, 'live')
   assert.deepEqual(view.entries.map((e) => e.id), [a.id])
   assert.equal(view.rows.length, 1)
+  // Nothing past its expected end yet: nothing to give up.
+  const base = view.entries[0].baseTime
+  assert.equal(await ownGiveUp(o.store, 'live', a.id, base + 86400), false)
   // Given up on the phone: the give-up line waits in the outbox too.
-  assert.equal(await ownGiveUp(o.store, 'live', a.id), true)
+  assert.equal(await ownGiveUp(o.store, 'live', a.id, base + 400 * 86400), true)
   assert.equal((await ownBook(o.store, 'live')).dropped.length, 2)
   assert.equal(await ownGiveUp(o.store, 'live', '../x'), false)
 })
@@ -190,6 +194,25 @@ test('ownDeps: tools only for cloud providers, no forecast, no FRED, never write
   const rate = await d.riskFree(1_700_000_000)
   assert.ok('reason' in rate)
   assert.deepEqual(calls, [])
+})
+
+test('ownDeps: the SEC data with the app version as User-Agent, cached in the phone\'s own cache', async () => {
+  const keys: string[] = []
+  const agents = new Set<string>()
+  const { o } = opts({ secCache: { read: async () => null, write: async (k) => void keys.push(k) } })
+  const json = (body: unknown): HttpRes => ({ status: 200, ok: true, json: async () => body, text: async () => JSON.stringify(body), setCookies: [] })
+  const seen = (r: HttpRes) => (_url: string, init: HttpInit) => (agents.add(init.headers?.['User-Agent'] ?? ''), Promise.resolve(r))
+  answers = [seen(json({ 0: { cik_str: 789019, ticker: 'MSFT' } })), seen(json({ name: 'MICROSOFT CORP', sic: '7372' })), seen(json({ facts: {} }))]
+  const c = await ownDeps(o).company('MSFT')
+  assert.ok(!('reason' in c))
+  assert.deepEqual([...agents], ['KandleOS/0.0.0-test (contact@example.com)'])
+  assert.equal(keys.length, 3)
+  assert.ok(keys.includes('tickers'))
+  // The Treasury gets the same app version.
+  agents.clear()
+  answers = [seen({ ...json({}), text: async () => '<feed></feed>' }), seen({ ...json({}), text: async () => '<feed></feed>' })]
+  await ownDeps(o).tenYear(Date.UTC(2024, 5, 4, 16) / 1000)
+  assert.deepEqual([...agents], ['KandleOS/0.0.0-test (contact@example.com)'])
 })
 
 test('ownCoverage: no model and no FRED; the forecast row says it needs the PC', () => {

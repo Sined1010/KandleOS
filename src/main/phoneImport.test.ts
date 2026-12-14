@@ -132,11 +132,28 @@ test('importBatch merges manual give-ups only, skips other-kind entries and neve
     manual
   ].join('\n')
   const { io, files } = fakeIo(JSON.stringify({ entry: pc }) + '\n')
-  assert.deepEqual(await importBatch({ runs: [], books: { test: text } }, io, NOW), { kept: [], refused: [], lines: 1 })
+  // Past the 5-day expected end: a phone give-up counts only then.
+  assert.deepEqual(await importBatch({ runs: [], books: { test: text } }, io, (BASE + 20 * 86400) * 1000), { kept: [], refused: [], lines: 1 })
   assert.equal(files.test.text(), JSON.stringify({ entry: pc }) + '\n' + manual + '\n')
   const read = await io.book('test').read()
   assert.equal(read.entries[0].rating, 'Buy')
   assert.deepEqual(read.dropped, [{ id: pc.id, h: 5, manual: true }])
+})
+
+test('importBatch takes manual give-ups of 60 and 120 days once they are past their expected end', async () => {
+  const pc = entry(1, { basis: { methods: ['technical', 'risk', 'scenarios'], parts: ['fundamentals', 'sec-valuation'], version: 2 } })
+  const lines = [5, 60, 120].map((h) => JSON.stringify({ dropped: pc.id, h, manual: true }))
+  const { io, files } = fakeIo(JSON.stringify({ entry: pc }) + '\n')
+  // Too early for any: nothing is taken.
+  assert.equal((await importBatch({ runs: [], books: { test: lines.join('\n') } }, io, NOW)).lines, 0)
+  // +100 days: 5 and 60 are past their expected end, 120 is not.
+  assert.equal((await importBatch({ runs: [], books: { test: lines.join('\n') } }, io, (pc.baseTime + 100 * 86400) * 1000)).lines, 2)
+  assert.equal(files.test.text(), JSON.stringify({ entry: pc }) + '\n' + lines[0] + '\n' + lines[1] + '\n')
+  assert.deepEqual((await io.book('test').read()).dropped, [{ id: pc.id, h: 5, manual: true }, { id: pc.id, h: 60, manual: true }])
+  // +200 days: 120 too.
+  assert.equal((await importBatch({ runs: [], books: { test: lines.join('\n') } }, io, (pc.baseTime + 200 * 86400) * 1000)).lines, 1)
+  assert.ok(files.test.text().endsWith(lines[2] + '\n'))
+  assert.deepEqual((await io.book('test').read()).dropped.map((d) => d.h), [5, 60, 120])
 })
 
 test('noSourceIds: open entries whose source or index source the PC does not use now', () => {

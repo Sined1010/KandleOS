@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { fetchHttp, setHttp } from '../data/http.ts'
-import { chat, chatHttp, chatTools, readChat, readToolStep, stripThinking, toolHttp, googleSchema, waitForPause, type ChatRequest, type ToolRequest } from './llm.ts'
+import { chat, chatHttp, chatTools, contextLength, readChat, readToolStep, stripThinking, toolHttp, googleSchema, waitForPause, type ChatRequest, type ToolRequest } from './llm.ts'
 
 const msgs: ChatRequest['messages'] = [
   { role: 'system', content: 'Regeln' },
@@ -238,6 +238,36 @@ test('waitForPause waits while http() pauses the provider after a 429, and ends 
     assert.equal(slept.length, 1)
   } finally {
     Date.now = real
+    setHttp(fetchHttp)
+  }
+})
+
+test('contextLength reads the loaded length from LM Studio, nothing else', async () => {
+  const urls: string[] = []
+  const list = (data: unknown) => async (url: string, init: { timeoutMs: number }) => (urls.push(`${url} ${init.timeoutMs}`), reply(200, { data }))
+  const model = { id: 'openai/gpt-oss-20b', state: 'loaded', max_context_length: 131072, loaded_context_length: 8192 }
+  try {
+    setHttp(list([{ id: 'other', state: 'loaded', loaded_context_length: 4096 }, model]))
+    assert.equal(await contextLength('lmstudio', 'openai/gpt-oss-20b', 'http://pc:1234/v1'), 8192)
+    assert.deepEqual(urls, ['http://pc:1234/api/v0/models 5000'])
+    assert.equal(await contextLength('lmstudio', 'openai/gpt-oss-20b'), 8192)
+    assert.equal(urls[1], 'http://localhost:1234/api/v0/models 5000')
+    for (const bad of [{ ...model, state: 'not-loaded' }, { ...model, loaded_context_length: '8192' }, { ...model, loaded_context_length: 0 }, { ...model, loaded_context_length: Infinity }, { ...model, id: 'x' }, null]) {
+      setHttp(list([bad]))
+      assert.equal(await contextLength('lmstudio', 'openai/gpt-oss-20b'), null, JSON.stringify(bad))
+    }
+    setHttp(list('nope'))
+    assert.equal(await contextLength('lmstudio', 'openai/gpt-oss-20b'), null)
+    setHttp(async () => reply(404, {}))
+    assert.equal(await contextLength('lmstudio', 'openai/gpt-oss-20b'), null)
+    setHttp(async () => { throw new Error('refused') })
+    assert.equal(await contextLength('lmstudio', 'openai/gpt-oss-20b'), null)
+    urls.length = 0
+    setHttp(list([model]))
+    assert.equal(await contextLength('ollama', 'openai/gpt-oss-20b'), null)
+    assert.equal(await contextLength('anthropic', 'openai/gpt-oss-20b'), null)
+    assert.deepEqual(urls, [])
+  } finally {
     setHttp(fetchHttp)
   }
 })

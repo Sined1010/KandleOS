@@ -3,13 +3,18 @@
 // Everything it needs from outside comes in as RunDeps, so it runs in tests without network or Electron
 // (analysis.ts wires the real sources). The window or a phone sends the request: it is checked here.
 import { eventsAsOf } from '../data/analysisData.ts'
-import { MODEL_RE, PROVIDERS, RATINGS, SERVER_URL_RE, type ProviderId, type Rating } from '../shared/agents.ts'
+import { isLocalContext, LOCAL_CONTEXT, MODEL_RE, PROVIDERS, RATINGS, SERVER_URL_RE, type ProviderId, type Rating } from '../shared/agents.ts'
 import type { SummaryRow } from '../shared/archive.ts'
 import { asOfDay, isGap, type Daily, type Gap } from '../shared/analysis/asof.ts'
-import { BOOK_VERSION, giveUpAt, settleBook, type BookData, type BookEntry, type BookKind } from '../shared/analysis/book.ts'
-import { benchmarkFor, commonBenchmark, type MethodId } from '../shared/analysis/coverage.ts'
-import { newSheet, sourceList, type FactSheet } from '../shared/analysis/facts.ts'
-import { acceptLesson, fillLessons, lessonMessages, LESSONS_PER_RUN, visibleLessons } from '../shared/analysis/lessons.ts'
+import { BOOK_VERSION, giveUpAt, horizonsOf, settleBook, type BookData, type BookEntry, type BookKind } from '../shared/analysis/book.ts'
+import { fillBalance, fillBalanceShort } from '../shared/analysis/balance.ts'
+import { benchmarkFor, commonBenchmark, secEligible, type MethodId } from '../shared/analysis/coverage.ts'
+import { addFact, addIfFits, contextBudget, estimateTokens, newSheet, sourceList, type FactSheet } from '../shared/analysis/facts.ts'
+import { fillValuation, fillValuationShort, weeklyBeta } from '../shared/analysis/implied.ts'
+import { marketCap, shareAnchor, type MarketCap } from '../shared/analysis/marketCap.ts'
+import { isFinance, normalize, type Fundamentals } from '../shared/sec/normalize.ts'
+import type { SecCompany } from '../data/sec/company.ts'
+import { acceptLesson, fillLessons, lessonHorizon, lessonMessages, LESSONS_PER_RUN, visibleLessons } from '../shared/analysis/lessons.ts'
 import { compareSheet, dedupeNotes, fillRisk, fillTechnical, riskSheet, technicalSheet, type Events } from '../shared/analysis/methods.ts'
 import { ALLOWED, checkNumbers } from '../shared/analysis/numberCheck.ts'
 import { FETCH_REASONS, FOLLOW_UP, TOOLS } from '../shared/analysis/tools.ts'
@@ -20,6 +25,7 @@ import { WATCH_MAX, WATCH_MIN, watchlistSheet } from '../shared/analysis/watchli
 import { fillScenarios, scenarioPlan } from '../shared/analysis/scenarios.ts'
 import type { EventsResult } from '../shared/events.ts'
 import { t } from '../shared/i18n.ts'
+import { fixed } from '../renderer/src/lib/format.ts'
 import { isCrypto, SYMBOL_RE } from '../shared/types.ts'
 import type { Book } from '../shared/analysis/bookStore.ts'
 import { followUp, type FollowUpResult } from './followUp.ts'
@@ -47,6 +53,10 @@ export interface RunRequest {
   followUp?: boolean
   /** A watchlist run only: the user's watchlist folder it is saved under. */
   folderId?: string
+  /** Company data in the rating are on by default; off only in the test book (the check for a lean, task 12). */
+  companyData?: false
+  /** The user's setting for a local model when its server does not report the loaded length (default 16 000). */
+  localContext?: number
 }
 
 export interface RunDeps {
@@ -70,6 +80,16 @@ export interface RunDeps {
   onStep(s: Step): void
   cancelled(): boolean
   appVersion: string
+  /** The company's SEC data (only the tags normalize reads). */
+  company(symbol: string): Promise<SecCompany | Gap>
+  /** US 10-year Treasury yield up to the cut-off. */
+  tenYear(asOf: number): Promise<{ pct: number; date: string } | Gap>
+  /** All splits after `day`, from the source the prices came from (Daily.source). */
+  splitFactor(symbol: string, day: string, source: string): Promise<number | Gap>
+  /** The length a local model is loaded with, as its server reports it; null for cloud providers or when unknown. */
+  contextLength(provider: ProviderId, model: string, serverUrl?: string): Promise<number | null>
+  /** Tests only: the fact sheet's token budget instead of the one from the context length. */
+  tokenBudget?: number
   /** false: the run neither settles book entries nor writes lessons (phone; only the PC does). */
   writesBook?: boolean
   /** The reason of the scenario gap when the model is not ready (default: the PC text). */
@@ -109,7 +129,7 @@ export interface NewAnalysis {
   replay?: true
 }
 
-export const METHODS: MethodId[] = ['technical', 'risk', 'compare', 'watchlist', 'scenarios', 'rating', 'thesis']
+export const METHODS: MethodId[] = ['technical', 'risk', 'compare', 'watchlist', 'scenarios', 'rating', 'thesis', 'balance', 'valuation']
 
 const isRating = (v: unknown): v is Rating => RATINGS.includes(v as Rating)
 const textOrNone = (v: unknown) => v == null || typeof v === 'string'
@@ -211,6 +231,8 @@ export function checkRunRequest(v: unknown): RunRequest {
     (r.calibrate === undefined || typeof r.calibrate === 'boolean') &&
     (r.followUp === undefined || typeof r.followUp === 'boolean') &&
     (r.folderId === undefined || (r.method === 'watchlist' && typeof r.folderId === 'string' && FOLDER_ID_RE.test(r.folderId))) &&
+    (r.companyData === undefined || (r.companyData === false && r.book === 'test')) &&
+    (r.localContext === undefined || isLocalContext(r.localContext)) &&
     (r.sourceId === undefined ? r.method !== 'thesis' : typeof r.sourceId === 'string' && SOURCE_ID_RE.test(r.sourceId))
   if (!ok) throw new Error(t('Ungültige Anfrage für die Analyse'))
   return {
@@ -224,7 +246,9 @@ export function checkRunRequest(v: unknown): RunRequest {
     ...(r.calibrate !== undefined && { calibrate: r.calibrate as boolean }),
     ...(r.sourceId !== undefined && { sourceId: r.sourceId as string }),
     ...(r.followUp !== undefined && { followUp: r.followUp as boolean }),
-    ...(r.folderId !== undefined && { folderId: r.folderId as string })
+    ...(r.folderId !== undefined && { folderId: r.folderId as string }),
+    ...(r.companyData === false && { companyData: false as const }),
+    ...(r.localContext !== undefined && { localContext: r.localContext as number })
   }
 }
 
@@ -244,7 +268,7 @@ export async function settleDue(book: Book, due: BookEntry[], daily: (symbol: st
       const value = loaded.get(e.symbol)
       if (!value) {
         // A value that cannot be loaded any more (delisted) is given up as settleBook would.
-        if (reachable(e.source)) for (const h of [5, 20] as const) if (now > giveUpAt(e, h)) await book.settle(e.id, h, 'unsettleable')
+        if (reachable(e.source)) for (const h of horizonsOf(e)) if (now > giveUpAt(e, h)) await book.settle(e.id, h, 'unsettleable')
         continue
       }
       // Prices or an index from another source (e.g. a quiet fall-back from Finnhub to Yahoo), or a missing index, wait
@@ -253,7 +277,7 @@ export async function settleDue(book: Book, due: BookEntry[], daily: (symbol: st
       const bench = e.bench ? (loaded.get(e.bench) ?? null) : null
       if (e.bench && bench?.source !== e.benchSource && !reachable(e.benchSource)) continue
       // book.settle ignores a horizon that is already closed.
-      for (const h of [5, 20] as const) {
+      for (const h of horizonsOf(e)) {
         const r = settleBook(e, h, value, bench, now)
         if (r !== 'pending') await book.settle(e.id, h, r)
       }
@@ -272,6 +296,9 @@ export async function inGroups<T, R>(items: T[], size: number, fn: (x: T) => Pro
 
 export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAnalysis> {
   const req = checkRunRequest(reqArg)
+  const sec = req.method === 'balance' || req.method === 'valuation'
+  // The same reason as the coverage row, before any data is loaded.
+  if (sec && !secEligible(req.symbols[0])) throw new Error(t('Firmendaten nur für Firmen mit US-Börsenmeldung (SEC)'))
   const createdAt = deps.now()
   if (req.asOf !== undefined && req.asOf > createdAt / 1000) throw new Error(t('Ungültige Anfrage für die Analyse'))
   const lang = deps.lang()
@@ -362,10 +389,10 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
 
   const asOf = req.asOf ?? Math.floor(createdAt / 1000)
   step('data')
-  // Technical analysis and the scenarios compare with nothing.
+  // Technical analysis, the scenarios and the balance-sheet check compare with nothing.
   const common = req.method === 'watchlist' ? commonBenchmark(req.symbols) : null
   const benchSymbol =
-    req.method === 'technical' || req.method === 'scenarios' ? null : common ? ('symbol' in common ? common.symbol : null) : benchmarkFor(req.symbols[0])
+    req.method === 'technical' || req.method === 'scenarios' || req.method === 'balance' ? null : common ? ('symbol' in common ? common.symbol : null) : benchmarkFor(req.symbols[0])
   const [values, bench] = await Promise.all([
     inGroups(req.symbols, req.method === 'watchlist' ? 4 : req.symbols.length, (s) => deps.daily(s, asOf)),
     benchSymbol ? deps.daily(benchSymbol, asOf) : Promise.resolve<Gap>({ what: t('Vergleichsindex'), reason: common && 'reason' in common ? common.reason : t('Kein Vergleichsindex für diesen Markt') })
@@ -402,15 +429,18 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
     if (writes && !isGap(first) && !req.asOf) {
       try {
         const data = await book.read(symbol)
-        for (const s20 of data.settled.filter((s) => s.h === 20 && !data.lessons[s.id] && data.entries.some((e) => e.id === s.id && e.basis.version === BOOK_VERSION)).slice(0, LESSONS_PER_RUN)) {
-          const e = data.entries.find((x) => x.id === s20.id)
-          if (!e) continue
+        const todo = data.entries.filter((e) => e.basis.version === BOOK_VERSION && !data.lessons[e.id]).flatMap((e) => {
+          const h = lessonHorizon(e, data)
+          const s = h && data.settled.find((x) => x.id === e.id && x.h === h)
+          return s ? [{ e, s }] : []
+        })
+        for (const { e, s } of todo.slice(0, LESSONS_PER_RUN)) {
           try {
-            const a = await ask(lessonMessages(e, s20, lang))
+            const a = await ask(lessonMessages(e, s, lang))
             lessonTokens.in += a.tokensIn
             lessonTokens.out += a.tokensOut
             const text = acceptLesson(a.text, lang)
-            if (text) await book.addLesson(s20.id, text, req.model, deps.now())
+            if (text) await book.addLesson(s.id, text, req.model, deps.now())
           } catch {
             // A missing lesson is asked again next run.
           }
@@ -429,6 +459,7 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
     fillRisk(sheet, first, bench, rate, ev, asOf)
     const ownFacts = sheet.facts.length
     const forecast = await addScenarios(sheet, first, req, deps)
+    const company = await addCompany(sheet, first, bench, req, deps)
     // Lessons alone are no basis for a rating.
     if (!sheet.facts.length) throw new Error(sheet.gaps.map((g) => `${g.what}: ${g.reason}`).join('; '))
     // Before the lessons: they must not steer the choice of tools.
@@ -472,7 +503,8 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
       ...markNote(c1.untagged + (c2?.untagged ?? 0), c1.mismatched + (c2?.mismatched ?? 0)),
       ...(failed ? [t('Gegenprüfung fehlgeschlagen: {reason}', { reason: failed })] : []),
       ...(noLine ? [noLine] : []),
-      ...(final ? [] : [t('Keine gültige Bewertung erkannt – kein Eintrag im Entscheidungs-Buch')])
+      ...(final ? [] : [t('Keine gültige Bewertung erkannt – kein Eintrag im Entscheidungs-Buch')]),
+      ...(company.note ? [company.note] : [])
     ]
     let bookEntry = false
     // Cut before the check, so a mark is never cut in half; the marks may add a little (book.ts allows 440).
@@ -491,7 +523,8 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
         ...((ev.missing?.length ?? 0) < 3 ? ['events'] : []),
         ...(isGap(rate) ? [] : ['riskFree']),
         ...(forecast ? ['forecast'] : []),
-        ...(fu?.added ? ['followUp'] : [])
+        ...(fu?.added ? ['followUp'] : []),
+        ...company.parts
       ]
       const entry: BookEntry = {
         id,
@@ -543,6 +576,18 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
   else if (req.method === 'scenarios') {
     sheet = newSheet('scenarios', req.symbols, asOf, lang)
     await addScenarios(sheet, first, req, deps)
+  } else if (sec) {
+    sheet = newSheet(req.method, req.symbols, asOf, lang)
+    const c = await companyBlock(sheet, req, first, bench, asOf, deps)
+    const capFacts = sheet.facts.length
+    if (!isGap(c.f)) {
+      if (req.method === 'balance') fillBalance(sheet, c.f, c.cap)
+      // rate is null only for the balance-sheet check.
+      else fillValuation(sheet, c.f, c.cap, c.beta, c.rate!, req.asOf !== undefined)
+    }
+    // The market cap alone is no basis for a report: the run ends below with the gaps.
+    if (sheet.facts.length === capFacts) sheet.facts.length = 0
+    dedupeNotes(sheet)
   } else sheet = riskSheet(first, bench, risk![1], eventsOf(first), asOf, lang)
   if (!sheet.facts.length) throw new Error(sheet.gaps.map((g) => `${g.what}: ${g.reason}`).join('; '))
   // Scenarios and the watchlist have no tool that fits them.
@@ -556,6 +601,117 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
 
   step('check')
   return single(asOf, sheet, answer, ALLOWED[req.method], {}, fetched)
+}
+
+const NY = 'America/New_York'
+const STALE_MONTHS = 18
+
+/**
+ * The company block of the balance-sheet check, the valuation and the rating: SEC figures at the
+ * cut-off, the market cap (a fact, or a gap), the beta against the index and, except for the balance-sheet check, the
+ * 10-year rate. When the figures are missing, too old or of a kind not read here, `f` is that gap (also on the sheet).
+ */
+export async function companyBlock(
+  s: FactSheet,
+  req: RunRequest,
+  first: Daily,
+  bench: Daily | Gap,
+  asOf: number,
+  deps: RunDeps
+): Promise<{ f: Fundamentals | Gap; cap: MarketCap | Gap; beta: ReturnType<typeof weeklyBeta>; rate: { pct: number; date: string } | Gap | null }> {
+  const what = t('Firmendaten')
+  // No error text: the sheet may go to a cloud model, and an error can name a local path.
+  const silent = (w: string) => (): Gap => ({ what: w, reason: t('Quelle hat nicht geantwortet') })
+  const c = await deps.company(first.symbol).catch(silent(what))
+  let f: Fundamentals | Gap = isGap(c) ? c : normalize(c, asOf)
+  // A firm that stopped filing (or moved to IFRS) would otherwise be judged on figures from years ago. The clock runs
+  // from the last annual report: the scores read annual figures, a later 10-Q does not renew them.
+  if (!isGap(f) && f.lastAnnual) {
+    const limit = new Date(`${f.lastAnnual.filed}T00:00:00Z`)
+    limit.setUTCMonth(limit.getUTCMonth() + STALE_MONTHS)
+    if (asOfDay(asOf, NY) > limit.toISOString().slice(0, 10)) f = { what, reason: t('Firmendaten zu alt (letzter Jahresbericht vom {date})', { date: f.lastAnnual.filed }) }
+  }
+  if (isGap(f)) {
+    s.gaps.push(f)
+    return { f, cap: f, beta: f, rate: f }
+  }
+  // Banks and insurers: both blocks give their own gap; no market cap fact either.
+  if (isFinance(f.sic)) {
+    const no: Gap = { what: t('Börsenwert'), reason: t('nicht sinnvoll bei Finanzfirmen') }
+    return { f, cap: no, beta: no, rate: no }
+  }
+  const anchor = shareAnchor(f)
+  const splits: Gap = { what: t('Splits'), reason: t('Splits nicht bekannt') }
+  const [factor, rate] = await Promise.all([
+    anchor ? deps.splitFactor(first.symbol, anchor, first.source).catch(() => splits) : splits,
+    req.method === 'balance' ? null : deps.tenYear(asOf).catch(silent(t('Zins 10 Jahre')))
+  ])
+  const cap = marketCap(first, f, factor)
+  if (isGap(cap)) s.gaps.push(cap)
+  // Only the balance-sheet check shows it: "what the price implies" has no value in money (spec), nor has the rating.
+  else if (req.method === 'balance') {
+    // In billions: "3.120 Mrd. USD [1]" is what a model writes, and the number check can compare it.
+    addFact(s, { label: t('Börsenwert (Mrd. {currency})', { currency: cap.currency }), value: cap.value / 1e9, unit: 'ratio', source: t('Schlusskurs mal Aktienzahl (SEC)'), date: cap.date })
+    if (cap.approx && f.latest.shares?.meaning) s.notes.push(t('{label}: ersatzweise: {meaning}', { label: t('Börsenwert'), meaning: t(f.latest.shares.meaning) }))
+  }
+  const beta = isGap(bench) ? { what: t('Beta'), reason: bench.reason } : weeklyBeta(first, bench, asOf)
+  return { f, cap, beta, rate }
+}
+
+/**
+ * The rating's company data in short form (US firms only): the blocks in a fixed order, each only while the whole sheet
+ * still fits the model. Returns the book parts they brought (`fundamentals` once any block brought a fact) and a note for
+ * the report (never for the sheet) when a block was cut, with the context used and the one needed, or when a local server
+ * did not report its context.
+ */
+async function addCompany(s: FactSheet, first: Daily, bench: Daily | Gap, req: RunRequest, deps: RunDeps): Promise<{ parts: string[]; note: string | null }> {
+  const none = { parts: [], note: null }
+  if (req.companyData === false || !secEligible(first.symbol)) return none
+  const c = await companyBlock(s, req, first, bench, s.asOf, deps)
+  // The gap of the whole company data is on the sheet already.
+  if (isGap(c.f)) return none
+  const f = c.f
+  const local = req.provider === 'ollama' || req.provider === 'lmstudio'
+  const loaded = local ? await deps.contextLength(req.provider, req.model, req.serverUrl).catch(() => null) : null
+  const context = loaded ?? req.localContext ?? LOCAL_CONTEXT.standard
+  // Both prompts are measured: write and counter-review each send the whole sheet; the draft is in the reserve.
+  // The counter-review with the company rule it gets once the blocks are in.
+  const guide = Math.max(...[writeMessages(s), counterMessages(s, '', true)].map((m) => estimateTokens(m[0].content)))
+  const budget = deps.tokenBudget ?? contextBudget(req.provider, loaded, context, guide)
+  // KandleOS never raises the context itself (memory, speed): the user is told where to.
+  const reason = local ? t('gekürzt, damit es zum Modell passt – in LM Studio/Ollama beim Laden eine größere Kontextlänge wählen') : t('gekürzt, damit es zum Modell passt')
+  const blocks: [string, string, (x: FactSheet) => void][] = [
+    ['sec-balance', t('Bilanz-Check'), (x) => fillBalanceShort(x, f, c.cap)],
+    ['sec-valuation', t('Was der Kurs unterstellt'), (x) => fillValuationShort(x, f, c.cap, c.beta, c.rate!, req.asOf !== undefined)]
+  ]
+  const parts: string[] = []
+  let fits = true
+  for (const [part, what, fill] of blocks) {
+    const before = s.facts.length
+    // A block that did not fit ends the order: a later one never comes in before it.
+    if (fits) fits = addIfFits(s, budget, fill, what, reason)
+    else s.gaps.push({ what, reason })
+    if (s.facts.length > before) parts.push(part)
+  }
+  const n = fixed(context, 0)
+  // Unreported, the setting is only assumed: a model loaded with less would cut the input silently (spec §7).
+  const unknown = local && loaded === null
+  const smaller = t('Ist das Modell mit weniger Kontext geladen, kann der Server die Eingabe kürzen, ohne es zu melden.')
+  const note = fits
+    ? unknown ? `${t('Der Server meldet die Kontextlänge nicht: angenommen sind {n} Token aus den KI-Einstellungen.', { n })} ${smaller}` : null
+    : !local
+      ? t('Firmendaten gekürzt, damit sie zum Modell passen.')
+      : [
+          loaded !== null
+            ? t('Firmendaten gekürzt: Das Modell ist mit {n} Token Kontext geladen.', { n })
+            : t('Firmendaten gekürzt: Der Server meldet die Kontextlänge nicht, eingestellt sind {n} Token.', { n }),
+          // At or above the standard and still cut: no figure that would be no help.
+          context < LOCAL_CONTEXT.standard
+            ? t('Für beide Blöcke in LM Studio/Ollama beim Laden mindestens {m} wählen.', { m: fixed(LOCAL_CONTEXT.standard, 0) })
+            : t('Für beide Blöcke in LM Studio/Ollama beim Laden eine größere Kontextlänge wählen.'),
+          ...(unknown ? [t('Danach die Kontextlänge in den KI-Einstellungen anpassen.'), smaller] : [])
+        ].join(' ')
+  return { parts: parts.length ? ['fundamentals', ...parts] : [], note }
 }
 
 /** Fills the price scenarios; true when they came. The model is never downloaded by an analysis. */

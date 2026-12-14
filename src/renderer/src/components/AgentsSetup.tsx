@@ -1,8 +1,8 @@
 import { Check, Download, Trash2, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { ANALYSTS, LMSTUDIO_URL, modelsFor, OLLAMA_URL, PROVIDERS, providerById, SERVER_URL_RE } from '../../../shared/agents'
+import { ANALYSTS, isLocalContext, LMSTUDIO_URL, LOCAL_CONTEXT, modelsFor, OLLAMA_URL, PROVIDERS, providerById, SERVER_URL_RE } from '../../../shared/agents'
 import { t } from '../../../shared/i18n'
-import { ipcError } from '../lib/format'
+import { fixed, ipcError } from '../lib/format'
 import { useStore } from '../store/useStore'
 import { ask } from '../../../mobile/MessageBox'
 import { backdropClose } from '../lib/backdrop'
@@ -289,6 +289,32 @@ export default function AgentsSetup({ onClose }: { onClose: () => void }) {
                         ? t('Ollama läuft, {n} Modell(e) verfügbar. Kostenlos und offline, aber deutlich langsamer und schwächer als Cloud-Modelle.', { n: local.length })
                         : t('Ollama läuft, aber es ist noch kein Modell installiert („ollama pull qwen3“).')}
               </p>
+              {ownAnalysis && (
+                <>
+                  <label className="mb-1 mt-2 block text-xs text-muted" htmlFor="local-context">
+                    {t('Kontextlänge des lokalen Modells')}
+                  </label>
+                  {/* Saved on leaving the field, and only in range: a half-typed number never reaches a run. */}
+                  <input
+                    id="local-context"
+                    key={config.localContext}
+                    type="number"
+                    min={LOCAL_CONTEXT.min}
+                    max={LOCAL_CONTEXT.max}
+                    step={1000}
+                    defaultValue={config.localContext}
+                    onBlur={(e) => {
+                      const n = Number(e.target.value)
+                      if (isLocalContext(n)) setConfig({ localContext: n })
+                      else e.target.value = String(config.localContext)
+                    }}
+                    className={field}
+                  />
+                  <p className="mt-1 text-[11px] leading-snug text-muted">{t('Wie in LM Studio/Ollama beim Laden eingestellt. Wird automatisch erkannt, wenn der Server sie meldet.')}{' '}
+                    {t('Für Firmendaten in der Bewertung mindestens {n}.', { n: fixed(LOCAL_CONTEXT.standard, 0) })}
+                  </p>
+                </>
+              )}
             </div>
           )}
           <div className="grid grid-cols-2 gap-2">

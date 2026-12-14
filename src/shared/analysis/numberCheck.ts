@@ -16,7 +16,10 @@ export const ALLOWED: Record<MethodId, readonly number[]> = {
   // Technical and risk without 80, so an untagged "80 %" stands out.
   rating: [1, 5, 20, 30, 50, 70, 95, 99, 200],
   // Never used: the thesis review checks with ALLOWED of the analysis it reviews.
-  thesis: []
+  thesis: [],
+  // The F-Score's total (9, or 8 testable points) is exempt only right after "von"/"of" (SCORE_TOTALS), never on its own.
+  balance: [],
+  valuation: []
 }
 
 /** A figure as written in the report's language: German 1.234,56, English 1,234.56; both minus signs. */
@@ -77,6 +80,22 @@ const UNIT = /^(\s?(%|€|\$|£|¥|×|(US-Dollar|Dollar|Euro|Yen|GBp|[A-Z]{3,5}|
 // The id may follow bold or italic markers (**12,3 %** [4]) or a closing bracket ((–1,20 %) [14]), stand in brackets
 // (12,3 % ([4])) or come with more ids ([4, 6], [9][10][11]).
 const TAG = /^[*_]{0,2}\)?\s?\(?((?:\[\d+(?:\s*[,-]\s*\d+)*\]\s?)+)/
+const IDS = String.raw`\[\d+(?:\s*[,-]\s*\d+)*\]`
+// "von (möglichen)", "(out) of (a possible)" or a slash between a score and its total.
+const OF = String.raw`(?:\s+(?:von(?:\s+möglichen)?|(?:out\s+)?of(?:\s+a\s+possible)?)\s+|\s*\/\s*)`
+const POINTS = String.raw`\s+(?:prüfbaren\s+|testable\s+|möglichen\s+|possible\s+)?(?:Punkten|points)\b`
+// A score out of a fixed total, its id after the total: "7 von 9 Punkten [4]", "6 of 8 testable points [4]", and with an
+// F-Score's id right after the total also "7 out of a possible 9 [4]", "7/9 [4]". Without the id the score is untagged,
+// even when it is an allowed figure (1 and 5 in the rating).
+const SCORE_OF = new RegExp(`^${OF}(\\d+)(?:${POINTS}(?:\\s?(${IDS}))?|\\s?(${IDS}))`)
+// The F-Score's totals: 9 points, or 8 when one cannot be tested. The total itself in "7 von 9 Punkten" needs no id.
+const SCORE_TOTALS = [8, 9]
+const TOTAL_BEFORE = new RegExp(`\\d${OF}$`)
+const TOTAL_AFTER = new RegExp(`^${POINTS}`)
+// The total after a score that carries its own id: "7 [4] von 9"; a total with an id of its own is checked as usual.
+const TOTAL_NEXT = new RegExp(`^${OF}(\\d+)(?![\\d.,]\\d|[*_]{0,2}\\)?\\s?\\(?\\[)`)
+// The F-Score itself, not its count of testable points.
+const isScore = (f: Fact | undefined): boolean => !!f && f.label.endsWith('F-Score')
 const NUMBER = /[-−]?\d[\d.,]*\d|[-−]?\d/g
 
 /** The ids of a tag: "4, 6" and a short range "9-10" (a long one, "1-29", cites only its ends). */
@@ -89,11 +108,13 @@ const idsOf = (tag: string): number[] =>
 /**
  * The report as the rules read it, of the same length so positions stay valid: typographic hyphens and the en dash
  * as "-" (52‑Wochen, 2026‑12‑05, –4,2 %), and a narrow or no-break space between digit groups (46 920,25) as the
- * language's thousands separator. A normal space never joins figures ("SMA 50 200").
+ * language's thousands separator. A normal space never joins figures ("SMA 50 200"). The dot of "Mrd." inside a
+ * sentence before a currency is no clause end, so the id after "3.120 Mrd. USD [1]" still reaches the figure.
  */
 const readable = (report: string, lang: 'de' | 'en'): string =>
   report
     .replace(/[‐-–]/g, '-')
+    .replace(/\bMrd\.(?= (?:[A-Z]{3,5}\b|€|\$|US-Dollar|Dollar|Euro|Yen))/g, 'Mrd ')
     .replace(/(?<![\d.,])\d{1,3}(?:[   ]\d{3})+(?!\d)/g, (m) => m.replace(/[   ]/g, lang === 'de' ? '.' : ','))
 
 /** Quotation for comparing: typographic apostrophes and dashes as plain ones, spaces collapsed. */
@@ -118,6 +139,11 @@ export function checkNumbers(
     if (long && quoted.some((q) => q.includes(inner))) skipped.push([m.index, m.index + m[0].length])
   }
   const inSkip = (a: number, b: number) => skipped.some(([s, e]) => a < e && b > s)
+  // The total of a score that passed: its own id (if any) belongs to the score. `m` starts at `from`, the total is its first figure.
+  const skipTotal = (from: number, m: RegExpExecArray) => {
+    const at = from + m[0].search(/\d/)
+    skipped.push([at, at + m[1].length])
+  }
   const byId = new Map(facts.map((f) => [f.id, f]))
   const periods = new Set([2, 3, 5, 9, 10, 12, 14, 20, 26, 50, 100, 200, ...facts.flatMap((f) => f.label.split(/\D+/).filter(Boolean).map(Number))])
   // Edits as [position, length to replace, new text], applied from the end.
@@ -173,9 +199,28 @@ export function checkNumbers(
       if (!cited.some(fits) || cited.some((f) => !f)) {
         mismatched++
         edits.push([end + unit.length + tag[0].indexOf(']'), 0, '≠'])
+      } else if (plain && cited.some((f) => isScore(f) && fits(f))) {
+        // "7 [4] von 9": the total after a fitting F-Score needs no id.
+        const from = end + unit.length + tag[0].trimEnd().length
+        const next = TOTAL_NEXT.exec(seen.slice(from))
+        if (next && SCORE_TOTALS.includes(Number(next[1]))) skipTotal(from, next)
       }
       continue
     }
+    // Before the fixed figures: a score out of its total must fit the id after the total, even when it is 8 or 9.
+    const scoreOf = plain && SCORE_OF.exec(after)
+    // Without the points word only an F-Score's id makes "7/9 [4]" a score.
+    if (scoreOf && SCORE_TOTALS.includes(Number(scoreOf[1])) && (scoreOf[3] === undefined || citedBy(scoreOf[3]).some(isScore))) {
+      const ids = scoreOf[2] ?? scoreOf[3]
+      const cited = ids ? citedBy(ids) : []
+      if (cited.some(fits) && cited.every(Boolean)) skipTotal(end, scoreOf)
+      else {
+        untagged++
+        edits.push([end + unit.length, 0, ' [?]'])
+      }
+      continue
+    }
+    if (plain && SCORE_TOTALS.includes(parsed.value) && TOTAL_BEFORE.test(before) && TOTAL_AFTER.test(after)) continue
     if (allowed.includes(parsed.value) && plain) continue
     // A year on its own ("2050 USD" is a price).
     if ((!unit || YEAR_BEFORE.test(before)) && plain && token.length === 4 && parsed.value >= 1990 && parsed.value <= 2100) continue

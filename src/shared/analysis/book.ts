@@ -1,5 +1,5 @@
 // Decision book: every rating an analysis gives is kept and later settled against the real closes and the index
-// after 5 and 20 trading days, so KandleOS can say which basis led to good calls. Pure functions; main stores.
+// after 5 and 20 trading days (with company data also 60 and 120), so KandleOS can say which basis led to good calls. Pure functions; main stores.
 import { PROVIDERS, RATINGS, type ProviderId, type Rating } from '../agents.ts'
 import { finite, slotOf, validZone } from '../archive.ts'
 import { SYMBOL_RE } from '../types.ts'
@@ -8,6 +8,8 @@ import type { MethodId } from './coverage.ts'
 import type { Horizon } from './rating.ts'
 
 export type BookKind = 'live' | 'replay' | 'test'
+/** Trading days after which an entry is settled. */
+export type H = 5 | 20 | 60 | 120
 
 export interface BookEntry {
   id: string
@@ -37,7 +39,7 @@ export interface BookEntry {
 /** All returns in percent. */
 export interface BookSettlement {
   id: string
-  h: 5 | 20
+  h: H
   entryTime: number
   entry: number
   exitTime: number
@@ -54,6 +56,11 @@ export interface BookRow {
   excess5: number
   n20: number
   excess20: number
+  /** 0 for a basis without company data. */
+  n60: number
+  excess60: number
+  n120: number
+  excess120: number
   abs20: number
   /** 20-day settlements without index, the ones `abs20` averages. */
   nAbs20: number
@@ -63,7 +70,7 @@ export interface BookRow {
 export interface BookData {
   entries: BookEntry[]
   settled: BookSettlement[]
-  dropped: { id: string; h: 5 | 20; manual?: true }[]
+  dropped: { id: string; h: H; manual?: true }[]
   /** `writtenAt` in milliseconds, as `decidedAt`. */
   lessons: Record<string, { text: string; model: string; writtenAt: number }>
 }
@@ -83,20 +90,34 @@ const METHODS: MethodId[] = ['technical', 'risk', 'compare', 'scenarios', 'ratin
 const HORIZONS: Horizon[] = ['SHORT', 'MEDIUM', 'LONG']
 const INDEX_DAYS_BACK = 3
 
+/** Version 2 ratings that used company data form one group, whatever else they used. */
+export const FUNDAMENTALS_KEY = 'fundamentals|v2'
+
+// A v1 rating meant something else (relative to the market): it stays a plain v1 entry even with company data.
+const withFundamentals = (b: BookEntry['basis']): boolean => b.version === 2 && b.parts.includes('fundamentals')
+
+export const isH = (v: unknown): v is H => v === 5 || v === 20 || v === 60 || v === 120
+
+/** Company data is about the longer run, so those entries are also settled after 60 and 120 trading days. */
+export const horizonsOf = (e: BookEntry): H[] => (withFundamentals(e.basis) ? [5, 20, 60, 120] : [5, 20])
+
 /** When (Unix seconds) the result for `h` is expected at the latest: h trading days plus ten days of slack. */
-export const expectedEnd = (e: BookEntry, h: 5 | 20): number => e.baseTime + ((h * 7) / 5 + 10) * 86400
+export const expectedEnd = (e: BookEntry, h: H): number => e.baseTime + ((h * 7) / 5 + 10) * 86400
 
 /** After this moment (Unix seconds) an entry still open for `h` is given up. */
-export const giveUpAt = (e: BookEntry, h: 5 | 20): number => expectedEnd(e, h) + BOOK_GIVE_UP
+export const giveUpAt = (e: BookEntry, h: H): number => expectedEnd(e, h) + BOOK_GIVE_UP
 
-/** By hand only when every open horizon is past its expected end: giving up drops all of them, and a fresh one would leave the tally. */
-export const canGiveUp = (e: BookEntry, open: (5 | 20)[], now: number): boolean => open.length > 0 && open.every((h) => now > expectedEnd(e, h))
+/** By hand once an open horizon is past its expected end; giving up drops only those, a fresh one stays in the tally. */
+export const canGiveUp = (e: BookEntry, open: H[], now: number): boolean => open.some((h) => now > expectedEnd(e, h))
+
+/** Whether giving up now drops every open horizon (else later ones keep settling), for the confirm text. */
+export const givesUpAll = (e: BookEntry, open: H[], now: number): boolean => open.every((h) => now > expectedEnd(e, h))
 
 const pct = (from: number, to: number): number => (to / from - 1) * 100
 const price = (c: { close: number } | undefined): c is { close: number } => !!c && finite(c.close) && c.close > 0
 
 /** Settles an entry `h` bars after the first close past its cut-off; 'pending' until the bars are there (or given up). */
-export function settleBook(e: BookEntry, h: 5 | 20, value: Daily, bench: Daily | null, now: number): BookSettlement | 'pending' | 'unsettleable' {
+export function settleBook(e: BookEntry, h: H, value: Daily, bench: Daily | null, now: number): BookSettlement | 'pending' | 'unsettleable' {
   const wait = () => (now > giveUpAt(e, h) ? 'unsettleable' : 'pending')
   if (value.source !== e.source || (e.bench && bench?.source !== e.benchSource)) return wait()
   const slot = (t: number) => slotOf(t, '1D', e.timeZone)
@@ -128,7 +149,9 @@ export function settleBook(e: BookEntry, h: 5 | 20, value: Daily, bench: Daily |
 
 /** Same basis, same key: methods in METHODS order, parts sorted. */
 export const basisKey = (b: BookEntry['basis']): string =>
-  `${[...b.methods].sort((x, y) => METHODS.indexOf(x) - METHODS.indexOf(y)).join('+')}|${[...b.parts].sort().join(',')}|v${b.version}`
+  withFundamentals(b)
+    ? FUNDAMENTALS_KEY
+    : `${[...b.methods].sort((x, y) => METHODS.indexOf(x) - METHODS.indexOf(y)).join('+')}|${[...b.parts].sort().join(',')}|v${b.version}`
 
 /** Mean excess return per basis and rating; entries without index only count towards `abs20`. */
 export function bookSummary(entries: BookEntry[], settled: BookSettlement[]): BookRow[] {
@@ -138,7 +161,7 @@ export function bookSummary(entries: BookEntry[], settled: BookSettlement[]): Bo
     const basis = basisKey(e.basis)
     const key = `${basis}#${e.rating}`
     let r = rows.get(key)
-    if (!r) rows.set(key, (r = { basis, rating: e.rating, n5: 0, excess5: 0, n20: 0, excess20: 0, abs20: 0, nAbs20: 0 }))
+    if (!r) rows.set(key, (r = { basis, rating: e.rating, n5: 0, excess5: 0, n20: 0, excess20: 0, n60: 0, excess60: 0, n120: 0, excess120: 0, abs20: 0, nAbs20: 0 }))
     return r
   }
   for (const e of entries) rowOf(e)
@@ -154,14 +177,20 @@ export function bookSummary(entries: BookEntry[], settled: BookSettlement[]): Bo
     } else if (s.h === 5) {
       r.n5++
       r.excess5 += s.excess
-    } else {
+    } else if (s.h === 20) {
       r.n20++
       r.excess20 += s.excess
+    } else if (s.h === 60) {
+      r.n60++
+      r.excess60 += s.excess
+    } else {
+      r.n120++
+      r.excess120 += s.excess
     }
   }
   const mean = (sum: number, n: number) => (n ? sum / n : 0)
   return [...rows.values()]
-    .map((r) => ({ ...r, excess5: mean(r.excess5, r.n5), excess20: mean(r.excess20, r.n20), abs20: mean(r.abs20, r.nAbs20) }))
+    .map((r) => ({ ...r, excess5: mean(r.excess5, r.n5), excess20: mean(r.excess20, r.n20), excess60: mean(r.excess60, r.n60), excess120: mean(r.excess120, r.n120), abs20: mean(r.abs20, r.nAbs20) }))
     .sort((a, b) => (a.basis < b.basis ? -1 : a.basis > b.basis ? 1 : RATINGS.indexOf(a.rating) - RATINGS.indexOf(b.rating)))
 }
 
@@ -221,7 +250,7 @@ export function parseBookSettlement(v: unknown, id: string): BookSettlement | nu
   const s = v as BookSettlement | null
   const ok =
     !!s &&
-    (s.h === 5 || s.h === 20) &&
+    isH(s.h) &&
     finite(s.entryTime, 0) &&
     finite(s.exitTime, 0) &&
     finite(s.entry) &&

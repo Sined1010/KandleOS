@@ -2,7 +2,7 @@
 // forecast archive and TradingAgents. A fixed list; everything else (setup, LLM keys, clearing the archive) is
 // refused. The callees check their inputs as they do for the window's IPC.
 import { isinValid } from '../data/isin.ts'
-import { modelsFor, serverUrlFor, serverUrlOf, type ProviderId } from '../shared/agents.ts'
+import { localContextOf, modelsFor, serverUrlFor, serverUrlOf, type ProviderId } from '../shared/agents.ts'
 import { t } from '../shared/i18n.ts'
 import { TF_SECONDS, type Timeframe } from '../shared/types.ts'
 
@@ -18,6 +18,7 @@ interface PcAgentsConfig {
   ollamaUrl?: string
   lmstudioUrl?: string
   followUp?: boolean
+  localContext?: unknown
 }
 
 export interface RemoteDeps {
@@ -166,6 +167,7 @@ export function createRemoteOps(deps: RemoteDeps): (op: string, args: unknown, d
             model: modelsFor(c.provider, c.models?.[c.provider]).deep,
             ...serverUrlOf({ ...c, provider: c.provider }),
             ...(c.followUp === false && { followUp: false }),
+            localContext: localContextOf(c),
             calibrate: an.calibrate()
           },
           device

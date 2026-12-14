@@ -4,7 +4,7 @@ import { setLang } from '../i18n.ts'
 import type { BookData, BookEntry, BookSettlement } from './book.ts'
 import { checkNumbers } from './numberCheck.ts'
 import { newSheet } from './facts.ts'
-import { acceptLesson, fillLessons, lessonMessages, visibleLessons } from './lessons.ts'
+import { acceptLesson, fillLessons, lessonHorizon, lessonMessages, visibleLessons } from './lessons.ts'
 
 const DAY = 86400
 const entry = (id: string, symbol = 'AAPL', decidedAt = 1000, bench: string | null = 'SPY'): BookEntry => ({
@@ -62,8 +62,8 @@ test('fillLessons adds facts with ids and lesson notes without figures', () => {
   const s = newSheet('rating', ['AAPL'], 0, 'de')
   const e = entry('a')
   fillLessons(s, [
-    { e, s20: settle('a', 1_710_000_000), lesson: 'Der Trend hielt, das Risiko war überschätzt.' },
-    { e: entry('b', 'AAPL', 2, null), s20: settle('b', 1_710_000_000, 20, null), lesson: null }
+    { e, s: settle('a', 1_710_000_000), lesson: 'Der Trend hielt, das Risiko war überschätzt.' },
+    { e: entry('b', 'AAPL', 2, null), s: settle('b', 1_710_000_000, 20, null), lesson: null }
   ])
   assert.equal(s.facts.length, 3)
   assert.match(s.facts[0].label, /^Rendite/)
@@ -91,4 +91,47 @@ test('lessonMessages judges by the price direction, return first', () => {
   const m = lessonMessages(entry('a'), settle('a', 1_710_000_000), 'en')
   assert.match(m[0].content, /judge the rating by the value's own return/i)
   assert.ok(m[1].content.indexOf('return 5.00 %') < m[1].content.indexOf('index SPY'))
+})
+
+// ---- Stage 2-1: lessons after 60 trading days for entries with company data ----
+
+const fund = (id: string): BookEntry => ({ ...entry(id), basis: { methods: ['technical'], parts: ['fundamentals'], version: 2 } })
+const sh = (id: string, h: 5 | 20 | 60 | 120, exitTime = 1_710_000_000): BookSettlement => ({ ...settle(id, exitTime), h })
+const withDropped = (b: BookData, id: string, h: 60 | 120): BookData => ({ ...b, dropped: [{ id, h }] })
+
+test('lessonHorizon: 60 with company data, 20 only when 60 was given up, 20 without', () => {
+  const f = fund('f')
+  assert.equal(lessonHorizon(f, book([f], [sh('f', 20)])), null)
+  assert.equal(lessonHorizon(f, book([f], [sh('f', 20), sh('f', 60)])), 60)
+  assert.equal(lessonHorizon(f, withDropped(book([f], [sh('f', 20)]), 'f', 60)), 20)
+  assert.equal(lessonHorizon(f, withDropped(book([f], []), 'f', 60)), null)
+  assert.equal(lessonHorizon(entry('p'), book([entry('p')], [sh('p', 20)])), 20)
+  assert.equal(lessonHorizon(entry('p'), book([entry('p')], [sh('p', 5)])), null)
+})
+
+test('visibleLessons: company data waits for the 60-day result and names it', () => {
+  setLang('de')
+  const f = fund('f')
+  assert.equal(visibleLessons(book([f], [sh('f', 20)]), 'AAPL', 1_720_000_000).length, 0)
+  const b = book([f], [sh('f', 20), sh('f', 60, 1_715_000_000)])
+  assert.equal(visibleLessons(b, 'AAPL', 1_715_000_000 + DAY - 1).length, 0)
+  const v = visibleLessons(b, 'AAPL', 1_720_000_000)
+  assert.equal(v[0].s.h, 60)
+  const s = newSheet('rating', ['AAPL'], 0, 'de')
+  fillLessons(s, v)
+  assert.match(s.facts[0].label, /nach 60 Handelstagen/)
+  const g = visibleLessons(withDropped(book([f], [sh('f', 20)]), 'f', 60), 'AAPL', 1_720_000_000)
+  assert.equal(g[0].s.h, 20)
+  assert.equal(lessonMessages(f, v[0].s, 'en')[1].content.includes('Result after 60 trading days'), true)
+})
+
+test('a label with the horizon 60 passes the number check in German and English', () => {
+  for (const lang of ['de', 'en'] as const) {
+    setLang(lang)
+    const s = newSheet('rating', ['AAPL'], 0, lang)
+    fillLessons(s, [{ e: fund('f'), s: sh('f', 60), lesson: null }])
+    const r = checkNumbers(`${s.facts[0].label} ${s.facts[0].text} [1]`, s.facts, lang)
+    assert.deepEqual([r.untagged, r.mismatched], [0, 0], lang)
+  }
+  setLang('de')
 })

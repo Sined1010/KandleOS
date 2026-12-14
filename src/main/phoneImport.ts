@@ -44,7 +44,8 @@ export function checkPhoneBatch(v: unknown): { runs: unknown[]; books: Partial<R
 /**
  * An entry line a run could have written: a cloud model, the bar (seconds) before the decision (ms), no future date,
  * and its run is on the PC: the rating of this symbol and book with the same id, made when the entry was decided
- * (runAnalysis gives both the same time). transfer.ts sends the books after the runs. Give-ups pass (phoneLines checked them).
+ * (runAnalysis gives both the same time). transfer.ts sends the books after the runs. Give-ups pass (phoneLines checked them,
+ * merge their expected end).
  */
 async function plausible(line: string, kind: Kind, now: number, runOf: RunOf): Promise<boolean> {
   const e = (JSON.parse(line) as { entry?: BookEntry }).entry
@@ -84,7 +85,7 @@ export async function importBatch(
     const ok: string[] = []
     // phoneLines has checked each entry (id and symbol formats), so they may name a run file.
     for (const l of phoneLines(text, kind).split('\n')) if (l && (await plausible(l, kind, now, io.runOf))) ok.push(l)
-    lines += await io.book(kind).merge(ok.join('\n'), kind)
+    lines += await io.book(kind).merge(ok.join('\n'), kind, Math.floor(now / 1000))
   }
   return { kept, refused, lines }
 }

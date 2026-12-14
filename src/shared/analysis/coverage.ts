@@ -3,8 +3,8 @@
 import { t } from '../i18n.ts'
 import { alpacaKnows, cryptoQuoteAsset, isCrypto, stockRoute, type StockSource } from '../types.ts'
 
-export type MethodId = 'technical' | 'risk' | 'compare' | 'watchlist' | 'scenarios' | 'rating' | 'thesis'
-export type CoverageRow = { part: 'candles' | 'benchmark' | 'events' | 'riskFree' | 'forecast'; symbol?: string; state: 'full' | 'partial' | 'none'; reason?: string }
+export type MethodId = 'technical' | 'risk' | 'compare' | 'watchlist' | 'scenarios' | 'rating' | 'thesis' | 'balance' | 'valuation'
+export type CoverageRow = { part: 'candles' | 'benchmark' | 'events' | 'riskFree' | 'forecast' | 'company'; symbol?: string; state: 'full' | 'partial' | 'none'; reason?: string }
 export type SourceChoice = { source: StockSource | null; yahooExtra: boolean }
 
 const GERMAN = /\.(DE|F)$/
@@ -26,6 +26,9 @@ export function commonBenchmark(symbols: string[]): { symbol: string } | { reaso
   if (b[0] && b.every((x) => x === b[0])) return { symbol: b[0] }
   return { reason: new Set(b.filter(Boolean)).size > 1 ? t('Die Werte gehören zu verschiedenen Märkten') : t('Kein Vergleichsindex für diesen Markt') }
 }
+
+/** Whether the SEC may have company data: US listings only (whether the firm files is known only after the fetch). */
+export const secEligible = (symbol: string): boolean => !isCrypto(symbol) && alpacaKnows(symbol)
 
 /** Whether the chosen price source has a value: stockRoute names Alpaca even for listings Alpaca does not carry. */
 function served(symbol: string, src: SourceChoice): boolean {
@@ -50,6 +53,11 @@ export function coverageOf(method: MethodId, symbols: string[], ctx: SourceChoic
     ? { part: 'forecast', state: 'full' }
     : { part: 'forecast', state: 'none', reason: t('Prognosemodell noch nicht geladen – einmal eine Prognose im Chart starten') }
   if (method === 'scenarios') return [...rows, forecast]
+  const company: CoverageRow = secEligible(symbols[0])
+    ? { part: 'company', state: 'full' }
+    : { part: 'company', state: 'none', reason: t('Firmendaten nur für Firmen mit US-Börsenmeldung (SEC)') }
+  // The balance-sheet check compares with nothing.
+  if (method === 'balance') return [...rows, company]
   const common = method === 'watchlist' ? commonBenchmark(symbols) : null
   const bench = common ? ('symbol' in common ? common.symbol : null) : benchmarkFor(symbols[0])
   rows.push(
@@ -59,6 +67,7 @@ export function coverageOf(method: MethodId, symbols: string[], ctx: SourceChoic
         ? { part: 'benchmark', symbol: bench, state: 'full' }
         : { part: 'benchmark', symbol: bench, state: 'none', reason: t('Die gewählte Kursquelle hat diesen Index nicht') }
   )
+  if (method === 'valuation') return [...rows, company]
   if (method !== 'risk' && method !== 'rating') return rows
   const s = symbols[0]
   const events: CoverageRow = isCrypto(s)
@@ -77,5 +86,5 @@ export function coverageOf(method: MethodId, symbols: string[], ctx: SourceChoic
   }
   rows.push(events)
   rows.push(ctx.hasFred ? { part: 'riskFree', state: 'full' } : { part: 'riskFree', state: 'none', reason: t('Kein FRED-Schlüssel: Kennzahlen ohne Zins') })
-  return method === 'rating' ? [...rows, forecast] : rows
+  return method === 'rating' ? [...rows, company, forecast] : rows
 }

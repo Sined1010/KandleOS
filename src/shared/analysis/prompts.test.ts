@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { addFact, newSheet } from './facts.ts'
-import { counterMessages, methodGuide, WEIGHING, writeMessages } from './prompts.ts'
+import { COMPANY_READING, counterMessages, methodGuide, WEIGHING, writeMessages } from './prompts.ts'
 
 test('each method has its own guide', () => {
   assert.notEqual(methodGuide('technical'), methodGuide('risk'))
@@ -62,4 +62,47 @@ test('rating guide defines the steps as the price direction', () => {
   const g = methodGuide('rating')
   assert.match(g, /KANDLEOS-RISK/)
   assert.match(g, /direction of the price itself/)
+})
+
+test('the rating guide weighs company figures only when the sheet has them, and never in money', () => {
+  const g = methodGuide('rating')
+  assert.match(g, /When the sheet has company figures/)
+  assert.match(g, /months/)
+  assert.match(g, /From the company figures compute nothing: no fair value, no value per share, no gap to the market cap in money or percent/)
+  // The counter-review keeps its own guide.
+  assert.doesNotMatch(counterMessages(newSheet('rating', ['AAPL'], 0, 'en'), 'x')[0].content, /fourth part/)
+})
+
+test('the rating and valuation guides and the rating counter-review read company figures by one rule, without a lean', () => {
+  assert.match(COMPANY_READING, /above the company's own history is the normal case/)
+  assert.match(COMPANY_READING, /only against the market reference/)
+  // Both directions: outside the middle half, above or below, is never alone a reason to sell nor to buy.
+  assert.match(COMPANY_READING, /above or below/)
+  assert.match(COMPANY_READING, /never alone a reason to sell/)
+  assert.match(COMPANY_READING, /nor alone a reason to buy/)
+  assert.match(COMPANY_READING, /negative net debt means more cash than debt/)
+  for (const g of [methodGuide('rating'), methodGuide('valuation')]) assert.ok(g.includes(COMPANY_READING), g)
+  // The counter-review states the rule itself, and only when the sheet has company figures.
+  const company = newSheet('rating', ['AAPL'], 0, 'en')
+  addFact(company, { label: 'Piotroski F-Score', value: 7, unit: 'count', source: 'SEC (10-K of 2025-02-10)', date: '2024-12-31' })
+  const counter = counterMessages(company, 'x')[0].content
+  assert.ok(counter.includes(COMPANY_READING), counter)
+  assert.match(counter, /From the company figures compute nothing/)
+  assert.doesNotMatch(counter, /as the guide above/)
+  const german = newSheet('rating', ['AAPL'], 0, 'de')
+  addFact(german, { label: 'Piotroski F-Score', value: 7, unit: 'count', source: 'SEC (10-K vom 2025-02-10)', date: '2024-12-31' })
+  assert.ok(counterMessages(german, 'x')[0].content.includes(COMPANY_READING))
+  // A coin, a German share, a bank (only the gap) and a US rating without company data get no company rule.
+  const coin = newSheet('rating', ['BTCUSDT'], 0, 'en')
+  addFact(coin, { label: 'RSI 14', value: 63.2, unit: 'ratio', source: 'Binance', date: '2026-12-10' })
+  const bank = newSheet('rating', ['JPM'], 0, 'en')
+  bank.gaps.push({ what: 'Balance-sheet check', reason: 'not meaningful for finance firms' })
+  const filings = newSheet('rating', ['AAPL'], 0, 'en')
+  addFact(filings, { label: 'Insider sales', value: 3, unit: 'count', source: 'SEC Form 4 (Finnhub)', date: '2026-12-10' })
+  for (const s of [coin, newSheet('rating', ['SAP.DE'], 0, 'de'), bank, filings, newSheet('thesis', ['AAPL'], 0, 'en')]) {
+    const c = counterMessages(s, 'x')[0].content
+    assert.ok(!c.includes(COMPANY_READING) && !/company figures/.test(c), s.symbols[0])
+  }
+  // Measuring the prompt before the company blocks come in: the rule can be asked for.
+  assert.ok(counterMessages(coin, '', true)[0].content.includes(COMPANY_READING))
 })

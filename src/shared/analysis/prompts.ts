@@ -1,6 +1,7 @@
 // What the model is told: the house rules for every report (figures only from the fact sheet, each with its id) and
 // what a good report of each method contains. The method guides follow the skills technical-analysis,
-// risk-assessment, performance-comparison, scenario-analysis and thesis-review of TradingAgents v1.0.2 (src/agents/builtin.generated.ts, Tauric
+// risk-assessment, performance-comparison, scenario-analysis and thesis-review (the rating's company part: the template
+// full-analysis) of TradingAgents v1.0.2 (src/agents/builtin.generated.ts, Tauric
 // Research, Apache-2.0), rewritten and shortened by KandleOS for figures that come from a fact sheet.
 import type { ChatMessage } from '../../main/llm.ts'
 import type { MethodId } from './coverage.ts'
@@ -17,6 +18,11 @@ const RATING_LINE = [
   'Replace each <…> with exactly one of its words, without the brackets, and the reason and risk placeholders with your sentences; keep these English words and the keys even in a German report; write both lines as plain text, without bold or list marks.',
   'The rating is an AI assessment, not investment advice. Give no price target and no position size.'
 ].join('\n')
+
+/** How to read company figures, word for word in the rating and valuation guides and the rating's counter-review; both directions, no lean. */
+export const COMPANY_READING =
+  'Reading the company figures: implied growth above the company\'s own history is the normal case, so judge it only against the market reference; a distance outside its middle half, above or below, is a point to weigh, not a verdict by itself: never alone a reason to sell, nor alone a reason to buy; negative net debt means more cash than debt.'
+const COMPANY_NO_MATH = 'From the company figures compute nothing: no fair value, no value per share, no gap to the market cap in money or percent.'
 
 const GUIDE: Record<MethodId, string> = {
   technical: [
@@ -55,12 +61,29 @@ const GUIDE: Record<MethodId, string> = {
   rating: [
     'Method: rating of one value that weighs technical analysis, risk and price scenarios together.',
     'Say where the three parts agree and where they disagree, and which weighs more; missing parts and a weak track record lower the confidence.',
+    'When the sheet has company figures (balance-sheet check, what the price implies), weigh them as a fourth part: the business and its figures (scores and ratios against their zones), how the market values it (the implied growth against the company\'s own history and the market reference), and the risks they show.',
+    'Company figures change over months, not days: they weigh more for a longer horizon than for weeks. Where the sheet lists company figures as missing, say so in the answer and what that leaves open.',
+    COMPANY_READING,
+    COMPANY_NO_MATH,
     RATING_LINE
   ].join('\n'),
   thesis: [
     'Method: counter-review of the draft analysis that follows the fact sheet.',
     'Make the strongest case against the draft. Run a pre-mortem: assume the analysis proved wrong after 20 trading days; why?',
     'Name what would break its thesis and which gaps (missing data, a weak track record) it covers over. Where it holds up, say so briefly instead of repeating it.'
+  ].join('\n'),
+  balance: [
+    'Method: balance-sheet check of one company from its SEC filings: Piotroski F-Score, Altman Z-Score, Beneish M-Score and ratios of debt, liquidity and interest cover.',
+    'The scores are hints, not verdicts: say what each one measures and read it against its zone limits on the sheet. Give the F-Score together with the points that could be tested (9, or 8 when one was not reported).',
+    'The M-Score is a statistical hint to look closer, never a finding of manipulation; where the sheet has its sentence, keep its meaning.',
+    'The scores and ratios describe the fiscal year of the last annual report; name its date. Only the market cap comes from the share price.'
+  ].join('\n'),
+  valuation: [
+    'Method: what the price implies, a reverse cash-flow calculation: the yearly growth of free cash flow, fading to a long-run rate, that today\'s market cap needs.',
+    'Read the implied growth only against the company\'s own history (lowest, middle and highest rolling three-year revenue growth, growth over three and five years) and against the market reference on the sheet: a distance to the middle means something only next to that reference.',
+    COMPANY_READING,
+    'Show how much it moves when the discount rate is one point lower or higher; write "one point" in words, as the sheet does.',
+    'Make no assumptions of your own and compute nothing: no fair value, no value per share, no price target, no gap to the market cap in money or percent. This describes what the price assumes, not a forecast.'
   ].join('\n')
 }
 
@@ -84,15 +107,21 @@ export function writeMessages(sheet: FactSheet): ChatMessage[] {
   ]
 }
 
-/** The counter role: the case against a draft, on the same fact sheet; the rating's ends with the weighing and its lines. */
-export function counterMessages(sheet: FactSheet, draft: string): ChatMessage[] {
+/** Company facts are the ones from an annual report (balance-sheet check, what the price implies), in either language. */
+const hasCompany = (sheet: FactSheet): boolean => sheet.facts.some((f) => /^SEC \(10-K /.test(f.source))
+
+/**
+ * The counter role: the case against a draft, on the same fact sheet; the rating's ends with the weighing and its lines.
+ * `company`: the reading rule for company figures, by default when the sheet has them (true to measure before they come).
+ */
+export function counterMessages(sheet: FactSheet, draft: string, company = hasCompany(sheet)): ChatMessage[] {
   const rules = [
     `You write a counter-review in ${language(sheet)} for ${sheet.symbols.join(', ')}, using only the fact sheet in the next message; the draft follows after the sheet in the same message.`,
     ...houseRules(sheet),
     '',
     methodGuide('thesis'),
     ...(sheet.method === 'rating'
-      ? ['', `Then add a section headed "${WEIGHING[sheet.lang]}" that weighs the draft against the case against it. After it, give the rating, reason and risk lines again, unchanged or changed.`, RATING_LINE]
+      ? ['', ...(company ? [COMPANY_READING, COMPANY_NO_MATH] : []), `Then add a section headed "${WEIGHING[sheet.lang]}" that weighs the draft against the case against it. After it, give the rating, reason and risk lines again, unchanged or changed.`, RATING_LINE]
       : [])
   ].join('\n')
   return [

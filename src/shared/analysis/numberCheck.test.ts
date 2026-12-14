@@ -322,3 +322,139 @@ test('scenario and rating sentences from real reports pass the check', () => {
     assert.deepEqual([r.untagged, r.mismatched], [1, 0])
   }
 })
+
+test('balance-sheet check sentences: scores with their ids, the F-Score out of 8 or 9 points, periods', () => {
+  const sheet = [fact(3, -2.48, 'ratio'), fact(4, 7, 'count'), fact(5, 8, 'count'), fact(6, 6, 'count')]
+  const pass: [string, 'de' | 'en'][] = [
+    ['Der M-Score liegt bei −2,48 [3].', 'de'],
+    ['The M-Score is −2.48 [3].', 'en'],
+    ['Der F-Score erreicht 7 von 9 Punkten [4].', 'de'],
+    ['The F-Score reaches 7 of 9 points [4].', 'en'],
+    ['The F-Score reaches 7 out of 9 points [4].', 'en'],
+    ['Der F-Score liegt bei 6 von 8 prüfbaren Punkten [6].', 'de'],
+    ['The F-Score is 6 of 8 testable points [6].', 'en'],
+    ['Der F-Score liegt bei 6 [6] von 8 [5] prüfbaren Punkten.', 'de'],
+    ['Die Kurse nach 60 Handelstagen zählen.', 'de'],
+    ['Prices after 120 trading days count.', 'en']
+  ]
+  for (const [text, lang] of pass) {
+    const r = checkNumbers(text, sheet, lang, ALLOWED.balance)
+    assert.deepEqual([r.untagged, r.mismatched], [0, 0], text)
+  }
+  // The id must fit the score (also 8 and 9, the totals); only the total right after "von"/"of" is exempt.
+  const marked: [string, 'de' | 'en', number][] = [
+    ['Der F-Score erreicht 5 von 9 Punkten [4].', 'de', 1],
+    ['Der F-Score erreicht 8 von 9 Punkten [4].', 'de', 1],
+    ['The F-Score reaches 8 of 9 points [4].', 'en', 1],
+    ['The F-Score reaches 9 of 9 points [4].', 'en', 1],
+    ['Der F-Score liegt bei 9 [4].', 'de', 0],
+    ['The F-Score is 9 [4].', 'en', 0],
+    ['Der F-Score liegt bei 9.', 'de', 1],
+    ['The F-Score is 9.', 'en', 1],
+    ['The F-Score reaches 7 of 10 points [4].', 'en', 2]
+  ]
+  for (const [text, lang, untagged] of marked) {
+    const r = checkNumbers(text, sheet, lang, ALLOWED.balance)
+    assert.ok(r.untagged + r.mismatched >= 1, text)
+    assert.equal(r.untagged, untagged, text)
+  }
+  assert.deepEqual(ALLOWED.balance, [])
+  assert.deepEqual(ALLOWED.valuation, [])
+})
+
+test('the F-Score in its common wordings passes, only next to its id or the points word', () => {
+  const score = (id: number, value: number, label = 'Piotroski F-Score'): Fact => ({ ...fact(id, value, 'count'), label })
+  const sheet = [fact(3, -2.48, 'ratio'), score(4, 7), score(5, 8, 'Piotroski F-Score: prüfbare Punkte'), fact(6, 7, 'count')]
+  const pass: [string, 'de' | 'en'][] = [
+    ['Der F-Score erreicht 7 von 9 möglichen Punkten [4].', 'de'],
+    ['Der F-Score erreicht 7 von möglichen 9 Punkten [4].', 'de'],
+    ['The F-Score reaches 7 out of a possible 9 points [4].', 'en'],
+    ['The F-Score reaches 7 out of a possible 9 [4].', 'en'],
+    ['The F-Score reaches 7 of 9 possible points [4].', 'en'],
+    ['Der F-Score liegt bei 7 [4] von 9.', 'de'],
+    ['Der F-Score liegt bei 7 [4] von 9 möglichen Punkten.', 'de'],
+    ['The F-Score is 7 [4] out of 9.', 'en'],
+    ['The F-Score is 7 [4] out of a possible 9.', 'en'],
+    ['Der F-Score liegt bei 7 von 9 [4].', 'de'],
+    ['The F-Score is 7 of 9 [4].', 'en'],
+    ['Der F-Score liegt bei 7/9 [4].', 'de'],
+    ['The F-Score is 7/9 [4].', 'en'],
+    ['The F-Score is 7 / 9 points [4].', 'en'],
+    // The total's own id is still checked.
+    ['Der F-Score liegt bei 7 [4] von 8 [5] prüfbaren Punkten.', 'de'],
+    ['The F-Score is 7 [4] of 8 [5] testable points.', 'en']
+  ]
+  for (const allowed of [ALLOWED.balance, ALLOWED.rating]) {
+    for (const [text, lang] of pass) {
+      const r = checkNumbers(text, sheet, lang, allowed)
+      assert.deepEqual([r.untagged, r.mismatched, r.text], [0, 0, text], text)
+    }
+  }
+  // Not next to a score: the id cites no F-Score, the score does not fit, no id at all, another total.
+  const marked: [string, 'de' | 'en'][] = [
+    ['Der Wert liegt bei 7 [6] von 9.', 'de'],
+    ['The value is 7 [6] out of 9.', 'en'],
+    ['Der Wert liegt bei 7 von 9 [6].', 'de'],
+    ['The value is 7/9 [6].', 'en'],
+    ['Der F-Score liegt bei 8 [4] von 9.', 'de'],
+    ['The F-Score is 8 [4] out of a possible 9.', 'en'],
+    ['Der F-Score liegt bei 6 von 9 [4].', 'de'],
+    ['The F-Score is 6/9 [4].', 'en'],
+    ['Der F-Score liegt bei 7/9.', 'de'],
+    ['The F-Score is 7/9.', 'en'],
+    ['Der F-Score liegt bei 12/9 [4].', 'de'],
+    ['The F-Score reaches 7 of 10 [4].', 'en'],
+    ['Der Wert liegt bei −2,48 [3] von 9.', 'de'],
+    // A wrong id on the total, and the testable count is no score.
+    ['Der F-Score liegt bei 7 [4] von 9 [5].', 'de'],
+    ['The F-Score is 7 [4] out of 9 [5].', 'en'],
+    ['Der F-Score liegt bei 8 von 8 [5] prüfbaren Punkten.', 'de'],
+    ['The F-Score is 8 of 8 [5] testable points.', 'en'],
+    ['The F-Score is 8/8 [5].', 'en']
+  ]
+  for (const [text, lang] of marked) {
+    const r = checkNumbers(text, sheet, lang, ALLOWED.balance)
+    assert.ok(r.untagged + r.mismatched >= 1, `${text} ${r.text}`)
+  }
+  assert.deepEqual(ALLOWED.balance, [])
+  assert.deepEqual(ALLOWED.valuation, [])
+})
+
+test('the market cap in billions, as models write it', () => {
+  const sheet = [fact(1, 3120.45, 'ratio')]
+  const pass: [string, 'de' | 'en'][] = [
+    ['Der Börsenwert liegt bei 3.120,45 Mrd. USD [1].', 'de'],
+    ['Der Börsenwert liegt bei 3.120 Mrd. USD [1].', 'de'],
+    ['Der Börsenwert liegt bei 3.120 Milliarden USD [1].', 'de'],
+    ['The market cap is 3,120.45 billion USD [1].', 'en']
+  ]
+  for (const [text, lang] of pass) {
+    const r = checkNumbers(text, sheet, lang, ALLOWED.balance)
+    assert.deepEqual([r.untagged, r.mismatched, r.text], [0, 0, text], text)
+  }
+  // The id must still fit, and a sentence ending in "Mrd." keeps its clause end.
+  assert.equal(checkNumbers('Der Börsenwert liegt bei 2.900 Mrd. USD [1].', sheet, 'de', ALLOWED.balance).untagged, 1)
+  assert.equal(checkNumbers('Er liegt bei 3.120 Mrd. Danach [1] kommt nichts.', sheet, 'de', ALLOWED.balance).untagged, 1)
+})
+
+test('an F-Score out of its total without an id is untagged, also where 1 and 5 are allowed figures (rating)', () => {
+  const sheet = [fact(4, 7, 'count'), fact(5, 8, 'count')]
+  const wrong: [string, 'de' | 'en'][] = [
+    ['Der F-Score liegt bei 5 von 9 Punkten.', 'de'],
+    ['Der F-Score liegt bei 1 von 8 prüfbaren Punkten.', 'de'],
+    ['The F-Score is 1 out of 9 points.', 'en'],
+    ['The F-Score is 5 of 8 testable points.', 'en'],
+    ['Der F-Score liegt bei 7 von 9 Punkten.', 'de'],
+    ['The F-Score is 7 of 9 points.', 'en']
+  ]
+  for (const allowed of [ALLOWED.rating, ALLOWED.balance]) {
+    for (const [text, lang] of wrong) {
+      const r = checkNumbers(text, sheet, lang, allowed)
+      assert.deepEqual([r.untagged, r.mismatched], [1, 0], `${text} ${r.text}`)
+    }
+    for (const [text, lang] of [['Der F-Score liegt bei 7 von 9 Punkten [4].', 'de'], ['The F-Score is 7 out of 9 points [4].', 'en']] as const) {
+      const r = checkNumbers(text, sheet, lang, allowed)
+      assert.deepEqual([r.untagged, r.mismatched], [0, 0], text)
+    }
+  }
+})

@@ -1,0 +1,56 @@
+import { test, afterEach } from 'node:test'
+import assert from 'node:assert/strict'
+import { setHttp, fetchHttp } from '../http.ts'
+import { secJson, secUserAgent, type SecCache, type SecOpts } from './client.ts'
+
+afterEach(() => setHttp(fetchHttp))
+
+const reply = (status: number, body: unknown) => ({ status, ok: status < 300, json: async () => body, text: async () => JSON.stringify(body), setCookies: [] })
+const now = { t: 1_000_000 }
+const memCache = (): SecCache & { m: Map<string, { savedAt: number; body: string }>; writes: string[] } => {
+  const m = new Map<string, { savedAt: number; body: string }>()
+  const writes: string[] = []
+  return { m, writes, read: async (k) => m.get(k) ?? null, write: async (k, b) => void (writes.push(k), m.set(k, { savedAt: now.t, body: b })) }
+}
+const opts = (cache: SecCache, clock = now): SecOpts & { clock: { t: number } } => ({
+  cache,
+  now: () => clock.t,
+  version: '1.1.0',
+  sleep: async (ms) => void (clock.t += ms),
+  clock
+})
+
+test('secUserAgent', () => {
+  assert.equal(secUserAgent('1.1.0'), 'KandleOS/1.1.0 (contact@example.com)')
+  assert.equal(secUserAgent('1.1.0', 'a@b.c'), 'KandleOS/1.1.0 (a@b.c)')
+})
+
+test('secJson sends the User-Agent and caches; a fresh entry needs no request, an old one does', async () => {
+  let agent = ''
+  let n = 0
+  setHttp(async (_u, init) => ((agent = init.headers?.['User-Agent'] ?? ''), n++, reply(200, { a: n })))
+  const c = memCache()
+  const o = opts(c)
+  assert.deepEqual(await secJson('https://data.sec.gov/x.json', 1000, o), { a: 1 })
+  assert.equal(agent, 'KandleOS/1.1.0 (contact@example.com)')
+  assert.deepEqual(await secJson('https://data.sec.gov/x.json', 1000, o), { a: 1 })
+  assert.equal(n, 1)
+  c.m.set([...c.m.keys()][0], { savedAt: o.clock.t - 5000, body: '{"a":0}' })
+  assert.deepEqual(await secJson('https://data.sec.gov/x.json', 1000, o), { a: 2 })
+  assert.equal(c.writes.length, 2)
+  assert.ok(c.writes.every((k) => /^[a-z0-9-]+$/.test(k)))
+})
+
+test('secJson throws on an HTTP error', async () => {
+  setHttp(async () => reply(404, {}))
+  await assert.rejects(secJson('https://data.sec.gov/y.json', 1000, opts(memCache())), /SEC HTTP 404/)
+})
+
+test('25 parallel requests: at most 10 per second', async () => {
+  const o = opts(memCache())
+  const times: number[] = []
+  setHttp(async () => (times.push(o.clock.t), reply(200, {})))
+  await Promise.all(Array.from({ length: 25 }, (_, i) => secJson(`https://data.sec.gov/p${i}.json`, 1000, o)))
+  assert.equal(times.length, 25)
+  for (const t0 of times) assert.ok(times.filter((t) => t >= t0 && t < t0 + 1000).length <= 10)
+})

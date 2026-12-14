@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { netError, setHttp } from './http.ts'
 import { t } from '../shared/i18n.ts'
-import { finnhubCheck, setStockSource, stockQuotes } from './stocks.ts'
+import { finnhubCheck, setStockSource, splitFactorFor, splitFactorOf, stockQuotes, yahooSplitFactor } from './stocks.ts'
 
 const KEY = 'abcdefghij1234567890'
 // Tuesday 2026-11-24 15:00 UTC = 10:00 in New York, regular session.
@@ -55,4 +55,41 @@ test('the phone offline counts as a source error too (its native HTTP fails with
   })
   setStockSource('yahoo')
   assert.equal((await stockQuotes(['SAP.DE'])).error, t('Keine Internetverbindung'))
+})
+
+const splits = (...s: [number, number, number][]) => ({
+  chart: { result: [{ events: { splits: Object.fromEntries(s.map(([date, numerator, denominator]) => [date, { date, numerator, denominator }])) } }] }
+})
+const JUN10 = Date.UTC(2024, 5, 10, 13, 30) / 1000
+
+test('yahooSplitFactor multiplies the splits after the day', async () => {
+  setHttp(async () => reply(200, splits([JUN10, 10, 1])))
+  assert.equal(await yahooSplitFactor('NVDA', '2024-05-01'), 10)
+  setHttp(async () => reply(200, splits([JUN10, 2, 1], [JUN10 + 86400 * 30, 3, 1])))
+  assert.equal(await yahooSplitFactor('NVDA', '2024-05-01'), 6)
+})
+
+test('yahooSplitFactor is 1 without a split, and ignores a split on or before the day', async () => {
+  setHttp(async () => reply(200, { chart: { result: [{}] } }))
+  assert.equal(await yahooSplitFactor('NVDA', '2024-05-01'), 1)
+  setHttp(async () => reply(200, splits([JUN10, 10, 1])))
+  assert.equal(await yahooSplitFactor('NVDA', '2024-06-10'), 1)
+})
+
+test('splitFactorFor knows Alpaca and Yahoo only', () => {
+  assert.equal(typeof splitFactorFor('Alpaca'), 'function')
+  assert.equal(typeof splitFactorFor('Yahoo'), 'function')
+  assert.equal(splitFactorFor('Finnhub'), null)
+})
+
+test('splitFactorOf: a source that cannot tell is a gap, asked without a request', async () => {
+  setHttp(async () => { throw new Error('no request expected') })
+  assert.deepEqual(await splitFactorOf('AAPL', '2024-06-10', 'Finnhub'), { what: t('Splits'), reason: t('Splits nicht bekannt') })
+})
+
+test('yahooSplitFactor names a failed request with the neutral text, never the raw error', async () => {
+  setHttp(async () => reply(503, {}))
+  assert.deepEqual(await yahooSplitFactor('NVDA', '2024-05-01'), { what: t('Splits'), reason: t('Quelle hat nicht geantwortet') })
+  setHttp(async () => { throw new Error('ECONNRESET') })
+  assert.deepEqual(await yahooSplitFactor('NVDA', '2024-05-01'), { what: t('Splits'), reason: t('Quelle hat nicht geantwortet') })
 })

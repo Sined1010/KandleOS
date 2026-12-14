@@ -8,9 +8,12 @@ import { dailyCandles, riskFree } from '../data/analysisData'
 import { binanceDaily } from '../data/binance'
 import type { Http } from '../data/http'
 import { symbolEvents } from '../data/events/symbolEvents'
-import { stockCandles, stockSourceNow } from '../data/stocks'
+import { conceptCompany } from '../data/sec/company'
+import type { SecOpts } from '../data/sec/client'
+import { splitFactorOf, stockCandles, stockSourceNow } from '../data/stocks'
+import { tenYear } from '../data/treasury'
 import { daysBack as daysBackOf } from '../shared/analysis/asof'
-import { bookSummary, type BookKind, type BookView } from '../shared/analysis/book'
+import { bookSummary, horizonsOf, type BookKind, type BookView } from '../shared/analysis/book'
 import { coverageOf, type MethodId } from '../shared/analysis/coverage'
 import { WATCH_MAX } from '../shared/analysis/watchlist'
 import { getLang, t } from '../shared/i18n'
@@ -21,11 +24,12 @@ import { checkRunRequest, checkSaved, FOLDER_ID_RE, METHODS, runAnalysis, settle
 import { writeFileAtomic } from './atomicFile'
 import { finnhubKey } from './keys'
 import { createBook, type Book } from './decisionsFile'
+import { fileCache } from './secCache'
 import { archive } from './archive'
 import { listRuns, runDir, saveRunIfNew, watchDir } from './analysisFiles'
 import { importBatch, noSourceIds } from './phoneImport'
 import { forecast, modelReady } from './forecast'
-import { chat, chatTools, waitForPause } from './llm'
+import { chat, chatTools, contextLength, waitForPause } from './llm'
 import { createToolModels, PROBE, PROBE_TOOL, probeMessages } from './toolModels'
 
 /** Root of the saved runs; backup.ts reads it too. */
@@ -50,6 +54,9 @@ const longWait: Http = async (url, init) => {
 
 // Where the daily candles come from.
 const load = { stock: (s: string) => stockCandles(s, '1D', finnhubKey(), false), binance: binanceDaily }
+
+// The SEC answers, cached apart from the saved runs: never in a backup or the phone sync (backup.ts reads analysisRoot only).
+const secOpts = (): SecOpts => ({ cache: fileCache(join(app.getPath('userData'), 'sec')), now: () => Date.now(), version: app.getVersion() })
 
 const books = new Map<BookKind, Book>()
 
@@ -115,7 +122,11 @@ async function run(reqArg: unknown, onStep: (s: Step) => void, by: string): Prom
       // Only read: an analysis never writes into the forecast archive.
       record: (k) => archive().summary(k).then((r) => r[k] ?? null),
       saved,
-      book
+      book,
+      company: (symbol) => conceptCompany(symbol, secOpts()),
+      tenYear: (asOf) => tenYear(asOf, app.getVersion()),
+      splitFactor: splitFactorOf,
+      contextLength
     })
     const dir = runDir(analysisRoot(), a)
     await mkdir(dir, { recursive: true })
@@ -175,7 +186,8 @@ export async function bookView(kind: unknown): Promise<BookView> {
   const data = await book(kind).read()
   const closed = new Set([...data.settled, ...data.dropped].map((r) => `${r.id}#${r.h}`))
   const hasFinnhub = !!finnhubKey()
-  const open = (id: string) => !closed.has(`${id}#5`) || !closed.has(`${id}#20`)
+  const byId = new Map(data.entries.map((e) => [e.id, e]))
+  const open = (id: string) => horizonsOf(byId.get(id)!).some((h) => !closed.has(`${id}#${h}`))
   return { ...data, rows: bookSummary(data.entries, data.settled), noSource: noSourceIds(data.entries, open, (s) => pcSources(s, hasFinnhub)) }
 }
 
@@ -206,7 +218,7 @@ export async function settleView(kind: unknown): Promise<BookView> {
 }
 
 export async function giveUp(kind: unknown, id: unknown): Promise<boolean> {
-  return isKind(kind) && typeof id === 'string' && SOURCE_ID_RE.test(id) ? book(kind).giveUp(id) : false
+  return isKind(kind) && typeof id === 'string' && SOURCE_ID_RE.test(id) ? book(kind).giveUp(id, Date.now() / 1000) : false
 }
 
 export function registerAnalysisIpc(): void {

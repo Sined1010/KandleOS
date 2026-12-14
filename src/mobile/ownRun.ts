@@ -2,7 +2,10 @@
 // own key, no forecast model, no FRED key, and a book it only adds to. api.ts loads this file on first use.
 import { dailyCandles, riskFree } from '../data/analysisData.ts'
 import { binanceDaily } from '../data/binance.ts'
-import { stockCandles } from '../data/stocks.ts'
+import type { SecCache } from '../data/sec/client.ts'
+import { conceptCompany } from '../data/sec/company.ts'
+import { splitFactorOf, stockCandles } from '../data/stocks.ts'
+import { tenYear } from '../data/treasury.ts'
 import { bookSummary, type BookView } from '../shared/analysis/book.ts'
 import { coverageOf, type MethodId, type SourceChoice } from '../shared/analysis/coverage.ts'
 import { getLang, t } from '../shared/i18n.ts'
@@ -23,6 +26,8 @@ export interface OwnOpts {
   onStep(s: Step): void
   /** Counted by chat and chatTools: a failed run returns no tokens, but they are billed. */
   used: { in: number; out: number }
+  /** The SEC answers in the app's files (secCache.ts). */
+  secCache: SecCache
   /** KandleNative.keepScreenOn: with the screen off the app has no internet. */
   screen?: (on: boolean) => Promise<void>
 }
@@ -68,6 +73,11 @@ export function ownDeps(o: OwnOpts): RunDeps {
     onStep: (s) => o.onStep(s),
     cancelled: o.cancelled,
     appVersion: __APP_VERSION__,
+    company: (symbol) => conceptCompany(symbol, { cache: o.secCache, now: () => Date.now(), version: __APP_VERSION__ }),
+    tenYear: (asOf) => tenYear(asOf, __APP_VERSION__),
+    splitFactor: splitFactorOf,
+    // runOwn takes cloud providers only: no local server to ask.
+    contextLength: async () => null,
     writesBook: false,
     noModelReason: t('Nur mit dem PC möglich')
   }
@@ -123,5 +133,6 @@ export async function ownBook(store: OwnStore, kind: unknown): Promise<BookView>
   return { ...data, rows: bookSummary(data.entries, data.settled) }
 }
 
-export const ownGiveUp = (store: OwnStore, kind: unknown, id: unknown): Promise<boolean> =>
-  isKind(kind) && typeof id === 'string' && SOURCE_ID_RE.test(id) ? store.book(kind).giveUp(id) : Promise.resolve(false)
+/** `now` in Unix seconds, the phone's own clock (never one sent in). */
+export const ownGiveUp = (store: OwnStore, kind: unknown, id: unknown, now = Date.now() / 1000): Promise<boolean> =>
+  isKind(kind) && typeof id === 'string' && SOURCE_ID_RE.test(id) ? store.book(kind).giveUp(id, now) : Promise.resolve(false)

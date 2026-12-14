@@ -11,7 +11,7 @@ import {
 import { drawingsKey, reloadDrawings, withoutAlarmEnds, type SavedChart } from '../lib/charts'
 import { rangeById, type RangeId } from '../lib/ranges'
 import { moveSymbolTo, type WatchSort } from '../lib/watchlist'
-import { LMSTUDIO_URL, OLLAMA_URL, type AnalystId, type ProviderId } from '../../../shared/agents'
+import { LMSTUDIO_URL, LOCAL_CONTEXT, OLLAMA_URL, type AnalystId, type ProviderId } from '../../../shared/agents'
 import { t, type Lang } from '../../../shared/i18n'
 import { alarmClock, checkAlarm, dropAlarmsOf, dropAlarmsOfTab, isArmed, mergeTriggered, newLineAlarm, nextRound, restartLine, seenFired, seenOnLoad, type Alarm, type NativeTrigger } from '../../../shared/alarms'
 import { endAhead, lineMoved, lineParts } from '../../../shared/lineAlarm'
@@ -98,6 +98,8 @@ export interface AgentsConfig {
   ollamaUrl: string
   /** LM Studio's local server (shared/agents.ts LMSTUDIO_URL by default). */
   lmstudioUrl: string
+  /** Own analysis: the context length a local model is loaded with, when its server does not report it (shared/agents.ts LOCAL_CONTEXT). */
+  localContext: number
 }
 
 /** One chart tab; the active one is mirrored in the store's symbol, timeframe and range. */
@@ -589,7 +591,8 @@ export const useStore = create<State>()(
         analysts: ['market', 'social', 'news', 'fundamentals'],
         debateRounds: 1,
         ollamaUrl: OLLAMA_URL,
-        lmstudioUrl: LMSTUDIO_URL
+        lmstudioUrl: LMSTUDIO_URL,
+        localContext: LOCAL_CONTEXT.standard
       },
       setAgentsConfig: (patch) => set((s) => ({ agentsConfig: { ...s.agentsConfig, ...patch } })),
       phoneAi: null,

@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
-import { canGiveUp, type BookKind, type BookView } from '../../../../shared/analysis/book'
+import { canGiveUp, FUNDAMENTALS_KEY, givesUpAll, horizonsOf, type BookEntry, type BookKind, type BookView, type H } from '../../../../shared/analysis/book'
 import { RATING_LABEL } from '../../../../shared/analysis/rating'
 import { directionSummary, type Direction } from '../../../../shared/analysis/simple'
 import { locale, msg, t } from '../../../../shared/i18n'
@@ -49,10 +49,13 @@ export default function Book({ running }: { running: boolean }) {
   // A run settles the book itself (and adds to it): no settling of our own meanwhile, a reload after it.
   useEffect(() => load(kind, !running), [running, route]) // eslint-disable-line react-hooks/exhaustive-deps -- reloads on start and end of a run
 
-  const giveUp = async (id: string) => {
-    if (!(await ask(t('Eintrag aufgeben? Er wird dann nie abgerechnet.'), t('Aufgeben')))) return
+  const giveUp = async (e: BookEntry) => {
+    const text = givesUpAll(e, openOf(e), Date.now() / 1000)
+      ? t('Eintrag aufgeben? Er wird dann nie abgerechnet.')
+      : t('Abgelaufene Fristen aufgeben? Sie werden dann nie abgerechnet. Spätere Fristen werden weiter abgerechnet.')
+    if (!(await ask(text, t('Aufgeben')))) return
     try {
-      await window.api.analysis.giveUp(kind, id)
+      await window.api.analysis.giveUp(kind, e.id)
     } catch (e) {
       setError(ipcError(e))
       return
@@ -60,17 +63,20 @@ export default function Book({ running }: { running: boolean }) {
     load(kind, false)
   }
 
-  const settled = (id: string, h: 5 | 20) => book?.settled.find((x) => x.id === id && x.h === h)
-  const dropped = (id: string, h: 5 | 20) => book?.dropped.find((d) => d.id === id && d.h === h)
-  const open = (id: string, h: 5 | 20) => !settled(id, h) && !dropped(id, h)
+  const settled = (id: string, h: H) => book?.settled.find((x) => x.id === id && x.h === h)
+  const dropped = (id: string, h: H) => book?.dropped.find((d) => d.id === id && d.h === h)
+  const open = (id: string, h: H) => !settled(id, h) && !dropped(id, h)
+  const openOf = (e: BookEntry) => horizonsOf(e).filter((h) => open(e.id, h))
   const now = Date.now() / 1000
-  const result = (id: string, h: 5 | 20) => {
+  const result = (id: string, h: H) => {
     const s = settled(id, h)
     if (s) return s.excess !== null ? t('Überrendite {v}', { v: formatChange(s.excess) }) : `${formatChange(s.ret)} ${t('ohne Index')}`
     const d = dropped(id, h)
     return d ? (d.manual ? t('von Hand aufgegeben') : t('nicht abrechenbar')) : t('offen')
   }
   const dirs = book ? directionSummary(book) : []
+  // The company data group has 60 and 120 days too: their columns only when it is there.
+  const long = !!book?.rows.some((r) => r.basis === FUNDAMENTALS_KEY)
 
   return (
     <div>
@@ -124,7 +130,7 @@ export default function Book({ running }: { running: boolean }) {
                     <th rowSpan={2} className="align-bottom font-normal">
                       {t('Bewertung')}
                     </th>
-                    <th colSpan={2} className="font-normal">
+                    <th colSpan={long ? 4 : 2} className="font-normal">
                       {t('Ø Überrendite')}
                     </th>
                     <th className="font-normal">{t('Ø Rendite')}</th>
@@ -132,6 +138,8 @@ export default function Book({ running }: { running: boolean }) {
                   <tr>
                     <th className="font-normal">{t('{h} T.', { h: fixed(5, 0) })}</th>
                     <th className="font-normal">{t('{h} T.', { h: fixed(20, 0) })}</th>
+                    {long && <th className="font-normal">{t('{h} T.', { h: fixed(60, 0) })}</th>}
+                    {long && <th className="font-normal">{t('{h} T.', { h: fixed(120, 0) })}</th>}
                     <th className="font-normal">{t('{h} T. ohne Index', { h: fixed(20, 0) })}</th>
                   </tr>
                 </thead>
@@ -141,7 +149,7 @@ export default function Book({ running }: { running: boolean }) {
                       {/* Rows come sorted by basis: its label once, full width, above its ratings. */}
                       {r.basis !== book.rows[i - 1]?.basis && (
                         <tr>
-                          <td colSpan={4} className="whitespace-normal break-words pt-1.5 text-muted">
+                          <td colSpan={long ? 6 : 4} className="whitespace-normal break-words pt-1.5 text-muted">
                             {basisText(r.basis)}
                           </td>
                         </tr>
@@ -156,6 +164,23 @@ export default function Book({ running }: { running: boolean }) {
                           {avg(r.excess20, r.n20)}
                           {count(r.n20)}
                         </td>
+                        {long && (r.basis === FUNDAMENTALS_KEY ? (
+                          <>
+                            <td>
+                              {avg(r.excess60, r.n60)}
+                              {count(r.n60)}
+                            </td>
+                            <td>
+                              {avg(r.excess120, r.n120)}
+                              {count(r.n120)}
+                            </td>
+                          </>
+                        ) : (
+                          <>
+                            <td />
+                            <td />
+                          </>
+                        ))}
                         <td>
                           {avg(r.abs20, r.nAbs20)}
                           {count(r.nAbs20)}
@@ -179,10 +204,12 @@ export default function Book({ running }: { running: boolean }) {
                   </span>
                   <span className="text-muted">
                     {' '}
-                    · {t('{h} Tage', { h: fixed(5, 0) })}: {result(e.id, 5)} · {t('{h} Tage', { h: fixed(20, 0) })}: {result(e.id, 20)}
+                    {horizonsOf(e)
+                      .map((h) => `· ${t('{h} Tage', { h: fixed(h, 0) })}: ${result(e.id, h)}`)
+                      .join(' ')}
                   </span>
-                  {canGiveUp(e, ([5, 20] as const).filter((h) => open(e.id, h)), now) && (
-                    <button onClick={() => void giveUp(e.id)} disabled={running} className={`ml-1.5 ${GHOST} py-0 text-[11px]`}>
+                  {canGiveUp(e, openOf(e), now) && (
+                    <button onClick={() => void giveUp(e)} disabled={running} className={`ml-1.5 ${GHOST} py-0 text-[11px]`}>
                       {t('Eintrag aufgeben')}
                     </button>
                   )}

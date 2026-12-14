@@ -1,6 +1,7 @@
 import { http } from './http.ts'
 import { aggregate } from '../shared/candles.ts'
 import { firstWhole, sectionWindow } from '../shared/history.ts'
+import type { Gap } from '../shared/analysis/asof.ts'
 import { t } from '../shared/i18n.ts'
 import { phaseAt, sessionOpen } from '../shared/market.ts'
 import { cleanName } from '../shared/names.ts'
@@ -125,7 +126,14 @@ const DAYS: Record<Timeframe, number> = {
 
 const toCandle = (b: any): Candle => ({ time: Date.parse(b.t) / 1000, open: b.o, high: b.h, low: b.l, close: b.c, volume: b.v })
 
-async function bars(symbol: string, timeframe: string, start: Date, feed: 'sip' | 'iex', end?: Date): Promise<Candle[]> {
+async function bars(
+  symbol: string,
+  timeframe: string,
+  start: Date,
+  feed: 'sip' | 'iex',
+  end?: Date,
+  adjustment: 'split' | 'raw' = 'split'
+): Promise<Candle[]> {
   const out: Candle[] = []
   let page: string | undefined
   // Pages of up to 10,000 bars, newest first: Alpaca may send smaller pages, and if the pages run out, only the
@@ -134,7 +142,7 @@ async function bars(symbol: string, timeframe: string, start: Date, feed: 'sip' 
     const d = await request(
       `${DATA}/stocks/bars?symbols=${encodeURIComponent(symbol)}&timeframe=${timeframe}&start=${start.toISOString()}` +
         (end ? `&end=${end.toISOString()}` : '') +
-        `&limit=10000&sort=desc&adjustment=split&feed=${feed}` +
+        `&limit=10000&sort=desc&adjustment=${adjustment}&feed=${feed}` +
         (page ? `&page_token=${encodeURIComponent(page)}` : '')
     )
     out.push(...(d.bars?.[symbol] ?? []).map(toCandle))
@@ -276,6 +284,26 @@ export async function alpacaSearch(query: string): Promise<SearchResult[]> {
 
 /** Loads the asset list ahead of the first search. */
 export const warmAlpaca = (): void => void assetList().catch(() => {})
+
+/** Product of all splits after `day` (YYYY-MM-DD): the raw close over the split-adjusted close of the last bar up to that day. */
+export async function alpacaSplitFactor(symbol: string, day: string): Promise<number | Gap> {
+  const what = t('Splits')
+  try {
+    if (!alpacaKnows(symbol)) throw notListed(symbol)
+    const end = new Date(`${day}T23:59:59Z`)
+    const start = new Date(end.getTime() - 8 * 86400_000)
+    const [raw, adj] = await Promise.all(
+      (['raw', 'split'] as const).map((a) => bars(ticker(symbol), '1Day', start, 'sip', end, a))
+    )
+    const r = raw[raw.length - 1]
+    const a = adj[adj.length - 1]
+    if (!r || !a || r.time !== a.time || !(r.close > 0) || !(a.close > 0)) return { what, reason: t('Splits nicht bekannt') }
+    return Math.round((r.close / a.close) * 1e4) / 1e4
+  } catch {
+    // The raw error is untranslated and may carry a status code or a local path.
+    return { what, reason: t('Quelle hat nicht geantwortet') }
+  }
+}
 
 /** The asset entry (name, CUSIP) of a US stock or ETF. */
 export async function alpacaAsset(symbol: string): Promise<Asset | undefined> {

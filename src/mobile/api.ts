@@ -30,6 +30,7 @@ import { capHttp } from './capHttp'
 import { usePcStatus } from '../renderer/src/lib/pcStatus'
 import { tell } from './MessageBox'
 import { appFiles } from './files'
+import { secCache } from './secCache'
 import { KandleNative } from './native'
 import { readStore, writeAtomic } from './storeFile'
 import { cancelsPc, chooseRoute, keptRoute, runPath, useAiRoute } from './aiRoute'
@@ -163,6 +164,7 @@ export async function createMobileApi(): Promise<Api> {
         cancelled: () => cancelOwn,
         onStep: (s: Step) => steps.forEach((cb) => cb(s)),
         used: { in: 0, out: 0 },
+        secCache: secCache(appFiles),
         // async: a synchronous throw of the plugin must not replace the run's result.
         screen: async (on: boolean) => KandleNative.keepScreenOn({ on })
       }

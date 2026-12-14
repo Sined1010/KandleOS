@@ -1,7 +1,7 @@
 import { BrainCircuit, ChevronDown, ChevronRight, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { NewAnalysis, RunRequest, Step } from '../../../../main/analysisRun'
-import { modelsFor, providerById, serverUrlOf } from '../../../../shared/agents'
+import { localContextOf, modelsFor, providerById, serverUrlOf } from '../../../../shared/agents'
 import { costText, startLine } from '../../../../shared/analysis/cost'
 import type { CoverageRow, MethodId } from '../../../../shared/analysis/coverage'
 import { HORIZON_LABEL } from '../../../../shared/analysis/rating'
@@ -136,7 +136,7 @@ export default function AiAnalysisPanel({ symbol, open, replayTime, onClose }: {
     setPickedId(null)
     setStep('data')
     try {
-      const a = await window.api.analysis.run({ ...req, provider, model, calibrate, ...(asOf !== undefined && replay ? { asOf, book: 'replay' as const } : test ? { book: 'test' as const } : {}), ...(config.followUp !== false ? {} : { followUp: false }), ...(!ownWay && serverUrlOf(config)) })
+      const a = await window.api.analysis.run({ ...req, provider, model, calibrate, ...(asOf !== undefined && replay ? { asOf, book: 'replay' as const } : test ? { book: 'test' as const } : {}), ...(config.followUp !== false ? {} : { followUp: false }), ...(!ownWay && { ...serverUrlOf(config), localContext: localContextOf(config) }) })
       // A folder run is listed under its folder, not this symbol: the tabs show it.
       if (mine() && !a.folderId) {
         if (a.method === 'rating') setFinished(a)

@@ -1,5 +1,6 @@
 import { http, type HttpRes } from './http.ts'
-import { alpacaAsset, alpacaCandles, alpacaHasKeys, alpacaQuotes, alpacaSearch, warmAlpaca } from './alpaca.ts'
+import { alpacaAsset, alpacaCandles, alpacaHasKeys, alpacaQuotes, alpacaSearch, alpacaSplitFactor, warmAlpaca } from './alpaca.ts'
+import { asOfDay, type Gap } from '../shared/analysis/asof.ts'
 import { isinFromCusip, looksLikeWkn, warmXetra, xetraOfWkn, wikidataIsin, wknOf, xetraIds } from './isin.ts'
 import { matchCoins, mergeHits, withPrices } from '../shared/search.ts'
 import { periodIndex, timeZoneForSymbol } from '../shared/calendar.ts'
@@ -296,6 +297,37 @@ async function yahooCandles(symbol: string, tf: Timeframe, extended = false, bef
   const candles = before === undefined && interval.endsWith('m') ? snapLast(out, parseInt(interval) * 60) : out
   return { candles, currency: r.meta?.currency ?? '', timezone, provider: 'yahoo' }
 }
+
+/** Product of all splits strictly after `day` (YYYY-MM-DD, New York) from Yahoo's chart events. */
+export async function yahooSplitFactor(symbol: string, day: string): Promise<number | Gap> {
+  const what = t('Splits')
+  try {
+    const d = await getJson(
+      `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=1d` +
+        `&period1=${Math.floor(Date.parse(day) / 1000)}&period2=${Math.floor(Date.now() / 1000)}&events=split`
+    )
+    const r = d.chart?.result?.[0]
+    if (!r) return { what, reason: t('Splits nicht bekannt') }
+    let factor = 1
+    for (const s of Object.values(r.events?.splits ?? {}) as any[]) {
+      if (!(s?.numerator > 0) || !(s?.denominator > 0) || typeof s.date !== 'number') continue
+      if (asOfDay(s.date, 'America/New_York') > day) factor *= s.numerator / s.denominator
+    }
+    return Math.round(factor * 1e4) / 1e4
+  } catch {
+    // The raw error is untranslated and may carry a status code or a local path.
+    return { what, reason: t('Quelle hat nicht geantwortet') }
+  }
+}
+
+/** The split-factor fetcher for the source a price series came from (Daily.source), if it can tell. */
+export function splitFactorFor(source: string): ((symbol: string, day: string) => Promise<number | Gap>) | null {
+  return source === 'Alpaca' ? alpacaSplitFactor : source === 'Yahoo' ? yahooSplitFactor : null
+}
+
+/** RunDeps.splitFactor for PC and phone: a source that cannot tell (Finnhub) gives a gap, never a factor of 1. */
+export const splitFactorOf = (symbol: string, day: string, source: string): Promise<number | Gap> =>
+  splitFactorFor(source)?.(symbol, day) ?? Promise.resolve({ what: t('Splits'), reason: t('Splits nicht bekannt') })
 
 export async function stockCandles(
   symbolArg: unknown,

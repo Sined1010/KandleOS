@@ -173,13 +173,13 @@ test('analysis.available is true when the deps exist', async () => {
   assert.equal(await createRemoteOps(deps({ analysis: analysisDeps().analysis }))('analysis.available', null, 'dev'), true)
 })
 
-test('analysis.start takes provider, model, server and follow-up from the PC', async () => {
+test('analysis.start takes provider, model, server, follow-up and context length from the PC', async () => {
   const { calls, analysis } = analysisDeps()
-  const config = { provider: 'ollama', models: {}, followUp: false, ollamaUrl: 'http://localhost:11434' }
+  const config = { provider: 'ollama', models: {}, followUp: false, ollamaUrl: 'http://localhost:11434', localContext: 32000 }
   const op = createRemoteOps(deps({ analysis, agents: { ...deps().agents, config: () => config } }))
-  const phone = { method: 'single', symbols: ['AAPL'], sourceId: 's1', folderId: 'f1', provider: 'openai', model: 'x', serverUrl: 'http://evil', ollamaUrl: 'http://evil', asOf: 1, book: 'replay', followUp: true, calibrate: false }
+  const phone = { method: 'single', symbols: ['AAPL'], sourceId: 's1', folderId: 'f1', provider: 'openai', model: 'x', serverUrl: 'http://evil', ollamaUrl: 'http://evil', asOf: 1, book: 'replay', followUp: true, calibrate: false, localContext: 262144, companyData: false }
   assert.deepEqual(await op('analysis.start', phone, 'phone-1'), { started: 7 })
-  assert.deepEqual(calls, [['start', { method: 'single', symbols: ['AAPL'], sourceId: 's1', folderId: 'f1', provider: 'ollama', model: 'glm-4.7-flash:latest', serverUrl: 'http://localhost:11434', followUp: false, calibrate: true }, 'phone-1']])
+  assert.deepEqual(calls, [['start', { method: 'single', symbols: ['AAPL'], sourceId: 's1', folderId: 'f1', provider: 'ollama', model: 'glm-4.7-flash:latest', serverUrl: 'http://localhost:11434', followUp: false, localContext: 32000, calibrate: true }, 'phone-1']])
 })
 
 test('analysis.start leaves follow-up out unless the PC turned it off, and lets book test through', async () => {
@@ -192,6 +192,8 @@ test('analysis.start leaves follow-up out unless the PC turned it off, and lets 
   assert.equal('followUp' in a, false)
   assert.equal(a.calibrate, false)
   assert.equal('book' in b, false)
+  // A PC store from before the setting: the standard length.
+  assert.equal(a.localContext, 16000)
 })
 
 test('analysis.start without PC setup says so', async () => {

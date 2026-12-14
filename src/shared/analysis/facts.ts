@@ -4,6 +4,7 @@ import { fixed, formatPrice } from '../../renderer/src/lib/format.ts'
 import { t } from '../i18n.ts'
 import type { Gap } from './asof.ts'
 import type { MethodId } from './coverage.ts'
+import type { ProviderId } from '../agents.ts'
 
 export type Unit = 'price' | 'pct' | 'ratio' | 'count'
 
@@ -84,3 +85,32 @@ export function sheetBlock(sheet: FactSheet): string {
 /** The list of sources under a report, made by code (never by the model). */
 export const sourceList = (sheet: FactSheet): string =>
   [`### ${t('Quellen')}`, '', ...sheet.facts.map((f) => `- [${f.id}] ${f.label}: ${f.text} – ${f.source}, ${t('Stand {date}', { date: f.date })}`)].join('\n')
+
+/** A rough token count for any model: 3.5 characters per token. */
+export const estimateTokens = (text: string): number => Math.ceil(text.length / 3.5)
+
+/** Cloud models have far more; at this size nothing of a rating is cut for them. */
+const CLOUD_CONTEXT = 40000
+/** 3 000 for the draft in the counter-review + 4 000 for the answer: a local model's question and answer share its context. */
+const REPLY_RESERVE = 7000
+
+/** Tokens left for the fact sheet: the loaded length of a local model (else the setting), minus guide and reserve. */
+export function contextBudget(provider: ProviderId, loaded: number | null, setting: number, guideTokens: number): number {
+  const local = provider === 'ollama' || provider === 'lmstudio'
+  return Math.max(0, (local ? (loaded ?? setting) : CLOUD_CONTEXT) - guideTokens - REPLY_RESERVE)
+}
+
+/**
+ * Fills a block on a copy and keeps it only when the whole sheet still fits the budget; otherwise a gap. A block that
+ * brings no fact (only its own gap, e.g. a bank) is always kept: it must never read as cut for size.
+ */
+export function addIfFits(s: FactSheet, budget: number, fill: (s: FactSheet) => void, what: string, reason = t('gekürzt, damit es zum Modell passt')): boolean {
+  const copy = structuredClone(s)
+  fill(copy)
+  if (copy.facts.length > s.facts.length && estimateTokens(sheetBlock(copy)) > budget) {
+    s.gaps.push({ what, reason })
+    return false
+  }
+  Object.assign(s, copy)
+  return true
+}

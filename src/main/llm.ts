@@ -247,3 +247,22 @@ export async function chatTools(req: ToolRequest, key: string | null, longWait: 
   if (step.stop === 'refusal') throw new Error(t('Das Modell hat die Anfrage abgelehnt'))
   return step
 }
+
+/**
+ * The context length a local model is loaded with, as LM Studio reports it (GET /api/v0/models: `state` and
+ * `loaded_context_length` of the loaded model); null for Ollama (not asked), cloud providers and any failure.
+ */
+export async function contextLength(provider: ProviderId, model: string, serverUrl?: string): Promise<number | null> {
+  if (provider !== 'lmstudio') return null
+  try {
+    const res = await http(serverRoot(serverUrl || LMSTUDIO_URL) + '/api/v0/models', { timeoutMs: 5000 })
+    if (!res.ok) return null
+    const list = ((await res.json()) as { data?: unknown } | null)?.data
+    if (!Array.isArray(list)) return null
+    const m = list.find((x) => x?.id === model && x.state === 'loaded')
+    const n: unknown = m?.loaded_context_length
+    return typeof n === 'number' && Number.isFinite(n) && n > 0 ? n : null
+  } catch {
+    return null
+  }
+}

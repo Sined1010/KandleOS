@@ -1,5 +1,6 @@
 // Labels shared by the panel and its tabs; a module of their own, so the panel and the tabs need not import each other.
 import type { Step } from '../../../../main/analysisRun'
+import { FUNDAMENTALS_KEY } from '../../../../shared/analysis/book'
 import type { CoverageRow, MethodId } from '../../../../shared/analysis/coverage'
 import type { Outcome } from '../../../../shared/analysis/tools'
 import { msg, t } from '../../../../shared/i18n'
@@ -14,7 +15,7 @@ export const STEP: Record<Step, string> = {
   counter: msg('Gegenprüfung …'),
   check: msg('Zahlen prüfen …')
 }
-export const PART: Record<CoverageRow['part'], string> = { candles: msg('Kurse'), benchmark: msg('Vergleichsindex'), events: msg('Insider und Meldungen'), riskFree: msg('Risikofreier Zins'), forecast: msg('Prognosemodell') }
+export const PART: Record<CoverageRow['part'], string> = { candles: msg('Kurse'), benchmark: msg('Vergleichsindex'), events: msg('Insider und Meldungen'), riskFree: msg('Risikofreier Zins'), forecast: msg('Prognosemodell'), company: msg('Firmendaten (SEC)') }
 export const METHOD: Record<MethodId, string> = {
   technical: msg('Technik'),
   risk: msg('Risiko'),
@@ -22,7 +23,9 @@ export const METHOD: Record<MethodId, string> = {
   watchlist: msg('Watchlist'),
   scenarios: msg('Szenarien'),
   rating: msg('Bewertung'),
-  thesis: msg('Thesen-Prüfung')
+  thesis: msg('Thesen-Prüfung'),
+  balance: msg('Bilanz-Check'),
+  valuation: msg('Was der Kurs unterstellt')
 }
 export const OUTCOME: Record<Outcome, string> = {
   added: msg('hinzugefügt'),
@@ -37,6 +40,7 @@ const METHOD_LABEL = new Map<string, string>(Object.entries(METHOD))
 const PART_LABEL = new Map<string, string>([...Object.entries(PART), ['followUp', msg('Nachholen')]])
 /** The book's basis key (`methods|parts|version`) in words; a name the view does not know stays as it is. */
 export const basisText = (key: string): string => {
+  if (key === FUNDAMENTALS_KEY) return t('mit Firmendaten')
   const [methods = '', parts = '', version = ''] = key.split('|')
   const words = (s: string, sep: string, labels: Map<string, string>) => s.split(sep).filter(Boolean).map((x) => (labels.has(x) ? t(labels.get(x)!) : x))
   // v1 ratings were relative to the market, v2 the direction of the price itself: mixed rows must not look alike.

@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { getLang, setLang } from '../i18n.ts'
-import { addFact, newSheet, sheetBlock, sourceList } from './facts.ts'
+import { getLang, setLang, t } from '../i18n.ts'
+import { addFact, addIfFits, contextBudget, estimateTokens, newSheet, sheetBlock, sourceList } from './facts.ts'
 
 const base = { source: 'Binance', date: '2026-12-10' }
 
@@ -45,4 +45,45 @@ test('sheetBlock lists facts with ids, notes and gaps', () => {
   assert.match(block, /Golden cross/)
   assert.match(block, /gone/)
   assert.match(sourceList(s), /\[1\] RSI 14: 63\.2/)
+})
+
+test('estimateTokens counts 3.5 characters per token, rounded up', () => {
+  assert.equal(estimateTokens('x'.repeat(35)), 10)
+  assert.equal(estimateTokens('x'.repeat(36)), 11)
+  assert.equal(estimateTokens(''), 0)
+})
+
+test('contextBudget: the loaded length wins, else the setting; cloud models have a fixed length', () => {
+  assert.equal(contextBudget('lmstudio', 32000, 16000, 1000), 24000)
+  assert.equal(contextBudget('lmstudio', null, 16000, 1000), 8000)
+  assert.equal(contextBudget('ollama', null, 4000, 1000), 0)
+  assert.equal(contextBudget('anthropic', null, 16000, 1000), 32000)
+  // A cloud model never asks the server, whatever came back.
+  assert.equal(contextBudget('openai', 8192, 16000, 1000), 32000)
+})
+
+test('addIfFits keeps a block that fits and leaves a gap for one that does not', () => {
+  const s = newSheet('rating', ['MSFT'], 0, 'en')
+  addFact(s, { label: 'a', value: 1, unit: 'ratio', ...base })
+  const fill = (x: typeof s) => {
+    addFact(x, { label: 'b'.repeat(200), value: 2, unit: 'ratio', ...base })
+    x.notes.push('a note')
+  }
+  const before = estimateTokens(sheetBlock(s))
+  assert.equal(addIfFits(s, before + 10, fill, 'Block'), false)
+  assert.equal(s.facts.length, 1)
+  assert.deepEqual(s.notes, [])
+  assert.deepEqual(s.gaps, [{ what: 'Block', reason: t('gekürzt, damit es zum Modell passt') }])
+  assert.equal(addIfFits(s, 10_000, fill, 'Block', 'own reason'), true)
+  assert.equal(s.facts.length, 2)
+  assert.equal(s.facts[1].id, 2)
+  assert.deepEqual(s.notes, ['a note'])
+  assert.equal(addIfFits(s, 0, fill, 'Other', 'own reason'), false)
+  assert.equal(s.gaps.at(-1)?.reason, 'own reason')
+})
+
+test('addIfFits keeps a block that brings only its own gap, whatever the budget', () => {
+  const s = newSheet('rating', ['JPM'], 0, 'en')
+  assert.equal(addIfFits(s, 0, (x) => void x.gaps.push({ what: 'Block', reason: 'not useful for finance firms' }), 'Block'), true)
+  assert.deepEqual(s.gaps, [{ what: 'Block', reason: 'not useful for finance firms' }])
 })

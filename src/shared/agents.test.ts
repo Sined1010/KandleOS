@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { agentsTicker, analysisLage, bridgeLlm, serverUrlFor, MODEL_RE, modelNames, serverRoot, SERVER_URL_RE, checkAgentsConfig, decisionOf, hideSecrets, doneFromBridge, keyEnvFor, parseDecision, parseStructured, stageOf, structuredFromBridge } from './agents.ts'
+import { agentsTicker, analysisLage, bridgeLlm, serverUrlFor, MODEL_RE, modelNames, serverRoot, SERVER_URL_RE, checkAgentsConfig, decisionOf, localContextOf, hideSecrets, doneFromBridge, keyEnvFor, parseDecision, parseStructured, stageOf, structuredFromBridge } from './agents.ts'
 
 // Shapes as TradingAgents 0.7.1 renders them (agents/schemas.py), German body text, English labels.
 const DECISION = `**Rating**: Overweight
@@ -238,4 +238,12 @@ test('hideSecrets blanks every key, token or secret of the bridge environment in
 
 test('hideSecrets blanks a longer secret whole even when a shorter one is part of it', () => {
   assert.equal(hideSecrets('x sk-abcdef123456-tail y', { A_KEY: 'sk-abcdef123456', B_KEY: 'sk-abcdef123456-tail' }), 'x *** y')
+})
+
+test('checkAgentsConfig keeps a local context length of 4 000 to 262 144 only; missing means 16 000', () => {
+  for (const n of [4000, 16000, 262144]) assert.deepEqual(checkAgentsConfig({ localContext: n }), { localContext: n })
+  for (const bad of [3999, 262145, 16000.5, '16000', NaN, null]) assert.deepEqual(checkAgentsConfig({ localContext: bad }), {})
+  assert.equal(localContextOf({}), 16000)
+  assert.equal(localContextOf({ localContext: 3999 }), 16000)
+  assert.equal(localContextOf({ localContext: 32000 }), 32000)
 })

@@ -1,0 +1,11 @@
+{
+  "Technik": ["NVDA", "MSFT", "AAPL", "INTC", "PLTR", "ORCL", "ADBE", "CSCO", "AMD", "CRM"],
+  "Gesundheit": ["JNJ", "PFE", "MRK", "UNH", "ABT", "LLY", "TMO", "ISRG", "AMGN", "MDT"],
+  "Industrie": ["CAT", "DE", "HON", "GE", "BA", "UPS", "LMT", "MMM", "RTX", "EMR"],
+  "Konsum": ["KO", "PEP", "PG", "NKE", "MCD", "SBUX", "CL", "KMB", "MDLZ", "TSLA"],
+  "Handel": ["WMT", "AMZN", "COST", "HD", "TGT", "LOW", "TJX", "DG", "ROST", "BBY"],
+  "Energie": ["XOM", "CVX", "COP", "OXY", "SLB", "EOG", "PSX", "MPC", "KMI", "WMB"],
+  "Versorger": ["NEE", "DUK", "SO", "D", "AEP", "EXC", "SRE", "XEL", "PCG", "ED"],
+  "Kommunikation": ["GOOGL", "META", "NFLX", "DIS", "T", "VZ", "CMCSA", "TMUS", "CHTR", "TTWO"],
+  "Finanz": ["JPM", "MET", "PLD", "SCHW", "BLK", "BRK-B"]
+}

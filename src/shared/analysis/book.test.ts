@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Candle } from '../types.ts'
 import type { Daily } from './asof.ts'
-import { BOOK_GIVE_UP, bookSummary, canGiveUp, expectedEnd, parseBookEntry, parseBookSettlement, settleBook, type BookEntry, type BookSettlement } from './book.ts'
+import { BOOK_GIVE_UP, basisKey, bookSummary, canGiveUp, expectedEnd, FUNDAMENTALS_KEY, givesUpAll, horizonsOf, parseBookEntry, parseBookSettlement, settleBook, type BookEntry, type BookSettlement } from './book.ts'
 
 const DAY = 86400
 const FRI = Date.UTC(2026, 0, 2) / 1000 // Friday 2026-01-02
@@ -144,19 +144,77 @@ test('a history that starts after the decision day waits, then gives up', () => 
   assert.equal(settleBook(entry(), 5, value, bench, late), 'unsettleable')
 })
 
-test('giving up by hand only once every open horizon is past its expected end', () => {
+test('giving up by hand once one open horizon is past its expected end', () => {
   const e = entry()
   const end5 = FRI + (5 * 7 / 5 + 10) * DAY
   const end20 = FRI + (20 * 7 / 5 + 10) * DAY
   assert.equal(expectedEnd(e, 5), end5)
   assert.equal(expectedEnd(e, 20), end20)
+  assert.equal(expectedEnd(e, 60), FRI + (84 + 10) * DAY)
+  assert.equal(expectedEnd(e, 120), FRI + (168 + 10) * DAY)
   assert.equal(canGiveUp(e, [5, 20], end5), false)
-  // 5 days due, 20 still running: giving up would drop the fresh 20 too.
-  assert.equal(canGiveUp(e, [5, 20], end5 + 1), false)
+  // 5 days due, 20 still running: only the 5 would be given up.
+  assert.equal(canGiveUp(e, [5, 20], end5 + 1), true)
   assert.equal(canGiveUp(e, [5], end5 + 1), true)
   assert.equal(canGiveUp(e, [20], end5 + 1), false)
+  assert.equal(canGiveUp(e, [60, 120], end20 + 1), false)
   assert.equal(canGiveUp(e, [5, 20], end20 + 1), true)
   assert.equal(canGiveUp(e, [], end20 + 1), false)
+  // The confirm text says whether a give-up drops every open horizon or only the expired ones.
+  assert.equal(givesUpAll(e, [5, 20], end5 + 1), false)
+  assert.equal(givesUpAll(e, [20], end20 + 1), true)
+  assert.equal(givesUpAll(e, [5, 20], end20 + 1), true)
+  assert.equal(givesUpAll(e, [20, 60, 120], end20 + 1), false)
+})
+
+const FUND = { methods: ['technical' as const, 'risk' as const, 'scenarios' as const], parts: ['candles', 'sec-balance', 'fundamentals'], version: 2 as const }
+
+test('horizonsOf: 5 and 20, with company data also 60 and 120', () => {
+  assert.deepEqual(horizonsOf(entry()), [5, 20])
+  assert.deepEqual(horizonsOf(entry({ basis: FUND })), [5, 20, 60, 120])
+  // Version 1 ratings meant something else: company data or not, they stay plain v1 entries.
+  assert.deepEqual(horizonsOf(entry({ basis: { ...FUND, version: 1 } })), [5, 20])
+})
+
+test('60 and 120 bars on', () => {
+  const value = daily(weekdays(130, (i) => 100 + 2 * i))
+  const bench = daily(weekdays(130, (i) => 200 + i), 'Yahoo', 'SPY')
+  const e = entry({ basis: FUND })
+  const s60 = settleBook(e, 60, value, bench, NOW) as BookSettlement
+  assert.equal(s60.h, 60)
+  assert.equal(s60.entry, 102)
+  assert.equal(s60.exit, 100 + 2 * 61)
+  assert.ok(Math.abs(s60.excess! - ((222 / 102 - 1) * 100 - (261 / 201 - 1) * 100)) < 1e-9)
+  const s120 = settleBook(e, 120, value, bench, NOW) as BookSettlement
+  assert.equal(s120.exit, 100 + 2 * 121)
+  assert.equal(settleBook(e, 120, daily(weekdays(121, (i) => 100 + i)), bench, NOW), 'pending')
+})
+
+test('basisKey: company data is one group, everything else as before', () => {
+  assert.equal(FUNDAMENTALS_KEY, 'fundamentals|v2')
+  assert.equal(basisKey(FUND), FUNDAMENTALS_KEY)
+  assert.equal(basisKey({ ...FUND, parts: ['fundamentals', 'sec-valuation', 'benchmark'] }), FUNDAMENTALS_KEY)
+  assert.equal(basisKey(entry().basis), 'technical+rating|benchmark,candles|v1')
+  assert.equal(basisKey({ ...FUND, version: 1 }), 'technical+risk+scenarios|candles,fundamentals,sec-balance|v1')
+})
+
+test('summary counts 60 and 120 days for the company data group', () => {
+  const entries = [entry({ id: '2026-01-03_1', basis: FUND }), entry({ id: '2026-01-03_2' })]
+  const st = (id: string, h: 5 | 20 | 60 | 120, ret: number, benchRet: number | null): BookSettlement => ({
+    id, h, entryTime: 0, entry: 1, exitTime: 1, exit: 1, ret, benchRet, excess: benchRet === null ? null : ret - benchRet
+  })
+  const rows = bookSummary(entries, [
+    st('2026-01-03_1', 5, 4, 1),
+    st('2026-01-03_1', 20, 10, 4),
+    st('2026-01-03_1', 60, 12, 2), // excess 10
+    st('2026-01-03_1', 120, 30, 10), // excess 20
+    st('2026-01-03_2', 20, 1, 0)
+  ])
+  assert.deepEqual(rows.find((r) => r.basis === FUNDAMENTALS_KEY), {
+    basis: FUNDAMENTALS_KEY, rating: 'Buy', n5: 1, excess5: 3, n20: 1, excess20: 6, n60: 1, excess60: 10, n120: 1, excess120: 20, abs20: 0, nAbs20: 0
+  })
+  const plain = rows.find((r) => r.basis !== FUNDAMENTALS_KEY)!
+  assert.deepEqual([plain.n20, plain.n60, plain.excess60, plain.n120, plain.excess120], [1, 0, 0, 0, 0])
 })
 
 test('summary groups by basis and rating', () => {
@@ -188,8 +246,9 @@ test('summary groups by basis and rating', () => {
     [main, 'Sell'],
     ['technical|candles|v1', 'Buy']
   ])
-  assert.deepEqual(rows[0], { basis: main, rating: 'Buy', n5: 2, excess5: 2, n20: 1, excess20: 6, abs20: 8, nAbs20: 1 })
-  assert.deepEqual(rows[1], { basis: main, rating: 'Sell', n5: 1, excess5: -3, n20: 0, excess20: 0, abs20: 0, nAbs20: 0 })
+  const none = { n60: 0, excess60: 0, n120: 0, excess120: 0 }
+  assert.deepEqual(rows[0], { basis: main, rating: 'Buy', n5: 2, excess5: 2, n20: 1, excess20: 6, ...none, abs20: 8, nAbs20: 1 })
+  assert.deepEqual(rows[1], { basis: main, rating: 'Sell', n5: 1, excess5: -3, n20: 0, excess20: 0, ...none, abs20: 0, nAbs20: 0 })
   assert.equal(rows[2].excess5, 5)
   // The entry's own parts keep their order.
   assert.deepEqual(entries[0].basis.parts, ['candles', 'benchmark'])
@@ -224,6 +283,9 @@ test('parseBookSettlement checks numbers', () => {
   assert.deepEqual(parseBookSettlement({ ...s, more: 1 }, '2026-01-03_1'), { ...s, id: '2026-01-03_1' })
   assert.ok(parseBookSettlement({ ...s, benchRet: null, excess: null }, 'a'))
   assert.equal(parseBookSettlement({ ...s, h: 10 }, 'a'), null)
+  assert.equal(parseBookSettlement({ ...s, h: 30 }, 'a'), null)
+  assert.equal(parseBookSettlement({ ...s, h: '60' }, 'a'), null)
+  for (const h of [60, 120]) assert.equal(parseBookSettlement({ ...s, h }, 'a')?.h, h)
   assert.equal(parseBookSettlement({ ...s, ret: Infinity }, 'a'), null)
   assert.equal(parseBookSettlement({ ...s, entry: 0 }, 'a'), null)
   assert.equal(parseBookSettlement({ ...s, excess: null }, 'a'), null)

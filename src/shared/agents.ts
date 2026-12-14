@@ -100,8 +100,15 @@ export function checkAgentsConfig(v: unknown): Partial<AgentsConfig> {
   if (typeof c.ollamaUrl === 'string' && c.ollamaUrl.length <= 200) out.ollamaUrl = c.ollamaUrl
   if (typeof c.lmstudioUrl === 'string' && c.lmstudioUrl.length <= 200) out.lmstudioUrl = c.lmstudioUrl
   if (typeof c.followUp === 'boolean') out.followUp = c.followUp
+  if (isLocalContext(c.localContext)) out.localContext = c.localContext
   return out
 }
+
+/** The context length a local model is loaded with, as the user set it (when the server does not report it). */
+export const LOCAL_CONTEXT = { min: 4000, max: 262144, standard: 16000 } as const
+export const isLocalContext = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= LOCAL_CONTEXT.min && (v as number) <= LOCAL_CONTEXT.max
+/** The setting, or the standard when it is missing or out of range. */
+export const localContextOf = (c: { localContext?: unknown }): number => (isLocalContext(c.localContext) ? c.localContext : LOCAL_CONTEXT.standard)
 
 /** Models in use for a provider: the user's choice, else the catalog's first suggestion. */
 export function modelsFor(provider: ProviderId, chosen?: { deep: string; quick: string }) {

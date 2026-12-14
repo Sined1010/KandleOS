@@ -1,14 +1,17 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { getLang } from '../shared/i18n.ts'
+import { getLang, t } from '../shared/i18n.ts'
+import { fixed } from '../renderer/src/lib/format.ts'
+import type { SecCompany } from '../data/sec/company.ts'
 import { SYMBOL_RE, symbolFolder } from '../shared/types.ts'
-import { checkRunRequest, checkSaved, FOLDER_ID_RE, inGroups, runAnalysis, settleDue, type NewAnalysis, type RunDeps, type Step } from './analysisRun.ts'
+import { checkRunRequest, checkSaved, companyBlock, FOLDER_ID_RE, inGroups, runAnalysis, settleDue, type NewAnalysis, type RunDeps, type RunRequest, type Step } from './analysisRun.ts'
+import { newSheet } from '../shared/analysis/facts.ts'
 import type { Daily } from '../shared/analysis/asof.ts'
 import { BOOK_VERSION, type BookEntry, type BookKind } from '../shared/analysis/book.ts'
-import { WEIGHING } from '../shared/analysis/prompts.ts'
+import { COMPANY_READING, counterMessages, WEIGHING, writeMessages } from '../shared/analysis/prompts.ts'
 import { counterLine } from '../shared/analysis/simple.ts'
 import { createBook, type Book } from './decisionsFile.ts'
 import type { EventsResult } from '../shared/events.ts'
@@ -70,6 +73,10 @@ function deps(over: Partial<RunDeps> = {}, answer = 'Der Kurs [1] ist da.'): Run
     canUseTools: async () => ({ ok: true }),
     chatTools: async (r) => (tooled.push(r), toolStep([], 0)),
     waitForModel: async () => {},
+    company: async () => msft(),
+    contextLength: async () => null,
+    tenYear: async () => ({ pct: 4.2, date: '2026-12-09' }),
+    splitFactor: async () => 1,
     ...over
   }
 }
@@ -468,6 +475,21 @@ test('a value that cannot be loaded while another loads is given up after the de
   assert.equal((await b.due()).length, 1)
   await settleDue(b, await b.due(), delisted, DUE_AT + 200 * 86400)
   assert.deepEqual((await b.read()).dropped.map((x) => x.h).sort(), [20, 5])
+  assert.equal((await b.due()).length, 0)
+})
+
+test('settleDue settles 5 and 20 of an entry with company data and keeps it due for 60 and 120', async () => {
+  const b = books()('test')
+  const fund = { ...due, book: 'test' as const, basis: { methods: ['technical' as const, 'risk' as const, 'scenarios' as const], parts: ['fundamentals', 'sec-balance'], version: 2 as const } }
+  await b.add(fund)
+  // 30 days of bars after the decision: enough for 5 and 20, not for 60.
+  await settleDue(b, await b.due(), async (s) => daily(s), NOW / 1000)
+  assert.deepEqual((await b.read()).settled.map((s) => s.h), [5, 20])
+  assert.equal((await b.due()).length, 1)
+  // Delisted long after: every open horizon is given up, 60 and 120 too.
+  const delisted = async (s: string) => (s === 'ETHUSDT' ? { what: 'Prices', reason: 'delisted' } : daily(s))
+  await settleDue(b, await b.due(), delisted, DUE_AT + 300 * 86400)
+  assert.deepEqual((await b.read()).dropped.map((x) => x.h), [60, 120])
   assert.equal((await b.due()).length, 0)
 })
 
@@ -1046,4 +1068,376 @@ test('writesBook false neither settles nor asks for lessons, but shows existing 
   // Report and counter-review only: no lesson call.
   assert.equal(a.asked.length, 2)
   assert.ok(r.sheet.notes.some((n) => n.includes('Seen lesson.')))
+})
+
+// ---- Stage 2-1: balance-sheet check and what the price implies ----
+
+const SEC: SecCompany = JSON.parse(readFileSync(join(import.meta.dirname, '../shared/sec/testdata/msft.json'), 'utf8'))
+// The four fiscal years of the test file (start, end, accession, filed).
+const YEARS = [
+  ['2022-07-01', '2023-06-30', '0000950170-23-035122', '2023-07-27'],
+  ['2023-07-01', '2024-06-30', '0000950170-24-087843', '2024-07-30'],
+  ['2024-07-01', '2025-06-30', '0000950170-25-100235', '2025-07-30'],
+  ['2025-07-01', '2026-06-30', '0001193125-26-323660', '2026-07-29']
+]
+/** The MSFT test file plus cash flow, capex, current items and the cover share count, so both blocks bring facts. */
+function msft(over: Partial<SecCompany> = {}): SecCompany {
+  const c = structuredClone(SEC) as SecCompany & { facts: Record<string, Record<string, unknown>> }
+  const gaap = c.facts['us-gaap']
+  const put = (tag: string, vals: number[], flow: boolean) =>
+    (gaap[tag] = { units: { USD: YEARS.map(([start, end, accn, filed], i) => ({ ...(flow && { start }), end, val: vals[i], accn, form: '10-K', filed })) } })
+  put('NetCashProvidedByUsedInOperatingActivities', [87.6e9, 118.5e9, 136.2e9, 150e9], true)
+  put('PaymentsToAcquirePropertyPlantAndEquipment', [28.1e9, 44.5e9, 64.6e9, 80e9], true)
+  put('AssetsCurrent', [184e9, 159e9, 191e9, 200e9], false)
+  put('LiabilitiesCurrent', [104e9, 125e9, 141e9, 150e9], false)
+  c.facts.dei = { EntityCommonStockSharesOutstanding: { units: { shares: [{ end: '2026-07-20', val: 7.43e9, accn: YEARS[3][2], form: '10-K', filed: YEARS[3][3] }] } } }
+  return { ...c, ...over }
+}
+// Two years of a US share from Alpaca, enough weeks for a beta.
+const stock = (symbol: string, currency = 'USD'): Daily => ({
+  symbol,
+  candles: Array.from({ length: 500 }, (_, i) => {
+    const close = 300 + 20 * Math.sin(i / 9) + i * 0.2
+    return { time: (Math.floor(NOW / 86400000) - 501 + i) * 86400 + 75600, open: close, high: close + 1, low: close - 1, close, volume: 10 }
+  }),
+  currency,
+  timeZone: 'America/New_York',
+  source: 'Alpaca'
+})
+const company = { ...req, symbols: ['MSFT'] }
+
+test('balance: the fact sheet holds the scores or their gaps, the market cap, and the report its sources', async () => {
+  const loaded: string[] = []
+  const split: unknown[][] = []
+  let rates = 0
+  const d = deps({ daily: async (s) => (loaded.push(s), stock(s)), splitFactor: async (...a) => (split.push(a), 1), tenYear: async () => (rates++, { pct: 4, date: 'x' }) })
+  const r = await runAnalysis({ ...company, method: 'balance' }, d)
+  assert.equal(r.sheet.method, 'balance')
+  const named = (label: string) => r.sheet.facts.some((f) => f.label === label) || r.sheet.gaps.some((g) => g.what === label)
+  assert.ok(named(t('Piotroski F-Score')))
+  assert.ok(named(t('Altman Z-Score (ohne Börsenwert)')) || named(t('Altman Z-Score')))
+  assert.ok(named(t('Beneish M-Score')))
+  assert.ok(r.sheet.facts.some((f) => f.label === t('Liquiditätsgrad')))
+  const cap = r.sheet.facts.find((f) => f.label === t('Börsenwert (Mrd. {currency})', { currency: 'USD' }))
+  assert.ok(cap && Math.abs(cap.value - (stock('MSFT').candles.at(-1)!.close * 7.43e9) / 1e9) < 1e-6)
+  assert.match(r.report, /### (Quellen|Sources)/)
+  // No index and no rate: the balance-sheet check needs neither; no follow-up for it.
+  assert.deepEqual(loaded, ['MSFT'])
+  assert.equal(rates, 0)
+  assert.deepEqual(split, [['MSFT', '2026-07-20', 'Alpaca']])
+  assert.deepEqual(d.steps, ['data', 'compute', 'write', 'check'])
+  assert.equal(d.tooled.length, 0)
+})
+
+test('valuation: the implied growth with its rate and beta, the split factor asked with the share anchor and the price source', async () => {
+  const loaded: string[] = []
+  const split: unknown[][] = []
+  const d = deps({ daily: async (s) => (loaded.push(s), stock(s)), splitFactor: async (...a) => (split.push(a), 1) })
+  const r = await runAnalysis({ ...company, method: 'valuation' }, d)
+  assert.deepEqual(loaded.sort(), ['MSFT', 'SPY'])
+  assert.deepEqual(split, [['MSFT', '2026-07-20', 'Alpaca']])
+  const labels = r.sheet.facts.map((f) => f.label)
+  assert.ok(labels.some((l) => l.startsWith(t('Vom Kurs unterstelltes Wachstum'))))
+  assert.ok(labels.includes(t('Abzinsungssatz')))
+  assert.ok(labels.includes(t('Beta (angepasst)')))
+  assert.ok(labels.includes(t('Eigenes Umsatzwachstum, Mitte (rollierende 3 Jahre)')))
+  // Rate 4.2 + beta x 5.
+  const rate = r.sheet.facts.find((f) => f.label === t('Abzinsungssatz'))!.value
+  const beta = r.sheet.facts.find((f) => f.label === t('Beta (angepasst)'))!.value
+  assert.ok(Math.abs(rate - (4.2 + beta * 5)) < 1e-9)
+  // No value in money on this sheet: the market cap only feeds the calculation.
+  assert.ok(!r.sheet.facts.some((f) => f.unit === 'price' || f.label.startsWith(t('Börsenwert'))))
+  assert.equal(d.tooled.length, 0)
+})
+
+test('balance and valuation refuse a coin or a German share before any data or model call', async () => {
+  for (const [method, symbol] of [['balance', 'BTCUSDT'], ['valuation', 'SAP.DE'], ['balance', 'SAP.DE']]) {
+    let loads = 0
+    const d = deps({ daily: async (s) => (loads++, stock(s)) })
+    await assert.rejects(runAnalysis({ ...req, method, symbols: [symbol] }, d), new RegExp(t('Firmendaten nur für Firmen mit US-Börsenmeldung (SEC)').replace(/[()]/g, '\\$&')))
+    assert.equal(d.asked.length, 0)
+    assert.equal(loads, 0)
+  }
+})
+
+test('company data: SEC gap, IFRS, finance firm and stale data end the run before the model', async () => {
+  const sap = JSON.parse(readFileSync(join(import.meta.dirname, '../shared/sec/testdata/sap.json'), 'utf8'))
+  const cases: [Partial<RunDeps>, string][] = [
+    [{ company: async () => ({ what: t('Firmendaten'), reason: t('Quelle hat nicht geantwortet') }) }, t('Quelle hat nicht geantwortet')],
+    [{ company: async () => { throw new Error('boom') } }, t('Quelle hat nicht geantwortet')],
+    [{ company: async () => sap }, t('Auslandsfirma (IFRS) – folgt in Teil 2-2')],
+    [{ company: async () => msft({ sic: 6021 }) }, t('nicht sinnvoll bei Finanzfirmen')],
+    // The last report (filed 2026-07-29) is more than 18 months before this cut-off.
+    [{ now: () => Date.UTC(2028, 1, 1) }, t('Firmendaten zu alt (letzter Jahresbericht vom {date})', { date: '2026-07-29' })]
+  ]
+  for (const method of ['balance', 'valuation']) {
+    for (const [over, reason] of cases) {
+      const d = deps({ daily: async (s) => stock(s), ...over })
+      await assert.rejects(runAnalysis({ ...company, method }, d), (e: Error) => e.message.includes(reason))
+      assert.equal(d.asked.length, 0)
+    }
+  }
+})
+
+test('a finance firm gets no market cap fact', async () => {
+  // The F-Score note of the balance check is not reached, so only the block gaps can show.
+  const d = deps({ daily: async (s) => stock(s), company: async () => msft({ sic: 6798 }) })
+  await assert.rejects(runAnalysis({ ...company, method: 'balance' }, d), (e: Error) => !e.message.includes(t('Börsenwert')))
+})
+
+test('stale data count from the last annual report, not from a later 10-Q', async () => {
+  // A 10-Q filed three months after the 10-K of 2026-07-29.
+  const withQ = () => {
+    const c = msft() as SecCompany & { facts: Record<string, Record<string, { units: { USD: unknown[] } }>> }
+    c.facts['us-gaap'].Assets.units.USD.push({ end: '2026-09-30', val: 6e11, accn: '0001193125-26-400000', form: '10-Q', filed: '2026-10-28' })
+    return c
+  }
+  // 18 months after the 10-K have passed, not after the 10-Q: the gap names the 10-K.
+  const old = deps({ daily: async (s) => stock(s), company: async () => withQ(), now: () => Date.UTC(2028, 1, 1) })
+  const reason = t('Firmendaten zu alt (letzter Jahresbericht vom {date})', { date: '2026-07-29' })
+  await assert.rejects(runAnalysis({ ...company, method: 'balance' }, old), (e: Error) => e.message.includes(reason))
+  assert.equal(old.asked.length, 0)
+  // Within 18 months of the 10-K the block stays.
+  const fresh = await runAnalysis({ ...company, method: 'balance' }, deps({ daily: async (s) => stock(s), company: async () => withQ(), now: () => Date.UTC(2027, 11, 20) }))
+  assert.ok(!fresh.sheet.gaps.some((g) => g.what === t('Firmendaten')))
+})
+
+test('companyBlock adds the market cap fact only for the balance-sheet check', async () => {
+  const asOf = NOW / 1000
+  for (const method of ['balance', 'valuation', 'rating'] as const) {
+    const s = newSheet(method, ['MSFT'], asOf, getLang())
+    const c = await companyBlock(s, { ...company, method } as RunRequest, stock('MSFT'), stock('SPY'), asOf, deps())
+    assert.ok(!('reason' in c.cap), method)
+    assert.equal(s.facts.some((f) => f.label.startsWith(t('Börsenwert'))), method === 'balance', method)
+  }
+})
+
+test('17 months old data still count', async () => {
+  const r = await runAnalysis({ ...company, method: 'balance' }, deps({ daily: async (s) => stock(s), now: () => Date.UTC(2027, 11, 20) }))
+  assert.ok(!r.sheet.gaps.some((g) => g.what === t('Firmendaten')))
+})
+
+test('currency or splits unknown: the market cap is a gap, the balance check still runs, the valuation has nothing', async () => {
+  const eur = deps({ daily: async (s) => stock(s, 'EUR') })
+  const b = await runAnalysis({ ...company, method: 'balance' }, eur)
+  assert.ok(b.sheet.gaps.some((g) => g.what === t('Börsenwert') && g.reason === t('Währung – folgt in Teil 2-2')))
+  assert.ok(b.sheet.facts.some((f) => f.label === t('Liquiditätsgrad')))
+  await assert.rejects(runAnalysis({ ...company, method: 'valuation' }, eur), (e: Error) => e.message.includes(t('Währung – folgt in Teil 2-2')))
+  const noSplits = deps({ daily: async (s) => stock(s), splitFactor: async () => ({ what: t('Splits'), reason: t('Splits nicht bekannt') }) })
+  const s = await runAnalysis({ ...company, method: 'balance' }, noSplits)
+  assert.ok(s.sheet.gaps.some((g) => g.what === t('Börsenwert') && g.reason === t('Splits nicht bekannt')))
+  const thrown = deps({ daily: async (s) => stock(s), splitFactor: async () => { throw new Error('down') } })
+  assert.ok((await runAnalysis({ ...company, method: 'balance' }, thrown)).sheet.gaps.some((g) => g.what === t('Börsenwert')))
+})
+
+test('valuation without a rate is a gap; without an index beta 1 with a note', async () => {
+  const noRate = deps({ daily: async (s) => stock(s), tenYear: async () => { throw new Error('down') } })
+  await assert.rejects(runAnalysis({ ...company, method: 'valuation' }, noRate), (e: Error) => e.message.includes(t('Was der Kurs unterstellt')))
+  const noIndex = deps({ daily: async (s) => (s === 'SPY' ? { what: 'Kurse SPY', reason: 'off' } : stock(s)) })
+  const r = await runAnalysis({ ...company, method: 'valuation' }, noIndex)
+  assert.ok(r.sheet.notes.includes(t('Beta eins angenommen: {reason}', { reason: 'off' })))
+})
+
+test('checkRunRequest takes the two new methods; a thesis review of one keeps its numbers check', async () => {
+  for (const method of ['balance', 'valuation']) assert.equal(checkRunRequest({ ...company, method }).method, method)
+  const saved = await runAnalysis({ ...company, method: 'balance' }, deps({ daily: async (s) => stock(s) }))
+  assert.ok(checkSaved(saved))
+  const r = await runAnalysis({ ...company, method: 'thesis', sourceId: saved.id }, deps({ saved: async () => saved }))
+  assert.equal(r.sheet.method, 'balance')
+})
+
+// ---- Stage 2-1, task 8: the rating with company data ----
+
+const msftRating = { ...rating, symbols: ['MSFT'] }
+const usDeps = (over: Partial<RunDeps> = {}) => deps({ chat: answers(DRAFT, COUNTER).chat, daily: async (s) => stock(s), contextLength: async () => 64000, ...over })
+const entryOf = async (d: ReturnType<typeof deps>, kind: BookKind = 'live') => (await d.book(kind).read()).entries[0]
+const SHORT_GAP = t('gekürzt, damit es zum Modell passt')
+const BALANCE = t('Bilanz-Check')
+const VALUATION = t('Was der Kurs unterstellt')
+const secFacts = (r: NewAnalysis) => r.sheet.facts.filter((f) => f.source.startsWith('SEC') || f.source.startsWith('KandleOS-'))
+
+test('a US rating takes both company blocks in short form and books the fundamentals parts', async () => {
+  const d = usDeps()
+  const r = await runAnalysis(msftRating, d)
+  const labels = r.sheet.facts.map((f) => f.label)
+  assert.ok(labels.includes(t('Liquiditätsgrad')))
+  assert.ok(labels.includes(t('Vom Kurs unterstelltes Wachstum')) || labels.some((l) => l.startsWith(t('Vom Kurs unterstelltes Wachstum'))))
+  // Short blocks: at most 8 facts each, no value in money, no market cap, no price per share.
+  assert.ok(secFacts(r).length <= 16)
+  assert.ok(!r.sheet.facts.some((f) => f.label.startsWith(t('Börsenwert'))))
+  assert.ok(!r.sheet.gaps.some((g) => g.reason.startsWith(SHORT_GAP)))
+  const e = await entryOf(d)
+  assert.deepEqual(e.basis.methods, ['technical', 'risk', 'scenarios'])
+  assert.equal(e.basis.version, 2)
+  for (const p of ['fundamentals', 'sec-balance', 'sec-valuation']) assert.ok(e.basis.parts.includes(p), e.basis.parts.join())
+  // The model is told about the company figures.
+  assert.match(writeMessages(r.sheet)[0].content, /company figures/)
+})
+
+test('a bank gets no company facts, the finance gap and no fundamentals part', async () => {
+  const d = usDeps({ company: async () => msft({ sic: 6021 }) })
+  const r = await runAnalysis(msftRating, d)
+  assert.equal(secFacts(r).length, 0)
+  assert.ok(r.sheet.gaps.some((g) => g.what === BALANCE && g.reason === t('nicht sinnvoll bei Finanzfirmen')))
+  assert.ok(!r.sheet.gaps.some((g) => g.reason.startsWith(SHORT_GAP)))
+  assert.ok(!(await entryOf(d)).basis.parts.includes('fundamentals'))
+})
+
+test('the SEC not answering leaves a gap and the rating goes on', async () => {
+  for (const company of [async () => ({ what: t('Firmendaten'), reason: t('Quelle hat nicht geantwortet') }), async () => { throw new Error('down C:\\Users\\x') }]) {
+    const d = usDeps({ company })
+    const r = await runAnalysis(msftRating, d)
+    assert.equal(r.bookEntry, true)
+    assert.ok(r.sheet.gaps.some((g) => g.what === t('Firmendaten')))
+    assert.ok(!(await entryOf(d)).basis.parts.includes('fundamentals'))
+  }
+})
+
+test('companyData: false only in the test book, and then no company data', async () => {
+  assert.throws(() => checkRunRequest({ ...msftRating, companyData: false }), /Ungültige Anfrage|Invalid analysis request/)
+  assert.throws(() => checkRunRequest({ ...msftRating, book: 'live', companyData: false }), /Ungültige Anfrage|Invalid analysis request/)
+  assert.throws(() => checkRunRequest({ ...msftRating, book: 'test', companyData: true }), /Ungültige Anfrage|Invalid analysis request/)
+  let asked = 0
+  const d = usDeps({ company: async () => (asked++, msft()), contextLength: async () => (asked++, 64000) })
+  const r = await runAnalysis({ ...msftRating, book: 'test', companyData: false }, d)
+  assert.equal(asked, 0)
+  assert.equal(secFacts(r).length, 0)
+  assert.ok(!(await entryOf(d, 'test')).basis.parts.includes('fundamentals'))
+})
+
+test('a small budget drops the second block first, with a gap', async () => {
+  // The smallest budget that takes the balance-sheet check: "what the price implies" must not fit then.
+  let r: NewAnalysis | undefined
+  let budget = 0
+  for (; budget < 20000 && !r?.sheet.facts.some((f) => f.label === t('Liquiditätsgrad')); budget += 50) r = await runAnalysis(msftRating, usDeps({ tokenBudget: budget }))
+  assert.ok(budget < 20000)
+  assert.ok(!r!.sheet.facts.some((f) => f.label.startsWith(t('Vom Kurs unterstelltes Wachstum'))))
+  assert.ok(r!.sheet.gaps.some((g) => g.what === VALUATION && g.reason.startsWith(SHORT_GAP)))
+  const none = await runAnalysis(msftRating, usDeps({ tokenBudget: 0 }))
+  assert.equal(secFacts(none).length, 0)
+  for (const what of [BALANCE, VALUATION]) assert.ok(none.sheet.gaps.some((g) => g.what === what && g.reason.startsWith(SHORT_GAP)), what)
+})
+
+test('a local model loaded with 8 000 tokens cuts with a hint on the context length; 64 000 does not', async () => {
+  const seen: unknown[][] = []
+  const small = usDeps({ contextLength: async (...a) => (seen.push(a), 8000) })
+  const r = await runAnalysis({ ...msftRating, serverUrl: 'http://localhost:1234' }, small)
+  assert.deepEqual(seen, [['lmstudio', 'qwen/qwen3-30b-a3b', 'http://localhost:1234']])
+  const cut = r.sheet.gaps.filter((g) => g.reason.startsWith(SHORT_GAP))
+  assert.equal(cut.length, 2)
+  assert.ok(cut.every((g) => g.reason.includes('LM Studio/Ollama')), cut[0]?.reason)
+  assert.ok(!(await entryOf(small)).basis.parts.includes('fundamentals'))
+  const big = await runAnalysis(msftRating, usDeps())
+  assert.ok(!big.sheet.gaps.some((g) => g.reason.startsWith(SHORT_GAP)))
+  // A server that reports nothing: the setting counts (16 000 by default, more when set).
+  const unknown = await runAnalysis({ ...msftRating, localContext: 64000 }, usDeps({ contextLength: async () => null }))
+  assert.ok(!unknown.sheet.gaps.some((g) => g.reason.startsWith(SHORT_GAP)))
+  const failing = await runAnalysis({ ...msftRating, localContext: 4000 }, usDeps({ contextLength: async () => { throw new Error('down') } }))
+  assert.equal(failing.sheet.gaps.filter((g) => g.reason.startsWith(SHORT_GAP)).length, 2)
+})
+
+test('a cloud model gets the cut gap without the local hint', async () => {
+  const r = await runAnalysis({ ...msftRating, provider: 'anthropic', model: 'claude-sonnet-5' }, usDeps({ tokenBudget: 0 }))
+  const cut = r.sheet.gaps.filter((g) => g.reason.startsWith(SHORT_GAP))
+  assert.equal(cut.length, 2)
+  assert.ok(cut.every((g) => g.reason === SHORT_GAP))
+})
+
+test('checkRunRequest takes a local context length of 4 000 to 262 144 only', () => {
+  assert.equal(checkRunRequest({ ...msftRating, localContext: 32000 }).localContext, 32000)
+  for (const bad of [3999, 262145, 1.5, '32000']) assert.throws(() => checkRunRequest({ ...msftRating, localContext: bad }), /Ungültige Anfrage|Invalid analysis request/)
+})
+
+test('a coin rating is as before: no company data asked, the same parts', async () => {
+  let asked = 0
+  const d = deps({ chat: answers(DRAFT, COUNTER).chat, company: async () => (asked++, msft()), contextLength: async () => (asked++, 64000) })
+  const r = await runAnalysis({ ...rating, symbols: ['BTCUSDT'] }, d)
+  assert.equal(asked, 0)
+  assert.equal(secFacts(r).length, 0)
+  assert.ok(!r.sheet.gaps.some((g) => g.what === t('Firmendaten') || g.what === BALANCE))
+  assert.deepEqual((await entryOf(d)).basis.parts, ['candles'])
+})
+
+const cutNoteOf = (r: NewAnalysis) => r.report.split('\n').filter((l) => l.startsWith('> ') && l.includes(t('Firmendaten gekürzt, damit sie zum Modell passen.').slice(0, 16)))
+
+test('a cut tells the user the context used and the one needed, in the report only', async () => {
+  const loaded = await runAnalysis(msftRating, usDeps({ contextLength: async () => 8192 }))
+  const [note] = cutNoteOf(loaded)
+  assert.ok(note, loaded.report)
+  assert.ok(note.includes(t('Firmendaten gekürzt: Das Modell ist mit {n} Token Kontext geladen.', { n: fixed(8192, 0) })), note)
+  assert.ok(note.includes(t('Für beide Blöcke in LM Studio/Ollama beim Laden mindestens {m} wählen.', { m: fixed(16000, 0) })), note)
+  // Never on the fact sheet: the model does not see it.
+  assert.ok(!JSON.stringify(loaded.sheet).includes(fixed(8192, 0)))
+  // From the setting (the server reported nothing): said so, with the step in the settings.
+  const set = await runAnalysis({ ...msftRating, localContext: 8000 }, usDeps({ contextLength: async () => null }))
+  const [s] = cutNoteOf(set)
+  assert.ok(s.includes(t('Firmendaten gekürzt: Der Server meldet die Kontextlänge nicht, eingestellt sind {n} Token.', { n: fixed(8000, 0) })), s)
+  assert.ok(s.includes(t('Danach die Kontextlänge in den KI-Einstellungen anpassen.')), s)
+  // Loaded with 16 000 or more and still cut: no "at least 16 000", only "larger".
+  const [big] = cutNoteOf(await runAnalysis(msftRating, usDeps({ contextLength: async () => 32000, tokenBudget: 0 })))
+  assert.ok(big.includes(t('Firmendaten gekürzt: Das Modell ist mit {n} Token Kontext geladen.', { n: fixed(32000, 0) })), big)
+  assert.ok(big.includes(t('Für beide Blöcke in LM Studio/Ollama beim Laden eine größere Kontextlänge wählen.')), big)
+  assert.ok(!big.includes(fixed(16000, 0)), big)
+  assert.equal(cutNoteOf(await runAnalysis(msftRating, usDeps())).length, 0)
+})
+
+test('a local server that does not report its context: the report always says which length was assumed', async () => {
+  const UNREPORTED = 'Der Server meldet die Kontextlänge nicht: angenommen sind {n} Token aus den KI-Einstellungen.'
+  const SMALLER = t('Ist das Modell mit weniger Kontext geladen, kann der Server die Eingabe kürzen, ohne es zu melden.')
+  // Nothing cut: the note still comes, with the setting's figure, in the report only.
+  const r = await runAnalysis({ ...msftRating, localContext: 64000 }, usDeps({ contextLength: async () => null }))
+  assert.ok(!r.sheet.gaps.some((g) => g.reason.startsWith(SHORT_GAP)))
+  const line = r.report.split('\n').find((l) => l.startsWith('> ') && l.includes(t(UNREPORTED, { n: fixed(64000, 0) })))
+  assert.ok(line?.includes(SMALLER), r.report)
+  assert.ok(!JSON.stringify(r.sheet).includes(SMALLER))
+  // The default setting, and a server that fails to answer, count as not reported.
+  const failing = await runAnalysis(msftRating, usDeps({ contextLength: async () => { throw new Error('down') } }))
+  assert.ok(failing.report.includes(t(UNREPORTED, { n: fixed(16000, 0) })), failing.report)
+  // Cut as well: the cut note carries the warning too.
+  const [cut] = cutNoteOf(await runAnalysis({ ...msftRating, localContext: 8000 }, usDeps({ contextLength: async () => null })))
+  assert.ok(cut.includes(SMALLER), cut)
+  // A reported length, a cloud model and a coin (no company data, no length asked) get no such note.
+  for (const report of [
+    (await runAnalysis(msftRating, usDeps())).report,
+    (await runAnalysis({ ...msftRating, provider: 'anthropic', model: 'claude-sonnet-5' }, usDeps({ contextLength: async () => null }))).report,
+    (await runAnalysis({ ...rating, symbols: ['BTCUSDT'] }, deps({ chat: answers(DRAFT, COUNTER).chat }))).report
+  ]) assert.ok(!report.includes(SMALLER), report)
+})
+
+test('the rating counter-review gets the company reading rule only with company figures', async () => {
+  const us = await runAnalysis(msftRating, usDeps())
+  assert.ok(counterMessages(us.sheet, 'x')[0].content.includes(COMPANY_READING))
+  const coin = await runAnalysis({ ...rating, symbols: ['BTCUSDT'] }, deps({ chat: answers(DRAFT, COUNTER).chat }))
+  assert.ok(!counterMessages(coin.sheet, 'x')[0].content.includes(COMPANY_READING))
+  const bank = await runAnalysis(msftRating, usDeps({ company: async () => msft({ sic: 6021 }) }))
+  assert.ok(!counterMessages(bank.sheet, 'x')[0].content.includes(COMPANY_READING))
+})
+
+test('a cloud cut gets a note without the LM Studio advice', async () => {
+  const r = await runAnalysis({ ...msftRating, provider: 'anthropic', model: 'claude-sonnet-5' }, usDeps({ tokenBudget: 0 }))
+  const [note] = cutNoteOf(r)
+  assert.equal(note, `> ${t('Firmendaten gekürzt, damit sie zum Modell passen.')}`)
+})
+
+test('with company data the lesson waits for the 60-day result; 20 only when 60 was given up', async () => {
+  const fund: BookEntry = { ...due, basis: { methods: ['technical'], parts: ['fundamentals'], version: 2 }, source: 'Elsewhere' }
+  const asked = (a: ReturnType<typeof answers>) => a.asked.filter((x) => x.messages[0].content.startsWith('Write 2 to 4 sentences'))
+  // Another price source than today: the run settles nothing itself, only what the test puts into the book counts.
+  const a = answers(DRAFT, COUNTER)
+  const d = deps({ chat: a.chat })
+  await d.book('live').add(fund)
+  await d.book('live').settle(fund.id, 20, s20)
+  await runAnalysis(rating, d)
+  assert.equal(asked(a).length, 0)
+  await d.book('live').settle(fund.id, 60, { ...s20, h: 60 })
+  await runAnalysis(rating, d)
+  assert.equal(asked(a).length, 1)
+  assert.match(asked(a)[0].messages[1].content, /Result after 60 trading days/)
+  const a2 = answers(DRAFT, COUNTER)
+  const d2 = deps({ chat: a2.chat })
+  await d2.book('live').add(fund)
+  await d2.book('live').settle(fund.id, 20, s20)
+  await d2.book('live').settle(fund.id, 60, 'unsettleable')
+  await runAnalysis(rating, d2)
+  assert.match(asked(a2)[0].messages[1].content, /Result after 20 trading days/)
 })
