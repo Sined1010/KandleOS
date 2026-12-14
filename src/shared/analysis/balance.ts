@@ -40,12 +40,15 @@ type Reader = {
   prior: (c: Concept, end?: string) => number
   gp: (end?: string) => number
   miss: Set<Concept>
+  /** Substitutes as `sub(concept, meaning)`, so the note can name the part that was replaced. */
   subs: Set<string>
   comps: Set<string>
   why: Why[]
   /** Runs one piece of a score; if a component is missing, its notes are dropped and the missing concepts are returned instead. */
   attempt: <T>(fn: () => T) => { v: T } | { missing: Concept[] }
 }
+
+const sub = (c: Concept, meaning: string): string => `${c}\u0000${meaning}`
 
 /** Reads values by year end; NaN plus a note for anything absent. `strict` refuses substitutes (Beneish). */
 function reader(f: Fundamentals, strict: boolean, pair: string[] = []): Reader {
@@ -65,7 +68,7 @@ function reader(f: Fundamentals, strict: boolean, pair: string[] = []): Reader {
         return { v: NaN }
       }
     }
-    if (x.mark === 'substitute') subs.add(x.meaning ?? c)
+    if (x.mark === 'substitute') subs.add(sub(c, x.meaning ?? x.tag))
     if (x.mark === 'composed') comps.add(x.meaning ?? c)
     return { v: x.value, prior: x.prior }
   }
@@ -112,13 +115,13 @@ const currentTag = (tag?: string): boolean => tag === 'DebtCurrent' || tag === '
 function ltdNoncurrent(f: Fundamentals, r: Reader, end?: string): number {
   const ltd = end ? atYear(f, 'longTermDebt', end) : null
   const std = end ? atYear(f, 'shortTermDebt', end) : null
-  const had = !!ltd?.meaning && r.subs.has(ltd.meaning)
+  const had = !!ltd?.meaning && r.subs.has(sub('longTermDebt', ltd.meaning))
   const v = r.get('longTermDebt', end)
-  if (ltd?.tag === 'LongTermDebt' && ltd.includesCurrent === undefined) r.subs.add(UNSURE)
+  if (ltd?.tag === 'LongTermDebt' && ltd.includesCurrent === undefined) r.subs.add(sub('longTermDebt', UNSURE))
   if (!(ltd?.includesCurrent === true && currentTag(std?.tag))) return v
   // The figure no longer holds the current part, so its note says what was done (unless another year still uses it as is).
-  if (!had && ltd.meaning) r.subs.delete(ltd.meaning)
-  r.subs.add(CUT)
+  if (!had && ltd.meaning) r.subs.delete(sub('longTermDebt', ltd.meaning))
+  r.subs.add(sub('longTermDebt', CUT))
   return Math.max(0, v - std!.value)
 }
 
@@ -178,7 +181,7 @@ export function altman(f: Fundamentals, cap: MarketCap | Gap): Score & { variant
     if (isGap(cap)) r.miss.add('shares')
     else {
       mve = cap.value
-      if (cap.approx && f.latest.shares?.meaning) r.subs.add(f.latest.shares.meaning)
+      if (cap.approx && f.latest.shares?.meaning) r.subs.add(sub('shares', f.latest.shares.meaning))
     }
     value = 1.2 * wc + 1.4 * re + 3.3 * ebit + 0.6 * (mve / tl) + 1.0 * sales
   } else value = 6.56 * wc + 3.26 * re + 6.72 * ebit + 1.05 * (r.get('equity', y) / tl)
@@ -205,7 +208,7 @@ export function beneish(f: Fundamentals): Score {
   const da = [y, p].map((e) => (e ? atYear(f, 'da', e) : null))
   if (atYear(f, 'depreciation', y ?? '')?.tag !== atYear(f, 'depreciation', p ?? '')?.tag && da[0] && da[1] && da[0].tag === da[1].tag && da[0].tag !== 'Depreciation') {
     dc = 'da'
-    if (da[0].mark === 'exact') r.subs.add(msg('Abschreibung inkl. Amortisation'))
+    if (da[0].mark === 'exact') r.subs.add(sub('depreciation', msg('Abschreibung inkl. Amortisation')))
   }
   const dep = (e?: string): number => g(dc, e) / (g(dc, e) + g('ppe', e))
   const depi = dep(p) / dep(y)
@@ -247,7 +250,11 @@ export function fillBalance(s: FactSheet, f: Fundamentals, cap: MarketCap | Gap,
   const put = (label: string, value: number, unit: Unit, subs: string[] = [], digits?: number, comps: string[] = []): Fact | null => {
     const fact = addFact(s, { label, value, unit, source, date: y, digits })
     if (!fact) return null
-    for (const m of subs) s.notes.push(t('{label}: ersatzweise: {meaning}', { label, meaning: t(m) }))
+    // The part is named: "net debt: substitute: only the current part" was read as if long-term debt lacked its non-current part.
+    for (const m of subs) {
+      const [part, meaning] = m.split('\u0000')
+      s.notes.push(t('{label}: {part} ersatzweise: {meaning}', { label, part: t(NAMES[part as Concept]), meaning: t(meaning) }))
+    }
     for (const m of comps) s.notes.push(t('{label}: zusammengesetzt: {meaning}', { label, meaning: t(m) }))
     return fact
   }
@@ -313,7 +320,7 @@ export function fillBalance(s: FactSheet, f: Fundamentals, cap: MarketCap | Gap,
     const ltd = atYear(f, 'longTermDebt', y)
     const std = atYear(f, 'shortTermDebt', y)
     // Only where LongTermDebt holds the current part would DebtCurrent / LongTermDebtCurrent add it a second time.
-    if (ltd?.tag === 'LongTermDebt' && ltd.includesCurrent === undefined) r.subs.add(UNSURE)
+    if (ltd?.tag === 'LongTermDebt' && ltd.includesCurrent === undefined) r.subs.add(sub('longTermDebt', UNSURE))
     const dup = ltd?.includesCurrent === true && currentTag(std?.tag)
     const net = r.opt('longTermDebt', y) + (dup ? 0 : r.opt('shortTermDebt', y)) - r.get('cash', y) - r.opt('securities', y)
     const ebitda = r.get('operatingIncome', y) + r.get('da', y)

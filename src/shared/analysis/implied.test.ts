@@ -174,7 +174,10 @@ test('normal case: implied growth, both discount shifts, history, distance, refe
   near(fact(s, 'Umsatzwachstum pro Jahr, 5 Jahre')!.value, 5)
   near(fact(s, 'Abstand des unterstellten Wachstums zur Mitte (Prozentpunkte)')!.value, 5)
   assert.ok(IMPLIED_REFERENCE.firms > 0)
-  assert.equal(s.facts.filter((x) => x.label.startsWith('Markt-Referenz')).length, 3)
+  assert.equal(s.facts.filter((x) => x.label.startsWith('Markt-Referenz')).length, 4)
+  assert.equal(fact(s, 'Markt-Referenz: Zahl der Firmen')!.value, IMPLIED_REFERENCE.firms)
+  // The firm count is a fact of its own; a figure in the source text would be copied untagged.
+  assert.ok(s.facts.every((x) => !x.label.startsWith('Markt-Referenz') || !/\d/.test(x.source)))
   assert.deepEqual(s.notes.filter((n) => !/Hälfte/.test(n)), [])
 })
 
@@ -228,7 +231,7 @@ test('substitutes and an approximate share count are named', () => {
     { ...fund(YEARS, good, { marks: { capex: { meaning: 'Sachanlagen und andere Anlagen' } } }), latest: { shares: { value: 1, end: '2024-12-31', filed: '2025-02-10', form: '10-K', accn: 'a', tag: 'W', mark: 'substitute', meaning: 'gewichteter Durchschnitt statt Stand am Stichtag' } } },
     cap(presentValue(base, 10, 10), { approx: true }), beta, rate
   )
-  assert.ok(s.notes.includes('Freier Cashflow: ersatzweise: Sachanlagen und andere Anlagen'))
+  assert.ok(s.notes.includes('Freier Cashflow: Investitionen ersatzweise: Sachanlagen und andere Anlagen'))
   assert.ok(s.notes.includes('Börsenwert: ersatzweise: gewichteter Durchschnitt statt Stand am Stichtag'))
 })
 
@@ -285,7 +288,7 @@ test('a revenue substitute is labelled for revenue, a capex substitute for free 
     cap(presentValue(base, 10, 10)), beta, rate
   )
   assert.ok(s.notes.includes('Umsatz: ersatzweise: nur Warenumsatz'))
-  assert.ok(s.notes.includes('Freier Cashflow: ersatzweise: Sachanlagen und andere Anlagen'))
+  assert.ok(s.notes.includes('Freier Cashflow: Investitionen ersatzweise: Sachanlagen und andere Anlagen'))
 })
 
 test('fillValuationShort: at most 8 facts, implied growth against own middle and the market reference, no rate or beta', () => {

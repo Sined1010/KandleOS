@@ -136,8 +136,13 @@ export function fillValuation(
     if (real.clamped) s.notes.push(t('Das Beta wurde auf die feste Spanne begrenzt.'))
   }
   if (cap.approx && f.latest.shares?.meaning) s.notes.push(t('{label}: ersatzweise: {meaning}', { label: t('Börsenwert'), meaning: t(f.latest.shares.meaning) }))
-  const subs = new Set(years.flatMap(([r, c, x]) => [[t('Umsatz'), r], [t('Freier Cashflow'), c], [t('Freier Cashflow'), x]] as const).filter(([, v]) => v?.mark === 'substitute').map(([label, v]) => `${label}\u0000${v?.meaning ?? v?.tag}`))
-  for (const m of subs) { const [label, meaning] = m.split('\u0000'); s.notes.push(t('{label}: ersatzweise: {meaning}', { label, meaning: t(meaning) })) }
+  // Free cash flow has two parts, so its note names the one that was replaced.
+  const subs = new Set(years.flatMap(([r, c, x]) => [['revenue', r], ['cfo', c], ['capex', x]] as const).filter(([, v]) => v?.mark === 'substitute').map(([c, v]) => `${c}\u0000${v?.meaning ?? v?.tag}`))
+  for (const m of subs) {
+    const [c, raw] = m.split('\u0000')
+    const meaning = t(raw)
+    s.notes.push(c === 'revenue' ? t('{label}: ersatzweise: {meaning}', { label: t('Umsatz'), meaning }) : t('{label}: {part} ersatzweise: {meaning}', { label: t('Freier Cashflow'), part: names([c as Concept]), meaning }))
+  }
 
   const hist = historyRange(f)
   if (isGap(hist)) s.gaps.push(hist)
@@ -169,9 +174,11 @@ export function fillValuation(
   const ref = IMPLIED_REFERENCE
   if (ref.firms > 0) {
     const label = (part: string): string => t('Markt-Referenz: Abstand zur Mitte, {part} (Prozentpunkte)', { part })
-    const refSource = t('KandleOS-Prüfstand, {firms} US-Firmen', { firms: ref.firms })
+    // No figure in the source: a model copies it, and an untagged figure is marked.
+    const refSource = t('KandleOS-Prüfstand (US-Firmen)')
     for (const [part, value] of [[t('Median'), ref.median], [t('unteres Quartil'), ref.q1], [t('oberes Quartil'), ref.q3]] as const)
       addFact(s, { label: label(part), value, unit: 'pct', source: refSource, date: ref.date })
+    if (!short) addFact(s, { label: t('Markt-Referenz: Zahl der Firmen'), value: ref.firms, unit: 'count', source: refSource, date: ref.date })
     if (replay) s.notes.push(t('Referenz vom {date}; sie kann nach dem Stichtag entstanden sein.', { date: ref.date }))
   }
 }

@@ -50,7 +50,7 @@ test('Beneish DEPI: depreciation alone is exact; D&A is a substitute only with t
   const da = { mark: 'substitute', meaning: 'Abschreibung inkl. Amortisation', tag: 'DepreciationAndAmortization' } as const
   const same = beneish(fund({ ...flat, depreciation: [50, 50, da] }))
   near(num(same), -2.48)
-  assert.deepEqual('subs' in same && same.subs, ['Abschreibung inkl. Amortisation'])
+  assert.deepEqual('subs' in same && same.subs, ['depreciation\u0000Abschreibung inkl. Amortisation'])
   const diff = beneish(fund({ ...flat, depreciation: [50, 50, { ...da, tag0: 'DepreciationDepletionAndAmortization' }] }))
   assert.ok('missing' in diff)
   assert.deepEqual(diff.missing, ['depreciation'])
@@ -78,7 +78,7 @@ test('LongTermDebt that is already non-current (ADBE-like) or undecided is not r
   near(num(m(lt(false))), -2.48 - 0.327 * ((150 + 300) / (150 + 250) - 1))
   const u = m(lt())
   near(num(u), -2.48 - 0.327 * ((150 + 300) / (150 + 250) - 1))
-  assert.ok('subs' in u && u.subs?.includes('ob der kurzfristige Teil enthalten ist, ist unklar'))
+  assert.ok('subs' in u && u.subs?.includes('longTermDebt\u0000ob der kurzfristige Teil enthalten ist, ist unklar'))
   // included but the current debt is larger than the figure: floor at 0
   near(num(beneish(fund({ ...flat, longTermDebt: [250, 30, lt(true)], shortTermDebt: [50, 100, std] }))), -2.48 - 0.327 * (150 / 350 - 1))
 })
@@ -90,7 +90,7 @@ test('Beneish DEPI: D&A with the same tag in both years stands in when the depre
   f.annual.depreciation![0] = { ...f.annual.depreciation![0], mark: 'exact', tag: 'Depreciation' }
   const sc = beneish(f)
   near(num(sc), -2.48)
-  assert.ok('subs' in sc && sc.subs?.includes('Abschreibung inkl. Amortisation'))
+  assert.ok('subs' in sc && sc.subs?.includes('depreciation\u0000Abschreibung inkl. Amortisation'))
 })
 
 test('Beneish: an incomplete input is a gap that names the part in plain words', () => {
@@ -105,7 +105,7 @@ test('Beneish: a substitute is fine when the same tag supplies it in both years,
   const sub = { mark: 'substitute', meaning: 'alle Forderungen, nicht nur aus Lieferungen', tag: 'ReceivablesNetCurrent' } as const
   const same = beneish(fund({ ...flat, receivables: [100, 100, sub] }))
   near(num(same), -2.48)
-  assert.deepEqual('subs' in same && same.subs, ['alle Forderungen, nicht nur aus Lieferungen'])
+  assert.deepEqual('subs' in same && same.subs, ['receivables\u0000alle Forderungen, nicht nur aus Lieferungen'])
   const diff = beneish(fund({ ...flat, receivables: [100, 100, { ...sub, tag0: 'AccountsNotesAndLoansReceivableNetCurrent' }] }))
   assert.ok('missing' in diff)
   assert.deepEqual(diff.missing, ['receivables'])
@@ -116,7 +116,7 @@ test('Beneish: the substitute note reaches the M-Score fact', () => {
   const sub = { mark: 'substitute', meaning: 'alle Forderungen, nicht nur aus Lieferungen', tag: 'ReceivablesNetCurrent' } as const
   fillBalance(s, fund({ ...ratios, receivables: [100, 100, sub] }), cap(1000))
   assert.ok(s.facts.some((x) => x.label === 'Beneish M-Score'))
-  assert.ok(s.notes.includes('Beneish M-Score: ersatzweise: alle Forderungen, nicht nur aus Lieferungen'))
+  assert.ok(s.notes.includes('Beneish M-Score: Forderungen ersatzweise: alle Forderungen, nicht nur aus Lieferungen'))
 })
 
 test('Beneish: pairs years by year end even when an earlier year has no value', () => {
@@ -240,7 +240,7 @@ test('fillBalance: a substitute value is named in the sheet; a Beneish substitut
   fillBalance(s, fund({ ...ratios, depreciation: [50, 50, dep], da: [50, 50, { mark: 'substitute', meaning: 'nur Abschreibung', tag: 'Depreciation' }] }), cap(1000))
   assert.ok(s.gaps.some((g) => g.what === 'Beneish M-Score' && g.reason === 'unterschiedliche Angaben in den beiden Jahren: Abschreibung (Abschreibung inkl. Amortisation)'))
   assert.ok(!s.facts.some((x) => x.label === 'Beneish M-Score'))
-  assert.ok(s.notes.some((n) => n === 'Nettoschulden zu EBITDA: ersatzweise: nur Abschreibung'))
+  assert.ok(s.notes.some((n) => n === 'Nettoschulden zu EBITDA: Abschreibungen ersatzweise: nur Abschreibung'))
 })
 
 test('fillBalance: a cap that is a gap lands in the gaps and Altman Z is a gap', () => {
@@ -441,18 +441,18 @@ test('after the current part was subtracted, the note says so instead of "inkl. 
   const cur = { tag: 'LongTermDebtCurrent', mark: 'substitute', meaning: 'nur kurzfristige Kredite' } as const
   const rows = { ...ratios, longTermDebt: [250, 300, lt], shortTermDebt: [50, 50, cur] } as Partial<Record<Concept, Row>>
   const m = beneish(fund(rows))
-  assert.ok('subs' in m && m.subs?.includes('kurzfristiger Teil abgezogen') && !m.subs.includes('inkl. kurzfristiger Teil'), JSON.stringify(m))
+  assert.ok('subs' in m && m.subs?.includes('longTermDebt\u0000kurzfristiger Teil abgezogen') && !m.subs.includes('longTermDebt\u0000inkl. kurzfristiger Teil'), JSON.stringify(m))
   const p = piotroski(fund({ ...nine, longTermDebt: [230, 240, lt], shortTermDebt: [20, 100, cur] }))
-  assert.ok('subs' in p && p.subs?.includes('kurzfristiger Teil abgezogen') && !p.subs.includes('inkl. kurzfristiger Teil'), JSON.stringify(p))
+  assert.ok('subs' in p && p.subs?.includes('longTermDebt\u0000kurzfristiger Teil abgezogen') && !p.subs.includes('longTermDebt\u0000inkl. kurzfristiger Teil'), JSON.stringify(p))
   const s = sheet()
   fillBalance(s, fund(rows), cap(1000))
-  assert.ok(s.notes.includes('Beneish M-Score: ersatzweise: kurzfristiger Teil abgezogen'), s.notes.join('|'))
-  assert.ok(!s.notes.includes('Beneish M-Score: ersatzweise: inkl. kurzfristiger Teil'))
+  assert.ok(s.notes.includes('Beneish M-Score: langfristige Schulden ersatzweise: kurzfristiger Teil abgezogen'), s.notes.join('|'))
+  assert.ok(!s.notes.includes('Beneish M-Score: langfristige Schulden ersatzweise: inkl. kurzfristiger Teil'))
   // Net debt skips the short-term part instead, so the figure there does include it.
-  assert.ok(s.notes.includes('Nettoschulden zu EBITDA: ersatzweise: inkl. kurzfristiger Teil'))
+  assert.ok(s.notes.includes('Nettoschulden zu EBITDA: langfristige Schulden ersatzweise: inkl. kurzfristiger Teil'))
   // Without a current-debt tag nothing is subtracted and the original note stays.
   const keep = beneish(fund({ ...flat, longTermDebt: [250, 300, lt] }))
-  assert.ok('subs' in keep && keep.subs?.includes('inkl. kurzfristiger Teil') && !keep.subs.includes('kurzfristiger Teil abgezogen'))
+  assert.ok('subs' in keep && keep.subs?.includes('longTermDebt\u0000inkl. kurzfristiger Teil') && !keep.subs.includes('longTermDebt\u0000kurzfristiger Teil abgezogen'))
 })
 
 test('every note of the balance-sheet check passes the number check; liabilities to equity is named as such', () => {
@@ -506,4 +506,11 @@ test('negative net debt gets a note without figures, in the full and the short b
   } finally {
     setLang(before)
   }
+})
+
+test('a substitute note names the part it replaces (short-term debt from the current part of long-term debt)', () => {
+  const s = sheet()
+  const cur = { tag: 'LongTermDebtCurrent', mark: 'substitute', meaning: 'nur kurzfristiger Teil langer Schulden' } as const
+  fillBalance(s, fund({ ...ratios, shortTermDebt: [50, 50, cur] }), cap(1000))
+  assert.ok(s.notes.includes('Nettoschulden zu EBITDA: kurzfristige Schulden ersatzweise: nur kurzfristiger Teil langer Schulden'), s.notes.join('|'))
 })
