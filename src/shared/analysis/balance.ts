@@ -1,6 +1,6 @@
-// Balance-sheet check (Bilanz-Check): Piotroski F, Altman Z / Z'', Beneish M and debt/liquidity ratios as facts.
+// Balance-sheet check (Bilanz-Check): Piotroski F, Altman Z / Z' / Z'', Beneish M and debt/liquidity ratios as facts.
 // Sources: Piotroski (2000) "Value Investing: The Use of Historical Financial Statement Information";
-// Altman (1968) Z and Altman (1995) Z''; Beneish (1999) "The Detection of Earnings Manipulation".
+// Altman (1968) Z, Altman (1983) Z' (as given in Altman 2000) and Altman (1995) Z''; Beneish (1999) "The Detection of Earnings Manipulation".
 // A year is paired with its predecessor only through atYear (by year end), never by array position.
 import { isGap, type Gap } from './asof.ts'
 import { addFact, type Fact, type FactSheet, type Unit } from './facts.ts'
@@ -109,7 +109,9 @@ const bit = (b: boolean): number => (b ? 1 : 0)
 
 const UNSURE = msg('ob der kurzfristige Teil enthalten ist, ist unklar')
 const CUT = msg('kurzfristiger Teil abgezogen')
-const currentTag = (tag?: string): boolean => tag === 'DebtCurrent' || tag === 'LongTermDebtCurrent'
+// The current debt tags a total that holds the current part already contains (us-gaap LongTermDebt, IFRS Borrowings).
+const CURRENT_TAGS = new Set(['DebtCurrent', 'LongTermDebtCurrent', 'CurrentBorrowingsAndCurrentPortionOfNoncurrentBorrowings', 'ShorttermBorrowings', 'CurrentPortionOfLongtermBorrowings'])
+const currentTag = (tag?: string): boolean => !!tag && CURRENT_TAGS.has(tag)
 
 /** Long-term debt without its current part. The current part is taken out only where normalize found that LongTermDebt holds it. */
 function ltdNoncurrent(f: Fundamentals, r: Reader, end?: string): number {
@@ -164,11 +166,11 @@ export function piotroski(f: Fundamentals): Score {
   return 'value' in sc ? { ...sc, of: 9 - untestable.length, ...(untestable.length && { untestable }) } : sc
 }
 
-/** Z for manufacturers (SIC 2000-3999, needs the market value), Z'' for everything else (book equity). */
-export function altman(f: Fundamentals, cap: MarketCap | Gap): Score & { variant?: 'z' | 'z2' } {
+/** Z for manufacturers (SIC 2000-3999, needs the market value), Z' for them with `bookOnly` (ADR rule: book equity), Z'' for everything else (book equity). */
+export function altman(f: Fundamentals, cap: MarketCap | Gap, bookOnly = false): Score & { variant?: 'z' | 'z1' | 'z2' } {
   const r = reader(f, false)
   const y = f.yearEnds.at(-1)
-  const variant = f.sic !== null && f.sic >= 2000 && f.sic <= 3999 ? 'z' : 'z2'
+  const variant = f.sic !== null && f.sic >= 2000 && f.sic <= 3999 ? (bookOnly ? 'z1' : 'z') : 'z2'
   const ta = r.get('assets', y)
   const wc = (r.get('currentAssets', y) - r.get('currentLiabilities', y)) / ta
   const re = r.get('retainedEarnings', y) / ta
@@ -184,7 +186,8 @@ export function altman(f: Fundamentals, cap: MarketCap | Gap): Score & { variant
       if (cap.approx && f.latest.shares?.meaning) r.subs.add(sub('shares', f.latest.shares.meaning))
     }
     value = 1.2 * wc + 1.4 * re + 3.3 * ebit + 0.6 * (mve / tl) + 1.0 * sales
-  } else value = 6.56 * wc + 3.26 * re + 6.72 * ebit + 1.05 * (r.get('equity', y) / tl)
+  } else if (variant === 'z1') value = 0.717 * wc + 0.847 * re + 3.107 * ebit + 0.42 * (r.get('equity', y) / tl) + 0.998 * (r.get('revenue', y) / ta)
+  else value = 6.56 * wc + 3.26 * re + 6.72 * ebit + 1.05 * (r.get('equity', y) / tl)
   return { ...finish(r, value, {}), variant }
 }
 
@@ -221,7 +224,7 @@ export function beneish(f: Fundamentals): Score {
 }
 
 const M_LIMIT = -1.78
-const Z_LIMITS = { z: [1.81, 2.99], z2: [1.1, 2.6] } as const
+const Z_LIMITS = { z: [1.81, 2.99], z1: [1.23, 2.9], z2: [1.1, 2.6] } as const
 
 function why(sc: Extract<Score, { missing: Concept[] }>): string {
   if (sc.reason) return sc.reason
@@ -238,14 +241,14 @@ function why(sc: Extract<Score, { missing: Concept[] }>): string {
 }
 
 /** `short` (the rating): at most 8 facts (9 with the M-Score threshold); the zones become notes without figures. */
-export function fillBalance(s: FactSheet, f: Fundamentals, cap: MarketCap | Gap, short = false): void {
+export function fillBalance(s: FactSheet, f: Fundamentals, cap: MarketCap | Gap, short = false, bookOnly = false): void {
   const what = t('Bilanz-Check')
   const y = f.yearEnds.at(-1)
   if (isFinance(f.sic)) { s.gaps.push({ what, reason: t('nicht sinnvoll bei Finanzfirmen') }); return }
   // Year-long flows come only from annual reports; a balance value at year end is repeated by every later 10-Q.
   const annual = y ? (atYear(f, 'revenue', y) ?? atYear(f, 'netIncome', y) ?? atYear(f, 'cfo', y)) : null
   if (!y || !annual) { s.gaps.push({ what, reason: t('Keine Jahreszahlen bei der SEC') }); return }
-  const source = t('SEC (10-K vom {filed})', { filed: annual.filed })
+  const source = t('SEC ({form} vom {filed})', { form: annual.form, filed: annual.filed })
 
   const put = (label: string, value: number, unit: Unit, subs: string[] = [], digits?: number, comps: string[] = []): Fact | null => {
     const fact = addFact(s, { label, value, unit, source, date: y, digits })
@@ -277,17 +280,22 @@ export function fillBalance(s: FactSheet, f: Fundamentals, cap: MarketCap | Gap,
     }
   }
 
-  const z = altman(f, cap)
+  const z = altman(f, cap, bookOnly)
   const v = z.variant ?? 'z2'
-  const zLabel = v === 'z' ? t('Altman Z-Score') : t('Altman Z-Score (ohne Börsenwert)')
+  const zLabel = { z: t('Altman Z-Score'), z1: t('Altman Z-Score (Buchwert statt Börsenwert)'), z2: t('Altman Z-Score (ohne Börsenwert)') }[v]
   const zv = scored(zLabel, z, 'ratio')
   if (zv !== null && short) {
     const [low, high] = Z_LIMITS[v]
     const at = { label: zLabel }
     s.notes.push(zv < low ? t('{label}: in der Gefahrenzone', at) : zv >= high ? t('{label}: in der sicheren Zone', at) : t('{label}: in der Grauzone', at))
   } else if (zv !== null) {
-    put(v === 'z' ? t('Altman Z: Gefahrenzone unter') : t('Altman Z ohne Börsenwert: Gefahrenzone unter'), Z_LIMITS[v][0], 'ratio')
-    put(v === 'z' ? t('Altman Z: sichere Zone ab') : t('Altman Z ohne Börsenwert: sichere Zone ab'), Z_LIMITS[v][1], 'ratio')
+    const zones = {
+      z: [t('Altman Z: Gefahrenzone unter'), t('Altman Z: sichere Zone ab')],
+      z1: [t('Altman Z mit Buchwert: Gefahrenzone unter'), t('Altman Z mit Buchwert: sichere Zone ab')],
+      z2: [t('Altman Z ohne Börsenwert: Gefahrenzone unter'), t('Altman Z ohne Börsenwert: sichere Zone ab')]
+    }[v]
+    put(zones[0], Z_LIMITS[v][0], 'ratio')
+    put(zones[1], Z_LIMITS[v][1], 'ratio')
   }
 
   const m = scored(t('Beneish M-Score'), beneish(f), 'ratio')
@@ -312,14 +320,14 @@ export function fillBalance(s: FactSheet, f: Fundamentals, cap: MarketCap | Gap,
   // Only one of the two debt figures is reported: the other counts as zero, and the sheet says so in words (design §2).
   const zero = !atYear(f, 'longTermDebt', y)
     ? t('{label}: im Bericht vom {date} keine langfristigen Schulden ausgewiesen, als null gerechnet', { label: netDebt, date: annual.filed })
-    : !atYear(f, 'shortTermDebt', y)
+    : !atYear(f, 'shortTermDebt', y) && atYear(f, 'longTermDebt', y)?.includesCurrent !== true
       ? t('{label}: im Bericht vom {date} keine kurzfristigen Schulden ausgewiesen, als null gerechnet', { label: netDebt, date: annual.filed })
       : null
   const nd = ratio(netDebt, 'ratio', (r) => {
     if (!atYear(f, 'longTermDebt', y) && !atYear(f, 'shortTermDebt', y)) return t('Schulden nicht gemeldet')
     const ltd = atYear(f, 'longTermDebt', y)
     const std = atYear(f, 'shortTermDebt', y)
-    // Only where LongTermDebt holds the current part would DebtCurrent / LongTermDebtCurrent add it a second time.
+    // Only where LongTermDebt or IFRS Borrowings holds the current part would a current debt tag add it a second time.
     if (ltd?.tag === 'LongTermDebt' && ltd.includesCurrent === undefined) r.subs.add(sub('longTermDebt', UNSURE))
     const dup = ltd?.includesCurrent === true && currentTag(std?.tag)
     const net = r.opt('longTermDebt', y) + (dup ? 0 : r.opt('shortTermDebt', y)) - r.get('cash', y) - r.opt('securities', y)
@@ -344,4 +352,4 @@ export function fillBalance(s: FactSheet, f: Fundamentals, cap: MarketCap | Gap,
   }, 1)
 }
 
-export const fillBalanceShort = (s: FactSheet, f: Fundamentals, cap: MarketCap | Gap): void => fillBalance(s, f, cap, true)
+export const fillBalanceShort = (s: FactSheet, f: Fundamentals, cap: MarketCap | Gap, bookOnly = false): void => fillBalance(s, f, cap, true, bookOnly)

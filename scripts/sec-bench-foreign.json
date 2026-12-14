@@ -1,0 +1,40 @@
+{
+  "Deutschland, Niederlande": [
+    { "us": "SAP", "home": "SAP.DE" },
+    { "us": "ASML", "home": "ASML.AS" },
+    { "us": "STLA", "home": "STLAM.MI" }
+  ],
+  "Großbritannien": [
+    { "us": "SHEL", "home": "SHEL.L" },
+    { "us": "BP", "home": "BP.L" },
+    { "us": "AZN", "home": "AZN.L" },
+    { "us": "UL", "home": "ULVR.L" },
+    { "us": "DEO", "home": "DGE.L" },
+    { "us": "RIO", "home": "RIO.L" }
+  ],
+  "Frankreich, Schweiz, Norden": [
+    { "us": "TTE", "home": "TTE.PA" },
+    { "us": "SNY", "home": "SAN.PA" },
+    { "us": "NVS", "home": "NOVN.SW" },
+    { "us": "NVO", "home": "NOVO-B.CO" },
+    { "us": "ERIC", "home": "ERIC-B.ST" },
+    { "us": "NOK", "home": "NOKIA.HE" }
+  ],
+  "Asien": [
+    { "us": "TSM", "home": "2330.TW" },
+    { "us": "TM", "home": "7203.T" },
+    { "us": "SONY", "home": "6758.T" },
+    { "us": "SMFG", "home": "8316.T" },
+    { "us": "INFY", "home": "INFY.NS" },
+    { "us": "HDB", "home": "HDFCBANK.NS" },
+    { "us": "BABA", "home": "9988.HK" },
+    { "us": "NTES", "home": "9999.HK" }
+  ],
+  "Kanada, Australien, Sonstige": [
+    { "us": "SHOP", "home": "SHOP.TO" },
+    { "us": "CNI", "home": "CNR.TO" },
+    { "us": "BHP", "home": "BHP.AX" },
+    { "us": "TEVA", "home": "TEVA.TA" },
+    { "us": "GFI", "home": "GFI.JO" }
+  ]
+}

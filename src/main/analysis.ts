@@ -8,10 +8,11 @@ import { dailyCandles, riskFree } from '../data/analysisData'
 import { binanceDaily } from '../data/binance'
 import type { Http } from '../data/http'
 import { symbolEvents } from '../data/events/symbolEvents'
-import { conceptCompany } from '../data/sec/company'
+import { companyFor } from '../data/sec/company'
+import { homeIsins } from '../data/isin'
 import type { SecOpts } from '../data/sec/client'
 import { splitFactorOf, stockCandles, stockSourceNow } from '../data/stocks'
-import { tenYear } from '../data/treasury'
+import { ecbFx, tenYearFor } from '../data/ecb'
 import { daysBack as daysBackOf } from '../shared/analysis/asof'
 import { bookSummary, horizonsOf, type BookKind, type BookView } from '../shared/analysis/book'
 import { coverageOf, type MethodId } from '../shared/analysis/coverage'
@@ -123,8 +124,9 @@ async function run(reqArg: unknown, onStep: (s: Step) => void, by: string): Prom
       record: (k) => archive().summary(k).then((r) => r[k] ?? null),
       saved,
       book,
-      company: (symbol) => conceptCompany(symbol, secOpts()),
-      tenYear: (asOf) => tenYear(asOf, app.getVersion()),
+      company: (symbol) => companyFor(symbol, secOpts(), homeIsins),
+      tenYear: (asOf, currency) => tenYearFor(asOf, currency, app.getVersion()),
+      fx: (from, to, day) => ecbFx(from, to, day, app.getVersion()),
       splitFactor: splitFactorOf,
       contextLength
     })

@@ -3,9 +3,11 @@
 import { dailyCandles, riskFree } from '../data/analysisData.ts'
 import { binanceDaily } from '../data/binance.ts'
 import type { SecCache } from '../data/sec/client.ts'
-import { conceptCompany } from '../data/sec/company.ts'
+import { companyFor } from '../data/sec/company.ts'
+import { homeIsins } from '../data/isin.ts'
 import { splitFactorOf, stockCandles } from '../data/stocks.ts'
-import { tenYear } from '../data/treasury.ts'
+import { ecbFx, tenYearFor } from '../data/ecb.ts'
+import { isGap } from '../shared/analysis/asof.ts'
 import { bookSummary, type BookView } from '../shared/analysis/book.ts'
 import { coverageOf, type MethodId, type SourceChoice } from '../shared/analysis/coverage.ts'
 import { getLang, t } from '../shared/i18n.ts'
@@ -73,8 +75,14 @@ export function ownDeps(o: OwnOpts): RunDeps {
     onStep: (s) => o.onStep(s),
     cancelled: o.cancelled,
     appVersion: __APP_VERSION__,
-    company: (symbol) => conceptCompany(symbol, { cache: o.secCache, now: () => Date.now(), version: __APP_VERSION__ }),
-    tenYear: (asOf) => tenYear(asOf, __APP_VERSION__),
+    // shortcut: phone skips the Xetra list (~5 MB per cold start), so a .DE/.F line's own ISIN is unknown and only a German
+    // ISIN surely is that line (AHLA.DE is Alibaba's receipt line); upgrade once the phone keeps a Xetra list in its files.
+    company: async (symbol) => {
+      const c = await companyFor(symbol, { cache: o.secCache, now: () => Date.now(), version: __APP_VERSION__ }, (s) => homeIsins(s, { xetra: false }))
+      return !isGap(c) && /\.(DE|F)$/.test(symbol) && !c.isin?.startsWith('DE') ? { what: t('Firmendaten'), reason: t('Firmendaten am Handy für diese Zeile nicht sicher zuzuordnen') } : c
+    },
+    tenYear: (asOf, currency) => tenYearFor(asOf, currency, __APP_VERSION__),
+    fx: (from, to, day) => ecbFx(from, to, day, __APP_VERSION__),
     splitFactor: splitFactorOf,
     // runOwn takes cloud providers only: no local server to ask.
     contextLength: async () => null,

@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { setLang } from '../i18n.ts'
@@ -75,9 +76,102 @@ test('PLTR: no stale debt (an old debt value is not carried on), debt-free at th
   assert.equal(f.latest.shares?.tag, 'WeightedAverageNumberOfDilutedSharesOutstanding')
 })
 
-test('SAP: IFRS firms are a gap for now', () => {
+test('an IFRS firm without annual Assets is a gap like any firm without figures', () => {
   setLang('de')
-  assert.deepEqual(normalize(load('sap'), at('2026-06-01')), { what: 'Firmendaten', reason: 'Auslandsfirma (IFRS) – folgt in Teil 2-2' })
+  assert.deepEqual(normalize(load('sap'), at('2026-06-01')), { what: 'Firmendaten', reason: 'Keine Jahreszahlen bei der SEC' })
+  setLang('en')
+})
+
+const outflows = ['capex', 'dividendsPaid', 'buybacks'] as const
+
+test('ifrs-full firm (SAP): EUR, annual only, 20-F as lastAnnual.form', () => {
+  const f = ok(normalize(load('sap-ifrs'), at('2026-06-01')))
+  assert.equal(f.taxonomy, 'ifrs-full')
+  assert.equal(f.currency, 'EUR')
+  assert.deepEqual(f.lastAnnual, { end: '2025-12-31', filed: '2026-02-26', form: '20-F' })
+  const rev = f.annual.revenue?.at(-1)
+  assert.deepEqual([rev?.tag, rev?.value, rev?.end], ['Revenue', 36800000000, '2025-12-31'])
+  const ni = f.annual.netIncome?.at(-1)
+  assert.deepEqual([ni?.tag, ni?.value, ni?.mark], ['ProfitLossAttributableToOwnersOfParent', 7161000000, 'exact'])
+  assert.deepEqual([f.latest.assets?.tag, f.latest.assets?.value], ['Assets', 70362000000])
+  // the stray USD balance of 2017 is not read as a euro figure
+  assert.equal(atYear(f, 'assets', '2017-12-31')?.value, 42484000000)
+  assert.ok(f.balances.assets?.every((v) => v.form === '20-F'))
+  assert.equal(f.latest.shares?.value, 1228504232)
+  // IFRS filers report cash outflows as positive amounts, as us-gaap does
+  for (const c of outflows) assert.ok(f.annual[c]?.length && f.annual[c]!.every((v) => v.value > 0), c)
+})
+
+test('two units in one filing (TSMC): the unit with more history wins', () => {
+  const c = load('tsm')
+  const f = ok(normalize(c, at('2026-06-01')))
+  assert.equal(f.taxonomy, 'ifrs-full')
+  assert.equal(f.currency, 'TWD')
+  assert.equal(f.annual.revenue?.at(-1)?.value, 2894307700000)
+  assert.equal(f.lastAnnual?.form, '20-F')
+  // every value is the TWD fact of its tag, period and filing, never the USD one
+  const ifrs = (c.facts as Record<string, Record<string, { units: Record<string, { end: string; accn: string; val: number }[]> }>>)['ifrs-full']
+  const values = [...Object.values(f.annual), ...Object.values(f.balances)].flat().filter((v) => v!.mark !== 'composed')
+  assert.ok(values.length > 20)
+  for (const v of values) {
+    const twd = ifrs[v!.tag].units.TWD.find((x) => x.end === v!.end && x.accn === v!.accn)
+    assert.equal(twd?.val, v!.value, `${v!.tag} ${v!.end}`)
+  }
+  for (const k of outflows.filter((k) => k !== 'buybacks')) assert.ok(f.annual[k]?.every((v) => v.value > 0), k)
+})
+
+// Synthetic firm with any taxonomies; Assets rows are annual balance sheets unless the form says otherwise.
+const tx = (facts: Record<string, Record<string, Record<string, unknown[]>>>): SecCompany => ({
+  cik: '1', name: 'X', sic: 3571,
+  facts: Object.fromEntries(Object.entries(facts).map(([t, tags]) => [t, Object.fromEntries(Object.entries(tags).map(([k, units]) => [k, { units }]))]))
+})
+
+test('a currency change: the newest annual Assets decides', () => {
+  const rows = (years: number[], val: number) => years.map((y) => bs(`${y}-12-31`, val, `${y + 1}-03-01`, '20-F'))
+  const assets = { EUR: rows([2019, 2020, 2021, 2022], 100), USD: rows([2023, 2024], 200) }
+  const f = ok(normalize(tx({ 'ifrs-full': { Assets: assets, Revenue: { EUR: [yr('2024-12-31', 5, '2025-03-01')], USD: [yr('2024-12-31', 6, '2025-03-01')] } } }), at('2025-06-01')))
+  assert.equal(f.currency, 'USD')
+  assert.deepEqual(f.yearEnds, ['2023-12-31', '2024-12-31'])
+  assert.equal(f.annual.revenue?.at(-1)?.value, 6)
+  // before the first USD report EUR was the currency
+  assert.equal(ok(normalize(tx({ 'ifrs-full': { Assets: assets } }), at('2023-06-01'))).currency, 'EUR')
+})
+
+test('taxonomy switch: only the newest taxonomy is read, years are never mixed', () => {
+  const rows = (years: number[], form: string) => years.map((y) => bs(`${y}-12-31`, y, `${y + 1}-03-01`, form))
+  const c = tx({
+    'us-gaap': { Assets: { USD: rows([2018, 2019, 2020, 2021], '20-F') }, Revenues: { USD: [yr('2020-12-31', 7, '2021-03-01'), yr('2021-12-31', 8, '2022-03-01')] } },
+    'ifrs-full': { Assets: { USD: rows([2022, 2023], '20-F') }, Revenue: { USD: [yr('2023-12-31', 9, '2024-03-01')] } },
+    dei: { EntityCommonStockSharesOutstanding: { shares: [{ end: '2024-02-15', val: 3, accn: 'c', form: '20-F', filed: '2024-03-01' }] } }
+  })
+  const f = ok(normalize(c, at('2024-06-01')))
+  assert.equal(f.taxonomy, 'ifrs-full')
+  assert.deepEqual(f.yearEnds, ['2022-12-31', '2023-12-31'])
+  assert.deepEqual(f.annual.revenue?.map((v) => v.tag), ['Revenue'])
+  assert.equal(f.latest.shares?.value, 3)
+  // before the first IFRS report the firm is read in us-gaap
+  const old = ok(normalize(c, at('2022-06-01')))
+  assert.equal(old.taxonomy, 'us-gaap')
+  assert.deepEqual(old.yearEnds, ['2018-12-31', '2019-12-31', '2020-12-31', '2021-12-31'])
+  assert.deepEqual(old.annual.revenue?.map((v) => v.value), [7, 8])
+})
+
+test('a us-gaap firm is unchanged', () => {
+  setLang('de')
+  // Digests of the normalize output before stage 2-2, without the two new fields.
+  const want: [string, string, string][] = [
+    ['aapl', '2011-03-01', 'e26d6ea773022b9f'], ['aapl', '2010-01-01', '4d6a0ec006469a58'], ['ko', '2026-06-01', '715549d12474ecb3'],
+    ['msft', '2026-09-01', '03dc10fbbc7d6a93'], ['nvda', '2026-06-01', '69ec98cbca31b348'], ['pltr', '2026-06-01', '82fbf2e927b58911']
+  ]
+  for (const [n, day, digest] of want) {
+    const f = ok(normalize(load(n), at(day)))
+    assert.equal(f.taxonomy, 'us-gaap')
+    assert.equal(f.lastAnnual?.form, '10-K', n)
+    // spreading keeps the key order, so the digest compares like for like
+    const old: Partial<Fundamentals> = { ...f, lastAnnual: { end: f.lastAnnual!.end, filed: f.lastAnnual!.filed } as Fundamentals['lastAnnual'] }
+    delete old.taxonomy
+    assert.equal(createHash('sha256').update(JSON.stringify(old)).digest('hex').slice(0, 16), digest, `${n} ${day}`)
+  }
   setLang('en')
 })
 
@@ -156,6 +250,32 @@ test('share count: an old cover value is not used, a diluted value of an older y
   const c = run({ EntityCommonStockSharesOutstanding: fresh })
   assert.equal(c.latest.shares?.value, 77)
   assert.equal(c.latest.shares?.mark, 'exact')
+})
+
+test('share count: a fresh cover count more than 5x off both the same-year average and the previous count is a filing slip', () => {
+  const prevCover = (val: number) => ({ end: '2024-02-15', val, accn: 'c1', form: '20-F', filed: '2024-03-01' })
+  const run = (cover: number, diluted: number, prev?: number) => ok(normalize(fx({
+    ...base,
+    EntityCommonStockSharesOutstanding: [...(prev ? [prevCover(prev)] : []), { end: '2025-02-15', val: cover, accn: 'c2', form: '20-F', filed: '2025-03-01' }],
+    WeightedAverageNumberOfDilutedSharesOutstanding: [yr('2024-12-31', diluted, '2025-03-01')]
+  }), at('2025-06-01')))
+  const shares = (f: ReturnType<typeof run>) => [f.latest.shares?.value, f.latest.shares?.mark, f.latest.shares?.meaning]
+  const SUB = 'gewichteter Durchschnitt statt Stand am Stichtag'
+  // Alibaba dropped a digit: off from the average and from last year's count
+  assert.deepEqual(shares(run(1858037427, 19235000000, 18470000000)), [19235000000, 'substitute', SUB])
+  // no previous count: the average alone decides
+  assert.deepEqual(shares(run(1858037427, 19235000000)), [19235000000, 'substitute', SUB])
+  // MCD tags its average in millions; the count agrees with the previous one and stays
+  assert.deepEqual(shares(run(705784744, 716.4, 710398642)), [705784744, 'exact', undefined])
+  // HON halved its count during the year: about 0.5 against both, stays
+  assert.deepEqual(shares(run(317358518, 642800000, 633653119)), [317358518, 'exact', undefined])
+  // band edges 0.2 and 5 stay
+  for (const cover of [3847000000, 96175000000]) assert.deepEqual(shares(run(cover, 19235000000)), [cover, 'exact', undefined], String(cover))
+  // with a previous count and an average in millions: exactly 0.2 and 5 of the previous count stay, beyond is a slip
+  for (const cover of [100000000, 2500000000]) assert.deepEqual(shares(run(cover, 716.4, 500000000)), [cover, 'exact', undefined], String(cover))
+  assert.deepEqual(shares(run(99000000, 716.4, 500000000)), [716.4, 'substitute', SUB])
+  // a real jump: far from the previous count but near the average, stays
+  assert.deepEqual(shares(run(2600000000, 2400000000, 500000000)), [2600000000, 'exact', undefined])
 })
 
 // One line per tag the bench (plan 2-1, task 4) added or re-marked; values from the real filings (XEL, LLY, EOG, ED, VZ, D, XOM).
@@ -260,5 +380,30 @@ test('lastAnnual is the newest annual report, even when a 10-Q came later', () =
   }
   const f = ok(normalize(c, at('2025-01-15')))
   assert.equal(f.lastReport?.form, '10-Q')
-  assert.deepEqual(f.lastAnnual, { end: '2023-12-31', filed: '2024-02-10' })
+  assert.deepEqual(f.lastAnnual, { end: '2023-12-31', filed: '2024-02-10', form: '10-K' })
+})
+
+test('IFRS: BondsIssued is not a long-term debt figure, but it still keeps the firm from looking debt-free', () => {
+  const rows = (end: string) => [bs(end, 100, '2025-03-01', '20-F')]
+  const run = (extra: Record<string, Record<string, unknown[]>>) => ok(normalize(tx({ 'ifrs-full': { Assets: { USD: rows('2024-12-31') }, ...extra } }), at('2025-06-01')))
+  const bonds = run({ BondsIssued: { USD: rows('2024-12-31') } })
+  assert.equal(bonds.balances.longTermDebt, undefined)
+  assert.notEqual(bonds.latest.longTermDebt?.tag, 'NoDebtTag')
+  // the non-current figure is used as before
+  const nc = run({ LongtermBorrowings: { USD: rows('2024-12-31') }, BondsIssued: { USD: rows('2024-12-31') } })
+  assert.equal(nc.latest.longTermDebt?.tag, 'LongtermBorrowings')
+})
+
+test('IFRS capex: the PPE tag beats every substitute in the same year, the intangibles-only substitute is kept, other-long-term-assets is never used', () => {
+  setLang('de')
+  const f = (extra: Record<string, number>, filed = '2025-03-01') => ok(normalize(tx({ 'ifrs-full': {
+    Assets: { USD: [bs('2024-12-31', 100, filed, '20-F')] },
+    ...Object.fromEntries(Object.entries(extra).map(([k, v]) => [k, { USD: [{ ...yr('2024-12-31', v, filed), form: '20-F' }] }]))
+  } }), at('2025-06-01'))).annual.capex?.at(-1)
+  const ppe = 'PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities'
+  const intang = 'PurchaseOfIntangibleAssetsClassifiedAsInvestingActivities'
+  assert.deepEqual([f({ [ppe]: 7, [intang]: 3 })?.value, f({ [ppe]: 7, [intang]: 3 })?.mark], [7, 'exact'])
+  assert.deepEqual([f({ [intang]: 3 })?.value, f({ [intang]: 3 })?.meaning], [3, 'nur immaterielle Werte'])
+  assert.equal(f({ PurchaseOfOtherLongtermAssetsClassifiedAsInvestingActivities: 9 }), undefined)
+  setLang('en')
 })

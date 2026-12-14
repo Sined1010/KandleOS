@@ -1,6 +1,8 @@
-// Which us-gaap tags stand for which company figure, in order of preference. Tags the test firms do not use come
-// from knowledge of us-gaap; the bench (plan 2-1, task 4) measures and corrects them.
+// Which us-gaap and ifrs-full tags stand for which company figure, in order of preference. Tags the test firms do not use come
+// from knowledge of the taxonomies; the benches (plan 2-1 task 4, plan 2-2 task 2) measure and correct them.
 import { msg } from '../i18n.ts'
+
+export type Taxonomy = 'us-gaap' | 'ifrs-full'
 
 export type Concept =
   | 'revenue' | 'costOfRevenue' | 'grossProfit' | 'operatingIncome' | 'netIncome' | 'pretaxIncome' | 'taxExpense'
@@ -27,7 +29,7 @@ const PRETAX = [
   'IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments'
 ]
 
-export const CONCEPTS: Record<Concept, ConceptDef> = {
+const GAAP: Record<Concept, ConceptDef> = {
   revenue: {
     tags: [
       ex('Revenues'), ex('RevenueFromContractWithCustomerExcludingAssessedTax'),
@@ -170,12 +172,12 @@ export const CONCEPTS: Record<Concept, ConceptDef> = {
 }
 
 /** Total debt (current + non-current), in the order they are trusted; used to see whether LongTermDebt holds the current part. */
-export const TOTAL_DEBT_TAGS: readonly string[] = [
+const GAAP_TOTAL_DEBT: readonly string[] = [
   'LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities', 'DebtLongtermAndShorttermCombinedAmount', 'DebtAndCapitalLeaseObligations', 'DebtInstrumentCarryingAmount'
 ]
 
 /** Debt of any kind: if none of these has a value at a year end (and no interest), the firm is taken as debt-free. */
-export const DEBT_TAGS: readonly string[] = [
+const GAAP_DEBT: readonly string[] = [
   'LongTermDebtNoncurrent', 'LongTermDebt', 'LongTermDebtAndCapitalLeaseObligations', 'LongTermNotesPayable', 'ConvertibleDebtNoncurrent', 'DebtCurrent',
   'ShortTermBorrowings', 'LongTermDebtCurrent', 'CommercialPaper', 'DebtInstrumentCarryingAmount', 'DebtLongtermAndShorttermCombinedAmount',
   'DebtAndCapitalLeaseObligations', 'LongTermDebtAndCapitalLeaseObligationsCurrent', 'LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities',
@@ -188,12 +190,135 @@ export const DEBT_TAGS: readonly string[] = [
   'SecuredDebt', 'UnsecuredDebt', 'SecuredLongTermDebt', 'UnsecuredLongTermDebt', 'SubordinatedDebt', 'SubordinatedLongTermDebt', 'JuniorSubordinatedNotes',
   'DebtInstrumentFaceAmount', 'BankOverdrafts', 'BridgeLoan'
 ]
-export const INTEREST_TAGS: readonly string[] = [
+const GAAP_INTEREST: readonly string[] = [
   'InterestExpense', 'InterestExpenseNonoperating', 'InterestExpenseDebt', 'InterestAndDebtExpense', 'InterestPaid', 'InterestPaidNet', 'InterestCostsIncurred',
   'InterestExpenseLongTermDebt', 'InterestExpenseRelatedParty'
 ]
 
-/** Every tag the normalizer reads, so the SEC download can drop the rest. */
-export const CONCEPT_TAGS: ReadonlySet<string> = new Set(
-  [...Object.values(CONCEPTS).flatMap((d) => [...d.tags.map((x) => x.tag), ...(d.composed ?? []).flatMap((r) => [...r.plus, ...(r.minus ?? [])])]), ...DEBT_TAGS, ...INTEREST_TAGS]
-)
+// The ifrs-full names: provisional, from the probe of plan 2-2 (21 IFRS filers); the bench (plan 2-2, task 2) corrects them.
+// IFRS filers report cash outflows (capex, dividends, buybacks) as positive amounts, as us-gaap filers do (SAP, SHEL, TSMC).
+const IFRS: Record<Concept, ConceptDef> = {
+  revenue: { tags: [ex('Revenue'), ex('RevenueFromContractsWithCustomers'), sub('RevenueFromSaleOfGoods', msg('nur Warenumsatz'))] },
+  costOfRevenue: { tags: [ex('CostOfSales')] },
+  grossProfit: { tags: [ex('GrossProfit')] },
+  operatingIncome: {
+    // RevenueAndOperatingIncome is a mixed tag and never used.
+    tags: [ex('ProfitLossFromOperatingActivities')],
+    composed: [
+      { plus: ['ProfitLossBeforeTax', 'FinanceCosts'], meaning: msg('Gewinn vor Steuern plus Finanzierungskosten') },
+      { plus: ['ProfitLossBeforeTax', 'InterestExpense'], meaning: msg('Gewinn vor Steuern plus Zinsaufwand') }
+    ]
+  },
+  netIncome: {
+    tags: [
+      ex('ProfitLossAttributableToOwnersOfParent'),
+      sub('ProfitLossAttributableToOrdinaryEquityHoldersOfParentEntity', msg('nur Stammaktionäre')), sub('ProfitLoss', msg('inkl. Anteile Dritter'))
+    ]
+  },
+  pretaxIncome: { tags: [ex('ProfitLossBeforeTax')] },
+  taxExpense: { tags: [ex('IncomeTaxExpenseContinuingOperations')] },
+  interestExpense: {
+    tags: [ex('InterestExpense'), sub('FinanceCosts', msg('inkl. weiterer Finanzierungskosten')), sub('InterestExpenseOnBorrowings', msg('nur Schuldzinsen'))]
+  },
+  cfo: {
+    tags: [ex('CashFlowsFromUsedInOperatingActivities'), sub('CashFlowsFromUsedInOperatingActivitiesContinuingOperations', msg('nur fortgeführte Geschäfte'))]
+  },
+  capex: {
+    tags: [
+      ex('PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities'),
+      sub('PurchaseOfPropertyPlantAndEquipmentIntangibleAssetsOtherThanGoodwillInvestmentPropertyAndOtherNoncurrentAssets', msg('inkl. immaterielle Werte')),
+      sub('PurchaseOfIntangibleAssetsClassifiedAsInvestingActivities', msg('nur immaterielle Werte'))
+    ]
+  },
+  da: {
+    tags: [
+      ex('DepreciationAndAmortisationExpense'), ex('AdjustmentsForDepreciationAndAmortisationExpense'),
+      sub('AdjustmentsForDepreciationAndAmortisationExpenseAndImpairmentLossReversalOfImpairmentLossRecognisedInProfitOrLoss', msg('inkl. Wertminderungen')),
+      sub('DepreciationAmortisationAndImpairmentLossReversalOfImpairmentLossRecognisedInProfitOrLoss', msg('inkl. Wertminderungen'))
+    ]
+  },
+  sga: {
+    tags: [ex('SellingGeneralAndAdministrativeExpense')],
+    composed: [{ plus: ['AdministrativeExpense', 'DistributionCosts'], meaning: msg('Verwaltung plus Vertrieb') }]
+  },
+  receivables: { tags: [ex('CurrentTradeReceivables'), sub('TradeAndOtherCurrentReceivables', msg('inkl. sonstige Forderungen'))] },
+  currentAssets: { tags: [ex('CurrentAssets')] },
+  currentLiabilities: { tags: [ex('CurrentLiabilities')] },
+  assets: { tags: [ex('Assets')] },
+  liabilities: {
+    tags: [ex('Liabilities')],
+    composed: [
+      { plus: ['EquityAndLiabilities'], minus: ['Equity'], meaning: msg('Bilanzsumme minus Eigenkapital') },
+      { plus: ['EquityAndLiabilities'], minus: ['EquityAttributableToOwnersOfParent'], meaning: msg('Bilanzsumme minus Eigenkapital, Anteile Dritter als Schulden') }
+    ]
+  },
+  // NoncurrentLeaseLiabilities holds leases only and is left out. BondsIssued is left out too: it is the bond total incl. the current
+  // part at UL and NVO but only a part of the debt at SONY and RIO, so it can neither be used nor marked (bench plan 2-2 task 2).
+  longTermDebt: {
+    tags: [ex('LongtermBorrowings'), sub('Borrowings', msg('inkl. kurzfristiger Teil')), sub('NoncurrentPortionOfNoncurrentBondsIssued', msg('nur Anleihen'))]
+  },
+  shortTermDebt: {
+    tags: [
+      ex('CurrentBorrowingsAndCurrentPortionOfNoncurrentBorrowings'), sub('ShorttermBorrowings', msg('nur kurzfristige Kredite')),
+      sub('CurrentPortionOfLongtermBorrowings', msg('nur kurzfristiger Teil langer Schulden'))
+    ]
+  },
+  equity: { tags: [ex('EquityAttributableToOwnersOfParent'), sub('Equity', msg('inkl. Anteile Dritter'))] },
+  retainedEarnings: { tags: [ex('RetainedEarnings')] },
+  cash: { tags: [ex('CashAndCashEquivalents'), sub('Cash', msg('nur Bargeld und Bankguthaben'))] },
+  // CurrentFinancialAssets is left out: at UL and DEO it is the IFRS 7 total incl. cash and receivables (final review I1).
+  securities: {
+    tags: [ex('CurrentInvestments'), sub('OtherCurrentFinancialAssets', msg('inkl. sonstige kurzfristige Finanzanlagen'))]
+  },
+  ppe: { tags: [ex('PropertyPlantAndEquipment'), sub('PropertyPlantAndEquipmentIncludingRightofuseAssets', msg('inkl. Nutzungsrechte'))] },
+  // DepreciationRightofuseAssets covers right-of-use assets only and is left out.
+  depreciation: {
+    tags: [
+      ex('DepreciationPropertyPlantAndEquipment'), ex('DepreciationExpense'), ex('AdjustmentsForDepreciationExpense'),
+      sub('DepreciationAndAmortisationExpense', msg('Abschreibung inkl. Amortisation')),
+      sub('AdjustmentsForDepreciationAndAmortisationExpense', msg('Abschreibung inkl. Amortisation')),
+      sub('AdjustmentsForDepreciationAndAmortisationExpenseAndImpairmentLossReversalOfImpairmentLossRecognisedInProfitOrLoss', msg('inkl. Wertminderungen')),
+      sub('DepreciationAmortisationAndImpairmentLossReversalOfImpairmentLossRecognisedInProfitOrLoss', msg('inkl. Wertminderungen'))
+    ]
+  },
+  shares: { tags: [ex('EntityCommonStockSharesOutstanding')] },
+  dilutedShares: { tags: [ex('AdjustedWeightedAverageShares'), sub('WeightedAverageShares', msg('unverwässert'))] },
+  dividendsPaid: {
+    tags: [
+      ex('DividendsPaidClassifiedAsFinancingActivities'),
+      sub('DividendsPaidToEquityHoldersOfParentClassifiedAsFinancingActivities', msg('nur an Aktionäre der Muttergesellschaft')),
+      sub('DividendsPaid', msg('Ausschüttung laut Eigenkapitalveränderung'))
+    ]
+  },
+  buybacks: { tags: [ex('PaymentsToAcquireOrRedeemEntitysShares'), ex('PurchaseOfTreasuryShares')] },
+  sbc: { tags: [ex('AdjustmentsForSharebasedPayments'), sub('ExpenseFromSharebasedPaymentTransactionsWithEmployees', msg('nur Aufwand für Mitarbeiter'))] }
+}
+
+// Wide on purpose: a debt tag missing here makes a firm look debt-free, an extra one only leaves a gap.
+// BondsIssued is no long-term debt figure (see longTermDebt) but it is debt, so it must keep a firm from looking debt-free.
+const IFRS_DEBT: readonly string[] = [
+  'LongtermBorrowings', 'Borrowings', 'NoncurrentPortionOfNoncurrentBondsIssued', 'BondsIssued', 'CurrentBorrowingsAndCurrentPortionOfNoncurrentBorrowings',
+  'ShorttermBorrowings', 'CurrentPortionOfLongtermBorrowings', 'OtherBorrowings', 'NoncurrentPortionOfOtherNoncurrentBorrowings',
+  'OtherCurrentBorrowingsAndCurrentPortionOfOtherNoncurrentBorrowings', 'LeaseLiabilities', 'NoncurrentLeaseLiabilities', 'CurrentLeaseLiabilities',
+  'FinanceLeaseLiabilities', 'NoncurrentFinanceLeaseLiabilities', 'CurrentFinanceLeaseLiabilities', 'BankOverdraftsClassifiedAsCashEquivalents', 'DebtSecurities'
+]
+const IFRS_INTEREST: readonly string[] = [
+  'InterestExpense', 'FinanceCosts', 'InterestExpenseOnBorrowings', 'InterestExpenseOnBonds', 'InterestExpenseOnBankLoansAndOverdrafts',
+  'InterestExpenseOnLeaseLiabilities', 'InterestExpenseOnFinanceLeases', 'InterestPaidClassifiedAsOperatingActivities', 'InterestPaidClassifiedAsFinancingActivities'
+]
+
+export const CONCEPTS_BY: Record<Taxonomy, Record<Concept, ConceptDef>> = { 'us-gaap': GAAP, 'ifrs-full': IFRS }
+export const CONCEPTS = CONCEPTS_BY['us-gaap']
+export const DEBT_TAGS_BY: Record<Taxonomy, readonly string[]> = { 'us-gaap': GAAP_DEBT, 'ifrs-full': IFRS_DEBT }
+export const INTEREST_TAGS_BY: Record<Taxonomy, readonly string[]> = { 'us-gaap': GAAP_INTEREST, 'ifrs-full': IFRS_INTEREST }
+// IFRS Borrowings is the total by definition; only us-gaap LongTermDebt needs the check against a total.
+export const TOTAL_DEBT_TAGS_BY: Record<Taxonomy, readonly string[]> = { 'us-gaap': GAAP_TOTAL_DEBT, 'ifrs-full': [] }
+
+const tagsOf = (tx: Taxonomy): ReadonlySet<string> => new Set([
+  ...Object.values(CONCEPTS_BY[tx]).flatMap((d) => [...d.tags.map((x) => x.tag), ...(d.composed ?? []).flatMap((r) => [...r.plus, ...(r.minus ?? [])])]),
+  ...DEBT_TAGS_BY[tx], ...INTEREST_TAGS_BY[tx], ...TOTAL_DEBT_TAGS_BY[tx]
+])
+const TAGS: Record<Taxonomy, ReadonlySet<string>> = { 'us-gaap': tagsOf('us-gaap'), 'ifrs-full': tagsOf('ifrs-full') }
+/** Every tag the normalizer reads in one taxonomy, so the SEC download can drop the rest. */
+export const conceptTags = (tx: Taxonomy): ReadonlySet<string> => TAGS[tx]
+export const CONCEPT_TAGS = conceptTags('us-gaap')

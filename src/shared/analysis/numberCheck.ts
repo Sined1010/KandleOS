@@ -17,7 +17,7 @@ export const ALLOWED: Record<MethodId, readonly number[]> = {
   rating: [1, 5, 20, 30, 50, 70, 95, 99, 200],
   // Never used: the thesis review checks with ALLOWED of the analysis it reviews.
   thesis: [],
-  // The F-Score's total (9, or 8 testable points) is exempt only right after "von"/"of" (SCORE_TOTALS), never on its own.
+  // The F-Score's total (9, or the sheet's testable points) is exempt only right after "von"/"of", never on its own.
   balance: [],
   valuation: []
 }
@@ -88,8 +88,10 @@ const POINTS = String.raw`\s+(?:prüfbaren\s+|testable\s+|möglichen\s+|possible
 // F-Score's id right after the total also "7 out of a possible 9 [4]", "7/9 [4]". Without the id the score is untagged,
 // even when it is an allowed figure (1 and 5 in the rating).
 const SCORE_OF = new RegExp(`^${OF}(\\d+)(?:${POINTS}(?:\\s?(${IDS}))?|\\s?(${IDS}))`)
-// The F-Score's totals: 9 points, or 8 when one cannot be tested. The total itself in "7 von 9 Punkten" needs no id.
+// A score formulation is recognised for these totals; it passes only for 9 or the sheet's testable points.
 const SCORE_TOTALS = [8, 9]
+// A figure up to three words after a score name is the score: ALLOWED does not cover it.
+const SCORE_NAME = /(?:\b[FZM]-?\s?[Ss]core|\bPiotroski|\bAltman|\bBeneish|(?<![\p{L}\d])Z[′″’']{1,2})(?:[\s*:=|]*[^\s\d.,;:!?()[\]|*=]+){0,3}[\s*:=|]*$/u
 const TOTAL_BEFORE = new RegExp(`\\d${OF}$`)
 const TOTAL_AFTER = new RegExp(`^${POINTS}`)
 // The total after a score that carries its own id: "7 [4] von 9"; a total with an id of its own is checked as usual.
@@ -145,6 +147,7 @@ export function checkNumbers(
     skipped.push([at, at + m[1].length])
   }
   const byId = new Map(facts.map((f) => [f.id, f]))
+  const totals = [9, ...facts.filter((f) => /(prüfbare Punkte|testable points)$/.test(f.label)).map((f) => f.value)]
   const periods = new Set([2, 3, 5, 9, 10, 12, 14, 20, 26, 50, 100, 200, ...facts.flatMap((f) => f.label.split(/\D+/).filter(Boolean).map(Number))])
   // Edits as [position, length to replace, new text], applied from the end.
   const edits: [number, number, string][] = []
@@ -203,7 +206,7 @@ export function checkNumbers(
         // "7 [4] von 9": the total after a fitting F-Score needs no id.
         const from = end + unit.length + tag[0].trimEnd().length
         const next = TOTAL_NEXT.exec(seen.slice(from))
-        if (next && SCORE_TOTALS.includes(Number(next[1]))) skipTotal(from, next)
+        if (next && totals.includes(Number(next[1]))) skipTotal(from, next)
       }
       continue
     }
@@ -213,15 +216,17 @@ export function checkNumbers(
     if (scoreOf && SCORE_TOTALS.includes(Number(scoreOf[1])) && (scoreOf[3] === undefined || citedBy(scoreOf[3]).some(isScore))) {
       const ids = scoreOf[2] ?? scoreOf[3]
       const cited = ids ? citedBy(ids) : []
-      if (cited.some(fits) && cited.every(Boolean)) skipTotal(end, scoreOf)
-      else {
+      if (cited.some(fits) && cited.every(Boolean)) {
+        // A wrong total stays checked on its own (it gets its mark).
+        if (totals.includes(Number(scoreOf[1]))) skipTotal(end, scoreOf)
+      } else {
         untagged++
         edits.push([end + unit.length, 0, ' [?]'])
       }
       continue
     }
-    if (plain && SCORE_TOTALS.includes(parsed.value) && TOTAL_BEFORE.test(before) && TOTAL_AFTER.test(after)) continue
-    if (allowed.includes(parsed.value) && plain) continue
+    if (plain && totals.includes(parsed.value) && TOTAL_BEFORE.test(before) && TOTAL_AFTER.test(after)) continue
+    if (allowed.includes(parsed.value) && plain && !SCORE_NAME.test(before)) continue
     // A year on its own ("2050 USD" is a price).
     if ((!unit || YEAR_BEFORE.test(before)) && plain && token.length === 4 && parsed.value >= 1990 && parsed.value <= 2100) continue
     // A late id counts only for a figure with a unit or decimals, and only when its value fits: otherwise the figure

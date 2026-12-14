@@ -49,11 +49,18 @@ export function parseXetra(text: string): Map<string, Ids> {
   return out
 }
 
+/** The parsed list; an empty one (a 200 page that is no CSV) is an error, so no lookup falls back and caches it. */
+export function xetraListOf(text: string): Map<string, Ids> {
+  const m = parseXetra(text)
+  if (!m.size) throw new Error('Deutsche Börse: no instruments in the list')
+  return m
+}
+
 const SITE = 'https://www.cashmarket.deutsche-boerse.com'
 const PAGE = SITE + '/cash-en/trading/Tradable-Instruments-Xetra'
 // The address holds a hash that may change with the file; the download page names the current one, this is the
 // last one seen in case the page cannot be read.
-const XETRA = '/resource/blob/1528/ef73eef09b2e8353e17090956eee878b/data/t7-xetr-allTradableInstruments.csv'
+const XETRA = '/resource/blob/1528/51b6d300750de87615c6bffa66b21054/data/t7-xetr-allTradableInstruments.csv'
 
 /** The file's path on the download page; only a path, so the file always comes from Deutsche Börse's own host. */
 export const xetraPath = (html: string): string | undefined =>
@@ -70,7 +77,7 @@ async function loadXetra(): Promise<Map<string, Ids>> {
     .catch(() => '')
   const res = await http(SITE + (xetraPath(page) ?? XETRA), { headers, timeoutMs: 30_000 })
   if (!res.ok) throw new Error(`Deutsche Börse HTTP ${res.status}`)
-  return parseXetra(await res.text())
+  return xetraListOf(await res.text())
 }
 
 function xetraList(): Promise<Map<string, Ids>> {
@@ -115,7 +122,8 @@ const EXCHANGES: Record<string, string[]> = {
   OL: ['Q909158'],
   TO: ['Q818723'],
   T: ['Q217475'],
-  HK: ['Q496672']
+  HK: ['Q496672'],
+  TW: ['Q548621'] // Taiwan Stock Exchange (2330.TW), verified on the Wikidata probe
 }
 // Nordic share classes: Yahoo writes NOVO-B, Wikidata "NOVO B".
 const NORDIC = new Set(['CO', 'ST', 'HE', 'OL'])
@@ -173,15 +181,28 @@ export async function wikidataAdr(symbol: string): Promise<{ symbol: string; exc
  * other exchanges leave out an ADR's next to the home one (Nestlé: CH… and US…).
  */
 export function pickIsin(found: string[], suffix: string): string | undefined {
-  const valid = [...new Set(found)].filter(isinValid)
-  const home = valid.filter((s) => !s.startsWith('US'))
-  const ok = suffix === '' ? valid.filter((s) => s.startsWith('US')) : home.length ? home : valid
+  const ok = candidateIsins(found, suffix)
   return ok.length === 1 ? ok[0] : undefined
 }
 
+/** The ISINs that fit the exchange as in pickIsin, but all of them (a home listing may have several), sorted, at most 3. */
+export function pickIsins(found: string[], suffix: string): string[] {
+  return candidateIsins(found, suffix).sort().slice(0, 3)
+}
+
+function candidateIsins(found: string[], suffix: string): string[] {
+  const valid = [...new Set(found)].filter(isinValid)
+  const home = valid.filter((s) => !s.startsWith('US'))
+  return suffix === '' ? valid.filter((s) => s.startsWith('US')) : home.length ? home : valid
+}
+
 export async function wikidataIsin(ticker: string, suffix: string): Promise<string | undefined> {
+  return pickIsin(await wikidataFound(ticker, suffix), suffix)
+}
+
+async function wikidataFound(ticker: string, suffix: string): Promise<string[]> {
   const ex = EXCHANGES[suffix]
-  if (!ex) return undefined
+  if (!ex) return []
   const q = `SELECT DISTINCT ?isin WHERE { VALUES ?ex { ${ex.map((e) => 'wd:' + e).join(' ')} }
     ?item p:P414 ?s . ?s pq:P249 ?t ; ps:P414 ?ex . VALUES ?t { ${tickerVariants(ticker, suffix).map((v) => JSON.stringify(v)).join(' ')} } . ?item wdt:P946 ?isin
     FILTER NOT EXISTS { ?s pq:P582 [] } }` // a listing with an end date is over; its ticker may belong to another company now
@@ -192,5 +213,19 @@ export async function wikidataIsin(ticker: string, suffix: string): Promise<stri
   })
   if (!res.ok) throw new Error(`Wikidata HTTP ${res.status}`)
   const rows: any[] = (await res.json())?.results?.bindings ?? []
-  return pickIsin(rows.map((r) => String(r?.isin?.value ?? '')), suffix)
+  return rows.map((r) => String(r?.isin?.value ?? ''))
+}
+
+/**
+ * The ISINs of a home listing for the SEC lookup: .DE/.F from the Xetra list (one ISIN), others from Wikidata
+ * (several allowed); `xetra: false` skips the list. Throws when a source fails.
+ */
+export async function homeIsins(symbol: string, { xetra = true }: { xetra?: boolean } = {}): Promise<string[]> {
+  const [, base, suffix] = /^(.+)\.([A-Z]{1,2})$/.exec(symbol) ?? []
+  if (!base) return []
+  if (xetra && (suffix === 'DE' || suffix === 'F')) {
+    const x = (await xetraIds(base))?.isin
+    if (x) return [x]
+  }
+  return pickIsins(await wikidataFound(base, suffix), suffix)
 }

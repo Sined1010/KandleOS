@@ -7,7 +7,7 @@ import type { Concept, Fundamentals, SecValue } from '../sec/normalize.ts'
 import { asOfDay, isGap, type Daily, type Gap } from './asof.ts'
 import { newSheet } from './facts.ts'
 import { ALLOWED, checkNumbers } from './numberCheck.ts'
-import { fillValuation, fillValuationShort, historyRange, IMPLIED_REFERENCE, weeklyBeta } from './implied.ts'
+import { fillValuation, historyRange, IMPLIED_REFERENCE, weeklyBeta } from './implied.ts'
 import type { MarketCap } from './marketCap.ts'
 
 setLang('de')
@@ -114,7 +114,8 @@ function fund(years: number[], rows: Series, extra: { sic?: number | null; marks
   const f: Fundamentals = {
     cik: '1', name: 'X', sic: extra.sic === undefined ? 3571 : extra.sic, currency: 'USD', asOf: 0,
     lastReport: { form: '10-K', end: END(years.at(-1) as number), filed: '2025-02-10' },
-    lastAnnual: { end: END(years.at(-1) as number), filed: '2025-02-10' },
+    taxonomy: 'us-gaap',
+    lastAnnual: { end: END(years.at(-1) as number), filed: '2025-02-10', form: '10-K' },
     yearEnds: years.map(END), annual: {}, balances: {}, latest: {}, notReported: {}
   }
   for (const [c, fn] of Object.entries(rows) as [Concept, (y: number) => number][]) {
@@ -133,7 +134,7 @@ const rate = { pct: 4, date: '2025-03-01' }
 const beta = { beta: 1.2, raw: 1.05, weeks: 100, clamped: false, source: 'Yahoo', date: '2025-02-28' }
 // Rate 4 + 1.2 x 5 = 10 %; the base is 10 % of the last revenue.
 const base = 0.1 * rev(2024)
-const cap = (value: number, extra: Partial<MarketCap> = {}): MarketCap => ({ value, price: 1, shares: value, factor: 1, date: '2025-03-01', currency: 'USD', ...extra })
+const cap = (value: number, extra: Partial<MarketCap> = {}): MarketCap => ({ value, shares: value, factor: 1, date: '2025-03-01', currency: 'USD', ...extra })
 const run = (f: Fundamentals, c: MarketCap | Gap, b: ReturnType<typeof weeklyBeta>, r: typeof rate | Gap, replay = false) => {
   const s = newSheet('fundamentals' as never, ['X'], 0, 'de')
   fillValuation(s, f, c, b, r, replay)
@@ -280,6 +281,12 @@ test('an unusable discount rate is no number: impliedGrowth is NaN, the 1-point 
   assert.equal(s.facts.some((x) => x.label.startsWith('Unterstelltes Wachstum bei einem um einen Punkt niedrigeren')), false)
   assert.ok(s.gaps.some((g) => g.what.startsWith('Unterstelltes Wachstum bei einem um einen Punkt niedrigeren')))
   assert.ok(fact(s, 'Unterstelltes Wachstum bei einem um einen Punkt höheren Abzinsungssatz'))
+  // a negative euro yield (2019–2022): -0.4 + 0.5 x 5 = 2.1 % lies below the terminal growth, a gap and no figure
+  const neg = run(fund(YEARS, good), cap(presentValue(base, 10, 3)), lowBeta, { pct: -0.4, date: '2020-06-09' })
+  assert.deepEqual(neg.facts, [])
+  assert.ok(neg.gaps.some((g) => g.what === 'Was der Kurs unterstellt' && g.reason === 'nicht berechenbar'))
+  // with beta one the same yield gives 4.6 %, a normal figure
+  near(fact(run(fund(YEARS, good), cap(presentValue(base, 10, 4.6)), { ...beta, beta: 1 }, { pct: -0.4, date: '2020-06-09' }), 'Vom Kurs unterstelltes Wachstum')!.value, 10)
 })
 
 test('a revenue substitute is labelled for revenue, a capex substitute for free cash flow', () => {
@@ -291,9 +298,9 @@ test('a revenue substitute is labelled for revenue, a capex substitute for free 
   assert.ok(s.notes.includes('Freier Cashflow: Investitionen ersatzweise: Sachanlagen und andere Anlagen'))
 })
 
-test('fillValuationShort: at most 8 facts, implied growth against own middle and the market reference, no rate or beta', () => {
+test('fillValuation short (the rating): at most 8 facts, implied growth against own middle and the market reference, no rate or beta', () => {
   const s = newSheet('rating', ['X'], 0, 'de')
-  fillValuationShort(s, fund(YEARS, good), cap(presentValue(base, 10, 10)), beta, rate, false)
+  fillValuation(s, fund(YEARS, good), cap(presentValue(base, 10, 10)), beta, rate, false, true)
   assert.equal(s.facts.length, 8)
   const labels = s.facts.map((x) => x.label)
   for (const l of ['Vom Kurs unterstelltes Wachstum', 'Unterstelltes Wachstum bei einem um einen Punkt niedrigeren Abzinsungssatz', 'Unterstelltes Wachstum bei einem um einen Punkt höheren Abzinsungssatz', 'Eigenes Umsatzwachstum, Mitte (rollierende 3 Jahre)', 'Abstand des unterstellten Wachstums zur Mitte (Prozentpunkte)'])
@@ -302,7 +309,7 @@ test('fillValuationShort: at most 8 facts, implied growth against own middle and
   assert.ok(!labels.some((l) => l === 'Abzinsungssatz' || /Beta|Tief|Hoch|pro Jahr/.test(l)), labels.join('|'))
   for (const x of s.facts) assert.notEqual(x.unit, 'price')
   const bank = newSheet('rating', ['X'], 0, 'de')
-  fillValuationShort(bank, fund(YEARS, good, { sic: 6021 }), cap(1), beta, rate, false)
+  fillValuation(bank, fund(YEARS, good, { sic: 6021 }), cap(1), beta, rate, false, true)
   assert.deepEqual(bank.gaps.map((g) => g.reason), ['nicht sinnvoll bei Finanzfirmen'])
 })
 
@@ -328,7 +335,7 @@ test('a held own growth rate is marked by a note without figures, in the full an
   const full = run(fund(YEARS, fast), cap(1e6), beta, rate)
   assert.ok(full.notes.includes(CLAMP), full.notes.join('|'))
   const short = newSheet('rating', ['X'], 0, 'de')
-  fillValuationShort(short, fund(YEARS, fast), cap(1e6), beta, rate, false)
+  fillValuation(short, fund(YEARS, fast), cap(1e6), beta, rate, false, true)
   assert.ok(short.notes.includes(CLAMP), short.notes.join('|'))
   assert.ok(!run(fund(YEARS, good), cap(1e6), beta, rate).notes.includes(CLAMP))
   assert.doesNotMatch(CLAMP, /\d/)
@@ -356,7 +363,7 @@ test('the distance note says where the distance lies against the middle half of 
     const c = cap(presentValue(base, growth, 10))
     const full = run(fund(YEARS, good), c, beta, rate)
     const short = newSheet('rating', ['X'], 0, 'de')
-    fillValuationShort(short, fund(YEARS, good), c, beta, rate, false)
+    fillValuation(short, fund(YEARS, good), c, beta, rate, false, true)
     for (const s of [full, short]) {
       assert.deepEqual(s.notes.filter((n) => all.includes(n)), [want], s.notes.join('|'))
       assert.ok(s.notes.includes(USUAL))
@@ -405,7 +412,7 @@ test('the distance notes pass the number check in German and English', () => {
     for (const lang of ['de', 'en'] as const) {
       setLang(lang)
       const s = newSheet('rating', ['X'], 0, lang)
-      fillValuationShort(s, fund(YEARS, good), cap(presentValue(base, 25, 10)), beta, rate, false)
+      fillValuation(s, fund(YEARS, good), cap(presentValue(base, 25, 10)), beta, rate, false, true)
       const mine = s.notes.filter((n) => /Hälfte|middle half/.test(n))
       assert.equal(mine.length, 2, s.notes.join('|'))
       const r = checkNumbers(mine.join('\n'), s.facts, lang)
@@ -415,4 +422,36 @@ test('the distance notes pass the number check in German and English', () => {
   } finally {
     setLang(before)
   }
+})
+
+test('the discount rate names its source by reporting currency, without digits for the ECB; USD stays as it was', () => {
+  const eur = run({ ...fund(YEARS, good), currency: 'EUR' }, cap(presentValue(base, 10, 10), { currency: 'EUR' }), beta, rate)
+  const r = fact(eur, 'Abzinsungssatz')!
+  assert.deepEqual([r.source, r.date], ['EZB-Zinskurve (zehnjährige Staatsanleihen, AAA) und Beta', rate.date])
+  assert.ok(!/\d/.test(r.source))
+  assert.equal(fact(run(fund(YEARS, good), cap(presentValue(base, 10, 10)), beta, rate), 'Abzinsungssatz')!.source, 'US-Finanzministerium (Zins 10 Jahre) und Beta')
+})
+
+test('a rate in another currency than USD or EUR is never labelled with a source: the block is a gap', () => {
+  const s = run({ ...fund(YEARS, good), currency: 'GBP' }, cap(presentValue(base, 10, 10), { currency: 'GBP' }), beta, rate)
+  assert.equal(s.facts.length, 0)
+  assert.deepEqual(s.gaps, [{ what: 'Was der Kurs unterstellt', reason: 'Bestandteil fehlt: Zins 10 Jahre (Zins für GBP nicht verfügbar)' }])
+})
+
+test('the market reference of US firms is named as such for 20-F and 40-F filers and home listings, not for a US 10-K firm', () => {
+  const NOTE = 'Die Markt-Referenz stammt von US-Firmen.'
+  const sheetOf = (form: string, symbol: string, short = false) => {
+    const f = { ...fund(YEARS, good), lastAnnual: { end: END(2024), filed: '2025-02-10', form } }
+    const s = newSheet(short ? 'rating' : 'valuation', [symbol], 0, 'de')
+    fillValuation(s, f, cap(presentValue(base, 10, 10)), beta, rate, false, short)
+    return s
+  }
+  for (const [form, symbol] of [['20-F', 'BP'], ['20-F/A', 'TSM'], ['40-F', 'CNI'], ['10-K', 'SAP.DE']]) {
+    for (const short of [false, true]) assert.ok(sheetOf(form, symbol, short).notes.includes(NOTE), `${form} ${symbol} ${short}`)
+  }
+  assert.ok(!sheetOf('10-K', 'MSFT').notes.includes(NOTE))
+  // No reference facts, no note: a valuation gap stays a gap.
+  const s = newSheet('valuation', ['BP'], 0, 'de')
+  fillValuation(s, { ...fund(YEARS, good), lastAnnual: { end: END(2024), filed: '2025-02-10', form: '20-F' } }, { what: 'Börsenwert', reason: 'x' }, beta, rate, false)
+  assert.ok(!s.notes.includes(NOTE))
 })

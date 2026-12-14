@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { isinFromCusip, isinValid, looksLikeWkn, parseXetra, pickAdr, pickIsin, tickerVariants, wknOf, xetraPath } from './isin.ts'
+import { isinFromCusip, isinValid, looksLikeWkn, parseXetra, pickAdr, pickIsin, pickIsins, tickerVariants, wknOf, xetraListOf, xetraPath } from './isin.ts'
 
 test('a WKN is six letters or digits with at least one digit', () => {
   for (const q of ['716460', 'A0RPWH']) assert.equal(looksLikeWkn(q), true, q)
@@ -82,4 +82,15 @@ test('a home ticker as Wikidata may write it', () => {
   assert.deepEqual(tickerVariants('0700', 'HK'), ['0700', '700'])
   assert.deepEqual(tickerVariants('NOVO-B', 'CO'), ['NOVO-B', 'NOVO B', 'NOVO'])
   assert.deepEqual(tickerVariants('7203', 'T'), ['7203'])
+})
+
+test('pickIsins keeps every home ISIN (at most 3, sorted), pickIsin still refuses an ambiguous one', () => {
+  assert.deepEqual(pickIsins(['GB00B03MM408', 'GB00B03MLX29', 'US7802593050'], 'L'), ['GB00B03MLX29', 'GB00B03MM408'])
+  assert.equal(pickIsin(['GB00B03MM408', 'GB00B03MLX29'], 'L'), undefined)
+  assert.deepEqual(pickIsins(['US0378331005'], ''), ['US0378331005'])
+})
+
+test('xetraListOf: a page without instruments is an error, never an empty list', () => {
+  assert.throws(() => xetraListOf('<html>Maintenance</html>'), /no instruments/)
+  assert.equal(xetraListOf('Mnemonic;ISIN;WKN\nSAP;DE0007164600;000716460').get('SAP')?.isin, 'DE0007164600')
 })

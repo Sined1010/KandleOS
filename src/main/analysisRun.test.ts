@@ -3,7 +3,10 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { getLang, t } from '../shared/i18n.ts'
+import { fetchHttp, setHttp } from '../data/http.ts'
+import { companyFor } from '../data/sec/company.ts'
+import type { SecOpts } from '../data/sec/client.ts'
+import { getLang, setLang, t } from '../shared/i18n.ts'
 import { fixed } from '../renderer/src/lib/format.ts'
 import type { SecCompany } from '../data/sec/company.ts'
 import { SYMBOL_RE, symbolFolder } from '../shared/types.ts'
@@ -76,6 +79,7 @@ function deps(over: Partial<RunDeps> = {}, answer = 'Der Kurs [1] ist da.'): Run
     company: async () => msft(),
     contextLength: async () => null,
     tenYear: async () => ({ pct: 4.2, date: '2026-12-09' }),
+    fx: async () => ({ rate: 1, date: '2026-12-09' }),
     splitFactor: async () => 1,
     ...over
   }
@@ -1151,7 +1155,7 @@ test('valuation: the implied growth with its rate and beta, the split factor ask
 })
 
 test('balance and valuation refuse a coin or a German share before any data or model call', async () => {
-  for (const [method, symbol] of [['balance', 'BTCUSDT'], ['valuation', 'SAP.DE'], ['balance', 'SAP.DE']]) {
+  for (const [method, symbol] of [['balance', 'BTCUSDT'], ['valuation', '^GDAXI'], ['balance', 'EURUSD=X']]) {
     let loads = 0
     const d = deps({ daily: async (s) => (loads++, stock(s)) })
     await assert.rejects(runAnalysis({ ...req, method, symbols: [symbol] }, d), new RegExp(t('Firmendaten nur für Firmen mit US-Börsenmeldung (SEC)').replace(/[()]/g, '\\$&')))
@@ -1165,7 +1169,8 @@ test('company data: SEC gap, IFRS, finance firm and stale data end the run befor
   const cases: [Partial<RunDeps>, string][] = [
     [{ company: async () => ({ what: t('Firmendaten'), reason: t('Quelle hat nicht geantwortet') }) }, t('Quelle hat nicht geantwortet')],
     [{ company: async () => { throw new Error('boom') } }, t('Quelle hat nicht geantwortet')],
-    [{ company: async () => sap }, t('Auslandsfirma (IFRS) – folgt in Teil 2-2')],
+    // The old stub has IFRS figures but no annual balance sheet.
+    [{ company: async () => sap }, t('Keine Jahreszahlen bei der SEC')],
     [{ company: async () => msft({ sic: 6021 }) }, t('nicht sinnvoll bei Finanzfirmen')],
     // The last report (filed 2026-07-29) is more than 18 months before this cut-off.
     [{ now: () => Date.UTC(2028, 1, 1) }, t('Firmendaten zu alt (letzter Jahresbericht vom {date})', { date: '2026-07-29' })]
@@ -1217,12 +1222,16 @@ test('17 months old data still count', async () => {
   assert.ok(!r.sheet.gaps.some((g) => g.what === t('Firmendaten')))
 })
 
-test('currency or splits unknown: the market cap is a gap, the balance check still runs, the valuation has nothing', async () => {
-  const eur = deps({ daily: async (s) => stock(s, 'EUR') })
+test('no exchange rate or splits unknown: the market cap is a gap, the balance check still runs, the valuation has nothing', async () => {
+  const eur = deps({ daily: async (s) => stock(s, 'EUR'), fx: async () => ({ what: t('Wechselkurs'), reason: t('Kein Kurs') }) })
+  const noRate = t('Bestandteil fehlt: {names}', { names: `${t('Wechselkurs')} (${t('Kein Kurs')})` })
   const b = await runAnalysis({ ...company, method: 'balance' }, eur)
-  assert.ok(b.sheet.gaps.some((g) => g.what === t('Börsenwert') && g.reason === t('Währung – folgt in Teil 2-2')))
+  assert.ok(b.sheet.gaps.some((g) => g.what === t('Börsenwert') && g.reason === noRate))
   assert.ok(b.sheet.facts.some((f) => f.label === t('Liquiditätsgrad')))
-  await assert.rejects(runAnalysis({ ...company, method: 'valuation' }, eur), (e: Error) => e.message.includes(t('Währung – folgt in Teil 2-2')))
+  await assert.rejects(runAnalysis({ ...company, method: 'valuation' }, eur), (e: Error) => e.message.includes(noRate))
+  const down = deps({ daily: async (s) => stock(s, 'EUR'), fx: async () => { throw new Error('down') } })
+  const silent = t('Bestandteil fehlt: {names}', { names: `${t('Wechselkurs')} (${t('Quelle hat nicht geantwortet')})` })
+  assert.ok((await runAnalysis({ ...company, method: 'balance' }, down)).sheet.gaps.some((g) => g.what === t('Börsenwert') && g.reason === silent))
   const noSplits = deps({ daily: async (s) => stock(s), splitFactor: async () => ({ what: t('Splits'), reason: t('Splits nicht bekannt') }) })
   const s = await runAnalysis({ ...company, method: 'balance' }, noSplits)
   assert.ok(s.sheet.gaps.some((g) => g.what === t('Börsenwert') && g.reason === t('Splits nicht bekannt')))
@@ -1440,4 +1449,347 @@ test('with company data the lesson waits for the 60-day result; 20 only when 60 
   await d2.book('live').settle(fund.id, 60, 'unsettleable')
   await runAnalysis(rating, d2)
   assert.match(asked(a2)[0].messages[1].content, /Result after 20 trading days/)
+})
+
+// ---- Stage 2-2, task 5: market cap in the reporting currency, ADR rule, Z′, rate by currency ----
+
+const ADR = () => t('Börsenwert nicht sicher: Verhältnis von gehandeltem Papier zu Aktie unbekannt')
+const Z_BOOK = () => t('Altman Z-Score (Buchwert statt Börsenwert)')
+const MARKET_NOTE = () => t('Die Markt-Referenz stammt von US-Firmen.')
+const fixture = (name: string) => JSON.parse(readFileSync(join(import.meta.dirname, `../shared/sec/testdata/${name}.json`), 'utf8'))
+/** The MSFT figures with the parts of Z, filed as 20-F by a manufacturer (SIC 2911, like BP; Shell files as 1311, no manufacturer). */
+function filer20F(): SecCompany {
+  const c = msft({ sic: 2911 }) as SecCompany & { facts: Record<string, Record<string, unknown>> }
+  const put = (tag: string, vals: number[], flow = false) =>
+    (c.facts['us-gaap'][tag] = { units: { USD: YEARS.map(([start, end, accn, filed], i) => ({ ...(flow && { start }), end, val: vals[i], accn, form: '10-K', filed })) } })
+  put('RetainedEarningsAccumulatedDeficit', [118e9, 173e9, 237e9, 300e9])
+  put('OperatingIncomeLoss', [88e9, 109e9, 128e9, 150e9], true)
+  put('Liabilities', [205e9, 243e9, 275e9, 300e9])
+  put('StockholdersEquity', [206e9, 268e9, 343e9, 400e9])
+  return JSON.parse(JSON.stringify(c).replaceAll('"form":"10-K"', '"form":"20-F"'))
+}
+/** An IFRS test file plus current items, retained earnings, operating result and liabilities as shares of its annual Assets. */
+function withParts(c: SecCompany, unit: string): SecCompany {
+  const ifrs = (c.facts as Record<string, Record<string, { units: Record<string, { end: string; val: number; form: string }[]> }>>)['ifrs-full']
+  const assets = ifrs.Assets.units[unit].filter((x) => /^20-F/.test(x.form))
+  const parts: [string, number, boolean][] = [['CurrentAssets', 0.4, false], ['CurrentLiabilities', 0.2, false], ['RetainedEarnings', 0.3, false], ['ProfitLossFromOperatingActivities', 0.15, true], ['Liabilities', 0.4, false]]
+  for (const [tag, share, flow] of parts) ifrs[tag] = { units: { [unit]: assets.map((x) => ({ ...x, ...(flow && { start: `${x.end.slice(0, 4)}-01-01` }), val: x.val * share })) } }
+  return c
+}
+// The rate of the reporting currency as tenYearFor gives it: USD and EUR answer, all else is a gap.
+const rateBy = (seen: string[] = []) => async (_: number, currency: string) => (
+  seen.push(currency),
+  currency === 'USD' || currency === 'EUR' ? { pct: currency === 'USD' ? 4.2 : 2.6, date: '2026-12-09' } : { what: t('Zins 10 Jahre'), reason: t('Zins für {currency} nicht verfügbar', { currency }) }
+)
+// A clock before the last TSMC report turned 18 months old; the prices end there too.
+const JUNE = Date.UTC(2026, 5, 1, 12)
+const upTo = (currency: string) => async (symbol: string, asOf: number): Promise<Daily> => {
+  const d = stock(symbol, currency)
+  return { ...d, candles: d.candles.filter((c) => c.time <= asOf) }
+}
+const has = (r: NewAnalysis, label: string) => r.sheet.facts.some((f) => f.label === label)
+const gapOf = (r: NewAnalysis, what: string) => r.sheet.gaps.find((g) => g.what === what)?.reason
+
+test('BP-like ADR (20-F, USD figures, US listing): no market cap, valuation gap, Z′ for a manufacturer', async () => {
+  const split: unknown[] = []
+  const d = deps({ daily: async (s) => stock(s), company: async () => filer20F(), splitFactor: async (...a) => (split.push(a), 1) })
+  const b = await runAnalysis({ ...company, symbols: ['BP'], method: 'balance' }, d)
+  assert.equal(gapOf(b, t('Börsenwert')), ADR())
+  assert.ok(!b.sheet.facts.some((f) => f.label.startsWith(t('Börsenwert'))))
+  assert.ok(has(b, Z_BOOK()), JSON.stringify(b.sheet.gaps))
+  assert.equal(b.sheet.facts.find((f) => f.label === t('Altman Z mit Buchwert: Gefahrenzone unter'))?.value, 1.23)
+  assert.equal(b.sheet.facts.find((f) => f.label === t('Altman Z mit Buchwert: sichere Zone ab'))?.value, 2.9)
+  // No market cap is asked for: neither splits nor a rate.
+  assert.equal(split.length, 0)
+  await assert.rejects(runAnalysis({ ...company, symbols: ['BP'], method: 'valuation' }, d), (e: Error) => e.message.includes(ADR()))
+  const r = await runAnalysis({ ...msftRating, symbols: ['BP'] }, usDeps({ company: async () => filer20F() }))
+  assert.ok(has(r, Z_BOOK()))
+  assert.ok(r.sheet.notes.some((n) => n.startsWith(Z_BOOK())), r.sheet.notes.join('|'))
+  assert.equal(gapOf(r, VALUATION), ADR())
+})
+
+test('AHLA.DE-like depositary-receipt line on a home venue (found through a US ISIN, 20-F): ADR gap, no market cap fact, Z′ for a manufacturer', async () => {
+  const asked: unknown[] = []
+  const over = (receipt: boolean): Partial<RunDeps> => ({
+    daily: async (s) => stock(s, 'EUR'),
+    company: async () => ({ ...filer20F(), ...(receipt && { receipt: true as const }) }),
+    splitFactor: async (...a) => (asked.push(a), 1),
+    fx: async (...a) => (asked.push(a), { rate: 1.1, date: '2026-12-07' })
+  })
+  const b = await runAnalysis({ ...company, symbols: ['AHLA.DE'], method: 'balance' }, deps(over(true)))
+  assert.equal(gapOf(b, t('Börsenwert')), ADR())
+  assert.ok(!b.sheet.facts.some((f) => f.label.startsWith(t('Börsenwert'))))
+  assert.ok(has(b, Z_BOOK()), JSON.stringify(b.sheet.gaps))
+  assert.deepEqual(asked, [])
+  await assert.rejects(runAnalysis({ ...company, symbols: ['AHLA.DE'], method: 'valuation' }, deps(over(true))), (e: Error) => e.message.includes(ADR()))
+  // Without the mark the same home line gets price x share count, as before.
+  const plain = await runAnalysis({ ...company, symbols: ['AHLA.DE'], method: 'balance' }, deps(over(false)))
+  assert.ok(plain.sheet.facts.some((f) => f.label === t('Börsenwert (Mrd. {currency})', { currency: 'USD' })), JSON.stringify(plain.sheet.gaps))
+})
+
+test('TSM (20-F, TWD, US listing): balance check with Z′ (SIC 3674), valuation gap', async () => {
+  const d = deps({ daily: upTo('USD'), company: async () => withParts(fixture('tsm'), 'TWD'), now: () => JUNE, tenYear: rateBy() })
+  const b = await runAnalysis({ ...company, symbols: ['TSM'], method: 'balance' }, d)
+  assert.ok(has(b, Z_BOOK()), JSON.stringify(b.sheet.gaps))
+  assert.equal(gapOf(b, t('Börsenwert')), ADR())
+  assert.ok(!b.sheet.facts.some((f) => f.label.startsWith(t('Börsenwert'))))
+  // The ADR gap comes first: no TWD rate is asked for a US line of a 20-F filer.
+  await assert.rejects(runAnalysis({ ...company, symbols: ['TSM'], method: 'valuation' }, d), (e: Error) => e.message.includes(VALUATION) && e.message.includes(ADR()))
+})
+
+test('SAP.DE (20-F, EUR, home listing): cap in EUR without fx, valuation with the EZB rate', async () => {
+  const fx: unknown[] = []
+  const rates: string[] = []
+  const d = deps({ daily: async (s) => stock(s, 'EUR'), company: async () => withParts(fixture('sap-ifrs'), 'EUR'), fx: async (...a) => (fx.push(a), { rate: 9, date: 'x' }), tenYear: rateBy(rates) })
+  const b = await runAnalysis({ ...company, symbols: ['SAP.DE'], method: 'balance' }, d)
+  const cap = b.sheet.facts.find((f) => f.label === t('Börsenwert (Mrd. {currency})', { currency: 'EUR' }))
+  assert.ok(cap && Math.abs(cap.value - (stock('SAP.DE').candles.at(-1)!.close * 1228504232) / 1e9) < 1e-6)
+  // A software firm keeps Z'' even at home; Z′ is only for the ADR rule.
+  assert.ok(has(b, t('Altman Z-Score (ohne Börsenwert)')))
+  const v = await runAnalysis({ ...company, symbols: ['SAP.DE'], method: 'valuation' }, d)
+  const rate = v.sheet.facts.find((f) => f.label === t('Abzinsungssatz'))
+  assert.equal(rate?.source, t('EZB-Zinskurve (zehnjährige Staatsanleihen, AAA) und Beta'))
+  assert.ok(v.sheet.facts.some((f) => f.label.startsWith(t('Vom Kurs unterstelltes Wachstum'))))
+  assert.ok(v.sheet.notes.includes(MARKET_NOTE()))
+  assert.deepEqual(fx, [])
+  assert.deepEqual(rates, ['EUR'])
+})
+
+test('SHEL.L (GBp price, USD figures): cap converted with GBp → GBP ÷ 100 and the EZB cross rate; the rate is a fact with its date', async () => {
+  const fx: unknown[][] = []
+  const over = { daily: async (s: string) => stock(s, s === 'SHEL.L' ? 'GBp' : 'USD'), company: async () => filer20F(), fx: async (...a: [string, string, string]) => (fx.push(a), { rate: 1.25, date: '2026-12-07' }) }
+  const b = await runAnalysis({ ...company, symbols: ['SHEL.L'], method: 'balance' }, deps(over))
+  const cap = b.sheet.facts.find((f) => f.label === t('Börsenwert (Mrd. {currency})', { currency: 'USD' }))!
+  assert.ok(Math.abs(cap.value - ((stock('SHEL.L').candles.at(-1)!.close / 100) * 7.43e9 * 1.25) / 1e9) < 1e-6, String(cap.value))
+  // The rate of the day of the close the cap uses, pounds (not pence) into the reporting currency.
+  assert.deepEqual(fx, [['GBP', 'USD', cap.date]])
+  const rate = b.sheet.facts.find((f) => f.label === t('Wechselkurs {from} in {to} (EZB)', { from: 'GBP', to: 'USD' }))
+  assert.deepEqual([rate?.value, rate?.date, rate?.source], [1.25, '2026-12-07', t('EZB')])
+  // A home listing has a reliable cap: Z with the market value.
+  assert.ok(has(b, t('Altman Z-Score')))
+  const v = await runAnalysis({ ...company, symbols: ['SHEL.L'], method: 'valuation' }, deps(over))
+  assert.ok(has(v, t('Wechselkurs {from} in {to} (EZB)', { from: 'GBP', to: 'USD' })))
+  assert.ok(v.sheet.notes.includes(MARKET_NOTE()))
+  // The rating names the conversion in words only.
+  const r = await runAnalysis({ ...msftRating, symbols: ['SHEL.L'] }, usDeps(over))
+  assert.ok(r.sheet.notes.includes(t('Börsenwert mit EZB-Kurs in {to} umgerechnet', { to: 'USD' })), r.sheet.notes.join('|'))
+  assert.ok(!r.sheet.facts.some((f) => f.label.startsWith(t('Wechselkurs'))))
+})
+
+test('TWD figures on 2330.TW: valuation gap "Zins für TWD nicht verfügbar", balance check works', async () => {
+  const fx: unknown[] = []
+  const d = deps({ daily: upTo('TWD'), company: async () => withParts(fixture('tsm'), 'TWD'), now: () => JUNE, tenYear: rateBy(), fx: async (...a) => (fx.push(a), { rate: 9, date: 'x' }) })
+  const b = await runAnalysis({ ...company, symbols: ['2330.TW'], method: 'balance' }, d)
+  assert.ok(has(b, t('Börsenwert (Mrd. {currency})', { currency: 'TWD' })))
+  assert.ok(has(b, t('Altman Z-Score')), JSON.stringify(b.sheet.gaps))
+  assert.deepEqual(fx, [])
+  await assert.rejects(runAnalysis({ ...company, symbols: ['2330.TW'], method: 'valuation' }, d), (e: Error) => e.message.includes(t('Zins für {currency} nicht verfügbar', { currency: 'TWD' })))
+})
+
+test('a US 10-K firm is unchanged', async () => {
+  const fx: unknown[] = []
+  const rates: string[] = []
+  const over = { daily: async (s: string) => stock(s), fx: async (...a: unknown[]) => (fx.push(a), { rate: 9, date: 'x' }), tenYear: rateBy(rates) }
+  const sheets = [
+    (await runAnalysis({ ...company, method: 'balance' }, deps(over))).sheet,
+    (await runAnalysis({ ...company, method: 'valuation' }, deps(over))).sheet,
+    (await runAnalysis(msftRating, usDeps(over))).sheet
+  ]
+  assert.deepEqual(fx, [])
+  assert.ok(rates.length > 0 && rates.every((c) => c === 'USD'))
+  for (const s of sheets) {
+    assert.ok(!s.facts.some((f) => f.label.startsWith(t('Wechselkurs')) || f.label === Z_BOOK()))
+    assert.ok(!s.notes.includes(MARKET_NOTE()) && !s.notes.some((n) => n.startsWith(t('Börsenwert mit EZB-Kurs in {to} umgerechnet', { to: 'USD' }))))
+    assert.ok(!s.gaps.some((g) => g.reason === ADR()))
+  }
+  assert.equal(sheets[1].facts.find((f) => f.label === t('Abzinsungssatz'))?.source, t('US-Finanzministerium (Zins 10 Jahre) und Beta'))
+  assert.ok(has({ sheet: sheets[0] } as NewAnalysis, t('Börsenwert (Mrd. {currency})', { currency: 'USD' })))
+})
+
+test('notes and labels added here contain no digits', () => {
+  const lang = getLang()
+  try {
+    for (const l of ['de', 'en']) {
+      setLang(l)
+      for (const text of [
+        t('Wechselkurs {from} in {to} (EZB)', { from: 'GBP', to: 'USD' }), t('EZB'), t('Börsenwert mit EZB-Kurs in {to} umgerechnet', { to: 'USD' }),
+        t('Die Markt-Referenz stammt von US-Firmen.'), t('Börsenwert nicht sicher: Verhältnis von gehandeltem Papier zu Aktie unbekannt'), t('Wechselkurs nicht verfügbar'),
+        t('Altman Z-Score (Buchwert statt Börsenwert)'), t('Altman Z mit Buchwert: Gefahrenzone unter'), t('Altman Z mit Buchwert: sichere Zone ab'),
+        t('EZB-Zinskurve (zehnjährige Staatsanleihen, AAA) und Beta'),
+        t('Der neueste Jahresbericht vom {date} ist in den SEC-Daten noch nicht enthalten; die Zahlen stammen aus dem Bericht davor.', { date: '' })
+      ]) assert.ok(!/\d/.test(text), `${l}: ${text}`)
+    }
+  } finally {
+    setLang(lang)
+  }
+})
+
+// ---- Stage 2-2, task 6: the foreign route end to end ----
+
+const LATE = (date: string) => t('Der neueste Jahresbericht vom {date} ist in den SEC-Daten noch nicht enthalten; die Zahlen stammen aus dem Bericht davor.', { date })
+const CONVERTED = () => t('Börsenwert mit EZB-Kurs in {to} umgerechnet', { to: 'USD' })
+const partsOf = async (d: ReturnType<typeof deps>) => (await entryOf(d)).basis.parts
+const sapDeps = (over: Partial<RunDeps> = {}) => usDeps({ daily: async (s) => stock(s, 'EUR'), company: async () => withParts(fixture('sap-ifrs'), 'EUR'), tenYear: rateBy(), ...over })
+
+test('rating SAP.DE: company blocks in, parts include fundamentals, sec-balance, sec-valuation', async () => {
+  const loaded: string[] = []
+  const d = sapDeps({ daily: async (s) => (loaded.push(s), stock(s, 'EUR')) })
+  const r = await runAnalysis({ ...msftRating, symbols: ['SAP.DE'] }, d)
+  assert.ok(loaded.includes('^GDAXI'))
+  assert.ok(has(r, t('Liquiditätsgrad')))
+  assert.ok(r.sheet.facts.some((f) => f.label.startsWith(t('Vom Kurs unterstelltes Wachstum'))))
+  assert.ok(!r.sheet.facts.some((f) => f.label.startsWith(t('Börsenwert'))))
+  const parts = await partsOf(d)
+  for (const p of ['fundamentals', 'sec-balance', 'sec-valuation']) assert.ok(parts.includes(p), parts.join())
+})
+
+test('rating SIE.DE: gap "keine SEC-Meldung gefunden", no fundamentals, run completes', async () => {
+  // The real lookup with a fake network: not in the ticker list, Wikidata knows no CIK for the ISIN.
+  const urls: string[] = []
+  const reply = (body: unknown) => ({ status: 200, ok: true, json: async () => body, text: async () => JSON.stringify(body), setCookies: [] })
+  setHttp(async (url) => (urls.push(url), reply(url.includes('wikidata') ? { results: { bindings: [] } } : { 0: { cik_str: 789019, ticker: 'MSFT' } })))
+  try {
+    const o: SecOpts = { cache: { read: async () => null, write: async () => {} }, now: () => NOW, version: '1.1.0' }
+    const d = sapDeps({ company: (s) => companyFor(s, o, async () => ['DE0007236101']) })
+    const r = await runAnalysis({ ...msftRating, symbols: ['SIE.DE'] }, d)
+    assert.equal(r.bookEntry, true)
+    assert.equal(gapOf(r, t('Firmendaten')), t('Keine SEC-Meldung gefunden'))
+    assert.equal(secFacts(r).length, 0)
+    assert.ok(!(await partsOf(d)).includes('fundamentals'))
+    assert.ok(urls.some((u) => u.includes('wikidata')))
+  } finally {
+    setHttp(fetchHttp)
+  }
+})
+
+test('rating ALV.DE: gap "Firmendaten zu alt …", no fundamentals', async () => {
+  // The last annual report (filed 2026-02-26) is more than 18 months before this cut-off.
+  const later = Date.UTC(2027, 8, 1, 12)
+  const d = sapDeps({ company: async () => ({ ...withParts(fixture('sap-ifrs'), 'EUR'), sic: 6311 }), now: () => later })
+  const r = await runAnalysis({ ...msftRating, symbols: ['ALV.DE'] }, d)
+  assert.equal(gapOf(r, t('Firmendaten')), t('Firmendaten zu alt (letzter Jahresbericht vom {date})', { date: '2026-02-26' }))
+  assert.equal(secFacts(r).length, 0)
+  assert.ok(!(await partsOf(d)).includes('fundamentals'))
+})
+
+test('balance TSM: Z′ fact and label, no market-cap fact', async () => {
+  const d = deps({ daily: upTo('USD'), company: async () => withParts(fixture('tsm'), 'TWD'), now: () => JUNE, tenYear: rateBy() })
+  const b = await runAnalysis({ ...company, symbols: ['TSM'], method: 'balance' }, d)
+  assert.ok(has(b, Z_BOOK()))
+  assert.ok(b.sheet.facts.some((f) => f.label === t('Altman Z mit Buchwert: Gefahrenzone unter')))
+  assert.ok(!b.sheet.facts.some((f) => f.label.startsWith(t('Börsenwert'))))
+  assert.equal(gapOf(b, t('Börsenwert')), ADR())
+})
+
+test('valuation ASML.AS without benchmark: beta one with note, US-reference note', async () => {
+  const loaded: string[] = []
+  const d = deps({ daily: async (s) => (loaded.push(s), stock(s, 'EUR')), company: async () => withParts(fixture('sap-ifrs'), 'EUR'), tenYear: rateBy() })
+  const v = await runAnalysis({ ...company, symbols: ['ASML.AS'], method: 'valuation' }, d)
+  assert.deepEqual(loaded, ['ASML.AS'])
+  assert.ok(v.sheet.notes.includes(t('Beta eins angenommen: {reason}', { reason: t('Kein Vergleichsindex für diesen Markt') })), v.sheet.notes.join('|'))
+  assert.ok(v.sheet.notes.includes(MARKET_NOTE()))
+  assert.ok(!has(v, t('Beta (angepasst)')))
+  assert.ok(v.sheet.facts.some((f) => f.label.startsWith(t('Vom Kurs unterstelltes Wachstum'))))
+})
+
+test('a newer annual report filed before the cut-off but missing from the facts gets a note (balance, valuation, rating)', async () => {
+  // The TSMC facts end with the 20-F filed 2025-04-17; the submissions list a newer one.
+  const tsm = (filed: string) => async () => ({ ...withParts(fixture('tsm'), 'TWD'), annualFilings: [{ form: '20-F', filed }, { form: '20-F', filed: '2025-04-17' }] })
+  const at = (filed: string) => deps({ daily: upTo('USD'), company: tsm(filed), now: () => JUNE, tenYear: rateBy() })
+  const b = await runAnalysis({ ...company, symbols: ['TSM'], method: 'balance' }, at('2026-04-16'))
+  assert.ok(b.sheet.notes.includes(LATE('2026-04-16')), b.sheet.notes.join('|'))
+  // The 18-month rule still reads the facts: the block is there.
+  assert.ok(has(b, Z_BOOK()))
+  const r = await runAnalysis({ ...msftRating, symbols: ['TSM'] }, usDeps({ daily: upTo('USD'), company: tsm('2026-04-16'), now: () => JUNE, tenYear: rateBy() }))
+  assert.ok(r.sheet.notes.includes(LATE('2026-04-16')), r.sheet.notes.join('|'))
+  // Counted from the day after filing (New York): filed on the cut-off day or later is not known yet.
+  for (const filed of ['2026-06-01', '2026-06-05']) {
+    const n = await runAnalysis({ ...company, symbols: ['TSM'], method: 'balance' }, at(filed))
+    assert.ok(!n.sheet.notes.some((x) => x.startsWith(LATE('').slice(0, 20))), filed)
+  }
+  // The cut-off day is New York's: at 22:00 there (already the next day in UTC) a report filed that day is not known yet.
+  const evening = (filed: string) => deps({ daily: upTo('USD'), company: tsm(filed), now: () => Date.UTC(2026, 5, 2, 2), tenYear: rateBy() })
+  assert.ok((await runAnalysis({ ...company, symbols: ['TSM'], method: 'balance' }, evening('2026-05-31'))).sheet.notes.includes(LATE('2026-05-31')))
+  const sameDay = await runAnalysis({ ...company, symbols: ['TSM'], method: 'balance' }, evening('2026-06-01'))
+  assert.ok(!sameDay.sheet.notes.some((x) => x.startsWith(LATE('').slice(0, 20))), sameDay.sheet.notes.join('|'))
+  const sap =(form: string) => deps({ daily: async (s) => stock(s, 'EUR'), tenYear: rateBy(), company: async () => ({ ...withParts(fixture('sap-ifrs'), 'EUR'), annualFilings: [{ form, filed: '2026-11-20' }] }) })
+  const v = await runAnalysis({ ...company, symbols: ['SAP.DE'], method: 'valuation' }, sap('20-F'))
+  assert.ok(v.sheet.notes.includes(LATE('2026-11-20')), v.sheet.notes.join('|'))
+  // An amendment is no newer report: one without figures (Part III, exhibits) leaves the figures current.
+  const amended = await runAnalysis({ ...company, symbols: ['SAP.DE'], method: 'valuation' }, sap('20-F/A'))
+  assert.ok(!amended.sheet.notes.some((x) => x.startsWith(LATE('').slice(0, 20))), amended.sheet.notes.join('|'))
+  // A US firm with a later 10-K/A keeps its sheet unchanged (balance, valuation, rating).
+  const us = async () => msft({ annualFilings: [{ form: '10-K/A', filed: '2026-10-15' }, { form: '10-K', filed: '2026-07-29' }] })
+  for (const sheet of [
+    (await runAnalysis({ ...company, method: 'balance' }, deps({ daily: async (s) => stock(s), company: us }))).sheet,
+    (await runAnalysis({ ...company, method: 'valuation' }, deps({ daily: async (s) => stock(s), company: us }))).sheet,
+    (await runAnalysis(msftRating, usDeps({ company: us }))).sheet
+  ]) assert.ok(!sheet.notes.some((x) => x.startsWith(LATE('').slice(0, 20))), sheet.notes.join('|'))
+  // Junk from the source is no report; an older or the same filing is no note either.
+  const junk = [{ form: 6, filed: '2026-11-20' }, { form: '20-F', filed: 'bad' }, null, { form: '6-K', filed: '2026-11-20' }, { form: '20-F', filed: '2026-02-26' }]
+  const j = await runAnalysis({ ...company, symbols: ['SAP.DE'], method: 'balance' }, deps({ daily: async (s) => stock(s, 'EUR'), company: async () => ({ ...withParts(fixture('sap-ifrs'), 'EUR'), annualFilings: junk as never }) }))
+  assert.ok(!j.sheet.notes.some((x) => x.startsWith(LATE('').slice(0, 20))), j.sheet.notes.join('|'))
+})
+
+test('stale facts: the gap names a newer annual report known at the cut-off (TSM-like), otherwise the last one (ALV-like); no figures either way', async () => {
+  const STALE_NOW = Date.UTC(2026, 11, 14, 17) // noon in New York; the TSMC facts end with the 20-F filed 2025-04-17
+  const tsm = (filings: { form: string; filed: string }[]) => async () => ({ ...withParts(fixture('tsm'), 'TWD'), annualFilings: filings })
+  const run = async (filings: { form: string; filed: string }[]) => {
+    const d = deps({ daily: upTo('USD'), company: tsm(filings), now: () => STALE_NOW, tenYear: rateBy() })
+    const err = await runAnalysis({ ...company, symbols: ['TSM'], method: 'balance' }, d).then(() => '', (e: Error) => e.message)
+    assert.equal(d.asked.length, 0)
+    return err
+  }
+  const NEWER = t('Firmendaten zu alt: der neueste Jahresbericht vom {date} ist in den SEC-Daten noch nicht enthalten', { date: '2026-04-16' })
+  const OLD = t('Firmendaten zu alt (letzter Jahresbericht vom {date})', { date: '2025-04-17' })
+  const shown = { form: '20-F', filed: '2025-04-17' }
+  assert.ok((await run([{ form: '20-F', filed: '2026-04-16' }, shown])).includes(NEWER))
+  const v = deps({ daily: upTo('USD'), company: tsm([{ form: '20-F', filed: '2026-04-16' }, shown]), now: () => STALE_NOW, tenYear: rateBy() })
+  await assert.rejects(runAnalysis({ ...company, symbols: ['TSM'], method: 'valuation' }, v), (e: Error) => e.message.includes(NEWER))
+  const r = await runAnalysis({ ...msftRating, symbols: ['TSM'] }, usDeps({ daily: upTo('USD'), company: tsm([{ form: '20-F', filed: '2026-04-16' }, shown]), now: () => STALE_NOW, tenYear: rateBy() }))
+  assert.equal(gapOf(r, t('Firmendaten')), NEWER)
+  assert.equal(secFacts(r).length, 0)
+  // ALV-like: no newer report, only an amendment, or one filed on the cut-off day itself (not known yet): the old text.
+  for (const filings of [[shown], [{ form: '20-F/A', filed: '2026-04-16' }, shown], [{ form: '20-F', filed: '2026-12-14' }, shown]]) {
+    const err = await run(filings)
+    assert.ok(err.includes(OLD) && !err.includes(NEWER), JSON.stringify(filings) + err)
+  }
+})
+
+test('the rating keeps its company notes only when a company block came in', async () => {
+  const over = { daily: async (s: string) => stock(s, s === 'SHEL.L' ? 'GBp' : 'USD'), company: async () => ({ ...filer20F(), annualFilings: [{ form: '20-F', filed: '2026-11-20' }] }), fx: async () => ({ rate: 1.25, date: '2026-12-07' }) }
+  const full = await runAnalysis({ ...msftRating, symbols: ['SHEL.L'] }, usDeps(over))
+  assert.ok(full.sheet.notes.includes(CONVERTED()))
+  assert.ok(full.sheet.notes.includes(LATE('2026-11-20')))
+  const cut = await runAnalysis({ ...msftRating, symbols: ['SHEL.L'] }, usDeps({ ...over, tokenBudget: 0 }))
+  assert.ok(!cut.sheet.notes.includes(CONVERTED()), cut.sheet.notes.join('|'))
+  assert.ok(!cut.sheet.notes.includes(LATE('2026-11-20')), cut.sheet.notes.join('|'))
+})
+
+test('an ADR never asks for the rate', async () => {
+  const seen: string[] = []
+  const tsm = { daily: upTo('USD'), company: async () => withParts(fixture('tsm'), 'TWD'), now: () => JUNE, tenYear: rateBy(seen) }
+  await assert.rejects(runAnalysis({ ...company, symbols: ['TSM'], method: 'valuation' }, deps(tsm)), (e: Error) => e.message.includes(ADR()))
+  const r = await runAnalysis({ ...msftRating, symbols: ['TSM'] }, usDeps(tsm))
+  assert.equal(gapOf(r, VALUATION), ADR())
+  const bp = { daily: async (s: string) => stock(s), company: async () => filer20F(), tenYear: rateBy(seen) }
+  await assert.rejects(runAnalysis({ ...company, symbols: ['BP'], method: 'valuation' }, deps(bp)), (e: Error) => e.message.includes(ADR()))
+  await runAnalysis({ ...msftRating, symbols: ['BP'] }, usDeps(bp))
+  assert.deepEqual(seen, [])
+})
+
+test('a replay on an Asian market takes the exchange rate of the New York cut-off day, never a later one', async () => {
+  // 22:00 UTC: still that day in New York, already the next morning in Tokyo, where the last close is dated.
+  const asOf = (Math.floor(NOW / 86400000) - 10) * 86400 + 79200
+  const fx: unknown[][] = []
+  const d = deps({
+    daily: async (s) => {
+      const x = stock(s, 'JPY')
+      return { ...x, timeZone: 'Asia/Tokyo', source: 'Yahoo', candles: x.candles.filter((c) => c.time <= asOf) }
+    },
+    company: async () => withParts(fixture('sap-ifrs'), 'EUR'),
+    fx: async (...a) => (fx.push(a), { rate: 0.006, date: '2026-11-30' })
+  })
+  await runAnalysis({ ...company, symbols: ['7203.T'], method: 'balance', book: 'replay', asOf }, d)
+  assert.deepEqual(fx, [['JPY', 'EUR', new Date(asOf * 1000).toISOString().slice(0, 10)]])
 })

@@ -324,7 +324,7 @@ test('scenario and rating sentences from real reports pass the check', () => {
 })
 
 test('balance-sheet check sentences: scores with their ids, the F-Score out of 8 or 9 points, periods', () => {
-  const sheet = [fact(3, -2.48, 'ratio'), fact(4, 7, 'count'), fact(5, 8, 'count'), fact(6, 6, 'count')]
+  const sheet = [fact(3, -2.48, 'ratio'), fact(4, 7, 'count'), { ...fact(5, 8, 'count'), label: 'Piotroski F-Score: prüfbare Punkte' }, fact(6, 6, 'count')]
   const pass: [string, 'de' | 'en'][] = [
     ['Der M-Score liegt bei −2,48 [3].', 'de'],
     ['The M-Score is −2.48 [3].', 'en'],
@@ -438,7 +438,7 @@ test('the market cap in billions, as models write it', () => {
 })
 
 test('an F-Score out of its total without an id is untagged, also where 1 and 5 are allowed figures (rating)', () => {
-  const sheet = [fact(4, 7, 'count'), fact(5, 8, 'count')]
+  const sheet = [fact(4, 7, 'count'), { ...fact(5, 8, 'count'), label: 'Piotroski F-Score: prüfbare Punkte' }]
   const wrong: [string, 'de' | 'en'][] = [
     ['Der F-Score liegt bei 5 von 9 Punkten.', 'de'],
     ['Der F-Score liegt bei 1 von 8 prüfbaren Punkten.', 'de'],
@@ -456,5 +456,88 @@ test('an F-Score out of its total without an id is untagged, also where 1 and 5 
       const r = checkNumbers(text, sheet, lang, allowed)
       assert.deepEqual([r.untagged, r.mismatched], [0, 0], text)
     }
+  }
+})
+
+test('form names 20-F and 40-F are names, not figures', () => {
+  for (const [text, lang] of [['laut 20-F vom 2026-03-05 [3]', 'de'], ['per the 40-F filed 2026-03-05 [3]', 'en']] as const) {
+    const r = checkNumbers(text, facts, lang)
+    assert.deepEqual([r.untagged, r.mismatched, r.text], [0, 0, text], text)
+  }
+})
+
+test('a bare score figure needs its id even when the figure is in ALLOWED', () => {
+  const sheet = [{ ...fact(4, 5, 'count'), label: 'Piotroski F-Score' }]
+  const bare: [string, 'de' | 'en'][] = [
+    ['Der F-Score liegt bei 5.', 'de'],
+    ['The F-Score is 5.', 'en'],
+    ['Der Altman Z-Score liegt bei 5.', 'de'],
+    ['The Piotroski score is 5.', 'en']
+  ]
+  for (const [text, lang] of bare) {
+    const r = checkNumbers(text, sheet, lang, ALLOWED.rating)
+    assert.deepEqual([r.untagged, r.mismatched], [1, 0], text)
+  }
+  assert.equal(checkNumbers('Der F-Score liegt bei 5 [4].', sheet, 'de', ALLOWED.rating).untagged, 0)
+  assert.equal(checkNumbers('The F-Score is 5 [4].', sheet, 'en', ALLOWED.rating).untagged, 0)
+  // Horizons and other allowed figures away from a score name stay exempt.
+  assert.equal(checkNumbers('Der F-Score ist gut. Das Risiko 5 Tage später: 95 %.', sheet, 'de', ALLOWED.rating).untagged, 0)
+  assert.equal(checkNumbers('Nach 5 Tagen und 20 trading days.', sheet, 'de', ALLOWED.rating).untagged, 0)
+  assert.equal(checkNumbers('After 5 days and 20 trading days.', sheet, 'en', ALLOWED.rating).untagged, 0)
+})
+
+test("the total next to a score id must be the sheet's total", () => {
+  const score = { ...fact(4, 7, 'count'), label: 'Piotroski F-Score' }
+  const total = (label: string) => ({ ...fact(5, 8, 'count'), label })
+  for (const [text, lang, label] of [
+    ['Der F-Score liegt bei 7 von 8 [4].', 'de', 'Piotroski F-Score: prüfbare Punkte'],
+    ['The F-Score is 7 out of 8 [4].', 'en', 'Piotroski F-Score: testable points']
+  ] as const) {
+    const without = checkNumbers(text, [score], lang, ALLOWED.rating)
+    assert.equal(without.untagged + without.mismatched, 1, text)
+    assert.match(without.text, /8 \[4≠\]/, text)
+    const withFact = checkNumbers(text, [score, total(label)], lang, ALLOWED.rating)
+    assert.deepEqual([withFact.untagged, withFact.mismatched], [0, 0], text)
+  }
+  for (const [text, lang] of [['Der F-Score liegt bei 7 von 9 [4].', 'de'], ['The F-Score is 7 out of 9 [4].', 'en']] as const) {
+    { const r = checkNumbers(text, [score], lang, ALLOWED.rating); assert.deepEqual([r.untagged, r.mismatched], [0, 0], text) }
+  }
+})
+
+test('every score name: bare figure marked, with id not, in German and English', () => {
+  const sheet = [fact(4, 5, 'count'), fact(8, 2.1)]
+  const names = ['F-Score', 'Z-Score', 'M-Score', 'Piotroski', 'Altman', 'Beneish', 'Z′', "Z''"]
+  for (const n of names) {
+    for (const [lang, bare, tagged] of [
+      ['de', `Der ${n} liegt bei 5.`, `Der ${n} liegt bei 5 [4].`],
+      ['en', `The ${n} is 5.`, `The ${n} is 5 [4].`]
+    ] as const) {
+      const a = checkNumbers(bare, sheet, lang, ALLOWED.rating)
+      assert.deepEqual([a.untagged, a.mismatched], [1, 0], bare)
+      const b = checkNumbers(tagged, sheet, lang, ALLOWED.rating)
+      assert.deepEqual([b.untagged, b.mismatched], [0, 0], tagged)
+    }
+  }
+  // Colon, bold marks, bullets and table cells between the name and the figure.
+  for (const [text, lang] of [
+    ['- Piotroski F-Score: 5', 'de'],
+    ['Der F-Score: 5.', 'de'],
+    ['The F-Score: 5.', 'en'],
+    ['- **Piotroski F-Score:** 5', 'en'],
+    ['| F-Score | 5 |', 'de'],
+    ['| F-Score | 5 |', 'en']
+  ] as const) {
+    const r = checkNumbers(text, sheet, lang, ALLOWED.rating)
+    assert.deepEqual([r.untagged, r.mismatched], [1, 0], text)
+  }
+  // Not a score: a name that merely ends in z, a lower-case statistical z-score, a figure in another cell.
+  for (const [text, lang] of [
+    ['Mondelez’ VaR bei 95 % liegt bei 2,1 % [8].', 'de'],
+    ['Mondelez’ VaR at 95 % is 2.1 % [8].', 'en'],
+    ['The z-score at the 95 % level is high.', 'en'],
+    ['| F-Score | 7 [9] | RSI | 70 |', 'en']
+  ] as const) {
+    const r = checkNumbers(text, [...sheet, fact(9, 7, 'count')], lang, ALLOWED.risk.concat(70))
+    assert.equal(r.untagged, 0, text)
   }
 })

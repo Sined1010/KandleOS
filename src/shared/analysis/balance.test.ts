@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { getLang, setLang } from '../i18n.ts'
 import { STOCKS } from '../sec/concepts.ts'
-import type { Concept, Fundamentals, SecValue } from '../sec/normalize.ts'
+import { normalize, type Concept, type Fundamentals, type SecValue } from '../sec/normalize.ts'
 import { altman, beneish, fillBalance, fillBalanceShort, piotroski, type Score } from './balance.ts'
 import { ALLOWED, checkNumbers } from './numberCheck.ts'
 import { newSheet } from './facts.ts'
@@ -15,7 +15,7 @@ type Row = [number, number] | [number, number, { mark?: 'substitute' | 'composed
 // One entry per concept: [value in the earlier year, value in the later year].
 function fund(rows: Partial<Record<Concept, Row>>, sic: number | null = 3571): Fundamentals {
   const f: Fundamentals = {
-    cik: '1', name: 'X', sic, currency: 'USD', asOf: 0, lastReport: { form: '10-K', end: Y1, filed: '2025-02-10' }, lastAnnual: { end: Y1, filed: '2025-02-10' },
+    cik: '1', name: 'X', sic, currency: 'USD', asOf: 0, lastReport: { form: '10-K', end: Y1, filed: '2025-02-10' }, taxonomy: 'us-gaap', lastAnnual: { end: Y1, filed: '2025-02-10', form: '10-K' },
     yearEnds: [Y0, Y1], annual: {}, balances: {}, latest: {}, notReported: {}
   }
   for (const [c, row] of Object.entries(rows) as [Concept, Row][]) {
@@ -29,7 +29,7 @@ function fund(rows: Partial<Record<Concept, Row>>, sic: number | null = 3571): F
   }
   return f
 }
-const cap = (value: number, extra: Partial<MarketCap> = {}): MarketCap => ({ value, price: 1, shares: value, factor: 1, date: '2025-03-01', currency: 'USD', ...extra })
+const cap = (value: number, extra: Partial<MarketCap> = {}): MarketCap => ({ value, shares: value, factor: 1, date: '2025-03-01', currency: 'USD', ...extra })
 const num = (s: Score): number => {
   assert.ok('value' in s, JSON.stringify(s))
   return s.value
@@ -270,6 +270,59 @@ test('fillBalance: LongTermDebt (incl. current part) plus DebtCurrent is not cou
   near(run('ShortTermBorrowings') ?? NaN, (250 + 20 - 100) / 150)
 })
 
+test('fillBalance: IFRS Borrowings (the total) plus any IFRS current-borrowing tag is not counted twice in net debt', () => {
+  const lt = { mark: 'substitute', meaning: 'inkl. kurzfristiger Teil', tag: 'Borrowings', includes: true } as const
+  const run = (std: string) => {
+    const s = sheet()
+    fillBalance(s, fund({ ...ratios, longTermDebt: [250, 250, lt], shortTermDebt: [20, 20, { tag: std }] }), cap(1000))
+    return s.facts.find((x) => x.label === 'Nettoschulden zu EBITDA')?.value
+  }
+  for (const std of ['CurrentBorrowingsAndCurrentPortionOfNoncurrentBorrowings', 'ShorttermBorrowings', 'CurrentPortionOfLongtermBorrowings']) near(run(std) ?? NaN, (250 - 100) / 150)
+})
+
+test('IFRS firm from the SEC facts: Borrowings and current borrowings count the current part once in net debt, with the note', () => {
+  const row = (end: string, val: number, start?: string) => ({ ...(start && { start }), end, val, accn: `a-${end}`, form: '20-F', filed: `${+end.slice(0, 4) + 1}-03-01` })
+  const bal = (v0: number, v1: number) => ({ units: { EUR: [row(Y0, v0), row(Y1, v1)] } })
+  const flow = (v0: number, v1: number) => ({ units: { EUR: [row(Y0, v0, '2023-01-01'), row(Y1, v1, '2024-01-01')] } })
+  const f = normalize({
+    cik: '1', name: 'X', sic: 3571,
+    facts: {
+      'ifrs-full': {
+        Assets: bal(1000, 1000), Revenue: flow(1000, 1000), ProfitLossFromOperatingActivities: flow(120, 120), DepreciationAndAmortisationExpense: flow(30, 30),
+        CashAndCashEquivalents: bal(100, 100), Borrowings: bal(250, 250), CurrentBorrowingsAndCurrentPortionOfNoncurrentBorrowings: bal(20, 20)
+      }
+    }
+  }, Date.parse('2025-06-01T12:00:00Z') / 1000) as Fundamentals
+  assert.equal(f.latest.longTermDebt?.includesCurrent, true)
+  const s = sheet()
+  fillBalance(s, f, cap(1000, { currency: 'EUR' }))
+  const nd = s.facts.find((x) => x.label === 'Nettoschulden zu EBITDA')
+  near(nd?.value ?? NaN, (250 - 100) / 150)
+  assert.equal(nd?.source, 'SEC (20-F vom 2025-03-01)')
+  assert.ok(s.notes.includes('Nettoschulden zu EBITDA: langfristige Schulden ersatzweise: inkl. kurzfristiger Teil'), s.notes.join('|'))
+})
+
+test('IFRS CurrentFinancialAssets that hold the cash (UL-like) are never subtracted as securities; the other current financial assets are, as a substitute', () => {
+  const row = (end: string, val: number, start?: string) => ({ ...(start && { start }), end, val, accn: `a-${end}`, form: '20-F', filed: `${+end.slice(0, 4) + 1}-03-01` })
+  const bal = (v: number) => ({ units: { EUR: [row(Y0, v), row(Y1, v)] } })
+  const flow = (v: number) => ({ units: { EUR: [row(Y0, v, '2023-01-01'), row(Y1, v, '2024-01-01')] } })
+  const f = normalize({
+    cik: '1', name: 'X', sic: 2840,
+    facts: {
+      'ifrs-full': {
+        Assets: bal(1000), Revenue: flow(1000), ProfitLossFromOperatingActivities: flow(120), DepreciationAndAmortisationExpense: flow(30),
+        Borrowings: bal(250), CurrentBorrowingsAndCurrentPortionOfNoncurrentBorrowings: bal(20),
+        // Unilever: the IFRS 7 total of current financial assets = cash + other current financial assets.
+        CashAndCashEquivalents: bal(100), OtherCurrentFinancialAssets: bal(30), CurrentFinancialAssets: bal(130)
+      }
+    }
+  }, Date.parse('2025-06-01T12:00:00Z') / 1000) as Fundamentals
+  assert.equal(f.latest.securities?.tag, 'OtherCurrentFinancialAssets')
+  const s = sheet()
+  fillBalance(s, f, cap(1000, { currency: 'EUR' }))
+  near(s.facts.find((x) => x.label === 'Nettoschulden zu EBITDA')?.value ?? NaN, (250 - 100 - 30) / 150)
+})
+
 test('fillBalance: a composed value is named in the sheet, not blocked', () => {
   const s = sheet()
   const comp = { mark: 'composed', meaning: 'Gewinn vor Steuern plus Zinsaufwand' } as const
@@ -420,6 +473,11 @@ test('net debt: a missing long- or short-term debt figure counts as 0 only with 
   const both = sheet()
   fillBalance(both, fund({ ...ratios, shortTermDebt: [20, 20] }), cap(1000))
   assert.deepEqual(zero(both), [])
+  // IFRS Borrowings already hold the current part (Unilever, BHP): no current tag is no zero.
+  const total = sheet()
+  fillBalance(total, fund({ ...ratios, longTermDebt: [250, 250, { mark: 'substitute', meaning: 'inkl. kurzfristiger Teil', tag: 'Borrowings', includes: true }] }), cap(1000))
+  near(total.facts.find((x) => x.label === nd)?.value ?? NaN, (250 - 100) / 150)
+  assert.deepEqual(zero(total), [])
   // No fact, no note.
   const lost = sheet()
   fillBalance(lost, fund({ ...ratios, operatingIncome: [-500, -500] }), cap(1000))
@@ -513,4 +571,27 @@ test('a substitute note names the part it replaces (short-term debt from the cur
   const cur = { tag: 'LongTermDebtCurrent', mark: 'substitute', meaning: 'nur kurzfristiger Teil langer Schulden' } as const
   fillBalance(s, fund({ ...ratios, shortTermDebt: [50, 50, cur] }), cap(1000))
   assert.ok(s.notes.includes('Nettoschulden zu EBITDA: kurzfristige Schulden ersatzweise: nur kurzfristiger Teil langer Schulden'), s.notes.join('|'))
+})
+
+test("Z′ zones 1.23 / 2.90 and its label", () => {
+  // Altman (2000): 0.717 x 0.1 + 0.847 x 0.2 + 3.107 x 0.1 + 0.420 x (500 / 500) + 0.998 x 1 = 1.9698; no market value needed.
+  const adr: MarketCap | { what: string; reason: string } = { what: 'Börsenwert', reason: 'Börsenwert nicht sicher: Verhältnis von gehandeltem Papier zu Aktie unbekannt' }
+  const z = altman(fund(alt), adr, true)
+  near(num(z), 1.9698)
+  assert.equal(z.variant, 'z1')
+  // Only manufacturers change: everyone else keeps Z'' with book equity.
+  assert.equal(altman(fund(alt, 7372), adr, true).variant, 'z2')
+  const s = sheet()
+  fillBalance(s, fund(ratios), adr, false, true)
+  const label = 'Altman Z-Score (Buchwert statt Börsenwert)'
+  near(s.facts.find((x) => x.label === label)!.value, 1.9698)
+  assert.equal(s.facts.find((x) => x.label === 'Altman Z mit Buchwert: Gefahrenzone unter')?.value, 1.23)
+  assert.equal(s.facts.find((x) => x.label === 'Altman Z mit Buchwert: sichere Zone ab')?.value, 2.9)
+  assert.ok(!s.gaps.some((g) => g.what.startsWith('Altman')), JSON.stringify(s.gaps))
+  const short = sheet()
+  fillBalanceShort(short, fund(ratios), adr, true)
+  assert.ok(short.notes.includes(`${label}: in der Grauzone`), short.notes.join('|'))
+  for (const l of [label, 'Altman Z mit Buchwert: Gefahrenzone unter', 'Altman Z mit Buchwert: sichere Zone ab']) assert.ok(!/\d/.test(l), l)
+  // Without the ADR flag a manufacturer without a market value still has no score.
+  assert.ok('missing' in altman(fund(alt), adr))
 })

@@ -3,9 +3,9 @@
 import { asOfDay, type Gap } from '../analysis/asof.ts'
 import type { SecCompany } from '../../data/sec/company.ts'
 import { msg, t } from '../i18n.ts'
-import { CONCEPT_TAGS, CONCEPTS, DEBT_TAGS, INTEREST_TAGS, STOCKS, TOTAL_DEBT_TAGS, type Concept } from './concepts.ts'
+import { CONCEPT_TAGS, CONCEPTS_BY, conceptTags, DEBT_TAGS_BY, INTEREST_TAGS_BY, STOCKS, TOTAL_DEBT_TAGS_BY, type Concept, type Taxonomy } from './concepts.ts'
 
-export { CONCEPT_TAGS, type Concept }
+export { CONCEPT_TAGS, type Concept, type Taxonomy }
 export type Mark = 'exact' | 'substitute' | 'composed'
 export type SecValue = {
   value: number
@@ -26,11 +26,13 @@ export interface Fundamentals {
   cik: string
   name: string
   sic: number | null
+  /** The one taxonomy all figures come from (besides dei). */
+  taxonomy: Taxonomy
   currency: string
   asOf: number
   lastReport: { form: string; end: string; filed: string } | null
-  /** The newest annual report (10-K, 20-F, 40-F) known at the cut-off: its year end and when it was filed. */
-  lastAnnual: { end: string; filed: string } | null
+  /** The newest annual report (10-K, 20-F, 40-F) in the facts known at the cut-off: its year end, filing day and form. */
+  lastAnnual: { end: string; filed: string; form: string } | null
   yearEnds: string[]
   annual: Partial<Record<Concept, SecValue[]>>
   balances: Partial<Record<Concept, SecValue[]>>
@@ -77,26 +79,37 @@ function bestPerPeriod(facts: Fact[]): Fact[] {
 export function normalize(c: SecCompany, asOf: number): Fundamentals | Gap {
   const what = t('Firmendaten')
   const all = isObj(c.facts) ? c.facts : {}
-  const gaap = isObj(all['us-gaap']) ? all['us-gaap'] : null
-  if (!gaap) return { what, reason: isObj(all['ifrs-full']) ? t('Auslandsfirma (IFRS) – folgt in Teil 2-2') : t('Keine Jahreszahlen bei der SEC') }
+  // The checked facts of one tag known at the cut-off.
+  const factsOf = (tags: unknown, tag: string): Fact[] => {
+    const units = isObj(tags) && isObj(tags[tag]) && isObj(tags[tag].units) ? tags[tag].units : null
+    const out: Fact[] = []
+    for (const [unit, arr] of Object.entries(units ?? {})) {
+      if (!Array.isArray(arr)) continue
+      for (const x of arr) {
+        if (!isObj(x) || typeof x.val !== 'number' || !Number.isFinite(x.val)) continue
+        if (!isDate(x.end) || !isDate(x.filed) || (x.start !== undefined && !isDate(x.start))) continue
+        if (typeof x.accn !== 'string' || typeof x.form !== 'string' || !knownAt(x.filed, asOf)) continue
+        out.push({ ...(x.start ? { start: x.start as string } : {}), end: x.end, val: x.val, accn: x.accn, form: x.form, filed: x.filed, unit })
+      }
+    }
+    return out
+  }
+  const newestOf = (fs: Fact[]): string => fs.reduce((m, f) => (f.end > m ? f.end : m), '')
+  // One taxonomy per firm, never mixed: the one whose annual balance sheet is newest (firms move from us-gaap to IFRS).
+  let taxonomy: Taxonomy | undefined
+  let taxEnd = ''
+  for (const tx of ['us-gaap', 'ifrs-full'] as const) {
+    const e = newestOf(factsOf(all[tx], 'Assets').filter((f) => ANNUAL_FORM.test(f.form)))
+    if (e > taxEnd) [taxonomy, taxEnd] = [tx, e]
+  }
+  if (!taxonomy) return { what, reason: t('Keine Jahreszahlen bei der SEC') }
+  const tx = taxonomy
 
   const raw = new Map<string, Fact[]>() // tag -> facts known at the cut-off
-  for (const tags of [gaap, all.dei]) {
-    if (!isObj(tags)) continue
-    for (const tag of CONCEPT_TAGS) {
-      const units = isObj(tags[tag]) && isObj(tags[tag].units) ? tags[tag].units : null
-      if (!units) continue
-      for (const [unit, arr] of Object.entries(units)) {
-        if (!Array.isArray(arr)) continue
-        for (const x of arr) {
-          if (!isObj(x) || typeof x.val !== 'number' || !Number.isFinite(x.val)) continue
-          if (!isDate(x.end) || !isDate(x.filed) || (x.start !== undefined && !isDate(x.start))) continue
-          if (typeof x.accn !== 'string' || typeof x.form !== 'string' || !knownAt(x.filed, asOf)) continue
-          const list = raw.get(tag) ?? []
-          list.push({ ...(x.start ? { start: x.start as string } : {}), end: x.end, val: x.val, accn: x.accn, form: x.form, filed: x.filed, unit })
-          raw.set(tag, list)
-        }
-      }
+  for (const tags of [all[tx], all.dei]) {
+    for (const tag of conceptTags(tx)) {
+      const fs = factsOf(tags, tag)
+      if (fs.length) raw.set(tag, [...(raw.get(tag) ?? []), ...fs])
     }
   }
   const best = new Map<string, Fact[]>()
@@ -117,7 +130,7 @@ export function normalize(c: SecCompany, asOf: number): Fundamentals | Gap {
 
   // All usable values of one concept, flows (year-long periods) or stocks (one day), money in `unit` only.
   const cands = (concept: Concept, unit?: string): Cand[] => {
-    const def = CONCEPTS[concept]
+    const def = CONCEPTS_BY[tx][concept]
     const flow = !STOCKS.has(concept)
     const unitOk = (u: string): boolean => (concept === 'shares' || concept === 'dilutedShares' ? u === 'shares' : unit ? u === unit : u !== 'shares')
     const fits = (f: Fact): boolean => unitOk(f.unit) && (flow ? isYear(f) : !f.start)
@@ -171,29 +184,35 @@ export function normalize(c: SecCompany, asOf: number): Fundamentals | Gap {
     const a = near(assets, e)
     const used = (tags: readonly string[]): boolean =>
       tags.some((tag) => (raw.get(tag) ?? []).some((x) => x.unit === currency && x.val !== 0 && Math.abs(ms(x.end) - ms(e)) <= TAIL))
-    if (!a || used(DEBT_TAGS) || used(INTEREST_TAGS)) return undefined
+    if (!a || used(DEBT_TAGS_BY[tx]) || used(INTEREST_TAGS_BY[tx])) return undefined
     return { value: 0, end: e, filed: a.sv.filed, form: a.sv.form, accn: a.sv.accn, tag: 'NoDebtTag', mark: 'composed', meaning: msg('keine Finanzschulden ausgewiesen') }
   }
 
   // LongTermDebt is sometimes the non-current figure and sometimes the total: compare with a total-debt tag at the same date.
   const settleLtd = (x: SecValue, std: SecValue | undefined): SecValue => {
+    // IFRS Borrowings is the total by definition, so it holds every current borrowing.
+    if (tx === 'ifrs-full' && x.tag === 'Borrowings') return { ...x, includesCurrent: true }
     if (x.tag !== 'LongTermDebt') return x
-    const total = TOTAL_DEBT_TAGS.flatMap((tag) => bestOf(tag).filter((f) => !f.start && f.unit === currency && Math.abs(ms(f.end) - ms(x.end)) <= TAIL))[0]
+    const total = TOTAL_DEBT_TAGS_BY[tx].flatMap((tag) => bestOf(tag).filter((f) => !f.start && f.unit === currency && Math.abs(ms(f.end) - ms(x.end)) <= TAIL))[0]
     const cur = std && (std.tag === 'DebtCurrent' || std.tag === 'LongTermDebtCurrent') ? std.value : undefined
     if (!total || cur === undefined) return x
     const includes = Math.abs(total.val - x.value) < Math.abs(total.val - (x.value + cur))
     return { ...x, includesCurrent: includes, meaning: includes ? x.meaning : msg('ohne kurzfristigen Teil') }
   }
 
-  // The unit of the revenue is the currency; ASML, for one, reports us-gaap in euros.
   const newest = (cs: Cand[]): Cand | undefined => cs.reduce<Cand | undefined>((a, b) => (!a || b.sv.end > a.sv.end || (b.sv.end === a.sv.end && better(b, a)) ? b : a), undefined)
-  const currency = (newest(cands('revenue')) ?? newest(cands('assets')))?.unit ?? 'USD'
+  // The currency is the unit of the newest annual balance sheet (ASML reports us-gaap in euros); with two units there
+  // (TSMC adds US dollars to its own) the one with more years wins.
+  const allAnnual = (raw.get('Assets') ?? []).filter((f) => ANNUAL_FORM.test(f.form))
+  const years = (u: string): number => new Set(allAnnual.filter((f) => f.unit === u).map((f) => f.end)).size
+  const lastUnits = new Set(allAnnual.filter((f) => ms(taxEnd) - ms(f.end) <= TAIL).map((f) => f.unit))
+  const currency = [...lastUnits].sort((a, b) => years(b) - years(a) || a.localeCompare(b))[0]
 
   const assets = cands('assets', currency)
   const top = newest(assets)
   const yearEnds: string[] = []
   // Any annual report counts, even when a later 10-Q repeated the same balance sheet.
-  const annualAssets = (raw.get('Assets') ?? []).filter((f) => f.unit === currency && ANNUAL_FORM.test(f.form))
+  const annualAssets = allAnnual.filter((f) => f.unit === currency)
   for (const end of [...new Set(annualAssets.map((f) => f.end))].sort()) {
     const prev = yearEnds.at(-1)
     if (!prev || ms(end) - ms(prev) > TAIL) yearEnds.push(end)
@@ -206,7 +225,7 @@ export function normalize(c: SecCompany, asOf: number): Fundamentals | Gap {
   const latest: Fundamentals['latest'] = {}
   const notReported: Fundamentals['notReported'] = {}
   const reportEnds = yearEnds.some((e) => Math.abs(ms(e) - ms(lastReport.end)) <= TAIL) ? yearEnds : [...yearEnds, lastReport.end]
-  for (const concept of Object.keys(CONCEPTS) as Concept[]) {
+  for (const concept of Object.keys(CONCEPTS_BY[tx]) as Concept[]) {
     if (concept === 'shares') continue
     const cs = cands(concept, currency)
     if (!STOCKS.has(concept)) {
@@ -228,14 +247,25 @@ export function normalize(c: SecCompany, asOf: number): Fundamentals | Gap {
   }
   // A share count from before the last annual report, or for an older year, is never used silently.
   const newestEnd = yearEnds[yearEnds.length - 1]
-  const annualFiled = annualAssets.filter((f) => Math.abs(ms(f.end) - ms(newestEnd)) <= TAIL).reduce((m, f) => (f.filed > m ? f.filed : m), '')
-  const cover = newest(cands('shares'))
-  const diluted = annual.dilutedShares?.at(-1)
-  if (cover && cover.sv.filed >= annualFiled) latest.shares = cover.sv
-  else if (diluted && Math.abs(ms(diluted.end) - ms(newestEnd)) <= TAIL) {
+  const lastFiling = annualAssets.filter((f) => Math.abs(ms(f.end) - ms(newestEnd)) <= TAIL).reduce((m, f) => (f.filed > m.filed ? f : m))
+  const annualFiled = lastFiling.filed
+  const covers = cands('shares')
+  const cover = newest(covers)
+  // shortcut: `previous` may be years old, so a real 5x+ change since then with an average in the wrong scale takes that average; add an age limit if a firm shows it.
+  const previous = cover && newest(covers.filter((x) => x.sv.end < cover.sv.end))
+  const lastDiluted = annual.dilutedShares?.at(-1)
+  const diluted = lastDiluted && Math.abs(ms(lastDiluted.end) - ms(newestEnd)) <= TAIL ? lastDiluted : undefined
+  const far = (a: number, b: number): boolean => b > 0 && (a / b < 0.2 || a / b > 5)
+  // A digit slip (Alibaba) is off from both average and previous count; splits stay within 5x, MCD's average is in millions.
+  const slip = !!cover && !!diluted && far(cover.sv.value, diluted.value) && (!previous || far(cover.sv.value, previous.sv.value))
+  if (cover && cover.sv.filed >= annualFiled && !slip) latest.shares = cover.sv
+  else if (diluted) {
     const { prior: _p, ...rest } = diluted
     latest.shares = { ...rest, mark: 'substitute', meaning: msg('gewichteter Durchschnitt statt Stand am Stichtag') }
   } else notReported.shares = [newestEnd]
 
-  return { cik: c.cik, name: c.name, sic: c.sic, currency, asOf, lastReport, lastAnnual: { end: newestEnd, filed: annualFiled }, yearEnds, annual, balances, latest, notReported }
+  return {
+    cik: c.cik, name: c.name, sic: c.sic, taxonomy: tx, currency, asOf, lastReport, lastAnnual: { end: newestEnd, filed: annualFiled, form: lastFiling.form },
+    yearEnds, annual, balances, latest, notReported
+  }
 }

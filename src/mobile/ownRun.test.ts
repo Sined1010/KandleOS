@@ -5,6 +5,7 @@ import type { Daily } from '../shared/analysis/asof.ts'
 import type { RunRequest, Step } from '../main/analysisRun.ts'
 import type { Files } from './storeFile.ts'
 import { createOwnStore, OUTBOX_MAX, type OwnStore } from './ownStore.ts'
+import { t } from '../shared/i18n.ts'
 import { ownBook, ownCoverage, ownDeps, ownGiveUp, ownList, ownListFolder, runOwn, type OwnOpts } from './ownRun.ts'
 
 ;(globalThis as { __APP_VERSION__?: string }).__APP_VERSION__ = '0.0.0-test'
@@ -211,7 +212,7 @@ test('ownDeps: the SEC data with the app version as User-Agent, cached in the ph
   // The Treasury gets the same app version.
   agents.clear()
   answers = [seen({ ...json({}), text: async () => '<feed></feed>' }), seen({ ...json({}), text: async () => '<feed></feed>' })]
-  await ownDeps(o).tenYear(Date.UTC(2024, 5, 4, 16) / 1000)
+  await ownDeps(o).tenYear(Date.UTC(2024, 5, 4, 16) / 1000, 'USD')
   assert.deepEqual([...agents], ['KandleOS/0.0.0-test (contact@example.com)'])
 })
 
@@ -228,4 +229,56 @@ test('an outbox error after a finished run fails with the token sentence', async
   const { o } = opts({}, store)
   answers = [ok('DONE'), ok('Der Kurs ist da.')]
   await assert.rejects(runOwn(req, o, deps(o)), (e: Error) => /disk full/.test(e.message) && /Tokens|tokens/.test(e.message))
+})
+
+test('own run on the phone: SAP.DE goes the ISIN route with the phone cache and asks the EZB', async () => {
+  const urls: string[] = []
+  const written: string[] = []
+  const csv = (rows: string[]) => `KEY,FREQ,CURRENCY,TIME_PERIOD,OBS_VALUE\n${rows.join('\n')}`
+  const send = (body: unknown): HttpRes => ({ status: 200, ok: true, json: async () => body, text: async () => (typeof body === 'string' ? body : JSON.stringify(body)), setCookies: [] })
+  setHttp(async (raw) => {
+    const url = decodeURIComponent(raw)
+    urls.push(url)
+    if (url.includes('deutsche-boerse')) throw new Error('the phone must not load the Xetra list')
+    if (url.includes('company_tickers')) return send({})
+    if (url.includes('wikidata') && url.includes('P5531')) return send({ results: { bindings: [{ cik: { value: '0001000184' }, label: { value: 'SAP' } }] } })
+    if (url.includes('wikidata')) return send({ results: { bindings: [{ isin: { value: 'DE0007164600' } }] } })
+    if (url.includes('submissions')) return send({ name: 'SAP SE', sic: '7372' })
+    if (url.includes('companyfacts')) return send({ facts: { dei: {} } })
+    if (url.includes('EXR/')) return send(csv(['x,D,USD,2026-12-09,1.25']))
+    if (url.includes('YC/')) return send(csv(['x,B,EUR,2026-12-09,2.5']))
+    throw new Error('unexpected request ' + url)
+  })
+  const { o } = opts({ secCache: { read: async () => null, write: async (k) => void written.push(k) } })
+  const d = ownDeps(o)
+  const c = await d.company('SAP.DE')
+  assert.ok(!('reason' in c) && c.cik === '0001000184' && c.name === 'SAP SE')
+  assert.ok(written.includes('isins-SAP.DE') && written.includes('sub-0001000184'), 'the SEC answers go into the phone cache')
+  assert.ok(urls.some((u) => u.includes('wikidata') && u.includes('"SAP"')), 'the ISIN comes from Wikidata')
+  const fx = await d.fx('USD', 'EUR', '2026-12-10')
+  assert.ok('rate' in fx && Math.abs(fx.rate - 0.8) < 1e-9)
+  // Noon in New York on 2026-12-10: the curve of the day before counts.
+  const ty = await d.tenYear(Date.UTC(2026, 11, 10, 17) / 1000, 'EUR')
+  assert.ok('pct' in ty && ty.pct === 2.5)
+  assert.ok(urls.some((u) => u.includes('data-api.ecb.europa.eu')))
+  assert.ok(!urls.some((u) => u.includes('deutsche-boerse')))
+})
+
+test('own run on the phone: a .DE/.F line maps only through a German ISIN (no Xetra list to see the line\'s own ISIN)', async () => {
+  const send = (body: unknown): HttpRes => ({ status: 200, ok: true, json: async () => body, text: async () => JSON.stringify(body), setCookies: [] })
+  setHttp(async (raw) => {
+    const url = decodeURIComponent(raw)
+    if (url.includes('deutsche-boerse')) throw new Error('the phone must not load the Xetra list')
+    // AHLA on Xetra is Alibaba's receipt line; Wikidata only knows the company's ISINs.
+    if (url.includes('wikidata') && url.includes('P5531')) return send({ results: { bindings: [{ cik: { value: '1577552' }, label: { value: 'Alibaba Group' } }] } })
+    if (url.includes('wikidata')) return send({ results: { bindings: [{ isin: { value: 'KYG017191142' } }, { isin: { value: 'US01609W1027' } }] } })
+    if (url.includes('submissions')) return send({ name: 'Alibaba Group Holding Ltd', sic: '5961' })
+    if (url.includes('companyfacts')) return send({ facts: { dei: {} } })
+    throw new Error('unexpected request ' + url)
+  })
+  const disk = new Map<string, { savedAt: number; body: string }>()
+  const { o } = opts({ secCache: { read: async (k) => disk.get(k) ?? null, write: async (k, b) => void disk.set(k, { savedAt: Date.now(), body: b }) } })
+  const gap = { what: t('Firmendaten'), reason: t('Firmendaten am Handy für diese Zeile nicht sicher zuzuordnen') }
+  for (const symbol of ['AHLA.DE', 'AHLA.DE', 'AHLA.F']) assert.deepEqual(await ownDeps(o).company(symbol), gap, symbol)
+  assert.ok(disk.has('isins-AHLA.DE'), 'the second AHLA.DE run read the kept ISINs')
 })

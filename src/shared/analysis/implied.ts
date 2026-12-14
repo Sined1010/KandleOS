@@ -2,6 +2,7 @@
 // needs (reverse DCF on equity), next to the firm's own history and the market's spread. Never a value in money, never
 // a price per share, never a percent gap to the market cap. Beta: Blume (1971) adjustment, 2/3 raw + 1/3.
 import { asOfDay, isGap, type Daily, type Gap } from './asof.ts'
+import { secHome } from './coverage.ts'
 import { addFact, type FactSheet, type Unit } from './facts.ts'
 import type { MarketCap } from './marketCap.ts'
 import { IMPLIED_REFERENCE } from './reference.ts'
@@ -89,6 +90,9 @@ export function fillValuation(
   if (isFinance(f.sic)) return gap(t('nicht sinnvoll bei Finanzfirmen'))
   if (isGap(rate)) return gap(t('Bestandteil fehlt: {names}', { names: `${rate.what} (${rate.reason})` }))
   if (isGap(cap)) return gap(cap.reason)
+  // Only the two sources tenYearFor knows: a rate of any other currency must never carry a wrong name.
+  const rateSource = f.currency === 'USD' ? t('US-Finanzministerium (Zins 10 Jahre) und Beta') : f.currency === 'EUR' ? t('EZB-Zinskurve (zehnjährige Staatsanleihen, AAA) und Beta') : null
+  if (!rateSource) return gap(t('Bestandteil fehlt: {names}', { names: `${t('Zins 10 Jahre')} (${t('Zins für {currency} nicht verfügbar', { currency: f.currency })})` }))
 
   const y = f.yearEnds.at(-1)
   const lastRev = y ? atYear(f, 'revenue', y) : null
@@ -114,7 +118,7 @@ export function fillValuation(
   const ratePct = rate.pct + b * PREMIUM_PCT
   if (!Number.isFinite(presentValue(base, 0, ratePct))) return gap(t('nicht berechenbar'))
 
-  const source = t('SEC (10-K vom {filed})', { filed: lastRev.filed }) + `; ${t('Börsenwert')} ${cap.date}`
+  const source = t('SEC ({form} vom {filed})', { form: lastRev.form, filed: lastRev.filed }) + `; ${t('Börsenwert')} ${cap.date}`
   const put = (label: string, value: number, unit: Unit, date = cap.date, from = source): boolean => !!addFact(s, { label, value, unit, source: from, date })
   const growth = (label: string, r: ReturnType<typeof impliedGrowth>): void => {
     if (typeof r === 'number') put(label, r, 'pct')
@@ -128,7 +132,7 @@ export function fillValuation(
   growth(main, implied)
   growth(t('Unterstelltes Wachstum bei einem um einen Punkt niedrigeren Abzinsungssatz'), at(-1))
   growth(t('Unterstelltes Wachstum bei einem um einen Punkt höheren Abzinsungssatz'), at(1))
-  if (!short) put(t('Abzinsungssatz'), ratePct, 'pct', rate.date, t('US-Finanzministerium (Zins 10 Jahre) und Beta'))
+  if (!short) put(t('Abzinsungssatz'), ratePct, 'pct', rate.date, rateSource)
   if (!real) s.notes.push(t('Beta eins angenommen: {reason}', { reason: (beta as Gap).reason }))
   else if (!short) {
     put(t('Beta (angepasst)'), real.beta, 'ratio', real.date, real.source)
@@ -180,9 +184,6 @@ export function fillValuation(
       addFact(s, { label: label(part), value, unit: 'pct', source: refSource, date: ref.date })
     if (!short) addFact(s, { label: t('Markt-Referenz: Zahl der Firmen'), value: ref.firms, unit: 'count', source: refSource, date: ref.date })
     if (replay) s.notes.push(t('Referenz vom {date}; sie kann nach dem Stichtag entstanden sein.', { date: ref.date }))
+    if (/^(20|40)-F/.test(f.lastAnnual?.form ?? '') || secHome(s.symbols[0] ?? '')) s.notes.push(t('Die Markt-Referenz stammt von US-Firmen.'))
   }
 }
-
-export const fillValuationShort = (
-  s: FactSheet, f: Fundamentals, cap: MarketCap | Gap, beta: Beta | Gap, rate: { pct: number; date: string } | Gap, replay: boolean
-): void => fillValuation(s, f, cap, beta, rate, replay, true)

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { benchmarkFor, benchmarkReachable, commonBenchmark, coverageOf, secEligible } from './coverage.ts'
+import { benchmarkFor, benchmarkReachable, commonBenchmark, coverageOf, secEligible, secHome } from './coverage.ts'
 import { setLang } from '../i18n.ts'
 
 test('benchmarkFor picks the index of the market', () => {
@@ -101,7 +101,8 @@ test('coverage: a past cut-off marks events partial', () => {
 test('company data: only for US filers, a row for the balance check, the valuation and the rating', () => {
   assert.equal(secEligible('MSFT'), true)
   assert.equal(secEligible('BRK.B'), true)
-  for (const s of ['SAP.DE', 'BTCUSDT', 'VOD.L', '^GDAXI']) assert.equal(secEligible(s), false, s)
+  for (const s of ['BTCUSDT', '^GDAXI', 'EURUSD=X']) assert.equal(secEligible(s), false, s)
+  for (const s of ['SAP.DE', 'VOD.L']) assert.equal(secEligible(s), true, s)
   assert.deepEqual(coverageOf('balance', ['MSFT'], ctx).map((r) => r.part), ['candles', 'company'])
   const val = coverageOf('valuation', ['MSFT'], ctx)
   assert.deepEqual(val.map((r) => r.part), ['candles', 'benchmark', 'company'])
@@ -109,7 +110,12 @@ test('company data: only for US filers, a row for the balance check, the valuati
   setLang('de')
   const sap = coverageOf('valuation', ['SAP.DE'], { ...ctx, yahooExtra: true }).find((r) => r.part === 'company')
   setLang('en')
-  assert.deepEqual(sap, { part: 'company', state: 'none', reason: 'Firmendaten nur für Firmen mit US-Börsenmeldung (SEC)' })
+  assert.deepEqual(sap, { part: 'company', state: 'partial', reason: 'Firmendaten nur bei Firmen mit SEC-Meldung (z. B. SAP, ASML)' })
   assert.equal(coverageOf('rating', ['MSFT'], ctx).find((r) => r.part === 'company')?.state, 'full')
   assert.equal(coverageOf('rating', ['BTCUSDT'], ctx).find((r) => r.part === 'company')?.state, 'none')
+})
+
+test('secHome: home listings with an exchange suffix only', () => {
+  for (const s of ['SAP.DE', '2330.TW']) assert.equal(secHome(s), true, s)
+  for (const s of ['^GDAXI', 'EURUSD=X', 'BTCUSDT', 'AAPL', 'BRK.B']) assert.equal(secHome(s), false, s)
 })

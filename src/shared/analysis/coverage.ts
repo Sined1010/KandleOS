@@ -27,8 +27,11 @@ export function commonBenchmark(symbols: string[]): { symbol: string } | { reaso
   return { reason: new Set(b.filter(Boolean)).size > 1 ? t('Die Werte gehören zu verschiedenen Märkten') : t('Kein Vergleichsindex für diesen Markt') }
 }
 
-/** Whether the SEC may have company data: US listings only (whether the firm files is known only after the fetch). */
-export const secEligible = (symbol: string): boolean => !isCrypto(symbol) && alpacaKnows(symbol)
+/** A home listing (SAP.DE, 2330.TW) that Alpaca does not carry: its SEC filing is found by ISIN. */
+export const secHome = (symbol: string): boolean => !isCrypto(symbol) && !/[\^=]/.test(symbol) && /^[A-Z0-9-]+\.[A-Z]{1,2}$/.test(symbol) && !alpacaKnows(symbol)
+
+/** Whether the SEC may have company data: US listings or home listings (whether the firm files is known only after the fetch). */
+export const secEligible = (symbol: string): boolean => !isCrypto(symbol) && (alpacaKnows(symbol) || secHome(symbol))
 
 /** Whether the chosen price source has a value: stockRoute names Alpaca even for listings Alpaca does not carry. */
 function served(symbol: string, src: SourceChoice): boolean {
@@ -53,9 +56,11 @@ export function coverageOf(method: MethodId, symbols: string[], ctx: SourceChoic
     ? { part: 'forecast', state: 'full' }
     : { part: 'forecast', state: 'none', reason: t('Prognosemodell noch nicht geladen – einmal eine Prognose im Chart starten') }
   if (method === 'scenarios') return [...rows, forecast]
-  const company: CoverageRow = secEligible(symbols[0])
-    ? { part: 'company', state: 'full' }
-    : { part: 'company', state: 'none', reason: t('Firmendaten nur für Firmen mit US-Börsenmeldung (SEC)') }
+  const company: CoverageRow = secHome(symbols[0])
+    ? { part: 'company', state: 'partial', reason: t('Firmendaten nur bei Firmen mit SEC-Meldung (z. B. SAP, ASML)') }
+    : secEligible(symbols[0])
+      ? { part: 'company', state: 'full' }
+      : { part: 'company', state: 'none', reason: t('Firmendaten nur für Firmen mit US-Börsenmeldung (SEC)') }
   // The balance-sheet check compares with nothing.
   if (method === 'balance') return [...rows, company]
   const common = method === 'watchlist' ? commonBenchmark(symbols) : null
