@@ -77,7 +77,8 @@ function opts(over: Partial<OwnOpts> = {}, store: OwnStore = createOwnStore(memF
   return { o, steps, screen }
 }
 // The own deps with the prices from memory instead of the sources.
-const deps = (o: OwnOpts, over = {}) => ({ ...ownDeps(o), daily: async (s: string) => daily(s), now: () => NOW, ...over })
+// No rates either: their requests would take the model's answers from the fake.
+const deps = (o: OwnOpts, over = {}) => ({ ...ownDeps(o), daily: async (s: string) => daily(s), rates: async () => ({ what: 'Zinslage', reason: 'off' }), now: () => NOW, ...over })
 
 const req: RunRequest = { method: 'technical', symbols: ['ETHUSDT'], provider: 'anthropic', model: 'claude-test' }
 
@@ -183,7 +184,7 @@ test('lists and book views refuse odd names and kinds', async () => {
   assert.deepEqual((await ownBook(o.store, 'replay')).entries, [])
 })
 
-test('ownDeps: tools only for cloud providers, no forecast, no FRED, never writes the book', async () => {
+test('ownDeps: tools only for cloud providers, no forecast, never writes the book', async () => {
   const { o } = opts()
   const d = ownDeps(o)
   assert.equal(d.writesBook, false)
@@ -192,8 +193,6 @@ test('ownDeps: tools only for cloud providers, no forecast, no FRED, never write
   await assert.rejects(d.forecast([], []))
   assert.deepEqual(await d.canUseTools('anthropic', 'm'), { ok: true })
   assert.equal((await d.canUseTools('ollama', 'm')).ok, false)
-  const rate = await d.riskFree(1_700_000_000)
-  assert.ok('reason' in rate)
   assert.deepEqual(calls, [])
 })
 
@@ -214,14 +213,23 @@ test('ownDeps: the SEC data with the app version as User-Agent, cached in the ph
   answers = [seen({ ...json({}), text: async () => '<feed></feed>' }), seen({ ...json({}), text: async () => '<feed></feed>' })]
   await ownDeps(o).tenYear(Date.UTC(2024, 5, 4, 16) / 1000, 'USD')
   assert.deepEqual([...agents], ['KandleOS/0.0.0-test (contact@example.com)'])
+  // The rates too: the phone has a risk-free rate without any key.
+  agents.clear()
+  const urls: string[] = []
+  setHttp(async (url, init) => (urls.push(url), seen({ ...json({}), text: async () => '<feed></feed>' })(url, init)))
+  const rates = await ownDeps(o).rates(Date.UTC(2024, 5, 4, 16) / 1000, 'USD')
+  assert.ok('reason' in rates, 'empty year files: a gap')
+  assert.ok(urls.length > 0 && urls.every((u) => u.includes('home.treasury.gov')), urls.join())
+  assert.deepEqual([...agents], ['KandleOS/0.0.0-test (contact@example.com)'])
 })
 
-test('ownCoverage: no model and no FRED; the forecast row says it needs the PC', () => {
+test('ownCoverage: no model; the forecast row says it needs the PC; rates without a key', () => {
   const rows = ownCoverage('rating', ['ETHUSDT'], { source: null, yahooExtra: false, hasFinnhub: false })
   const forecast = rows.find((r) => r.part === 'forecast')
   assert.equal(forecast?.state, 'none')
   assert.match(forecast?.reason ?? '', /Kurs-Szenarien nur mit dem PC|Price scenarios only with the PC/)
-  assert.equal(rows.find((r) => r.part === 'riskFree')?.state, 'none')
+  assert.equal(rows.find((r) => r.part === 'riskFree')?.state, 'full')
+  assert.equal(ownCoverage('rating', ['AAPL'], { source: 'alpaca', yahooExtra: false, hasFinnhub: false }).find((r) => r.part === 'riskFree')?.state, 'full')
 })
 
 test('an outbox error after a finished run fails with the token sentence', async () => {
@@ -246,7 +254,8 @@ test('own run on the phone: SAP.DE goes the ISIN route with the phone cache and 
     if (url.includes('submissions')) return send({ name: 'SAP SE', sic: '7372' })
     if (url.includes('companyfacts')) return send({ facts: { dei: {} } })
     if (url.includes('EXR/')) return send(csv(['x,D,USD,2026-12-09,1.25']))
-    if (url.includes('YC/')) return send(csv(['x,B,EUR,2026-12-09,2.5']))
+    if (url.includes('YC/')) return send('KEY,DATA_TYPE_FM,TIME_PERIOD,OBS_VALUE\nx,SR_10Y,2026-12-09,2.5')
+    if (url.includes('HICP/') || url.includes('FM/')) return send('')
     throw new Error('unexpected request ' + url)
   })
   const { o } = opts({ secCache: { read: async () => null, write: async (k) => void written.push(k) } })
@@ -261,6 +270,7 @@ test('own run on the phone: SAP.DE goes the ISIN route with the phone cache and 
   const ty = await d.tenYear(Date.UTC(2026, 11, 10, 17) / 1000, 'EUR')
   assert.ok('pct' in ty && ty.pct === 2.5)
   assert.ok(urls.some((u) => u.includes('data-api.ecb.europa.eu')))
+  assert.ok(written.includes('ecb-curve-2026-12'), 'the rates go into the phone cache (one file per month)')
   assert.ok(!urls.some((u) => u.includes('deutsche-boerse')))
 })
 

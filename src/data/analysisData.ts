@@ -1,13 +1,11 @@
-// Data for the analysis, cut to its cut-off date (Stichtag). All requests go through http(), here or in the
+// Data for the analysis, cut to its cut-off date (Stichtag). All requests go through http(), in the
 // fetchers this file calls (stocks.ts, binance.ts, events). Yahoo is only asked when the user chose it: stockCandles
 // refuses otherwise.
-import { hideSecrets } from '../shared/agents.ts'
-import { asOfDay, cutEvents, daysBack, finishedDaily, type Daily, type Gap } from '../shared/analysis/asof.ts'
+import { cutEvents, daysBack, finishedDaily, type Daily, type Gap } from '../shared/analysis/asof.ts'
 import type { EventsResult, Filing, InsiderDeal, NewsItem, SourceNote } from '../shared/events.ts'
 import { t } from '../shared/i18n.ts'
 import { cryptoQuoteAsset, isCrypto, type Candle, type CandleData } from '../shared/types.ts'
 import { FILING_DAYS, INSIDER_DAYS } from '../shared/analysis/methods.ts'
-import { http } from './http.ts'
 
 export type Loader = { stock(symbol: string): Promise<CandleData>; binance(symbol: string, limit: number): Promise<Candle[]> }
 
@@ -30,27 +28,6 @@ export async function dailyCandles(symbol: string, asOf: number, load: Loader): 
     }
   } catch (e) {
     return { what: t('Kurse {symbol}', { symbol }), reason: (e as Error).message || t('Quelle hat nicht geantwortet') }
-  }
-}
-
-/** US 3-month Treasury bill rate (FRED series DTB3) as of the cut-off, in percent a year. */
-export async function riskFree(key: string, asOf: number): Promise<{ pct: number; date: string } | Gap> {
-  const what = t('Risikofreier Zins')
-  if (!key) return { what, reason: t('Kein FRED-Schlüssel: Kennzahlen ohne Zins') }
-  const url =
-    'https://api.stlouisfed.org/fred/series/observations?series_id=DTB3&api_key=' +
-    encodeURIComponent(key) +
-    `&file_type=json&observation_end=${asOfDay(asOf)}&sort_order=desc&limit=10`
-  try {
-    const res = await http(url, { timeoutMs: 15_000 })
-    const body = await res.json().catch(() => null)
-    if (!res.ok) throw new Error(`FRED HTTP ${res.status}: ${String(body?.error_message ?? '').slice(0, 300)}`)
-    const obs = (Array.isArray(body?.observations) ? body.observations : []) as { date?: unknown; value?: unknown }[]
-    const hit = obs.find((o) => typeof o.date === 'string' && Number.isFinite(Number(o.value)) && o.value !== '.')
-    if (!hit) return { what, reason: t('Kein Wert bis zum Stichtag') }
-    return { pct: Number(hit.value), date: hit.date as string }
-  } catch (e) {
-    return { what, reason: hideSecrets((e as Error).message, { FRED_API_KEY: key }) }
   }
 }
 

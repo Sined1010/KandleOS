@@ -2,6 +2,7 @@
 // partial or none, with the reason. Nothing is left out silently.
 import { t } from '../i18n.ts'
 import { alpacaKnows, cryptoQuoteAsset, isCrypto, stockRoute, type StockSource } from '../types.ts'
+import { rateCurrency } from './rateCurrency.ts'
 
 export type MethodId = 'technical' | 'risk' | 'compare' | 'watchlist' | 'scenarios' | 'rating' | 'thesis' | 'balance' | 'valuation'
 export type CoverageRow = { part: 'candles' | 'benchmark' | 'events' | 'riskFree' | 'forecast' | 'company'; symbol?: string; state: 'full' | 'partial' | 'none'; reason?: string }
@@ -44,7 +45,7 @@ function served(symbol: string, src: SourceChoice): boolean {
 export const benchmarkReachable = (bench: string, src: SourceChoice): boolean => served(bench, src)
 const candlesOk = served
 
-export function coverageOf(method: MethodId, symbols: string[], ctx: SourceChoice & { hasFinnhub: boolean; hasFred: boolean; hasModel: boolean; daysBack?: number }): CoverageRow[] {
+export function coverageOf(method: MethodId, symbols: string[], ctx: SourceChoice & { hasFinnhub: boolean; hasModel: boolean; daysBack?: number }): CoverageRow[] {
   // The thesis review works on a saved fact sheet and fetches nothing.
   if (method === 'thesis') return []
   const rows: CoverageRow[] = symbols.map((symbol) =>
@@ -90,6 +91,7 @@ export function coverageOf(method: MethodId, symbols: string[], ctx: SourceChoic
     events.reason = t('Nachrichten nur für die letzten 30 Tage, Insider und 8-K für 12 Monate')
   }
   rows.push(events)
-  rows.push(ctx.hasFred ? { part: 'riskFree', state: 'full' } : { part: 'riskFree', state: 'none', reason: t('Kein FRED-Schlüssel: Kennzahlen ohne Zins') })
+  // Without the candles' currency: the symbol decides, as in the run when the source gives none.
+  rows.push(rateCurrency(s) ? { part: 'riskFree', state: 'full' } : { part: 'riskFree', state: 'none', reason: t('Kein Zins in dieser Währung') })
   return method === 'rating' ? [...rows, company, forecast] : rows
 }

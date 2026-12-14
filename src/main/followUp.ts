@@ -16,6 +16,8 @@ export interface FollowUpDeps {
   now(): number
   cancelled(): boolean
   local: boolean
+  /** The index already on the sheet; refused as a peer. */
+  bench?: string
 }
 
 export interface FollowUpResult {
@@ -80,7 +82,7 @@ export async function followUp(sheet: FactSheet, loaded: Map<string, Daily>, dep
         log('limit')
         continue
       }
-      const ok = checkCall(c, { method: sheet.method, symbols: sheet.symbols, peers, asOfDay: asOfText, counts })
+      const ok = checkCall(c, { method: sheet.method, symbols: sheet.symbols, peers, asOfDay: asOfText, counts, bench: deps.bench })
       if (!ok.ok) {
         log('refused', [], ok.reason)
         continue

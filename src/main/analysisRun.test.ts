@@ -18,6 +18,7 @@ import { COMPANY_READING, counterMessages, WEIGHING, writeMessages } from '../sh
 import { counterLine } from '../shared/analysis/simple.ts'
 import { createBook, type Book } from './decisionsFile.ts'
 import type { EventsResult } from '../shared/events.ts'
+import type { Rates } from '../shared/analysis/rateCurrency.ts'
 import { FOLLOW_UP, TOOLS } from '../shared/analysis/tools.ts'
 import type { ChatRequest, ChatResult, ToolCall, ToolRequest, ToolStep } from './llm.ts'
 
@@ -54,7 +55,7 @@ function deps(over: Partial<RunDeps> = {}, answer = 'Der Kurs [1] ist da.'): Run
     tooled,
     daily: async (symbol) => daily(symbol),
     events: async () => ({ deals: [], filings: [], news: [], notes: [], fetchedAt: 0 }),
-    riskFree: async () => ({ what: 'rate', reason: 'no key' }),
+    rates: async () => ({ what: 'rate', reason: 'no key' }),
     chat: async (r): Promise<ChatResult> => {
       asked.push(r)
       return { text: answer, stop: 'end', tokensIn: 10, tokensOut: 20 }
@@ -558,18 +559,18 @@ test('no lesson is asked when the value has no prices', async () => {
   assert.equal(a.asked.length, 0)
 })
 
-test('a stock rating books events and the risk-free rate as parts', async () => {
+test('a stock rating books events and the rates as parts', async () => {
   const d = deps({
     chat: answers(DRAFT, COUNTER).chat,
     daily: async (s) => ({ ...daily(s), timeZone: 'America/New_York', source: 'Yahoo' }),
     events: async () => ({ deals: [], filings: [], news: [], notes: [], fetchedAt: 0, source: 'Finnhub' }),
-    riskFree: async () => ({ pct: 4.2, date: '2026-12-09' })
+    rates: async (_, c) => ratesOf(c)
   })
   const r = await runAnalysis({ ...rating, symbols: ['AAPL'] }, d)
   assert.equal(r.bookEntry, true)
   const e = (await d.book('live').read()).entries[0]
   assert.equal(e.timeZone, 'America/New_York')
-  assert.ok(e.basis.parts.includes('events') && e.basis.parts.includes('riskFree'), e.basis.parts.join())
+  assert.ok(e.basis.parts.includes('events') && e.basis.parts.includes('rates') && !e.basis.parts.includes('riskFree'), e.basis.parts.join())
 })
 
 test('other methods check and show their text without stray rating lines', async () => {
@@ -846,6 +847,17 @@ test('the counter-review sees the extended sheet', async () => {
   assert.ok(counterAsk.messages[1].content.includes(`[${f.id}] ${f.label}:`))
 })
 
+test('rating and risk refuse their index as a peer: its facts are on the sheet already', async () => {
+  for (const method of ['rating', 'risk']) {
+    const r = await runAnalysis({ ...req, method }, deps({ chat: answers(DRAFT, COUNTER).chat, chatTools: script([peer('btcusdt'), peer('SOLUSDT')]).chatTools }))
+    assert.deepEqual(r.followUp?.calls.map((c) => [c.outcome, c.reason]), [['refused', t('Wert gehört schon zur Analyse')], ['added', undefined]], method)
+    const labels = r.sheet.facts.map((f) => f.label)
+    // The index's facts once, from the sheet itself; no label twice.
+    assert.ok(labels.some((l) => l.startsWith('BTCUSDT: ')), method)
+    assert.equal(new Set(labels).size, labels.length, method)
+  }
+})
+
 test('events are fetched once per symbol', async () => {
   let n = 0
   const news = { chatTools: script([{ name: 'news', args: { symbol: 'AAPL' } }]).chatTools }
@@ -966,12 +978,14 @@ test('checkRunRequest pairs asOf with the replay book', () => {
 
 test('a replay run uses the cut-off everywhere', async () => {
   const days: number[] = []
+  const rateDays: number[] = []
   let recorded = 0
-  const d = deps({ daily: async (s, at) => (days.push(at), daily(s)), riskFree: async (at) => (days.push(at), { what: 'rate', reason: 'no key' }), modelReady: async () => true, forecast, record: async () => (recorded++, null) })
+  const d = deps({ daily: async (s, at) => (days.push(at), daily(s)), rates: async (at) => (rateDays.push(at), { what: 'rate', reason: 'no key' }), modelReady: async () => true, forecast, record: async () => (recorded++, null) })
   const r = await runAnalysis(replayReq, { ...d, chat: answers(DRAFT, COUNTER).chat, chatTools: script([peer('MSFT')]).chatTools })
-  // Prices, risk-free rate, the index and the follow-up peer.
-  assert.ok(days.length >= 4)
+  // Prices, the index and the follow-up peer; the rates once, all with the cut-off.
+  assert.ok(days.length >= 3)
   assert.ok(days.every((x) => x === PAST))
+  assert.deepEqual(rateDays, [PAST])
   assert.equal(r.asOf, PAST)
   assert.equal(r.replay, true)
   assert.equal(r.book, 'replay')
@@ -1792,4 +1806,88 @@ test('a replay on an Asian market takes the exchange rate of the New York cut-of
   })
   await runAnalysis({ ...company, symbols: ['7203.T'], method: 'balance', book: 'replay', asOf }, d)
   assert.deepEqual(fx, [['JPY', 'EUR', new Date(asOf * 1000).toISOString().slice(0, 10)]])
+})
+
+// ---- Stage 2-3a, task 5: the interest-rate situation in risk and rating ----
+
+// A function declaration: the earlier test of the rates part uses it too.
+function ratesOf(currency: 'USD' | 'EUR', m3 = 4.2): Rates {
+  return {
+    currency,
+    source: currency === 'USD' ? 'US Treasury' : 'EZB',
+    now: { day: '2026-12-09', m3, y2: 4, y10: 4.3 },
+    levels: { m3: { pct: m3, date: '2026-12-09' }, y2: { pct: 4, date: '2026-12-09' }, y10: { pct: 4.3, date: '2026-12-09' } },
+    ago3m: null,
+    ago12m: null,
+    inflation: { what: t('Inflationserwartung 10 Jahre (Markt)'), reason: t('Kein Wert bis zum Stichtag') },
+    deposit: null
+  }
+}
+const leanRating = { ...rating, book: 'test', companyData: false }
+const sharpe = (r: NewAnalysis) => r.sheet.facts.find((f) => f.label === 'Sharpe')?.value
+
+test('rating for SAP.DE asks the EUR rates, for BTCUSDT the USD rates, for NESN.SW none', async () => {
+  const cases: [string, string, string[]][] = [['SAP.DE', 'EUR', ['EUR']], ['BTCUSDT', 'USDT', ['USD']], ['NESN.SW', 'CHF', []]]
+  for (const [symbol, currency, want] of cases) {
+    const asked: [number, string][] = []
+    const d = deps({ chat: answers(DRAFT, COUNTER).chat, daily: async (s) => stock(s, currency), rates: async (asOf, c) => (asked.push([asOf, c]), ratesOf(c)) })
+    const r = await runAnalysis({ ...leanRating, symbols: [symbol] }, d)
+    assert.deepEqual(asked.map(([, c]) => c), want, symbol)
+    assert.ok(asked.every(([at]) => at === r.asOf))
+    if (want.length) assert.ok(has(r, t('Zins 3 Monate')), symbol)
+    else {
+      assert.equal(gapOf(r, t('Zinslage')), t('Kein Zins in dieser Währung'))
+      assert.ok(!has(r, t('Zins 3 Monate')) && !has(r, t('Risikofreier Zins (3 Monate, pro Jahr)')))
+      assert.ok(!(await entryOf(d, 'test')).basis.parts.includes('rates'))
+    }
+  }
+})
+
+test('rating with empty candle currency for AAPL asks USD', async () => {
+  const asked: string[] = []
+  await runAnalysis({ ...leanRating, symbols: ['AAPL'] }, deps({ chat: answers(DRAFT, COUNTER).chat, daily: async (s) => stock(s, ''), rates: async (_, c) => (asked.push(c), ratesOf(c)) }))
+  assert.deepEqual(asked, ['USD'])
+})
+
+test('rates source down: the rating still runs, Sharpe with rate 0 and note, gap in the sheet', async () => {
+  const run = (rates: RunDeps['rates']) => runAnalysis({ ...leanRating, symbols: ['AAPL'] }, deps({ chat: answers(DRAFT, COUNTER).chat, daily: async (s) => stock(s), rates }))
+  const d = deps({ chat: answers(DRAFT, COUNTER).chat, daily: async (s) => stock(s), rates: async () => { throw new Error('HTTP 503 at secret-path') } })
+  const down = await runAnalysis({ ...leanRating, symbols: ['AAPL'] }, d)
+  assert.equal(down.bookEntry, true)
+  assert.equal(gapOf(down, t('Zinslage')), t('Quelle hat nicht geantwortet'))
+  assert.ok(down.sheet.notes.includes(t('Kennzahlen ohne risikofreien Zins')))
+  // One missing rate is one gap: no second line for the risk-free rate.
+  assert.equal(gapOf(down, t('Risikofreier Zins')), undefined)
+  assert.ok(!has(down, t('Risikofreier Zins (3 Monate, pro Jahr)')))
+  assert.doesNotMatch(JSON.stringify(down.sheet), /HTTP 503|secret-path/)
+  assert.ok(!(await entryOf(d, 'test')).basis.parts.includes('rates'))
+  // Rate 0 is the Sharpe of a run without any rate; with the 3-month rate it differs.
+  assert.equal(sharpe(down), sharpe(await run(async () => ({ what: 'x', reason: 'y' }))))
+  assert.notEqual(sharpe(down), sharpe(await run(async (_, c) => ratesOf(c))))
+})
+
+test('compare and watchlist never ask rates', async () => {
+  let n = 0
+  const d = deps({ rates: async (_, c) => (n++, ratesOf(c)) })
+  await runAnalysis({ ...req, method: 'compare', symbols: ['ETHUSDT', 'SOLUSDT'] }, d)
+  await runAnalysis({ ...req, method: 'watchlist', symbols: ['AAPL', 'MSFT', 'NVDA'] }, d)
+  assert.equal(n, 0)
+  // The risk method asks them, and its sheet carries them with the index's market state.
+  const r = await runAnalysis({ ...req, method: 'risk' }, d)
+  assert.equal(n, 1)
+  assert.ok(has(r, t('Zins 3 Monate')))
+  assert.equal(r.sheet.facts.find((f) => f.label === t('Risikofreier Zins (3 Monate, pro Jahr)'))?.source, 'US Treasury')
+  assert.ok(r.sheet.facts.some((f) => f.label.startsWith('BTCUSDT: ')))
+})
+
+test('too few candles: rating and risk fail as before even with rates in the sheet', async () => {
+  // 20 rising bars of the value (as in the lessons test); the index has a full year, the rates have values.
+  const short = (s: string): Daily => ({ ...daily(s), candles: daily(s).candles.slice(-20).map((c, i) => ({ ...c, open: 100 + i, high: 101 + i, low: 99 + i, close: 100 + i })) })
+  for (const method of ['rating', 'risk']) {
+    const a = answers(DRAFT, COUNTER)
+    const d = deps({ chat: a.chat, daily: async (s) => (s === 'ETHUSDT' ? short(s) : daily(s)), rates: async (_, c) => ratesOf(c) })
+    await assert.rejects(runAnalysis({ ...req, method }, d), method)
+    assert.equal(a.asked.length, 0, method)
+    assert.equal((await d.book('live').read()).entries.length, 0, method)
+  }
 })

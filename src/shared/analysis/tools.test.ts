@@ -146,3 +146,11 @@ test('alreadyAsked lists one line per call', () => {
   assert.doesNotMatch(text, /asked|gefragt/i)
   assert.equal(alreadyAsked([]), '')
 })
+
+test('checkCall refuses the index already on the sheet as a peer, and only as a peer', () => {
+  const withIndex = { ...ctx, bench: 'SPY' }
+  assert.equal(reasonOf({ symbol: 'spy' }, 'peer', withIndex), 'Wert gehört schon zur Analyse')
+  assert.equal(reasonOf({ symbol: 'SPY' }, 'news', withIndex), 'Nur für Werte dieser Analyse')
+  assert.equal(reasonOf({ symbol: 'SPY', from: '2026-11-01', to: '2026-11-20' }, 'return_between', withIndex), 'Nur für Werte dieser Analyse')
+  assert.equal(checkCall({ name: 'peer', args: { symbol: 'SPY' } }, ctx).ok, true)
+})

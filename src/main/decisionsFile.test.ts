@@ -244,3 +244,10 @@ test('exportData returns the file text', async () => {
   assert.equal(await b.exportData(), await readFile(join(d, 'book.jsonl'), 'utf8'))
   assert.equal((await b.exportData()).split('\n').filter(Boolean).length, 1)
 })
+
+test('merge (backup restore) keeps the rates part of an entry unchanged', async () => {
+  const d = await dir()
+  const x = entry(1, { basis: { methods: ['technical', 'risk', 'scenarios'], parts: ['candles', 'benchmark', 'rates'], version: 2 } })
+  assert.equal(await createBook(d).merge(J({ entry: x }), 'test'), 1)
+  assert.deepEqual((await createBook(d).read()).entries, [x])
+})

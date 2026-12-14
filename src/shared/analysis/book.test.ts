@@ -296,3 +296,10 @@ test('parseBookEntry keeps version 1 and 2, refuses 3', () => {
   for (const version of [1, 2]) assert.equal(parseBookEntry({ ...entry(), basis: { methods: ['risk'], parts: [], version } })?.basis.version, version)
   assert.equal(parseBookEntry({ ...entry(), basis: { methods: ['risk'], parts: [], version: 3 } }), null)
 })
+
+test('an entry with the rates part (stage 2-3a) passes the check unchanged; old riskFree entries too', () => {
+  for (const parts of [['candles', 'benchmark', 'rates'], ['candles', 'benchmark', 'riskFree']]) {
+    const e = entry({ basis: { methods: ['technical', 'risk', 'scenarios'], parts, version: 2 } })
+    assert.deepEqual(parseBookEntry(structuredClone(e)), e)
+  }
+})

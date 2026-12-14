@@ -24,6 +24,9 @@ export const COMPANY_READING =
   'Reading the company figures: implied growth above the company\'s own history is the normal case, so judge it only against the market reference; a distance outside its middle half, above or below, is a point to weigh, not a verdict by itself: never alone a reason to sell, nor alone a reason to buy; negative net debt means more cash than debt.'
 const COMPANY_NO_MATH = 'From the company figures compute nothing: no fair value, no value per share, no gap to the market cap in money or percent.'
 
+const RATES_READING =
+  'When the sheet has the interest-rate situation (yields, their change, inflation, policy rate) and the index\'s market state, describe them as the setting of the value; never forecast rates, never derive a price from them, and never compute spreads or differences between rates yourself – use only the changes the sheet gives.'
+
 const GUIDE: Record<MethodId, string> = {
   technical: [
     'Method: technical analysis of one value from a year of daily bars.',
@@ -37,7 +40,8 @@ const GUIDE: Record<MethodId, string> = {
     'Separate price risk (volatility of the last 20 days against the year, the deepest drawdown with its dates and recovery, one-day VaR and expected shortfall, Sortino, Calmar, beta with its standard error and correlation to the index) from event risk (insider dealings, filings, headlines).',
     'Fit the instrument: crypto and funds have no balance sheet or insiders; do not invent such risks.',
     'Historical figures describe the past window they come from; name the window and never present them as a forecast.',
-    'Say what the figures mean for someone holding the value, in plain words, without advice.'
+    'Say what the figures mean for someone holding the value, in plain words, without advice.',
+    RATES_READING
   ].join('\n'),
   compare: [
     'Method: comparison of two to five values on the same dates, windows and measures, so differences lie in the values.',
@@ -65,6 +69,7 @@ const GUIDE: Record<MethodId, string> = {
     'Company figures change over months, not days: they weigh more for a longer horizon than for weeks. Where the sheet lists company figures as missing, say so in the answer and what that leaves open.',
     COMPANY_READING,
     COMPANY_NO_MATH,
+    RATES_READING,
     RATING_LINE
   ].join('\n'),
   thesis: [

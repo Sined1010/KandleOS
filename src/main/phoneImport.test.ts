@@ -206,3 +206,11 @@ test('importBatch drops an entry whose run on the PC is not the rating that wrot
   assert.deepEqual(await importBatch({ runs: [], books: { test: text } }, io, NOW), { kept: [], refused: [], lines: 1 })
   assert.equal(files.test.text(), JSON.stringify({ entry: es[4] }) + '\n')
 })
+
+test('importBatch keeps the rates part of a phone entry unchanged', async () => {
+  const e = entry(1, { basis: { methods: ['technical', 'risk', 'scenarios'], parts: ['candles', 'benchmark', 'rates'], version: 2 } })
+  const { io, files } = fakeIo()
+  assert.equal((await importBatch({ runs: [ratingOf(e)], books: { test: JSON.stringify({ entry: e }) } }, io, NOW)).lines, 1)
+  assert.equal(files.test.text(), JSON.stringify({ entry: e }) + '\n')
+  assert.deepEqual((await io.book('test').read()).entries, [e])
+})

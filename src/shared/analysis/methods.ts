@@ -11,9 +11,11 @@ import { isCrypto, type Candle } from '../types.ts'
 import { asOfDay, isGap, type Daily, type Gap } from './asof.ts'
 import { benchmarkFor } from './coverage.ts'
 import { addFact, newSheet, type FactSheet } from './facts.ts'
+// rates.ts imports this file; its functions are only called at run time, so the cycle is safe.
+import { fillMarket, fillRates, shortRate } from './rates.ts'
+import type { Rates } from './rateCurrency.ts'
 
 type Lang = 'de' | 'en'
-export type Rate = { pct: number; date: string } | Gap
 /** `missing`: parts whose source gave nothing (no key, no source, no answer); their empty lists mean unknown, not none. */
 export type Events = { deals: InsiderDeal[]; filings: Filing[]; news: NewsItem[]; gaps: Gap[]; missing?: string[] }
 
@@ -161,9 +163,13 @@ export function fillTechnical(s: FactSheet, d: Daily): void {
   adjustNote(s, d)
 }
 
-export function riskSheet(d: Daily, bench: Daily | Gap, rf: Rate, ev: Events, asOf: number, lang: Lang): FactSheet {
+export function riskSheet(d: Daily, bench: Daily | Gap, rates: Rates | Gap, ev: Events, asOf: number, lang: Lang): FactSheet {
   const s = newSheet('risk', [d.symbol], asOf, lang)
-  fillRisk(s, d, bench, rf, ev, asOf)
+  fillRisk(s, d, bench, rates, ev, asOf)
+  // Rates and the index alone are no risk report: without price facts the run fails with the price gap.
+  if (!s.facts.length) return s
+  fillRates(s, rates)
+  fillMarket(s, bench)
   return s
 }
 
@@ -171,7 +177,8 @@ export function riskSheet(d: Daily, bench: Daily | Gap, rf: Rate, ev: Events, as
 export const INSIDER_DAYS = 90
 export const FILING_DAYS = 30
 
-export function fillRisk(s: FactSheet, d: Daily, bench: Daily | Gap, rf: Rate, ev: Events, asOf: number): void {
+export function fillRisk(s: FactSheet, d: Daily, bench: Daily | Gap, rates: Rates | Gap, ev: Events, asOf: number): void {
+  const rf = shortRate(rates)
   const series = yearSeries(d)
   const rate = isGap(rf) ? 0 : rf.pct
   const r = riskOf(series, rate)
@@ -180,6 +187,7 @@ export function fillRisk(s: FactSheet, d: Daily, bench: Daily | Gap, rf: Rate, e
     return
   }
   const at = { source: d.source, date: r.to }
+  const before = s.facts.length
   const pct = (label: string, value: number | null | undefined) => addFact(s, { label, value, unit: 'pct', ...at })
   const ratio = (label: string, value: number | null | undefined) => addFact(s, { label, value, unit: 'ratio', ...at })
   pct(t('Volatilität 20 Tage (aufs Jahr gerechnet)'), r.volatility_20d_pct)
@@ -204,10 +212,12 @@ export function fillRisk(s: FactSheet, d: Daily, bench: Daily | Gap, rf: Rate, e
   ratio('Calmar', r.calmar)
   s.notes.push(...notesOf(r.notes))
 
+  // The rate only next to the ratios it went into: alone it would make a sheet without a single price figure.
   if (isGap(rf)) {
-    s.gaps.push(rf)
+    // A whole missing answer is one gap, the "Zinslage" one of fillRates.
+    if (!isGap(rates)) s.gaps.push(rf)
     s.notes.push(t('Kennzahlen ohne risikofreien Zins'))
-  } else addFact(s, { label: t('Risikofreier Zins (US-T-Bill 3 Monate, pro Jahr)'), value: rf.pct, unit: 'pct', source: 'FRED', date: rf.date })
+  } else if (s.facts.length > before) addFact(s, { label: t('Risikofreier Zins (3 Monate, pro Jahr)'), value: rf.pct, unit: 'pct', source: rf.source, date: rf.date })
 
   if (isGap(bench)) s.gaps.push(bench)
   else {

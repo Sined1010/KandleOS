@@ -17,6 +17,8 @@ import type { SecCompany } from '../data/sec/company.ts'
 import { acceptLesson, fillLessons, lessonHorizon, lessonMessages, LESSONS_PER_RUN, visibleLessons } from '../shared/analysis/lessons.ts'
 import { compareSheet, dedupeNotes, fillRisk, fillTechnical, riskSheet, technicalSheet, type Events } from '../shared/analysis/methods.ts'
 import { ALLOWED, checkNumbers } from '../shared/analysis/numberCheck.ts'
+import { fillMarket, fillRates } from '../shared/analysis/rates.ts'
+import { rateCurrency, type Rates } from '../shared/analysis/rateCurrency.ts'
 import { FETCH_REASONS, FOLLOW_UP, TOOLS } from '../shared/analysis/tools.ts'
 import { counterMessages, WEIGHING, writeMessages } from '../shared/analysis/prompts.ts'
 import { directionOf } from '../shared/analysis/simple.ts'
@@ -62,7 +64,8 @@ export interface RunRequest {
 export interface RunDeps {
   daily(symbol: string, asOf: number): Promise<Daily | Gap>
   events(symbol: string): Promise<EventsResult>
-  riskFree(asOf: number): Promise<{ pct: number; date: string } | Gap>
+  /** The interest-rate situation of a currency as published at the cut-off. */
+  rates(asOf: number, currency: 'USD' | 'EUR'): Promise<Rates | Gap>
   chat(req: ChatRequest): Promise<ChatResult>
   chatTools(req: ToolRequest): Promise<ToolStep>
   /** Resolves once the provider may be asked again after a 429 (http() pauses it), or on a cancel. */
@@ -209,6 +212,13 @@ export const SOURCE_ID_RE = /^\d{4}-\d{2}-\d{2}_\d{1,15}$/
 /** The ids of the watchlist folders (crypto.randomUUID()); also names the results folder, so nothing else may pass. */
 export const FOLDER_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const NO_EVENTS: EventsResult = { deals: [], filings: [], news: [], notes: [], fetchedAt: 0 }
+
+/** The rates of the value's currency; any other currency or a failing source is a gap (the ratios then use 0 with a note). */
+function ratesOf(d: Daily, asOf: number, deps: RunDeps): Promise<Rates | Gap> {
+  const cur = rateCurrency(d.symbol, d.currency)
+  const what = t('Zinslage')
+  return cur ? deps.rates(asOf, cur).catch(() => ({ what, reason: t('Quelle hat nicht geantwortet') })) : Promise.resolve({ what, reason: t('Kein Zins in dieser Währung') })
+}
 const NO_BOOK: BookData = { entries: [], settled: [], dropped: [], lessons: {} }
 type Fetched = { notes: string[]; followUp?: FollowUpResult }
 const NOT_FETCHED: Fetched = { notes: [] }
@@ -365,7 +375,9 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
         events,
         now: () => deps.now(),
         cancelled: () => deps.cancelled(),
-        local: req.provider === 'ollama' || req.provider === 'lmstudio'
+        local: req.provider === 'ollama' || req.provider === 'lmstudio',
+        // Rating and risk carry the index's facts (fillMarket); other methods have no index or no peer tool.
+        ...(!isGap(bench) && { bench: bench.symbol })
       })
     } catch (e) {
       if (deps.cancelled() || (e as Error)?.message === t('Analyse abgebrochen')) throw new Error(t('Analyse abgebrochen'))
@@ -403,7 +415,7 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
   const risk =
     (req.method === 'risk' || req.method === 'rating') && !isGap(first)
       ? // Coins have no insiders or filings: their events (exchange flows) are not used.
-        await Promise.all([isCrypto(first.symbol) ? NO_EVENTS : events(first.symbol).catch(() => null), deps.riskFree(asOf)])
+        await Promise.all([isCrypto(first.symbol) ? NO_EVENTS : events(first.symbol).catch(() => null), ratesOf(first, asOf, deps)])
       : null
   const eventsOf = (d: Daily): Events =>
     risk![0]
@@ -454,16 +466,20 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
 
     step('compute')
     if (isGap(first)) throw new Error(`${first.what}: ${first.reason}`)
-    const [, rate] = risk!
+    const [, rates] = risk!
     const ev = eventsOf(first)
     const sheet = newSheet('rating', [symbol], asOf, lang)
     fillTechnical(sheet, first)
-    fillRisk(sheet, first, bench, rate, ev, asOf)
+    fillRisk(sheet, first, bench, rates, ev, asOf)
     const ownFacts = sheet.facts.length
+    // The setting of the value goes before the company blocks, which only take what still fits.
+    const hasRates = fillRates(sheet, rates)
+    fillMarket(sheet, bench)
+    const setting = sheet.facts.length - ownFacts
     const forecast = await addScenarios(sheet, first, req, deps)
     const company = await addCompany(sheet, first, bench, req, deps)
-    // Lessons alone are no basis for a rating.
-    if (!sheet.facts.length) throw new Error(sheet.gaps.map((g) => `${g.what}: ${g.reason}`).join('; '))
+    // Rates, the index and lessons alone are no basis for a rating: it needs price or company facts.
+    if (sheet.facts.length === setting) throw new Error(sheet.gaps.map((g) => `${g.what}: ${g.reason}`).join('; '))
     // Before the lessons: they must not steer the choice of tools.
     const fetched = await fetchMore(sheet, new Map([[symbol, first], ...(isGap(bench) ? [] : [[bench.symbol, bench] as const])]))
     const fu = fetched.followUp
@@ -523,7 +539,7 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
         ...(ownFacts ? ['candles'] : []),
         ...(isGap(bench) ? [] : ['benchmark']),
         ...((ev.missing?.length ?? 0) < 3 ? ['events'] : []),
-        ...(isGap(rate) ? [] : ['riskFree']),
+        ...(hasRates ? ['rates'] : []),
         ...(forecast ? ['forecast'] : []),
         ...(fu?.added ? ['followUp'] : []),
         ...company.parts

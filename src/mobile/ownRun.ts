@@ -1,12 +1,13 @@
 // The phone's own analysis (debug build, no usable PC): the same run as on the PC, with a cloud model and the phone's
-// own key, no forecast model, no FRED key, and a book it only adds to. api.ts loads this file on first use.
-import { dailyCandles, riskFree } from '../data/analysisData.ts'
+// own key, no forecast model, and a book it only adds to. api.ts loads this file on first use.
+import { dailyCandles } from '../data/analysisData.ts'
 import { binanceDaily } from '../data/binance.ts'
 import type { SecCache } from '../data/sec/client.ts'
 import { companyFor } from '../data/sec/company.ts'
 import { homeIsins } from '../data/isin.ts'
 import { splitFactorOf, stockCandles } from '../data/stocks.ts'
-import { ecbFx, tenYearFor } from '../data/ecb.ts'
+import { ecbFx } from '../data/ecb.ts'
+import { ratesFor, tenYearFor } from '../data/rates.ts'
 import { isGap } from '../shared/analysis/asof.ts'
 import { bookSummary, type BookView } from '../shared/analysis/book.ts'
 import { coverageOf, type MethodId, type SourceChoice } from '../shared/analysis/coverage.ts'
@@ -43,8 +44,7 @@ export function ownDeps(o: OwnOpts): RunDeps {
     daily: (symbol, asOf) => dailyCandles(symbol, asOf, load(o)),
     // Loaded on use: its imports carry no .ts extension, so node (the tests) cannot load it.
     events: async (symbol) => (await import('../data/events/symbolEvents')).symbolEvents(symbol, o.finnhub()),
-    // The phone has no FRED key.
-    riskFree: (asOf) => riskFree('', asOf),
+    rates: (asOf, currency) => ratesFor(asOf, currency, { cache: o.secCache, now: () => Date.now(), version: __APP_VERSION__ }),
     chat: async (r) => {
       const a = await chat(r, await key(o, r.provider))
       o.used.in += a.tokensIn
@@ -81,7 +81,7 @@ export function ownDeps(o: OwnOpts): RunDeps {
       const c = await companyFor(symbol, { cache: o.secCache, now: () => Date.now(), version: __APP_VERSION__ }, (s) => homeIsins(s, { xetra: false }))
       return !isGap(c) && /\.(DE|F)$/.test(symbol) && !c.isin?.startsWith('DE') ? { what: t('Firmendaten'), reason: t('Firmendaten am Handy für diese Zeile nicht sicher zuzuordnen') } : c
     },
-    tenYear: (asOf, currency) => tenYearFor(asOf, currency, __APP_VERSION__),
+    tenYear: (asOf, currency) => tenYearFor(asOf, currency, { cache: o.secCache, now: () => Date.now(), version: __APP_VERSION__ }),
     fx: (from, to, day) => ecbFx(from, to, day, __APP_VERSION__),
     splitFactor: splitFactorOf,
     // runOwn takes cloud providers only: no local server to ask.
@@ -121,9 +121,9 @@ export async function runOwn(reqArg: RunRequest, o: OwnOpts, deps: RunDeps = own
   }
 }
 
-/** What the phone can load: no forecast model, no FRED key. */
+/** What the phone can load: no forecast model. */
 export function ownCoverage(method: MethodId, symbols: string[], ctx: SourceChoice & { hasFinnhub: boolean }) {
-  return coverageOf(method, symbols, { ...ctx, hasModel: false, hasFred: false }).map((r) => (r.part === 'forecast' ? { ...r, reason: t('Kurs-Szenarien nur mit dem PC') } : r))
+  return coverageOf(method, symbols, { ...ctx, hasModel: false }).map((r) => (r.part === 'forecast' ? { ...r, reason: t('Kurs-Szenarien nur mit dem PC') } : r))
 }
 
 /** The phone's runs of a value or a watchlist folder (keys as ownStore names them); the names become file paths. */

@@ -15,7 +15,7 @@ export const STEP: Record<Step, string> = {
   counter: msg('Gegenprüfung …'),
   check: msg('Zahlen prüfen …')
 }
-export const PART: Record<CoverageRow['part'], string> = { candles: msg('Kurse'), benchmark: msg('Vergleichsindex'), events: msg('Insider und Meldungen'), riskFree: msg('Risikofreier Zins'), forecast: msg('Prognosemodell'), company: msg('Firmendaten (SEC)') }
+export const PART: Record<CoverageRow['part'], string> = { candles: msg('Kurse'), benchmark: msg('Vergleichsindex'), events: msg('Insider und Meldungen'), riskFree: msg('Zinsen'), forecast: msg('Prognosemodell'), company: msg('Firmendaten (SEC)') }
 export const METHOD: Record<MethodId, string> = {
   technical: msg('Technik'),
   risk: msg('Risiko'),
@@ -37,7 +37,8 @@ export const OUTCOME: Record<Outcome, string> = {
 }
 
 const METHOD_LABEL = new Map<string, string>(Object.entries(METHOD))
-const PART_LABEL = new Map<string, string>([...Object.entries(PART), ['followUp', msg('Nachholen')]])
+// 'rates' is the book's name for what coverage calls riskFree; old book entries with 'riskFree' had only the FRED T-bill rate.
+const PART_LABEL = new Map<string, string>([...Object.entries(PART), ['riskFree', msg('Risikofreier Zins')], ['rates', msg('Zinsen')], ['followUp', msg('Nachholen')]])
 /** The book's basis key (`methods|parts|version`) in words; a name the view does not know stays as it is. */
 export const basisText = (key: string): string => {
   if (key === FUNDAMENTALS_KEY) return t('mit Firmendaten')

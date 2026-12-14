@@ -1,9 +1,11 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { getLang, setLang } from '../i18n.ts'
+import { getLang, setLang, t } from '../i18n.ts'
+import { riskOf } from '../compute/risk.ts'
+import type { Rates } from './rateCurrency.ts'
 import type { Daily, Gap } from './asof.ts'
 import { newSheet, sheetBlock } from './facts.ts'
-import { compareSheet, dedupeNotes, fillRisk, fillTechnical, lastYear, noteOf, riskSheet, technicalSheet, toPriceSeries } from './methods.ts'
+import { compareSheet, dedupeNotes, fillRisk, fillTechnical, lastYear, noteOf, riskSheet, technicalSheet, toPriceSeries, yearSeries } from './methods.ts'
 import type { InsiderDeal } from '../events.ts'
 
 const START = Date.UTC(2025, 0, 1) / 1000
@@ -261,4 +263,45 @@ test('drawdowns and volatility are ranked in code too: the smallest fall and the
   const s = compareSheet([crash('BTCUSDT', 0.2), crash('ETHUSDT', 0.5), crash('SOLUSDT', 0.3)], { what: 'Index', reason: 'none' }, Date.parse('2026-12-11') / 1000, 'de')
   assert.match(s.notes.find((n) => /(Rückgang|drawdown)/i.test(n)) ?? '', /BTCUSDT, SOLUSDT, ETHUSDT$/)
   assert.match(s.notes.find((n) => /(Volatilität|volatility)/i.test(n)) ?? '', /BTCUSDT, SOLUSDT, ETHUSDT$/)
+})
+
+const eurRates = (m3: number): Rates => ({
+  currency: 'EUR',
+  source: 'EZB',
+  now: { day: '2026-02-04', m3, y2: 2.1, y10: 2.6 },
+  levels: { m3: { pct: m3, date: '2026-02-04' }, y2: { pct: 2.1, date: '2026-02-04' }, y10: { pct: 2.6, date: '2026-02-04' } },
+  ago3m: null,
+  ago12m: null,
+  inflation: noRate,
+  deposit: null
+})
+
+test("riskSheet: Sharpe uses the 3-month rate of the value's currency", () => {
+  const d = { ...daily('SAP.DE', wave(400)), currency: 'EUR' }
+  const s = riskSheet(d, noRate, eurRates(2.0), noEvents, asOf, 'en')
+  const want = riskOf(yearSeries(d), 2.0)
+  assert.ok(!('error' in want))
+  assert.equal(s.facts.find((f) => f.label === 'Sharpe')?.value, want.sharpe)
+  const rf = s.facts.find((f) => f.label === t('Risikofreier Zins (3 Monate, pro Jahr)'))
+  assert.deepEqual([rf?.value, rf?.source, rf?.date], [2.0, 'EZB', '2026-02-04'])
+  assert.ok(s.facts.some((f) => f.label === t('Zins 10 Jahre')))
+  assert.ok(!s.notes.includes(t('Kennzahlen ohne risikofreien Zins')))
+})
+
+test('riskSheet: too few prices give no sheet of rates and index alone', () => {
+  // 20 rising closes: no ratio can be computed, so the risk-free rate must not stand there alone either.
+  const s = riskSheet(daily('ETHUSDT', Array.from({ length: 20 }, (_, i) => 100 + i)), daily('BTCUSDT', wave(400)), eurRates(2.0), noEvents, asOf, 'en')
+  assert.equal(s.facts.length, 0)
+  assert.ok(s.gaps.length > 0)
+})
+
+test('riskSheet: a missing rate answer is one gap, with the note; a missing 3-month value keeps its own gap', () => {
+  const d = { ...daily('SAP.DE', wave(400)), currency: 'EUR' }
+  const whole = riskSheet(d, noRate, { what: t('Zinslage'), reason: 'x' }, noEvents, asOf, 'en')
+  assert.deepEqual(whole.gaps.filter((g) => g.what === t('Zinslage') || g.what === t('Risikofreier Zins')).map((g) => g.what), [t('Zinslage')])
+  assert.ok(whole.notes.includes(t('Kennzahlen ohne risikofreien Zins')))
+  const rates = eurRates(2.0)
+  const noShort = riskSheet(d, noRate, { ...rates, levels: { ...rates.levels, m3: null } }, noEvents, asOf, 'en')
+  assert.ok(noShort.gaps.some((g) => g.what === t('Risikofreier Zins')))
+  assert.ok(noShort.notes.includes(t('Kennzahlen ohne risikofreien Zins')))
 })

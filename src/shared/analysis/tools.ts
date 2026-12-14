@@ -41,7 +41,8 @@ export const TOOLS: ToolSpec[] = [
 export type Outcome = 'added' | 'none' | 'refused' | 'failed' | 'repeat' | 'limit'
 export type CallLog = { name: string; args: string; outcome: Outcome; ids: number[]; reason?: string }
 
-type Ctx = { method: MethodId; symbols: string[]; peers: string[]; asOfDay: string; counts: Record<string, number> }
+/** `bench`: the index whose facts are on the sheet already (rating and risk). */
+type Ctx = { method: MethodId; symbols: string[]; peers: string[]; asOfDay: string; counts: Record<string, number>; bench?: string }
 type Checked = { ok: true; name: 'peer' | 'news' | 'return_between'; symbol: string; from?: string; to?: string } | { ok: false; reason: string }
 
 // Total: an impossible day (2026-13-01) is invalid input, never a RangeError from toISOString.
@@ -63,7 +64,8 @@ export function checkCall(c: ToolCall, ctx: Ctx): Checked {
   if (name === 'peer') {
     // A value added later would sit outside the orders the code builds, and the model would rank it itself.
     if (ctx.method === 'compare') return no(t('Beim Wertvergleich nicht vorgesehen'))
-    if (ctx.symbols.includes(symbol)) return no(t('Wert gehört schon zur Analyse'))
+    // The index as a peer would repeat its return and volatility under the same labels.
+    if (ctx.symbols.includes(symbol) || symbol === ctx.bench) return no(t('Wert gehört schon zur Analyse'))
     return full ? no(t('Grenze für dieses Werkzeug erreicht')) : { ok: true, name, symbol }
   }
   if (name === 'news') {

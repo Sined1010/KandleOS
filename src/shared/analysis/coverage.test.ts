@@ -21,12 +21,21 @@ test('the DAX needs Yahoo', () => {
   assert.equal(benchmarkReachable('BTCUSDT', { source: 'none', yahooExtra: false }), true)
 })
 
-const ctx = { source: 'alpaca' as const, yahooExtra: false, hasFinnhub: false, hasFred: false, hasModel: false }
+const ctx = { source: 'alpaca' as const, yahooExtra: false, hasFinnhub: false, hasModel: false }
 
 test('a German share without Yahoo has no prices', () => {
   const rows = coverageOf('risk', ['SAP.DE'], ctx)
   assert.equal(rows.find((r) => r.part === 'candles')?.state, 'none')
-  assert.equal(rows.find((r) => r.part === 'riskFree')?.state, 'none')
+  // The rate needs no key and no price source: the ending .DE is enough.
+  assert.equal(rows.find((r) => r.part === 'riskFree')?.state, 'full')
+})
+
+test('rates: USD and EUR values are covered, a Swiss share has none and says why', () => {
+  for (const s of ['AAPL', 'SAP.DE', 'ETHUSDT']) assert.equal(coverageOf('risk', [s], ctx).find((r) => r.part === 'riskFree')?.state, 'full', s)
+  setLang('de')
+  const row = coverageOf('rating', ['NESN.SW'], ctx).find((r) => r.part === 'riskFree')
+  setLang('en')
+  assert.deepEqual(row, { part: 'riskFree', state: 'none', reason: 'Kein Zins in dieser Währung' })
 })
 
 test('a crypto comparison is fully covered', () => {

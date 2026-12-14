@@ -4,7 +4,7 @@
 import { app, ipcMain, net } from 'electron'
 import { readFile, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
-import { dailyCandles, riskFree } from '../data/analysisData'
+import { dailyCandles } from '../data/analysisData'
 import { binanceDaily } from '../data/binance'
 import type { Http } from '../data/http'
 import { symbolEvents } from '../data/events/symbolEvents'
@@ -12,7 +12,9 @@ import { companyFor } from '../data/sec/company'
 import { homeIsins } from '../data/isin'
 import type { SecOpts } from '../data/sec/client'
 import { splitFactorOf, stockCandles, stockSourceNow } from '../data/stocks'
-import { ecbFx, tenYearFor } from '../data/ecb'
+import { ecbFx } from '../data/ecb'
+import { ratesFor, tenYearFor } from '../data/rates'
+import type { RateOpts } from '../data/rateBase'
 import { daysBack as daysBackOf } from '../shared/analysis/asof'
 import { bookSummary, horizonsOf, type BookKind, type BookView } from '../shared/analysis/book'
 import { coverageOf, type MethodId } from '../shared/analysis/coverage'
@@ -58,6 +60,8 @@ const load = { stock: (s: string) => stockCandles(s, '1D', finnhubKey(), false),
 
 // The SEC answers, cached apart from the saved runs: never in a backup or the phone sync (backup.ts reads analysisRoot only).
 const secOpts = (): SecOpts => ({ cache: fileCache(join(app.getPath('userData'), 'sec')), now: () => Date.now(), version: app.getVersion() })
+// The same folder as the SEC answers: rate keys start with treasury- or ecb- and never meet an SEC key.
+const rateOpts = (): RateOpts => ({ cache: fileCache(join(app.getPath('userData'), 'sec')), now: () => Date.now(), version: app.getVersion() })
 
 const books = new Map<BookKind, Book>()
 
@@ -105,7 +109,7 @@ async function run(reqArg: unknown, onStep: (s: Step) => void, by: string): Prom
     const a = await runAnalysis(req, {
       daily: (symbol, asOf) => dailyCandles(symbol, asOf, load),
       events: (symbol) => symbolEvents(symbol, finnhubKey()),
-      riskFree: (asOf) => riskFree(keys.fred ?? '', asOf),
+      rates: (asOf, currency) => ratesFor(asOf, currency, { ...rateOpts(), fredKey: keys.fred || '' }),
       chat: (r) => chat(r, keys[r.provider] ?? null, longWait),
       chatTools: (r) => chatTools(r, keys[r.provider] ?? null, longWait),
       waitForModel: (r) => waitForPause(r, () => cancel),
@@ -125,7 +129,7 @@ async function run(reqArg: unknown, onStep: (s: Step) => void, by: string): Prom
       saved,
       book,
       company: (symbol) => companyFor(symbol, secOpts(), homeIsins),
-      tenYear: (asOf, currency) => tenYearFor(asOf, currency, app.getVersion()),
+      tenYear: (asOf, currency) => tenYearFor(asOf, currency, rateOpts()),
       fx: (from, to, day) => ecbFx(from, to, day, app.getVersion()),
       splitFactor: splitFactorOf,
       contextLength
@@ -166,9 +170,8 @@ export async function coverage(method: unknown, symbols: unknown, asOf?: unknown
   if (!ok || !(symbols as unknown[]).every((s) => typeof s === 'string' && SYMBOL_RE.test(s))) return []
   const now = Math.floor(Date.now() / 1000)
   const daysBack = Number.isInteger(asOf) && (asOf as number) <= now ? daysBackOf(asOf as number, now) : undefined
-  const keys = readKeys()
   // Only whether keys exist goes to the window, never the keys.
-  return coverageOf(method as MethodId, symbols as string[], { ...stockSourceNow(), hasFinnhub: !!finnhubKey(), hasFred: !!keys.fred, hasModel: await modelReady(), daysBack })
+  return coverageOf(method as MethodId, symbols as string[], { ...stockSourceNow(), hasFinnhub: !!finnhubKey(), hasModel: await modelReady(), daysBack })
 }
 
 const isKind = (kind: unknown): kind is BookKind => kind === 'live' || kind === 'replay' || kind === 'test'

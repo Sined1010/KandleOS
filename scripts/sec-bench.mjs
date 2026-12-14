@@ -18,8 +18,8 @@ import { fillValuation, weeklyBeta } from '../src/shared/analysis/implied.ts'
 import { isAdr, marketCap, shareAnchor } from '../src/shared/analysis/marketCap.ts'
 import { benchmarkFor } from '../src/shared/analysis/coverage.ts'
 import { setLang } from '../src/shared/i18n.ts'
-import { tenYear } from '../src/data/treasury.ts'
-import { ecbFx, tenYearFor } from '../src/data/ecb.ts'
+import { ecbFx } from '../src/data/ecb.ts'
+import { tenYearFor } from '../src/data/rates.ts'
 import { homeIsins } from '../src/data/isin.ts'
 import { companyFor } from '../src/data/sec/company.ts'
 import { companyBlock } from '../src/main/analysisRun.ts'
@@ -73,7 +73,7 @@ if (foreign && process.argv.includes('--methods')) {
   const o = { cache: fileCache(join(cache, 'sec')), now: () => Date.now(), version: 'dev' }
   const deps = {
     company: (symbol) => companyFor(symbol, o, homeIsins),
-    tenYear: (asOf, currency) => tenYearFor(asOf, currency, 'dev'),
+    tenYear: (asOf, currency) => tenYearFor(asOf, currency, o),
     fx: (from, to, day) => ecbFx(from, to, day, 'dev')
   }
   const IMPLIED = 'Vom Kurs unterstelltes Wachstum'
@@ -204,7 +204,7 @@ if (process.argv.includes('--reference')) {
   setLang('de')
   const nowS = Math.floor(Date.now() / 1000)
   const day = asOfDay(nowS, 'America/New_York')
-  const rate = await tenYear(nowS, 'dev')
+  const rate = await tenYearFor(nowS, 'USD', { cache: fileCache(join(cache, 'sec')), now: () => Date.now(), version: 'dev' })
   const spy = await yahoo('SPY')
   const L = { F: 'Piotroski F-Score', Z: 'Altman Z-Score', M: 'Beneish M-Score', I: 'Vom Kurs unterstelltes Wachstum', D: 'Abstand des unterstellten Wachstums zur Mitte (Prozentpunkte)' }
   const count = { F: 0, Z: 0, M: 0, I: 0 }

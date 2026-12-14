@@ -300,3 +300,12 @@ test('while an own run is under way nothing is sent (its line may be there befor
   assert.equal(pc.ofOp('analysis.import').length, 1)
   assert.deepEqual(await s.pending(), { runs: [], books: { live: '', test: '' } })
 })
+
+test('an own book line with the rates part reaches the PC unchanged', async () => {
+  const { f, s } = await setup(1)
+  const line = JSON.stringify({ entry: { id: '2026-01-01_1', basis: { methods: ['technical', 'risk', 'scenarios'], parts: ['candles', 'benchmark', 'rates'], version: 2 } } }) + '\n'
+  addOwn(f, 'test', line)
+  const pc = fakePc()
+  await transfer(pc.call, s)
+  assert.deepEqual(pc.ofOp('analysis.import').map((c) => (c.args as Batch).books), [{ test: line }])
+})
