@@ -214,3 +214,13 @@ test('importBatch keeps the rates part of a phone entry unchanged', async () => 
   assert.equal(files.test.text(), JSON.stringify({ entry: e }) + '\n')
   assert.deepEqual((await io.book('test').read()).entries, [e])
 })
+
+test('importBatch takes a rating with the portrait parts and a portrait run with its description; a broken description is refused', async () => {
+  const e = entry(1, { basis: { methods: ['technical', 'risk', 'scenarios'], parts: ['fundamentals', 'sec-profile', 'description'], version: 2 } })
+  const about = { text: 'Software maker.', source: 'Yahoo Finance', date: '2026-12-10' }
+  const portrait = (id: string, x: unknown) => run(id, { method: 'profile', sheet: { method: 'profile', lang: 'de', notes: [], facts: [], gaps: [], about: x } })
+  const { io, files } = fakeIo()
+  const r = await importBatch({ runs: [ratingOf(e), portrait('2026-01-01_2', about), portrait('2026-01-01_3', { ...about, text: 5 })], books: { test: JSON.stringify({ entry: e }) } }, io, NOW)
+  assert.deepEqual(r, { kept: [e.id, '2026-01-01_2'], refused: ['2026-01-01_3'], lines: 1 })
+  assert.equal(files.test.text(), JSON.stringify({ entry: e }) + '\n')
+})

@@ -91,6 +91,37 @@ test('annualFilings: only annual forms, newest first, junk skipped', async () =>
   assert.ok(!isGap(d) && d.annualFilings?.length === 0)
 })
 
+test('master data of the submissions', async () => {
+  const jpm = {
+    name: 'JPMORGAN CHASE & CO', sic: '6021', sicDescription: 'National Commercial Banks', ownerOrg: '02 Finance', category: 'Large accelerated filer',
+    fiscalYearEnd: '1231', exchanges: ['NYSE', 'NYSE', 'Nasdaq'],
+    formerNames: [{ name: 'CHASE MANHATTAN CORP /DE/', from: '1995-01-03T00:00:00.000Z', to: '2000-12-29T00:00:00.000Z' }, { name: 'NEWER NAME', from: '2001-01-01T00:00:00.000Z', to: '2004-07-01T00:00:00.000Z' }, { name: 5, from: 'x', to: 'y' }, { name: 'NO DAYS', from: 'kaputt', to: '2000-01-01' }]
+  }
+  setHttp(async (url) => (url.includes('submissions') ? reply(200, jpm) : server([])(url)))
+  const c = await secCompany('MSFT', o)
+  assert.ok(!isGap(c))
+  assert.deepEqual(c.master, {
+    industry: 'National Commercial Banks', office: 'Finance', size: 'large', yearEndMonth: 12, exchanges: ['NYSE', 'Nasdaq'],
+    formerNames: [{ name: 'NEWER NAME', from: '2001-01-01', to: '2004-07-01' }, { name: 'CHASE MANHATTAN CORP /DE/', from: '1995-01-03', to: '2000-12-29' }]
+  })
+  // OTC is where another paper of the firm trades; only a firm without a real exchange keeps it.
+  for (const [exchanges, want] of [[['NYSE', 'OTC', 'OTC'], ['NYSE']], [['OTC', null], ['OTC']]] as const) {
+    setHttp(async (url) => (url.includes('submissions') ? reply(200, { ...jpm, exchanges }) : server([])(url)))
+    const e = await secCompany('MSFT', o)
+    assert.ok(!isGap(e))
+    assert.deepEqual(e.master?.exchanges, want)
+  }
+  for (const [category, size] of [['Accelerated filer', 'mid'], ['Non-accelerated filer', 'small']] as const) {
+    setHttp(async (url) => (url.includes('submissions') ? reply(200, { ...jpm, category }) : server([])(url)))
+    const d = await secCompany('MSFT', o)
+    assert.ok(!isGap(d) && d.master?.size === size)
+  }
+  setHttp(async (url) => (url.includes('submissions') ? reply(200, { name: 'X', sicDescription: 7, ownerOrg: null, category: 'Smaller reporting company', fiscalYearEnd: '1399', exchanges: [null], formerNames: 'x' }) : server([])(url)))
+  const bad = await secCompany('MSFT', o)
+  assert.ok(!isGap(bad))
+  assert.equal(bad.master, undefined) // nothing usable: no master at all, so old readers see the old shape
+})
+
 const sapServer = (urls: string[]) => async (url: string) => {
   urls.push(url)
   if (url.includes('company_tickers')) return reply(200, tickers)

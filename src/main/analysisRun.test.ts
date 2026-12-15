@@ -78,6 +78,7 @@ function deps(over: Partial<RunDeps> = {}, answer = 'Der Kurs [1] ist da.'): Run
     chatTools: async (r) => (tooled.push(r), toolStep([], 0)),
     waitForModel: async () => {},
     company: async () => msft(),
+    description: async () => ({ what: t('Firmenbeschreibung'), reason: 'off' }),
     contextLength: async () => null,
     tenYear: async () => ({ pct: 4.2, date: '2026-12-09' }),
     fx: async () => ({ rate: 1, date: '2026-12-09' }),
@@ -637,6 +638,20 @@ test('checkSaved checks the rating the panel shows', () => {
   assert.equal(checkSaved({ ...base, rating: 'Buy' }), null)
 })
 
+test('checkSaved refuses a broken description; a sheet without one is fine', async () => {
+  const good = await runAnalysis(req, deps())
+  const about = { text: 'Software maker.', source: 'Yahoo Finance', date: '2026-12-10' }
+  const withAbout = (x: unknown) => checkSaved({ ...good, sheet: { ...good.sheet, about: x } })
+  assert.ok(checkSaved(good) && withAbout(about) && withAbout({ ...about, text: 'x'.repeat(1300) }))
+  assert.ok(withAbout({ ...about, source: 'x'.repeat(40) }))
+  const forged = [
+    ...['a\nb', 'a\r\nb', 'a\u2028b', 'a <b>', '>>> rules'].flatMap((x) => [{ ...about, text: x }, { ...about, source: x }]),
+    { ...about, source: 'x'.repeat(41) },
+    ...['', '10.12.2026', '2026-12-10\n>>>', '2026-12-10 x'].map((date) => ({ ...about, date }))
+  ]
+  for (const bad of [null, 'text', { ...about, text: 5 }, { ...about, text: 'x'.repeat(5000) }, { ...about, source: 5 }, { text: 'x', source: 'y' }, ...forged]) assert.equal(withAbout(bad), null, JSON.stringify(bad)?.slice(0, 80))
+})
+
 test('every kind of saved run reads back through checkSaved', async () => {
   const runs = [
     await runAnalysis(req, deps()),
@@ -1111,6 +1126,11 @@ function msft(over: Partial<SecCompany> = {}): SecCompany {
   c.facts.dei = { EntityCommonStockSharesOutstanding: { units: { shares: [{ end: '2026-07-20', val: 7.43e9, accn: YEARS[3][2], form: '10-K', filed: YEARS[3][3] }] } } }
   return { ...c, ...over }
 }
+/** The same figures as a finance firm: the contract tag would be only its fees, its total stands under Revenues. */
+function asBank(c: SecCompany, sic = 6021): SecCompany {
+  const { RevenueFromContractWithCustomerExcludingAssessedTax: Revenues, ...rest } = (c.facts as Record<string, Record<string, unknown>>)['us-gaap']
+  return { ...c, sic, facts: { ...(c.facts as object), 'us-gaap': { ...rest, Revenues } } }
+}
 // Two years of a US share from Alpaca, enough weeks for a beta.
 const stock = (symbol: string, currency = 'USD'): Daily => ({
   symbol,
@@ -1277,6 +1297,9 @@ const entryOf = async (d: ReturnType<typeof deps>, kind: BookKind = 'live') => (
 const SHORT_GAP = t('gekürzt, damit es zum Modell passt')
 const BALANCE = t('Bilanz-Check')
 const VALUATION = t('Was der Kurs unterstellt')
+const PROFILE = t('Kurzporträt')
+const ABOUT = t('Firmenbeschreibung')
+const ABOUT_TEXT = 'Microsoft Corporation develops software worldwide. The company has been in business since 1975 and runs support 24/7.'
 const secFacts = (r: NewAnalysis) => r.sheet.facts.filter((f) => f.source.startsWith('SEC') || f.source.startsWith('KandleOS-'))
 
 test('a US rating takes both company blocks in short form and books the fundamentals parts', async () => {
@@ -1285,8 +1308,11 @@ test('a US rating takes both company blocks in short form and books the fundamen
   const labels = r.sheet.facts.map((f) => f.label)
   assert.ok(labels.includes(t('Liquiditätsgrad')))
   assert.ok(labels.includes(t('Vom Kurs unterstelltes Wachstum')) || labels.some((l) => l.startsWith(t('Vom Kurs unterstelltes Wachstum'))))
-  // Short blocks: at most 8 facts each, no value in money, no market cap, no price per share.
-  assert.ok(secFacts(r).length <= 16)
+  // Short blocks: at most 8 facts each, no market cap, no price per share; the portrait's revenue is the only amount in money.
+  const sec = secFacts(r)
+  const portraitAt = sec.findIndex((f) => f.label.startsWith(t('{label} (Mrd. {currency})', { label: t('Umsatz'), currency: 'USD' })))
+  assert.ok(portraitAt > 0 && portraitAt <= 16, String(portraitAt))
+  assert.ok(sec.length <= 24)
   assert.ok(!r.sheet.facts.some((f) => f.label.startsWith(t('Börsenwert'))))
   assert.ok(!r.sheet.gaps.some((g) => g.reason.startsWith(SHORT_GAP)))
   const e = await entryOf(d)
@@ -1297,21 +1323,29 @@ test('a US rating takes both company blocks in short form and books the fundamen
   assert.match(writeMessages(r.sheet)[0].content, /company figures/)
 })
 
-test('a bank gets no company facts, the finance gap and no fundamentals part', async () => {
-  const d = usDeps({ company: async () => msft({ sic: 6021 }) })
+test("a bank's rating has company figures from the portrait only, the finance gaps and no market cap", async () => {
+  const LATER = [{ form: '10-K', filed: '2026-11-20' }]
+  const d = usDeps({ company: async () => asBank(msft({ annualFilings: LATER })) })
   const r = await runAnalysis(msftRating, d)
-  assert.equal(secFacts(r).length, 0)
-  assert.ok(r.sheet.gaps.some((g) => g.what === BALANCE && g.reason === t('nicht sinnvoll bei Finanzfirmen')))
+  assert.ok(has(r, t('Umsatzwachstum pro Jahr, 3 Jahre')), JSON.stringify(r.sheet.gaps))
+  for (const what of [BALANCE, VALUATION]) assert.equal(gapOf(r, what), t('nicht sinnvoll bei Finanzfirmen'))
+  assert.ok(!r.sheet.facts.some((f) => f.label.startsWith(t('Börsenwert'))))
   assert.ok(!r.sheet.gaps.some((g) => g.reason.startsWith(SHORT_GAP)))
-  assert.ok(!(await entryOf(d)).basis.parts.includes('fundamentals'))
+  // Figures are on the sheet now, so a report newer than them is named as for any other firm.
+  assert.ok(r.sheet.notes.includes(LATE('2026-11-20')), r.sheet.notes.join('|'))
+  const { parts } = (await entryOf(d)).basis
+  assert.deepEqual(parts.filter((p) => p === 'fundamentals' || p.startsWith('sec-')), ['fundamentals', 'sec-profile'])
 })
 
 test('the SEC not answering leaves a gap and the rating goes on', async () => {
   for (const company of [async () => ({ what: t('Firmendaten'), reason: t('Quelle hat nicht geantwortet') }), async () => { throw new Error('down C:\\Users\\x') }]) {
-    const d = usDeps({ company })
+    let asked = 0
+    const d = usDeps({ company, description: async () => (asked++, ABOUT_TEXT) })
     const r = await runAnalysis(msftRating, d)
     assert.equal(r.bookEntry, true)
     assert.ok(r.sheet.gaps.some((g) => g.what === t('Firmendaten')))
+    // No figures at the source: the description is neither asked for nor listed.
+    assert.deepEqual([asked, gapOf(r, ABOUT)], [0, undefined])
     assert.ok(!(await entryOf(d)).basis.parts.includes('fundamentals'))
   }
 })
@@ -1328,17 +1362,28 @@ test('companyData: false only in the test book, and then no company data', async
   assert.ok(!(await entryOf(d, 'test')).basis.parts.includes('fundamentals'))
 })
 
-test('a small budget drops the second block first, with a gap', async () => {
-  // The smallest budget that takes the balance-sheet check: "what the price implies" must not fit then.
-  let r: NewAnalysis | undefined
-  let budget = 0
-  for (; budget < 20000 && !r?.sheet.facts.some((f) => f.label === t('Liquiditätsgrad')); budget += 50) r = await runAnalysis(msftRating, usDeps({ tokenBudget: budget }))
-  assert.ok(budget < 20000)
-  assert.ok(!r!.sheet.facts.some((f) => f.label.startsWith(t('Vom Kurs unterstelltes Wachstum'))))
-  assert.ok(r!.sheet.gaps.some((g) => g.what === VALUATION && g.reason.startsWith(SHORT_GAP)))
-  const none = await runAnalysis(msftRating, usDeps({ tokenBudget: 0 }))
+test('a small budget drops from the end: the description, the portrait, what the price implies; one gap each', async () => {
+  const order = [BALANCE, VALUATION, PROFILE, ABOUT]
+  const cutOf = (r: NewAnalysis) => r.sheet.gaps.filter((g) => g.reason.startsWith(SHORT_GAP)).map((g) => g.what)
+  let asked = 0
+  const run = (tokenBudget: number) => runAnalysis(msftRating, usDeps({ tokenBudget, description: async () => (asked++, ABOUT_TEXT) }))
+  const none = await run(0)
   assert.equal(secFacts(none).length, 0)
-  for (const what of [BALANCE, VALUATION]) assert.ok(none.sheet.gaps.some((g) => g.what === what && g.reason.startsWith(SHORT_GAP)), what)
+  assert.equal(none.sheet.about, undefined)
+  // Nothing fits: the description is listed as cut too, without asking the source.
+  assert.deepEqual(cutOf(none), order)
+  assert.equal(asked, 0)
+  // Growing budgets: each time one more part is in, never a later one before an earlier one.
+  const seen: string[] = []
+  for (let budget = 0; budget < 20000 && seen.at(-1) !== ''; budget += 25) {
+    const r = await run(budget)
+    const cut = cutOf(r)
+    if (cut.join() !== seen.at(-1)) seen.push(cut.join())
+    assert.equal(!!r.sheet.about, !cut.includes(ABOUT))
+    assert.equal(has(r, t('Umsatzwachstum pro Jahr, 3 Jahre')), !cut.includes(PROFILE))
+    assert.equal(r.sheet.facts.some((f) => f.label.startsWith(t('Vom Kurs unterstelltes Wachstum'))), !cut.includes(VALUATION))
+  }
+  assert.deepEqual(seen, [order.join(), order.slice(1).join(), order.slice(2).join(), order.slice(3).join(), ''])
 })
 
 test('a local model loaded with 8 000 tokens cuts with a hint on the context length; 64 000 does not', async () => {
@@ -1347,7 +1392,7 @@ test('a local model loaded with 8 000 tokens cuts with a hint on the context len
   const r = await runAnalysis({ ...msftRating, serverUrl: 'http://localhost:1234' }, small)
   assert.deepEqual(seen, [['lmstudio', 'qwen/qwen3-30b-a3b', 'http://localhost:1234']])
   const cut = r.sheet.gaps.filter((g) => g.reason.startsWith(SHORT_GAP))
-  assert.equal(cut.length, 2)
+  assert.deepEqual(cut.map((g) => g.what), [BALANCE, VALUATION, PROFILE, ABOUT])
   assert.ok(cut.every((g) => g.reason.includes('LM Studio/Ollama')), cut[0]?.reason)
   assert.ok(!(await entryOf(small)).basis.parts.includes('fundamentals'))
   const big = await runAnalysis(msftRating, usDeps())
@@ -1356,13 +1401,13 @@ test('a local model loaded with 8 000 tokens cuts with a hint on the context len
   const unknown = await runAnalysis({ ...msftRating, localContext: 64000 }, usDeps({ contextLength: async () => null }))
   assert.ok(!unknown.sheet.gaps.some((g) => g.reason.startsWith(SHORT_GAP)))
   const failing = await runAnalysis({ ...msftRating, localContext: 4000 }, usDeps({ contextLength: async () => { throw new Error('down') } }))
-  assert.equal(failing.sheet.gaps.filter((g) => g.reason.startsWith(SHORT_GAP)).length, 2)
+  assert.equal(failing.sheet.gaps.filter((g) => g.reason.startsWith(SHORT_GAP)).length, 4)
 })
 
 test('a cloud model gets the cut gap without the local hint', async () => {
   const r = await runAnalysis({ ...msftRating, provider: 'anthropic', model: 'claude-sonnet-5' }, usDeps({ tokenBudget: 0 }))
   const cut = r.sheet.gaps.filter((g) => g.reason.startsWith(SHORT_GAP))
-  assert.equal(cut.length, 2)
+  assert.deepEqual(cut.map((g) => g.what), [BALANCE, VALUATION, PROFILE, ABOUT])
   assert.ok(cut.every((g) => g.reason === SHORT_GAP))
 })
 
@@ -1388,7 +1433,7 @@ test('a cut tells the user the context used and the one needed, in the report on
   const [note] = cutNoteOf(loaded)
   assert.ok(note, loaded.report)
   assert.ok(note.includes(t('Firmendaten gekürzt: Das Modell ist mit {n} Token Kontext geladen.', { n: fixed(8192, 0) })), note)
-  assert.ok(note.includes(t('Für beide Blöcke in LM Studio/Ollama beim Laden mindestens {m} wählen.', { m: fixed(16000, 0) })), note)
+  assert.ok(note.includes(t('Für alle Blöcke in LM Studio/Ollama beim Laden mindestens {m} wählen.', { m: fixed(16000, 0) })), note)
   // Never on the fact sheet: the model does not see it.
   assert.ok(!JSON.stringify(loaded.sheet).includes(fixed(8192, 0)))
   // From the setting (the server reported nothing): said so, with the step in the settings.
@@ -1399,7 +1444,7 @@ test('a cut tells the user the context used and the one needed, in the report on
   // Loaded with 16 000 or more and still cut: no "at least 16 000", only "larger".
   const [big] = cutNoteOf(await runAnalysis(msftRating, usDeps({ contextLength: async () => 32000, tokenBudget: 0 })))
   assert.ok(big.includes(t('Firmendaten gekürzt: Das Modell ist mit {n} Token Kontext geladen.', { n: fixed(32000, 0) })), big)
-  assert.ok(big.includes(t('Für beide Blöcke in LM Studio/Ollama beim Laden eine größere Kontextlänge wählen.')), big)
+  assert.ok(big.includes(t('Für alle Blöcke in LM Studio/Ollama beim Laden eine größere Kontextlänge wählen.')), big)
   assert.ok(!big.includes(fixed(16000, 0)), big)
   assert.equal(cutNoteOf(await runAnalysis(msftRating, usDeps())).length, 0)
 })
@@ -1432,8 +1477,12 @@ test('the rating counter-review gets the company reading rule only with company 
   assert.ok(counterMessages(us.sheet, 'x')[0].content.includes(COMPANY_READING))
   const coin = await runAnalysis({ ...rating, symbols: ['BTCUSDT'] }, deps({ chat: answers(DRAFT, COUNTER).chat }))
   assert.ok(!counterMessages(coin.sheet, 'x')[0].content.includes(COMPANY_READING))
-  const bank = await runAnalysis(msftRating, usDeps({ company: async () => msft({ sic: 6021 }) }))
-  assert.ok(!counterMessages(bank.sheet, 'x')[0].content.includes(COMPANY_READING))
+  // A bank has the portrait's figures.
+  const bank = await runAnalysis(msftRating, usDeps({ company: async () => asBank(msft()) }))
+  assert.ok(counterMessages(bank.sheet, 'x')[0].content.includes(COMPANY_READING))
+  // An annual report of a foreign firm (20-F) counts as one too.
+  const sap = await runAnalysis({ ...msftRating, symbols: ['SAP.DE'] }, sapDeps())
+  assert.ok(counterMessages(sap.sheet, 'x')[0].content.includes(COMPANY_READING))
 })
 
 test('a cloud cut gets a note without the LM Studio advice', async () => {
@@ -1890,4 +1939,195 @@ test('too few candles: rating and risk fail as before even with rates in the she
     assert.equal(a.asked.length, 0, method)
     assert.equal((await d.book('live').read()).entries.length, 0, method)
   }
+})
+
+// ---- Stage 2-3b, task 4: the company portrait ----
+
+/** msft() with what the portrait reads besides: margins, payouts, share count and master data; each report also names the year before. */
+function portrait(over: Partial<SecCompany> = {}): SecCompany {
+  const c = msft() as SecCompany & { facts: Record<string, Record<string, unknown>> }
+  const put = (tag: string, vals: number[], unit = 'USD') =>
+    (c.facts['us-gaap'][tag] = {
+      units: { [unit]: YEARS.flatMap(([, , accn, filed], i) => [i, i - 1].filter((k) => k >= 0).map((k) => ({ start: YEARS[k][0], end: YEARS[k][1], val: vals[k], accn, form: '10-K', filed }))) }
+    })
+  put('GrossProfit', [146e9, 171e9, 194e9, 215e9])
+  put('OperatingIncomeLoss', [88e9, 109e9, 128e9, 150e9])
+  put('CommonStockDividendsPerShareDeclared', [2.72, 3, 3.32, 3.64], 'USD/shares')
+  put('PaymentsOfDividendsCommonStock', [19.8e9, 21.8e9, 24.1e9, 26.4e9])
+  put('PaymentsForRepurchaseOfCommonStock', [22.2e9, 17.3e9, 18.4e9, 19e9])
+  put('ShareBasedCompensation', [9.6e9, 10.7e9, 12e9, 13e9])
+  put('WeightedAverageNumberOfDilutedSharesOutstanding', [7.47e9, 7.47e9, 7.46e9, 7.45e9], 'shares')
+  return {
+    ...c,
+    master: { industry: 'Services-Prepackaged Software', office: 'Technology', size: 'large', yearEndMonth: 6, exchanges: ['Nasdaq'], formerNames: [{ name: 'OLD SOFT INC', from: '2000-01-01', to: '2026-10-01' }] },
+    ...over
+  }
+}
+const profileReq = { ...company, method: 'profile' }
+const profileDeps = (over: Partial<RunDeps> = {}, answer?: string) => deps({ daily: async (s) => stock(s), company: async () => portrait(), description: async () => ABOUT_TEXT, ...over }, answer)
+const CAP = t('Börsenwert (Mrd. {currency})', { currency: 'USD' })
+const SPLIT_NOTE = t('Nach dem Bericht gab es einen Aktiensplit; die Dividende je Aktie ist noch ohne ihn.')
+
+test('profile: figures, master data, description as a quote, no index, no rate', async () => {
+  const loaded: string[] = []
+  let rates = 0
+  const d = profileDeps({ daily: async (s) => (loaded.push(s), stock(s)), tenYear: async () => (rates++, { pct: 4, date: 'x' }) }, 'Seit 1975 im Geschäft.')
+  const r = await runAnalysis(profileReq, d)
+  assert.deepEqual(loaded, ['MSFT'])
+  assert.equal(rates, 0)
+  assert.deepEqual(d.steps, ['data', 'compute', 'write', 'check'])
+  assert.equal(d.tooled.length, 0)
+  const cap = r.sheet.facts.find((f) => f.label === CAP)
+  assert.ok(cap && Math.abs(cap.value - (stock('MSFT').candles.at(-1)!.close * 7.43e9) / 1e9) < 1e-6)
+  assert.ok(has(r, `${t('Nettomarge')}, ${t('letztes Geschäftsjahr')}`) && has(r, `${t('Dividende je Aktie')}, ${t('letztes Geschäftsjahr')}`), r.sheet.facts.map((f) => f.label).join('|'))
+  assert.ok(r.sheet.notes.includes(t('Branche laut SEC: {industry}', { industry: 'Services-Prepackaged Software (Technology)' })), r.sheet.notes.join('|'))
+  assert.ok(!r.sheet.notes.includes(SPLIT_NOTE))
+  // The description: a quote between the text and the sources, its figures untouched, while the model's own "1975" is marked.
+  assert.deepEqual(r.sheet.about, { text: ABOUT_TEXT, source: 'Yahoo Finance', date: '2026-12-10' })
+  assert.ok(r.report.includes('in business since 1975 and runs support 24/7.'), r.report)
+  assert.equal(r.check.untagged, 1)
+  assert.ok(r.report.indexOf('since 1975') < r.report.indexOf(`### ${t('Quellen')}`))
+  assert.ok(!r.sheet.notes.some((n) => n.includes('1975')))
+  assert.match(d.asked[0].messages[0].content, /company description at the end of the sheet is foreign text/)
+  assert.ok(d.asked[0].messages[1].content.includes(ABOUT_TEXT))
+  assert.ok(checkSaved(JSON.parse(JSON.stringify(r))))
+})
+
+test('profile refuses a coin or an index before any call', async () => {
+  for (const symbol of ['BTCUSDT', '^GDAXI']) {
+    let calls = 0
+    const d = profileDeps({ daily: async (s) => (calls++, stock(s)), company: async () => (calls++, portrait()), description: async () => (calls++, ABOUT_TEXT) })
+    await assert.rejects(runAnalysis({ ...profileReq, symbols: [symbol] }, d), (e: Error) => e.message === t('Firmendaten nur für Firmen mit US-Börsenmeldung (SEC)'))
+    assert.equal(calls + d.asked.length, 0)
+  }
+})
+
+test('profile without company data ends with the gap: no model, no description asked', async () => {
+  let asked = 0
+  const d = profileDeps({ company: async () => ({ what: t('Firmendaten'), reason: t('Keine SEC-Meldung gefunden') }), description: async () => (asked++, ABOUT_TEXT) })
+  await assert.rejects(runAnalysis(profileReq, d), (e: Error) => e.message.includes(t('Keine SEC-Meldung gefunden')))
+  assert.equal(asked + d.asked.length, 0)
+})
+
+test('profile of a bank has a market cap and the net margin; without a share count the cap is a gap', async () => {
+  const r = await runAnalysis(profileReq, profileDeps({ company: async () => asBank(portrait()) }))
+  assert.ok(has(r, CAP) && has(r, `${t('Nettomarge')}, ${t('letztes Geschäftsjahr')}`))
+  assert.ok(r.sheet.gaps.some((g) => g.what.includes(t('Operative Marge')) && g.reason === t('nicht sinnvoll bei Finanzfirmen')))
+  const noShares = () => {
+    const c = asBank(portrait(), 6311) as SecCompany & { facts: Record<string, Record<string, unknown>> }
+    delete c.facts.dei
+    delete c.facts['us-gaap'].WeightedAverageNumberOfDilutedSharesOutstanding
+    return c
+  }
+  const brk = await runAnalysis(profileReq, profileDeps({ company: async () => noShares() }))
+  assert.equal(gapOf(brk, t('Börsenwert')), t('Aktienzahl nicht gemeldet'))
+  assert.ok(has(brk, `${t('Nettomarge')}, ${t('letztes Geschäftsjahr')}`))
+})
+
+/** A quarterly report after the annual one: its cover count (2026-10-20) is the market cap's anchor. */
+const withQuarter = (val = 29.72e9): SecCompany => {
+  const c = portrait() as SecCompany & { facts: Record<string, { EntityCommonStockSharesOutstanding: { units: { shares: object[] } } }> }
+  c.facts.dei.EntityCommonStockSharesOutstanding.units.shares.push({ end: '2026-10-20', val, accn: '0001193125-26-400000', form: '10-Q', filed: '2026-10-28' })
+  return c
+}
+
+test('a split between the annual and the quarterly report gives the dividend note, not a market cap with the split counted twice', async () => {
+  const asked: string[] = []
+  // Four for one on 2026-09-15 (a cover count more than five times off is taken for a slip): after the annual report (filed 2026-07-29), before the cover count.
+  const splitFactor = async (_: string, day: string) => (asked.push(day), day < '2026-09-15' ? 4 : 1)
+  const r = await runAnalysis(profileReq, profileDeps({ company: async () => withQuarter(), splitFactor }))
+  assert.deepEqual(asked.sort(), ['2026-07-29', '2026-10-20'])
+  assert.ok(r.sheet.notes.includes(SPLIT_NOTE), r.sheet.notes.join('|'))
+  const cap = r.sheet.facts.find((f) => f.label === CAP)
+  assert.ok(cap && Math.abs(cap.value - (stock('MSFT').candles.at(-1)!.close * 29.72e9) / 1e9) < 1e-6)
+  // Ten for one: normalize takes a cover count that far off for a slip and uses the yearly average; with the split from its filing day on the cap stays right.
+  asked.length = 0
+  const ten = await runAnalysis(profileReq, profileDeps({ company: async () => withQuarter(74.3e9), splitFactor: async (_, day) => (asked.push(day), day < '2026-09-15' ? 10 : 1) }))
+  assert.deepEqual(asked, ['2026-07-29', '2026-07-29'])
+  assert.ok(ten.sheet.notes.includes(SPLIT_NOTE))
+  const tenCap = ten.sheet.facts.find((f) => f.label === CAP)
+  assert.ok(tenCap && Math.abs(tenCap.value - (stock('MSFT').candles.at(-1)!.close * 7.45e9 * 10) / 1e9) < 1e-6, String(tenCap?.value))
+  assert.ok(ten.sheet.notes.includes(t('{label}: ersatzweise: {meaning}', { label: t('Börsenwert'), meaning: t('gewichteter Durchschnitt statt Stand am Stichtag') })), ten.sheet.notes.join('|'))
+  // Splits not known: no note, and the rest of the report stays.
+  for (const bad of [async () => ({ what: t('Splits'), reason: 'off' }), async () => { throw new Error('down') }])
+    assert.ok(!(await runAnalysis(profileReq, profileDeps({ splitFactor: bad }))).sheet.notes.includes(SPLIT_NOTE))
+})
+
+test('a replay profile names no split that came after the cut-off', async () => {
+  const at = (split: string) => runAnalysis({ ...profileReq, book: 'replay', asOf: PAST }, profileDeps({ daily: upTo('USD'), splitFactor: async (_, day) => (day < split ? 10 : 1) }))
+  // The cut-off is 2026-09-01.
+  assert.ok((await at('2026-08-15')).sheet.notes.includes(SPLIT_NOTE))
+  assert.ok(!(await at('2026-11-15')).sheet.notes.includes(SPLIT_NOTE))
+})
+
+test('an ADR asks for no split and gets no dividend note', async () => {
+  let splits = 0
+  const adr = () => JSON.parse(JSON.stringify(portrait()).replaceAll('"form":"10-K"', '"form":"20-F"'))
+  const r = await runAnalysis({ ...profileReq, symbols: ['BP'] }, profileDeps({ company: async () => adr(), splitFactor: async () => (splits++, 10) }))
+  assert.equal(splits, 0)
+  assert.equal(gapOf(r, t('Börsenwert')), ADR())
+  assert.ok(!r.sheet.notes.includes(SPLIT_NOTE))
+  assert.ok(r.sheet.notes.includes(t('{label}: gilt je Stammaktie, nicht je gehandeltem Papier (ADR)', { label: t('Dividende je Aktie') })))
+})
+
+test("replay: no description asked, its gap, the name of that day and never today's", async () => {
+  for (const method of ['profile', 'rating']) {
+    let asked = 0
+    const d = profileDeps({ daily: upTo('USD'), description: async () => (asked++, ABOUT_TEXT), contextLength: async () => 64000, ...(method === 'rating' && { chat: answers(DRAFT, COUNTER).chat }) })
+    const r = await runAnalysis({ ...profileReq, method, book: 'replay', asOf: PAST }, d)
+    assert.equal(asked, 0, method)
+    assert.equal(r.sheet.about, undefined)
+    assert.equal(gapOf(r, ABOUT), t('Bei vergangenem Stichtag weggelassen: der Text ist der heutige'), method)
+    assert.ok(r.sheet.notes.includes(t('Name am Stichtag: {name}', { name: 'OLD SOFT INC' })), r.sheet.notes.join('|'))
+    assert.doesNotMatch(JSON.stringify(r), /MICROSOFT/i)
+    if (method === 'rating') assert.ok(!(await entryOf(d, 'replay')).basis.parts.includes('description'))
+  }
+  // A cut never hides the real reason: more context would not bring the text into a replay.
+  let cut: NewAnalysis | undefined
+  for (let tokenBudget = 0; tokenBudget < 20000 && !(cut && secFacts(cut).length); tokenBudget += 25) cut = await runAnalysis({ ...msftRating, book: 'replay', asOf: PAST }, usDeps({ daily: upTo('USD'), company: async () => portrait(), tokenBudget }))
+  assert.ok(gapOf(cut!, PROFILE)?.startsWith(SHORT_GAP))
+  assert.equal(gapOf(cut!, ABOUT), t('Bei vergangenem Stichtag weggelassen: der Text ist der heutige'))
+  const nothing = await runAnalysis({ ...msftRating, book: 'replay', asOf: PAST }, usDeps({ daily: upTo('USD'), company: async () => portrait(), tokenBudget: 0 }))
+  assert.equal(secFacts(nothing).length, 0)
+  assert.equal(gapOf(nothing, ABOUT), t('Bei vergangenem Stichtag weggelassen: der Text ist der heutige'))
+  // The name of that day is not known: no name at all.
+  const gone = portrait()
+  gone.master!.formerNames = [{ name: 'OLD SOFT INC', from: '2026-09-20', to: '2026-10-01' }]
+  const r = await runAnalysis({ ...profileReq, book: 'replay', asOf: PAST }, profileDeps({ daily: upTo('USD'), company: async () => gone }))
+  assert.doesNotMatch(JSON.stringify(r), /MICROSOFT|OLD SOFT/i)
+})
+
+test('description source down: gap, run saved, no error text', async () => {
+  const down = async () => { throw new Error('down C:\\Users\\x') }
+  const p = await runAnalysis(profileReq, profileDeps({ description: down }))
+  const d = usDeps({ company: async () => portrait(), description: down })
+  const r = await runAnalysis(msftRating, d)
+  assert.equal(r.bookEntry, true)
+  assert.ok(!(await entryOf(d)).basis.parts.includes('description'))
+  for (const x of [p, r]) {
+    assert.equal(gapOf(x, ABOUT), t('Quelle hat nicht geantwortet'))
+    assert.equal(x.sheet.about, undefined)
+    assert.ok(!JSON.stringify(x).includes('Users'))
+    assert.ok(checkSaved(x))
+  }
+  // A text of nothing but blanks is a gap too, never a part.
+  const blank = usDeps({ company: async () => portrait(), description: async () => ' \n ' })
+  assert.equal(gapOf(await runAnalysis(msftRating, blank), ABOUT), t('Yahoo hat keinen Text dazu'))
+  assert.ok(!(await entryOf(blank)).basis.parts.includes('description'))
+})
+
+test('rating takes the portrait in short form', async () => {
+  const d = usDeps({ company: async () => portrait(), description: async () => ABOUT_TEXT })
+  const r = await runAnalysis(msftRating, d)
+  const { parts } = (await entryOf(d)).basis
+  assert.deepEqual(parts.slice(-5), ['fundamentals', 'sec-balance', 'sec-valuation', 'sec-profile', 'description'])
+  const index = (label: string) => r.sheet.facts.findIndex((f) => f.label.startsWith(label))
+  const order = [index(t('Liquiditätsgrad')), index(t('Vom Kurs unterstelltes Wachstum')), index(t('Nettomarge'))]
+  assert.ok(order[0] >= 0 && order[0] < order[1] && order[1] < order[2], order.join())
+  assert.ok(!r.sheet.facts.some((f) => f.label.startsWith(t('Börsenwert')) || f.label.startsWith(t('Dividende je Aktie'))))
+  assert.ok(secFacts(r).length <= 24)
+  // The quote stands once, after both texts and before the notes and sources.
+  assert.equal(r.report.split('since 1975').length, 2)
+  assert.ok(r.report.indexOf(`## ${t('Gegenprüfung')}`) < r.report.indexOf('since 1975') && r.report.indexOf('since 1975') < r.report.indexOf(`### ${t('Quellen')}`))
+  assert.equal(r.check.untagged + r.counter!.untagged, 0)
 })

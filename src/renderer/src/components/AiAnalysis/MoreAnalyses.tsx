@@ -11,11 +11,11 @@ import { useStore } from '../../store/useStore'
 import { METHOD, PART } from './labels'
 
 // The rating is the simple part's own run.
-const METHODS: MethodId[] = ['technical', 'risk', 'compare', 'watchlist', 'scenarios', 'balance', 'valuation', 'thesis']
+const METHODS: MethodId[] = ['technical', 'risk', 'compare', 'watchlist', 'scenarios', 'profile', 'balance', 'valuation', 'thesis']
 // A thesis review checks the report of one of these.
 const REVIEWABLE: MethodId[] = ['technical', 'risk', 'compare', 'scenarios', 'balance', 'valuation']
 // These methods have no tool that fits them.
-const NO_FOLLOW_UP: MethodId[] = ['thesis', 'scenarios', 'watchlist', 'balance', 'valuation']
+const NO_FOLLOW_UP: MethodId[] = ['thesis', 'scenarios', 'watchlist', 'profile', 'balance', 'valuation']
 const STATE: Record<CoverageRow['state'], [string, string]> = {
   full: [msg('vorhanden'), 'text-up'],
   partial: [msg('teilweise'), 'text-amber-300'],

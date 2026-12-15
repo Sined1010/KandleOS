@@ -60,7 +60,7 @@ const revenue = (f: Fundamentals, end: string): number | undefined => {
   return v !== undefined && v > 0 ? v : undefined
 }
 /** Compound yearly revenue growth (percent) over n years up to `end`, or undefined. */
-function cagr(f: Fundamentals, end: string, n: number): number | undefined {
+export function cagr(f: Fundamentals, end: string, n: number): number | undefined {
   const e0 = back(f, end, n)
   const r0 = e0 && revenue(f, e0)
   const r1 = revenue(f, end)

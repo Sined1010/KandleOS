@@ -3,7 +3,7 @@
 import { asOfDay, type Gap } from '../analysis/asof.ts'
 import type { SecCompany } from '../../data/sec/company.ts'
 import { msg, t } from '../i18n.ts'
-import { CONCEPT_TAGS, CONCEPTS_BY, conceptTags, DEBT_TAGS_BY, INTEREST_TAGS_BY, STOCKS, TOTAL_DEBT_TAGS_BY, type Concept, type Taxonomy } from './concepts.ts'
+import { CONCEPT_TAGS, CONCEPTS_BY, conceptTags, CONTRACT_REVENUE, DEBT_TAGS_BY, INTEREST_TAGS_BY, LENDER_REVENUE, MARKET_REVENUE, STOCKS, TOTAL_DEBT_TAGS_BY, type Concept, type Taxonomy } from './concepts.ts'
 
 export { CONCEPT_TAGS, type Concept, type Taxonomy }
 export type Mark = 'exact' | 'substitute' | 'composed'
@@ -19,6 +19,8 @@ export type SecValue = {
   meaning?: string
   /** The same figure one year earlier, from the same report. */
   prior?: number
+  /** dilutedShares only: this year's count divided by last year's, both from the newest report that names both years. */
+  yoy?: number
   /** LongTermDebt only: whether the figure holds the current part, decided against a total-debt tag; absent = not decidable. */
   includesCurrent?: boolean
 }
@@ -53,9 +55,13 @@ const ms = (d: string): number => Date.parse(d)
 const spanDays = (a: string, b: string): number => Math.round((ms(b) - ms(a)) / DAY)
 const isYear = (f: { start?: string; end: string }): boolean => !!f.start && spanDays(f.start, f.end) >= 350 && spanDays(f.start, f.end) <= 380
 const ANNUAL_FORM = /^(10-K|20-F|40-F)/
+// Proxy statements repeat year-long figures without their scale (Schwab); 10-Qs give a year's dates to a quarter's figure (EOG).
+const YEAR_FORM = /^(10-K|20-F|40-F|8-K|6-K)/
 
 export const knownAt = (filed: string, asOf: number): boolean => asOfDay(asOf, NY) > filed
 export const isFinance = (sic: number | null): boolean => sic !== null && sic >= 6000 && sic <= 6799
+/** Banks, other lenders and insurers: their contract revenue is only fees. */
+const isLender = (sic: number | null): boolean => isFinance(sic) && (sic! <= 6199 || (sic! >= 6300 && sic! <= 6499))
 
 export function atYear(f: Fundamentals, c: Concept, end: string): SecValue | null {
   return [...(f.annual[c] ?? []), ...(f.balances[c] ?? [])].find((v) => Math.abs(ms(v.end) - ms(end)) <= TAIL) ?? null
@@ -89,7 +95,8 @@ export function normalize(c: SecCompany, asOf: number): Fundamentals | Gap {
         if (!isObj(x) || typeof x.val !== 'number' || !Number.isFinite(x.val)) continue
         if (!isDate(x.end) || !isDate(x.filed) || (x.start !== undefined && !isDate(x.start))) continue
         if (typeof x.accn !== 'string' || typeof x.form !== 'string' || !knownAt(x.filed, asOf)) continue
-        out.push({ ...(x.start ? { start: x.start as string } : {}), end: x.end, val: x.val, accn: x.accn, form: x.form, filed: x.filed, unit })
+        const f: Fact = { ...(x.start ? { start: x.start as string } : {}), end: x.end, val: x.val, accn: x.accn, form: x.form, filed: x.filed, unit }
+        if (!isYear(f) || YEAR_FORM.test(f.form)) out.push(f)
       }
     }
     return out
@@ -104,6 +111,7 @@ export function normalize(c: SecCompany, asOf: number): Fundamentals | Gap {
   }
   if (!taxonomy) return { what, reason: t('Keine Jahreszahlen bei der SEC') }
   const tx = taxonomy
+  const financeGaap = tx === 'us-gaap' && isFinance(c.sic)
 
   const raw = new Map<string, Fact[]>() // tag -> facts known at the cut-off
   for (const tags of [all[tx], all.dei]) {
@@ -112,6 +120,11 @@ export function normalize(c: SecCompany, asOf: number): Fundamentals | Gap {
       if (fs.length) raw.set(tag, [...(raw.get(tag) ?? []), ...fs])
     }
   }
+  // A declared dividend below half of the paid one in the same report is a side item (Prologis: 0.03 beside 4.04).
+  const paid = raw.get('CommonStockDividendsPerShareCashPaid') ?? []
+  const declared = raw.get('CommonStockDividendsPerShareDeclared') ?? []
+  raw.set('CommonStockDividendsPerShareDeclared', declared.filter((d) =>
+    !paid.some((p) => p.accn === d.accn && p.start === d.start && p.end === d.end && p.unit === d.unit && d.val < p.val / 2)))
   const best = new Map<string, Fact[]>()
   const bestOf = (tag: string): Fact[] => {
     let b = best.get(tag)
@@ -130,9 +143,10 @@ export function normalize(c: SecCompany, asOf: number): Fundamentals | Gap {
 
   // All usable values of one concept, flows (year-long periods) or stocks (one day), money in `unit` only.
   const cands = (concept: Concept, unit?: string): Cand[] => {
-    const def = CONCEPTS_BY[tx][concept]
+    const total = concept === 'revenue' && financeGaap
+    const def = total ? (isLender(c.sic) ? LENDER_REVENUE : MARKET_REVENUE) : CONCEPTS_BY[tx][concept]
     const flow = !STOCKS.has(concept)
-    const unitOk = (u: string): boolean => (concept === 'shares' || concept === 'dilutedShares' ? u === 'shares' : unit ? u === unit : u !== 'shares')
+    const unitOk = (u: string): boolean => (concept === 'shares' || concept === 'dilutedShares' ? u === 'shares' : concept === 'dividendPerShare' ? u === `${unit}/shares` : unit ? u === unit : u !== 'shares')
     const fits = (f: Fact): boolean => unitOk(f.unit) && (flow ? isYear(f) : !f.start)
     const out: Cand[] = []
     def.tags.forEach((d, order) => {
@@ -140,7 +154,7 @@ export function normalize(c: SecCompany, asOf: number): Fundamentals | Gap {
         if (!fits(f)) continue
         out.push({
           sv: { value: f.val, ...(f.start ? { start: f.start } : {}), end: f.end, filed: f.filed, form: f.form, accn: f.accn, tag: d.tag, mark: d.kind, ...(d.meaning ? { meaning: d.meaning } : {}) },
-          unit: f.unit, rank: d.kind === 'exact' ? 0 : 2, order, parts: [{ tag: d.tag, fact: f, sign: 1 }]
+          unit: f.unit, rank: d.kind !== 'exact' ? 2 : total ? Math.min(order / 2, 1) : 0, order, parts: [{ tag: d.tag, fact: f, sign: 1 }]
         })
       }
     })
@@ -177,6 +191,27 @@ export function normalize(c: SecCompany, asOf: number): Fundamentals | Gap {
   const withPrior = (x: Cand): SecValue => {
     const ps = x.parts.map((p) => priorFor(p))
     return ps.every((v): v is number => v !== undefined) ? { ...x.sv, prior: ps.reduce((s, v, i) => s + x.parts[i].sign * v, 0) } : x.sv
+  }
+
+  // A split restates old counts in later reports, so a ratio never mixes two reports: the newest one naming both years decides.
+  // Beyond 50 times one of the two is in another scale (American Tower: thousands); real growth reached 13 times (AIG).
+  const yoyOf = (x: SecValue): number | undefined => {
+    const hits = (raw.get(x.tag) ?? []).filter((f) => f.unit === 'shares' && isYear(f) && Math.abs(ms(f.end) - ms(x.end)) <= TAIL).sort((a, b) => (a.filed < b.filed ? 1 : a.filed > b.filed ? -1 : 0))
+    for (const f of hits) {
+      const p = priorFor({ tag: x.tag, fact: f, sign: 1 })
+      const r = p ? f.val / p : 0
+      if (r > 1 / 50 && r < 50) return r
+    }
+    return undefined
+  }
+
+  // A finance firm's revenue below its contract revenue for the same period is only a part itself (BlackRock: 12.8 of 20.4 billion):
+  // the contract figure replaces it; for a lender or insurer that one is a part too, so there is none.
+  const wholeRevenue = (x: Cand, cs: Cand[]): Cand | undefined => {
+    if (CONTRACT_REVENUE.includes(x.sv.tag)) return x
+    const larger = CONTRACT_REVENUE.some((tag) => bestOf(tag).some((f) => f.start === x.sv.start && f.end === x.sv.end && f.unit === x.unit && f.val > x.sv.value))
+    // A lender's candidates hold no contract tag.
+    return larger ? pick(cs.filter((o) => CONTRACT_REVENUE.includes(o.sv.tag) && o.sv.start === x.sv.start && o.sv.end === x.sv.end && o.sv.value > x.sv.value)) : x
   }
 
   // No debt tag with a value and no interest at a year end, but a balance sheet: zero debt, marked as composed.
@@ -229,7 +264,13 @@ export function normalize(c: SecCompany, asOf: number): Fundamentals | Gap {
     if (concept === 'shares') continue
     const cs = cands(concept, currency)
     if (!STOCKS.has(concept)) {
-      const vals = yearEnds.flatMap((e) => { const x = near(cs, e); return x ? [withPrior(x)] : [] })
+      const vals = yearEnds.flatMap((e) => {
+        const hit = near(cs, e)
+        const x = hit && concept === 'revenue' && financeGaap ? wholeRevenue(hit, cs) : hit
+        if (!x) return []
+        const y = concept === 'dilutedShares' ? yoyOf(x.sv) : undefined
+        return [{ ...withPrior(x), ...(y !== undefined ? { yoy: y } : {}) }]
+      })
       if (vals.length) annual[concept] = vals
       continue
     }
@@ -260,7 +301,7 @@ export function normalize(c: SecCompany, asOf: number): Fundamentals | Gap {
   const slip = !!cover && !!diluted && far(cover.sv.value, diluted.value) && (!previous || far(cover.sv.value, previous.sv.value))
   if (cover && cover.sv.filed >= annualFiled && !slip) latest.shares = cover.sv
   else if (diluted) {
-    const { prior: _p, ...rest } = diluted
+    const { prior: _p, yoy: _y, ...rest } = diluted
     latest.shares = { ...rest, mark: 'substitute', meaning: msg('gewichteter Durchschnitt statt Stand am Stichtag') }
   } else notReported.shares = [newestEnd]
 

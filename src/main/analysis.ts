@@ -11,7 +11,7 @@ import { symbolEvents } from '../data/events/symbolEvents'
 import { companyFor } from '../data/sec/company'
 import { homeIsins } from '../data/isin'
 import type { SecOpts } from '../data/sec/client'
-import { splitFactorOf, stockCandles, stockSourceNow } from '../data/stocks'
+import { splitFactorOf, stockCandles, stockSourceNow, yahooDescription } from '../data/stocks'
 import { ecbFx } from '../data/ecb'
 import { ratesFor, tenYearFor } from '../data/rates'
 import type { RateOpts } from '../data/rateBase'
@@ -129,6 +129,7 @@ async function run(reqArg: unknown, onStep: (s: Step) => void, by: string): Prom
       saved,
       book,
       company: (symbol) => companyFor(symbol, secOpts(), homeIsins),
+      description: yahooDescription,
       tenYear: (asOf, currency) => tenYearFor(asOf, currency, rateOpts()),
       fx: (from, to, day) => ecbFx(from, to, day, app.getVersion()),
       splitFactor: splitFactorOf,

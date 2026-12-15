@@ -63,7 +63,7 @@ test('coverage of scenarios without model says why', () => {
 })
 
 test('rating covers all parts', () => {
-  assert.deepEqual(coverageOf('rating', ['AAPL'], ctx).map((r) => r.part), ['candles', 'benchmark', 'events', 'riskFree', 'company', 'forecast'])
+  assert.deepEqual(coverageOf('rating', ['AAPL'], ctx).map((r) => r.part), ['candles', 'benchmark', 'events', 'riskFree', 'company', 'description', 'forecast'])
   assert.deepEqual(coverageOf('thesis', ['AAPL'], ctx), [])
 })
 
@@ -122,6 +122,25 @@ test('company data: only for US filers, a row for the balance check, the valuati
   assert.deepEqual(sap, { part: 'company', state: 'partial', reason: 'Firmendaten nur bei Firmen mit SEC-Meldung (z. B. SAP, ASML)' })
   assert.equal(coverageOf('rating', ['MSFT'], ctx).find((r) => r.part === 'company')?.state, 'full')
   assert.equal(coverageOf('rating', ['BTCUSDT'], ctx).find((r) => r.part === 'company')?.state, 'none')
+})
+
+test('description: only with Yahoo as the price source of the value, and never for a past cut-off', () => {
+  const yahoo = { ...ctx, source: 'yahoo' as const }
+  const row = (method: 'profile' | 'rating', symbol: string, c: Parameters<typeof coverageOf>[2]) => coverageOf(method, [symbol], c).find((r) => r.part === 'description')
+  assert.deepEqual(coverageOf('profile', ['MSFT'], yahoo).map((r) => r.part), ['candles', 'company', 'description'])
+  setLang('de')
+  for (const method of ['profile', 'rating'] as const) {
+    assert.deepEqual(row(method, 'MSFT', yahoo), { part: 'description', state: 'full' })
+    assert.deepEqual(row(method, 'MSFT', { ...ctx, yahooExtra: true }), { part: 'description', state: 'none', reason: 'Nur wenn Yahoo die Kursquelle dieses Werts ist' })
+    assert.equal(row(method, 'SAP.DE', { ...ctx, yahooExtra: true })?.state, 'full')
+    // Any cut-off set is a replay, also one of today.
+    for (const daysBack of [0, 60]) assert.deepEqual(row(method, 'MSFT', { ...yahoo, daysBack }), { part: 'description', state: 'none', reason: 'Bei vergangenem Stichtag weggelassen: der Text ist der heutige' })
+  }
+  // No SEC figures, no run: the description says the same as the company row, live and in a replay.
+  for (const symbol of ['BTCUSDT', '^GDAXI'])
+    for (const c of [yahoo, { ...yahoo, daysBack: 60 }]) assert.deepEqual(row('profile', symbol, c), { part: 'description', state: 'none', reason: 'Firmendaten nur für Firmen mit US-Börsenmeldung (SEC)' }, symbol)
+  setLang('en')
+  assert.equal(row('rating', 'BTCUSDT', yahoo), undefined)
 })
 
 test('secHome: home listings with an exchange suffix only', () => {

@@ -648,3 +648,15 @@ async function yahooInfo(symbol: string, retry = true): Promise<CompanyInfo> {
     low52: raw(sd.fiftyTwoWeekLow)
   }
 }
+
+/** The company description for an analysis: only where Yahoo is this symbol's price source; never throws, never Finnhub. */
+export async function yahooDescription(symbol: string): Promise<string | Gap> {
+  const what = t('Firmenbeschreibung')
+  if (stockRoute(source, yahooExtra, symbol) !== 'yahoo') return { what, reason: t('Nur wenn Yahoo die Kursquelle dieses Werts ist') }
+  try {
+    return (await yahooInfo(symbol)).description ?? { what, reason: t('Yahoo hat keinen Text dazu') }
+  } catch {
+    // The raw error may carry a status code or a path, and the sheet may go to a cloud model.
+    return { what, reason: t('Quelle hat nicht geantwortet') }
+  }
+}

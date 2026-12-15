@@ -5,7 +5,7 @@ import { binanceDaily } from '../data/binance.ts'
 import type { SecCache } from '../data/sec/client.ts'
 import { companyFor } from '../data/sec/company.ts'
 import { homeIsins } from '../data/isin.ts'
-import { splitFactorOf, stockCandles } from '../data/stocks.ts'
+import { splitFactorOf, stockCandles, yahooDescription } from '../data/stocks.ts'
 import { ecbFx } from '../data/ecb.ts'
 import { ratesFor, tenYearFor } from '../data/rates.ts'
 import { isGap } from '../shared/analysis/asof.ts'
@@ -81,6 +81,7 @@ export function ownDeps(o: OwnOpts): RunDeps {
       const c = await companyFor(symbol, { cache: o.secCache, now: () => Date.now(), version: __APP_VERSION__ }, (s) => homeIsins(s, { xetra: false }))
       return !isGap(c) && /\.(DE|F)$/.test(symbol) && !c.isin?.startsWith('DE') ? { what: t('Firmendaten'), reason: t('Firmendaten am Handy für diese Zeile nicht sicher zuzuordnen') } : c
     },
+    description: yahooDescription,
     tenYear: (asOf, currency) => tenYearFor(asOf, currency, { cache: o.secCache, now: () => Date.now(), version: __APP_VERSION__ }),
     fx: (from, to, day) => ecbFx(from, to, day, __APP_VERSION__),
     splitFactor: splitFactorOf,

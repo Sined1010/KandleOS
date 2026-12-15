@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { netError, setHttp } from './http.ts'
 import { t } from '../shared/i18n.ts'
-import { finnhubCheck, setStockSource, splitFactorFor, splitFactorOf, stockQuotes, yahooSplitFactor } from './stocks.ts'
+import { finnhubCheck, setStockSource, splitFactorFor, splitFactorOf, stockQuotes, yahooDescription, yahooSplitFactor } from './stocks.ts'
 
 const KEY = 'abcdefghij1234567890'
 // Tuesday 2026-11-24 15:00 UTC = 10:00 in New York, regular session.
@@ -92,4 +92,32 @@ test('yahooSplitFactor names a failed request with the neutral text, never the r
   assert.deepEqual(await yahooSplitFactor('NVDA', '2024-05-01'), { what: t('Splits'), reason: t('Quelle hat nicht geantwortet') })
   setHttp(async () => { throw new Error('ECONNRESET') })
   assert.deepEqual(await yahooSplitFactor('NVDA', '2024-05-01'), { what: t('Splits'), reason: t('Quelle hat nicht geantwortet') })
+})
+
+const yahooReply = (url: string, summary: unknown) =>
+  url.includes('getcrumb') ? { ...reply(200, {}), text: async () => 'crumb123' } : url.includes('quoteSummary') ? reply(200, summary) : reply(404, {})
+const aboutOf = (text?: string) => ({ quoteSummary: { result: [{ assetProfile: text === undefined ? {} : { longBusinessSummary: text } }] } })
+
+test('yahooDescription asks nothing when Yahoo is not the value\'s source', async () => {
+  const gap = { what: t('Firmenbeschreibung'), reason: t('Nur wenn Yahoo die Kursquelle dieses Werts ist') }
+  let calls = 0
+  setHttp(async (url) => { calls++; return yahooReply(url, aboutOf('Software maker.')) })
+  setStockSource('alpaca')
+  assert.deepEqual(await yahooDescription('AAPL'), gap)
+  setStockSource('alpaca', true)
+  assert.deepEqual(await yahooDescription('AAPL'), gap)
+  assert.equal(calls, 0)
+  assert.equal(await yahooDescription('SAP.DE'), 'Software maker.')
+  setStockSource('yahoo')
+  assert.equal(await yahooDescription('AAPL'), 'Software maker.')
+})
+
+test('yahooDescription: no text and a failing source are gaps without the source\'s error text', async () => {
+  setStockSource('yahoo')
+  setHttp(async (url) => yahooReply(url, aboutOf()))
+  assert.deepEqual(await yahooDescription('AAPL'), { what: t('Firmenbeschreibung'), reason: t('Yahoo hat keinen Text dazu') })
+  setHttp(async (url) => (url.includes('quoteSummary') ? reply(503, {}) : yahooReply(url, {})))
+  assert.deepEqual(await yahooDescription('AAPL'), { what: t('Firmenbeschreibung'), reason: t('Quelle hat nicht geantwortet') })
+  setHttp(async () => { throw new Error('ECONNRESET secret-host') })
+  assert.deepEqual(await yahooDescription('AAPL'), { what: t('Firmenbeschreibung'), reason: t('Quelle hat nicht geantwortet') })
 })

@@ -19,7 +19,8 @@ export const ALLOWED: Record<MethodId, readonly number[]> = {
   thesis: [],
   // The F-Score's total (9, or the sheet's testable points) is exempt only right after "von"/"of", never on its own.
   balance: [],
-  valuation: []
+  valuation: [],
+  profile: []
 }
 
 /** A figure as written in the report's language: German 1.234,56, English 1,234.56; both minus signs. */
@@ -114,12 +115,12 @@ const idsOf = (tag: string): number[] =>
  * The report as the rules read it, of the same length so positions stay valid: typographic hyphens and the en dash
  * as "-" (52‑Wochen, 2026‑12‑05, –4,2 %), and a narrow or no-break space between digit groups (46 920,25) as the
  * language's thousands separator. A normal space never joins figures ("SMA 50 200"). The dot of "Mrd." inside a
- * sentence before a currency is no clause end, so the id after "3.120 Mrd. USD [1]" still reaches the figure.
+ * sentence before a currency (with any of these spaces) is no clause end, so the id after "3.120 Mrd. USD [1]" still reaches the figure.
  */
 const readable = (report: string, lang: 'de' | 'en'): string =>
   report
     .replace(/[‐-–]/g, '-')
-    .replace(/\bMrd\.(?= (?:[A-Z]{3,5}\b|€|\$|US-Dollar|Dollar|Euro|Yen))/g, 'Mrd ')
+    .replace(/\bMrd\.(?=[ \u00A0\u202F](?:[A-Z]{3,5}\b|€|\$|US-Dollar|Dollar|Euro|Yen))/g, 'Mrd ')
     .replace(/(?<![\d.,])\d{1,3}(?:[   ]\d{3})+(?!\d)/g, (m) => m.replace(/[   ]/g, lang === 'de' ? '.' : ','))
 
 /** Quotation for comparing: typographic apostrophes and dashes as plain ones, spaces collapsed. */

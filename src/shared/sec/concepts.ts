@@ -8,7 +8,7 @@ export type Concept =
   | 'revenue' | 'costOfRevenue' | 'grossProfit' | 'operatingIncome' | 'netIncome' | 'pretaxIncome' | 'taxExpense'
   | 'interestExpense' | 'cfo' | 'capex' | 'da' | 'sga' | 'receivables' | 'currentAssets' | 'currentLiabilities'
   | 'assets' | 'liabilities' | 'longTermDebt' | 'shortTermDebt' | 'equity' | 'retainedEarnings' | 'cash'
-  | 'securities' | 'ppe' | 'depreciation' | 'shares' | 'dilutedShares' | 'dividendsPaid' | 'buybacks' | 'sbc'
+  | 'securities' | 'ppe' | 'depreciation' | 'shares' | 'dilutedShares' | 'dividendsPaid' | 'buybacks' | 'sbc' | 'dividendPerShare'
 
 export type TagDef = { tag: string; kind: 'exact' | 'substitute'; meaning?: string }
 export type Recipe = { plus: string[]; minus?: string[]; meaning?: string }
@@ -168,8 +168,16 @@ const GAAP: Record<Concept, ConceptDef> = {
     tags: [ex('PaymentsOfDividends'), sub('PaymentsOfDividendsCommonStock', msg('nur Stammaktien')), sub('PaymentsOfOrdinaryDividends', msg('nur Stammaktien'))]
   },
   buybacks: { tags: [ex('PaymentsForRepurchaseOfCommonStock')] },
-  sbc: { tags: [ex('ShareBasedCompensation'), sub('AllocatedShareBasedCompensationExpense', msg('nur verteilter Aufwand'))] }
+  sbc: { tags: [ex('ShareBasedCompensation'), sub('AllocatedShareBasedCompensationExpense', msg('nur verteilter Aufwand'))] },
+  dividendPerShare: { tags: [ex('CommonStockDividendsPerShareDeclared'), ex('CommonStockDividendsPerShareCashPaid')] }
 }
+
+/** Revenue of a lender or insurer (us-gaap): its total or nothing, the first tag before the second. */
+export const LENDER_REVENUE: ConceptDef = { tags: [ex('Revenues'), ex('RevenuesNetOfInterestExpense')] }
+/** Other finance firms (exchanges, asset managers, REITs): the same two first, then the general tags, as some report their total there (Nasdaq, Host). */
+export const MARKET_REVENUE: ConceptDef = { tags: [...LENDER_REVENUE.tags, ...GAAP.revenue.tags.slice(1)] }
+/** For a lender or insurer only its fees, a part of the revenue (M&T: 1.5 of 9.6 billion). */
+export const CONTRACT_REVENUE: readonly string[] = ['RevenueFromContractWithCustomerExcludingAssessedTax', 'RevenueFromContractWithCustomerIncludingAssessedTax']
 
 /** Total debt (current + non-current), in the order they are trusted; used to see whether LongTermDebt holds the current part. */
 const GAAP_TOTAL_DEBT: readonly string[] = [
@@ -291,7 +299,8 @@ const IFRS: Record<Concept, ConceptDef> = {
     ]
   },
   buybacks: { tags: [ex('PaymentsToAcquireOrRedeemEntitysShares'), ex('PurchaseOfTreasuryShares')] },
-  sbc: { tags: [ex('AdjustmentsForSharebasedPayments'), sub('ExpenseFromSharebasedPaymentTransactionsWithEmployees', msg('nur Aufwand für Mitarbeiter'))] }
+  sbc: { tags: [ex('AdjustmentsForSharebasedPayments'), sub('ExpenseFromSharebasedPaymentTransactionsWithEmployees', msg('nur Aufwand für Mitarbeiter'))] },
+  dividendPerShare: { tags: [ex('DividendsPaidOrdinarySharesPerShare'), ex('DividendsRecognisedAsDistributionsToOwnersPerShare')] }
 }
 
 // Wide on purpose: a debt tag missing here makes a firm look debt-free, an extra one only leaves a gap.
@@ -316,7 +325,7 @@ export const TOTAL_DEBT_TAGS_BY: Record<Taxonomy, readonly string[]> = { 'us-gaa
 
 const tagsOf = (tx: Taxonomy): ReadonlySet<string> => new Set([
   ...Object.values(CONCEPTS_BY[tx]).flatMap((d) => [...d.tags.map((x) => x.tag), ...(d.composed ?? []).flatMap((r) => [...r.plus, ...(r.minus ?? [])])]),
-  ...DEBT_TAGS_BY[tx], ...INTEREST_TAGS_BY[tx], ...TOTAL_DEBT_TAGS_BY[tx]
+  ...DEBT_TAGS_BY[tx], ...INTEREST_TAGS_BY[tx], ...TOTAL_DEBT_TAGS_BY[tx], ...(tx === 'us-gaap' ? LENDER_REVENUE.tags.map((x) => x.tag) : [])
 ])
 const TAGS: Record<Taxonomy, ReadonlySet<string>> = { 'us-gaap': tagsOf('us-gaap'), 'ifrs-full': tagsOf('ifrs-full') }
 /** Every tag the normalizer reads in one taxonomy, so the SEC download can drop the rest. */

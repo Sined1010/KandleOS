@@ -457,6 +457,12 @@ test('the market cap in billions, as models write it', () => {
     ['Der Börsenwert liegt bei 3.120 Milliarden USD [1].', 'de'],
     ['The market cap is 3,120.45 billion USD [1].', 'en']
   ]
+  // Models also write a no-break or a narrow no-break space around the unit; the report keeps it.
+  for (const space of ['\u00A0', '\u202F']) {
+    pass.push([`Der Börsenwert liegt bei 3.120,45${space}Mrd.${space}USD [1].`, 'de'], [`Der Börsenwert liegt bei 3.120 Mrd.${space}€ [1].`, 'de'])
+    pass.push([`The market cap is 3,120.45${space}billion${space}USD [1].`, 'en'])
+    assert.equal(checkNumbers(`Der Börsenwert liegt bei 2.900 Mrd.${space}USD [1].`, sheet, 'de', ALLOWED.balance).text, `Der Börsenwert liegt bei 2.900 [?] Mrd.${space}USD [1].`)
+  }
   for (const [text, lang] of pass) {
     const r = checkNumbers(text, sheet, lang, ALLOWED.balance)
     assert.deepEqual([r.untagged, r.mismatched, r.text], [0, 0, text], text)

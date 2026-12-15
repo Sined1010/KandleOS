@@ -5,6 +5,7 @@ import type { Daily } from '../shared/analysis/asof.ts'
 import type { RunRequest, Step } from '../main/analysisRun.ts'
 import type { Files } from './storeFile.ts'
 import { createOwnStore, OUTBOX_MAX, type OwnStore } from './ownStore.ts'
+import { setStockSource } from '../data/stocks.ts'
 import { t } from '../shared/i18n.ts'
 import { ownBook, ownCoverage, ownDeps, ownGiveUp, ownList, ownListFolder, runOwn, type OwnOpts } from './ownRun.ts'
 
@@ -221,6 +222,21 @@ test('ownDeps: the SEC data with the app version as User-Agent, cached in the ph
   assert.ok('reason' in rates, 'empty year files: a gap')
   assert.ok(urls.length > 0 && urls.every((u) => u.includes('home.treasury.gov')), urls.join())
   assert.deepEqual([...agents], ['KandleOS/0.0.0-test (contact@example.com)'])
+})
+
+test('ownDeps: the company description only with Yahoo as the source, without a key', async () => {
+  const { o } = opts()
+  setStockSource('alpaca')
+  assert.deepEqual(await ownDeps(o).description('MSFT'), { what: t('Firmenbeschreibung'), reason: t('Nur wenn Yahoo die Kursquelle dieses Werts ist') })
+  assert.deepEqual(calls, [])
+  const send = (body: unknown, text = ''): HttpRes => ({ status: 200, ok: true, json: async () => body, text: async () => text, setCookies: [] })
+  setHttp(async (url) => (url.includes('getcrumb') ? send({}, 'crumb123') : send({ quoteSummary: { result: [{ assetProfile: { longBusinessSummary: 'Software maker.' } }] } })))
+  setStockSource('yahoo')
+  try {
+    assert.equal(await ownDeps(o).description('MSFT'), 'Software maker.')
+  } finally {
+    setStockSource('none')
+  }
 })
 
 test('ownCoverage: no model; the forecast row says it needs the PC; rates without a key', () => {

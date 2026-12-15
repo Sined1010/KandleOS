@@ -158,7 +158,7 @@ test('taxonomy switch: only the newest taxonomy is read, years are never mixed',
 
 test('a us-gaap firm is unchanged', () => {
   setLang('de')
-  // Digests of the normalize output before stage 2-2, without the two new fields.
+  // Digests of the normalize output before stage 2-2, without the two new fields and without yoy (stage 2-3b).
   const want: [string, string, string][] = [
     ['aapl', '2011-03-01', 'e26d6ea773022b9f'], ['aapl', '2010-01-01', '4d6a0ec006469a58'], ['ko', '2026-06-01', '715549d12474ecb3'],
     ['msft', '2026-09-01', '03dc10fbbc7d6a93'], ['nvda', '2026-06-01', '69ec98cbca31b348'], ['pltr', '2026-06-01', '82fbf2e927b58911']
@@ -170,7 +170,7 @@ test('a us-gaap firm is unchanged', () => {
     // spreading keeps the key order, so the digest compares like for like
     const old: Partial<Fundamentals> = { ...f, lastAnnual: { end: f.lastAnnual!.end, filed: f.lastAnnual!.filed } as Fundamentals['lastAnnual'] }
     delete old.taxonomy
-    assert.equal(createHash('sha256').update(JSON.stringify(old)).digest('hex').slice(0, 16), digest, `${n} ${day}`)
+    assert.equal(createHash('sha256').update(JSON.stringify(old, (k, v) => (k === 'yoy' ? undefined : v))).digest('hex').slice(0, 16), digest, `${n} ${day}`)
   }
   setLang('en')
 })
@@ -193,6 +193,7 @@ test('isFinance covers SIC 6000-6799', () => {
 })
 
 test('CONCEPT_TAGS lists the tags of composed concepts too', () => {
+  assert.ok(CONCEPT_TAGS.has('RevenuesNetOfInterestExpense'))
   assert.ok(CONCEPT_TAGS.has('SellingAndMarketingExpense') && CONCEPT_TAGS.has('LiabilitiesAndStockholdersEquity'))
 })
 
@@ -215,6 +216,174 @@ test('PLTR: the newest fiscal year stays after a 10-Q repeated its balance sheet
   assert.equal(f.yearEnds.at(-1), '2025-12-31')
   assert.equal(f.annual.revenue?.at(-1)?.value, 4475446000)
   assert.equal(f.latest.shares?.value, 2565197000)
+})
+
+// fx puts every tag under USD (or shares); dividends per share need their own unit, so this builds the tag by hand.
+const withDps = (tags: Record<string, { u: string; a: unknown[] }>): SecCompany => {
+  const c = fx(base)
+  const g = (c.facts as any)['us-gaap']
+  for (const [k, { u, a }] of Object.entries(tags)) g[k] = g[k] ? { units: { ...g[k].units, [u]: a } } : { units: { [u]: a } }
+  return c
+}
+
+test('dividend per share takes only <currency>/shares', () => {
+  const c = withDps({ CommonStockDividendsPerShareDeclared: { u: 'pure', a: [yr('2024-12-31', 9, '2025-03-01')] } })
+  const g = (c.facts as any)['us-gaap']
+  g.CommonStockDividendsPerShareDeclared.units.EUR = [yr('2024-12-31', 9, '2025-03-01')]
+  g.CommonStockDividendsPerShareDeclared.units['USD/shares'] = [yr('2024-12-31', 1.06, '2025-03-01'), yr('2023-12-31', 1.02, '2025-03-01')]
+  const f = ok(normalize(c, at('2025-06-01')))
+  const v = f.annual.dividendPerShare?.find((x) => x.end === '2024-12-31')
+  assert.equal(v?.value, 1.06)
+  assert.equal(v?.prior, 1.02)
+})
+
+test('dividend per share falls back to the cash-paid tag; quarterly declared values do not count', () => {
+  const q = { start: '2024-10-01', end: '2024-12-31', val: 0.5, accn: 'q', form: '10-K', filed: '2025-03-01' }
+  const f = ok(normalize(withDps({
+    CommonStockDividendsPerShareDeclared: { u: 'USD/shares', a: [q] },
+    CommonStockDividendsPerShareCashPaid: { u: 'USD/shares', a: [yr('2024-12-31', 2, '2025-03-01')] }
+  }), at('2025-06-01')))
+  const v = f.annual.dividendPerShare?.find((x) => x.end === '2024-12-31')
+  assert.equal(v?.value, 2)
+  assert.equal(v?.tag, 'CommonStockDividendsPerShareCashPaid')
+})
+
+test('the newer report wins between declared and paid after a split', () => {
+  const f = ok(normalize(withDps({
+    CommonStockDividendsPerShareCashPaid: { u: 'USD/shares', a: [yr('2024-12-31', 0.16, '2024-02-21')] },
+    CommonStockDividendsPerShareDeclared: { u: 'USD/shares', a: [yr('2024-12-31', 0.016, '2026-02-25')] }
+  }), at('2026-06-01')))
+  assert.equal(f.annual.dividendPerShare?.find((x) => x.end === '2024-12-31')?.value, 0.016)
+})
+
+test('a year-long figure counts only from a report that is meant to carry it', () => {
+  const from = (form: string, end: string, val: number, filed: string) => ({ ...yr(end, val, filed), form })
+  const f = (extra: Record<string, unknown[]>) => ok(normalize(fx({ ...base, ...extra }), at('2025-06-01')))
+  const ni = (rows: unknown[]) => f({ NetIncomeLoss: rows }).annual.netIncome?.map((v) => [v.end, v.value, v.form, v.prior])
+  const own = [yr('2023-12-31', 7e9, '2025-03-01'), yr('2024-12-31', 8.852e9, '2025-03-01')]
+  // Schwab: the proxy statement repeats both years in thousands, without the scale.
+  const proxy = (form: string) => [from(form, '2023-12-31', 7e6, '2025-04-06'), from(form, '2024-12-31', 8.852e6, '2025-04-06')]
+  const right = [['2023-12-31', 7e9, '10-K', undefined], ['2024-12-31', 8.852e9, '10-K', 7e9]]
+  for (const form of ['DEF 14A', 'PRE 14A', '10-Q', '10-Q/A']) {
+    assert.deepEqual(ni([...own, ...proxy(form)]), right, form)
+    assert.equal(ni(proxy(form)), undefined, form)
+  }
+  // A recast in an 8-K (or a 6-K abroad) still replaces the older report.
+  for (const form of ['8-K', '6-K', '10-K/A']) assert.equal(ni([...own, from(form, '2024-12-31', 9e9, '2025-04-06')])?.at(-1)?.[1], 9e9, form)
+  // A composed figure never takes a part from such a report either.
+  const pre = 'IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest'
+  assert.equal(f({ [pre]: [from('10-Q', '2024-12-31', 90, '2025-05-01')], InterestExpense: [from('10-Q', '2024-12-31', 10, '2025-05-01')] }).annual.operatingIncome, undefined)
+  // Values of one day stay, whatever the form.
+  assert.equal(f({ StockholdersEquity: [bs('2024-12-31', 50, '2025-05-01', '10-Q')] }).latest.equity?.value, 50)
+})
+
+// Revenue of the years 2023 and 2024 of a firm with this SIC; each value [2023, 2024] from one 10-K.
+const revenueOf = (sic: number, tags: Record<string, (number | null)[]>) => {
+  const rows = Object.fromEntries(Object.entries(tags).map(([k, v]) => [k, v.flatMap((x, i) => (x === null ? [] : [yr(`${2023 + i}-12-31`, x, '2025-03-01')]))]))
+  return ok(normalize({ ...fx({ ...base, ...rows }), sic }, at('2025-06-01'))).annual.revenue?.map((v) => [v.end.slice(0, 4), v.value, v.tag])
+}
+const CONTRACT = 'RevenueFromContractWithCustomerExcludingAssessedTax'
+const NET = 'RevenuesNetOfInterestExpense'
+
+test('revenue of a lender or insurer: the total or nothing, never the contract part', () => {
+  // M&T, Huntington: only the fees. Not the older sales tags either.
+  for (const tag of [CONTRACT, 'RevenueFromContractWithCustomerIncludingAssessedTax', 'SalesRevenueNet']) assert.equal(revenueOf(6022, { [tag]: [1.5, 1.7] }), undefined, tag)
+  // American Express, Goldman (a broker): the total stands under its own tag.
+  for (const sic of [6199, 6211]) assert.deepEqual(revenueOf(sic, { [NET]: [53.5, 58.3], [CONTRACT]: [38.8, 41.3] }), [['2023', 53.5, NET], ['2024', 58.3, NET]], String(sic))
+  // Revenues goes first, year by year.
+  assert.deepEqual(revenueOf(6021, { Revenues: [85.1, null], [NET]: [85, 83.7] }), [['2023', 85.1, 'Revenues'], ['2024', 83.7, NET]])
+  // Also when the other tag was filed later.
+  const late = ok(normalize({ ...fx({ ...base, Revenues: [yr('2024-12-31', 9, '2025-03-01')], [NET]: [yr('2024-12-31', 8, '2025-04-01')] }), sic: 6021 }, at('2025-06-01')))
+  assert.equal(late.annual.revenue?.at(-1)?.value, 9)
+  // An insurer's total beside its contract part.
+  assert.deepEqual(revenueOf(6311, { Revenues: [71, 77.1], [CONTRACT]: [2.3, 2.4] }), [['2023', 71, 'Revenues'], ['2024', 77.1, 'Revenues']])
+})
+
+test('revenue of a lender or insurer smaller than its contract part is only a part itself', () => {
+  // Equal is fine (PNC).
+  assert.deepEqual(revenueOf(6021, { Revenues: [17.9, 12.8], [CONTRACT]: [17.9, 20.4] }), [['2023', 17.9, 'Revenues']])
+  // No way out to the other tag for that year.
+  assert.deepEqual(revenueOf(6311, { Revenues: [18, 12.8], [NET]: [18, 21], [CONTRACT]: [17, 20.4] }), [['2023', 18, 'Revenues']])
+})
+
+test('revenue of an exchange, asset manager or REIT: its total may stand under the contract tag', () => {
+  // Nasdaq, Host, Equinix in recent years; the older sales tag too.
+  for (const tag of [CONTRACT, 'SalesRevenueNet']) assert.deepEqual(revenueOf(6200, { [tag]: [1.5, 1.7] }), [['2023', 1.5, tag], ['2024', 1.7, tag]], tag)
+  // BlackRock 2024: 20.4, not the part of 12.8; a smaller contract figure never replaces the total (Berkshire-like).
+  assert.deepEqual(revenueOf(6211, { Revenues: [17.9, 12.8], [CONTRACT]: [17.9, 20.4] }), [['2023', 17.9, 'Revenues'], ['2024', 20.4, CONTRACT]])
+  assert.deepEqual(revenueOf(6798, { Revenues: [8, 8.8], [CONTRACT]: [0.5, 0.6] }), [['2023', 8, 'Revenues'], ['2024', 8.8, 'Revenues']])
+  // Also when the part was filed later than the total, and the year before comes from the contract tag too.
+  const late = ok(normalize({ ...fx({ ...base, Revenues: [yr('2024-12-31', 8.8, '2025-04-01')], [CONTRACT]: [yr('2023-12-31', 0.5, '2025-03-01'), yr('2024-12-31', 20.4, '2025-03-01')] }), sic: 6282 }, at('2025-06-01')))
+  const v = late.annual.revenue?.at(-1)
+  assert.deepEqual([v?.value, v?.tag, v?.prior], [20.4, CONTRACT, 0.5])
+})
+
+test('lenders and insurers are SIC 6000-6199 and 6300-6499', () => {
+  const contractCounts = (sic: number) => revenueOf(sic, { [CONTRACT]: [1.5, 1.7] }) !== undefined
+  assert.deepEqual([5999, 6000, 6199, 6200, 6299, 6300, 6499, 6500, 6799, 6800].map(contractCounts), [true, false, false, true, true, false, false, true, true, true])
+})
+
+test('the same facts of an industrial firm are read as before', () => {
+  assert.deepEqual(revenueOf(3571, { [CONTRACT]: [1.5, 1.7] }), [['2023', 1.5, CONTRACT], ['2024', 1.7, CONTRACT]])
+  assert.deepEqual(revenueOf(3571, { Revenues: [17.9, 12.8], [CONTRACT]: [17.9, 20.4] }), [['2023', 17.9, 'Revenues'], ['2024', 12.8, 'Revenues']])
+  assert.equal(revenueOf(3571, { [NET]: [53.5, 58.3] }), undefined)
+})
+
+test('a declared dividend below half of the paid one in the same report is a side item', () => {
+  const dps = (declared: [number, number], paid: [number, number]) => {
+    const two = ([a, b]: [number, number]) => ({ u: 'USD/shares', a: [yr('2023-12-31', a, '2025-03-01'), yr('2024-12-31', b, '2025-03-01')] })
+    const v = ok(normalize(withDps({ CommonStockDividendsPerShareDeclared: two(declared), CommonStockDividendsPerShareCashPaid: two(paid) }), at('2025-06-01'))).annual.dividendPerShare?.at(-1)
+    return [v?.value, v?.prior, v?.tag]
+  }
+  const [D, P] = ['CommonStockDividendsPerShareDeclared', 'CommonStockDividendsPerShareCashPaid']
+  // Prologis: 0.03 and 0.01 declared against 4.04 and 3.84 paid; also a reported zero.
+  assert.deepEqual(dps([0.01, 0.03], [3.84, 4.04]), [4.04, 3.84, P])
+  assert.deepEqual(dps([0, 0], [3.48, 3.84]), [3.84, 3.48, P])
+  // Half or more keeps it: a raised dividend, a larger one, both zero.
+  assert.deepEqual(dps([1, 1], [2, 2]), [1, 1, D])
+  assert.deepEqual(dps([2, 3], [1.9, 1]), [3, 2, D])
+  assert.deepEqual(dps([0, 0], [0, 0]), [0, 0, D])
+})
+
+// Three reports, each naming three years; report B restates in a 10x share scale (a split).
+const shares = (end: string, val: number, filed: string) => ({ start: `${+end.slice(0, 4) - 1}-${end.slice(5)}`, end, val, accn: `a-${filed}`, form: '10-K', filed })
+const dilutedFirm = (): SecCompany => fx({
+  Assets: ['2022', '2023', '2024', '2025', '2026'].map((y, i) => bs(`${y}-12-31`, 100 + i, '2022-01-01')),
+  WeightedAverageNumberOfDilutedSharesOutstanding: [
+    shares('2022-12-31', 2.535e9, '2024-02-01'), shares('2023-12-31', 2.507e9, '2024-02-01'), shares('2024-12-31', 2.494e9, '2024-02-01'),
+    shares('2023-12-31', 25.07e9, '2025-02-01'), shares('2024-12-31', 24.94e9, '2025-02-01'), shares('2025-12-31', 24.80e9, '2025-02-01'),
+    shares('2024-12-31', 24.94e9, '2026-02-01'), shares('2025-12-31', 24.80e9, '2026-02-01'), shares('2026-12-31', 24.51e9, '2026-02-01')
+  ]
+})
+
+test('yoy of the diluted shares comes from one report', () => {
+  const f = ok(normalize(dilutedFirm(), at('2028-01-01')))
+  const y = (e: string) => f.annual.dilutedShares?.find((x) => x.end === e)?.yoy
+  assert.ok(Math.abs(y('2023-12-31')! - 0.989) < 0.001)
+  assert.ok(Math.abs(y('2026-12-31')! - 0.988) < 0.001)
+  assert.ok(y('2023-12-31')! < 1.5)
+  assert.equal(y('2022-12-31'), undefined)
+  assert.ok(!f.annual.assets?.some((x) => 'yoy' in x))
+})
+
+// American Tower's 10-K of 2017 tags one year in thousands; AIG's count really grew 13-fold in 2011.
+test('yoy skips a report whose two years differ in scale', () => {
+  const tower = (last: number): number | undefined => ok(normalize(fx({
+    Assets: ['2024', '2025'].map((y) => bs(`${y}-12-31`, 100, '2022-01-01')),
+    WeightedAverageNumberOfDilutedSharesOutstanding: [
+      shares('2024-12-31', 400e6, '2026-02-01'), shares('2025-12-31', 423e6, '2026-02-01'), shares('2024-12-31', 400e6, '2027-02-01'), shares('2025-12-31', last, '2027-02-01')
+    ]
+  }), at('2028-01-01'))).annual.dilutedShares?.find((x) => x.end === '2025-12-31')?.yoy
+  assert.equal(tower(423e3), 423 / 400)
+  assert.equal(tower(400e9), 423 / 400)
+  assert.equal(tower(400e6 * 13), 13)
+})
+
+test('yoy respects the cut-off', () => {
+  const f = ok(normalize(dilutedFirm(), at('2026-01-15')))
+  const d = f.annual.dilutedShares ?? []
+  assert.ok(Math.abs(d.find((x) => x.end === '2025-12-31')!.yoy! - 24.80 / 24.94) < 1e-9)
+  assert.equal(d.find((x) => x.end === '2026-12-31'), undefined)
 })
 
 test('AAPL: FY2010 is still there at 2011-03-01 with prior from the same report', () => {
