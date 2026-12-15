@@ -191,12 +191,19 @@ export function nameAt(name: string, m: SecMaster, day: string): string | null {
   return others.some((x) => x.to > day) ? null : bare(name)
 }
 
+/** The note with the firm's name on the day of the sheet; null when that name is not known, as in a replay without master data or when only the company number stands in for it. */
+export function nameNote(name: string, m: SecMaster | undefined, asOf: number, replay: boolean): string | null {
+  const then = m || !replay ? nameAt(name, m ?? { exchanges: [], formerNames: [] }, asOfDay(asOf, 'America/New_York')) : null
+  return then && !/^\d+$/.test(then) ? (replay ? t('Name am Stichtag: {name}', { name: then }) : t('Name laut SEC: {name}', { name: then })) : null
+}
+
 /** The SEC's master data as notes. A replay never shows what only today's entry knows: a later name, venue or size. */
 export function fillMaster(s: FactSheet, name: string, m: SecMaster | undefined, asOf: number, o: { replay: boolean; short?: boolean }): void {
   if (!m) { if (!o.short) s.gaps.push({ what: t('Stammdaten'), reason: t('Keine Angaben bei der SEC') }); return }
   const day = asOfDay(asOf, 'America/New_York')
   const then = nameAt(name, m, day)
-  if (then) s.notes.push(o.replay ? t('Name am Stichtag: {name}', { name: then }) : t('Name laut SEC: {name}', { name: then }))
+  const note = nameNote(name, m, asOf, o.replay)
+  if (note) s.notes.push(note)
   if (m.industry) {
     const industry = plainText(m.industry, NAME_MAX) + (m.office ? ` (${plainText(m.office, NAME_MAX)})` : '')
     s.notes.push(o.replay ? t('Branche laut SEC (heutiger Stand): {industry}', { industry }) : t('Branche laut SEC: {industry}', { industry }))

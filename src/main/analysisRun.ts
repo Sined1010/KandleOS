@@ -11,10 +11,12 @@ import { fillBalance, fillBalanceShort } from '../shared/analysis/balance.ts'
 import { benchmarkFor, commonBenchmark, secEligible, type MethodId } from '../shared/analysis/coverage.ts'
 import { aboutQuote, addFact, addIfFits, contextBudget, estimateTokens, newSheet, sourceList, type FactSheet } from '../shared/analysis/facts.ts'
 import { fillValuation, weeklyBeta } from '../shared/analysis/implied.ts'
-import { isAdr, marketCap, priceUnit, shareAnchor, type MarketCap } from '../shared/analysis/marketCap.ts'
-import { fillAbout, fillMaster, fillProfile } from '../shared/analysis/profile.ts'
+import { isAdr, type MarketCap } from '../shared/analysis/marketCap.ts'
+import { figuresOf, fillPeers, PEERS, peerTable } from '../shared/analysis/peers.ts'
+import { fillAbout, fillMaster, fillProfile, nameNote } from '../shared/analysis/profile.ts'
 import { atYear, isFinance, knownAt, normalize, type Fundamentals } from '../shared/sec/normalize.ts'
 import type { SecCompany, SecMaster } from '../data/sec/company.ts'
+import type { Candidate } from '../data/sec/peers.ts'
 import { acceptLesson, fillLessons, lessonHorizon, lessonMessages, LESSONS_PER_RUN, visibleLessons } from '../shared/analysis/lessons.ts'
 import { compareSheet, dedupeNotes, fillRisk, fillTechnical, riskSheet, technicalSheet, type Events } from '../shared/analysis/methods.ts'
 import { ALLOWED, checkNumbers } from '../shared/analysis/numberCheck.ts'
@@ -32,6 +34,7 @@ import { fixed } from '../renderer/src/lib/format.ts'
 import { isCrypto, SYMBOL_RE } from '../shared/types.ts'
 import type { Book } from '../shared/analysis/bookStore.ts'
 import { followUp, type FollowUpResult } from './followUp.ts'
+import { capOf, findPeers, tooOld } from './peerRun.ts'
 import type { ChatMessage, ChatRequest, ChatResult, ToolRequest, ToolStep } from './llm.ts'
 import type { ToolsAnswer } from './toolModels.ts'
 
@@ -60,6 +63,8 @@ export interface RunRequest {
   companyData?: false
   /** The user's setting for a local model when its server does not report the loaded length (default 16 000). */
   localContext?: number
+  /** Method `peers` only: the compared firms chosen by hand (3 to 10 symbols) instead of the automatic list. */
+  peers?: string[]
 }
 
 export interface RunDeps {
@@ -94,6 +99,10 @@ export interface RunDeps {
   fx(from: string, to: string, day: string): Promise<{ rate: number; date: string } | Gap>
   /** All splits after `day`, from the source the prices came from (Daily.source). */
   splitFactor(symbol: string, day: string, source: string): Promise<number | Gap>
+  /** US firms of the same industry (three digits) with their revenue in that calendar year; `revenue`: the firm's own in USD. */
+  candidates(sic: number, year: number, revenue: number): Promise<Candidate[] | Gap>
+  /** The rating's limit for the search of similar companies (phone without PC). */
+  peerLimitMs?: number
   /** The length a local model is loaded with, as its server reports it; null for cloud providers or when unknown. */
   contextLength(provider: ProviderId, model: string, serverUrl?: string): Promise<number | null>
   /** Tests only: the fact sheet's token budget instead of the one from the context length. */
@@ -137,7 +146,7 @@ export interface NewAnalysis {
   replay?: true
 }
 
-export const METHODS: MethodId[] = ['technical', 'risk', 'compare', 'watchlist', 'scenarios', 'rating', 'thesis', 'balance', 'valuation', 'profile']
+export const METHODS: MethodId[] = ['technical', 'risk', 'compare', 'watchlist', 'scenarios', 'rating', 'thesis', 'balance', 'valuation', 'profile', 'peers']
 
 const isRating = (v: unknown): v is Rating => RATINGS.includes(v as Rating)
 const textOrNone = (v: unknown) => v == null || typeof v === 'string'
@@ -186,7 +195,7 @@ export function checkSaved(v: unknown): NewAnalysis | null {
     sh.notes.every((n) => typeof n === 'string') &&
     checkAbout(sh.about) &&
     Array.isArray(sh.facts) &&
-    sh.facts.every((f) => !!f && Number.isInteger(f.id) && Number.isFinite(f.value) && typeof f.unit === 'string' && typeof f.text === 'string')
+    sh.facts.every((f) => !!f && Number.isInteger(f.id) && Number.isFinite(f.value) && typeof f.unit === 'string' && typeof f.text === 'string' && (f.total === undefined || Number.isInteger(f.total)))
   return ok ? a : null
 }
 
@@ -233,6 +242,9 @@ const NO_BOOK: BookData = { entries: [], settled: [], dropped: [], lessons: {} }
 type Fetched = { notes: string[]; followUp?: FollowUpResult }
 const NOT_FETCHED: Fetched = { notes: [] }
 
+const isPeerList = (v: unknown, own: string): boolean =>
+  Array.isArray(v) && v.length >= PEERS.min && v.length <= PEERS.max && new Set(v).size === v.length && v.every((s) => typeof s === 'string' && SYMBOL_RE.test(s) && secEligible(s) && s !== own)
+
 export function checkRunRequest(v: unknown): RunRequest {
   const r = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>
   const symbols = Array.isArray(r.symbols) ? r.symbols : []
@@ -255,6 +267,7 @@ export function checkRunRequest(v: unknown): RunRequest {
     (r.folderId === undefined || (r.method === 'watchlist' && typeof r.folderId === 'string' && FOLDER_ID_RE.test(r.folderId))) &&
     (r.companyData === undefined || (r.companyData === false && r.book === 'test')) &&
     (r.localContext === undefined || isLocalContext(r.localContext)) &&
+    (r.peers === undefined || (r.method === 'peers' && isPeerList(r.peers, symbols[0]))) &&
     (r.sourceId === undefined ? r.method !== 'thesis' : typeof r.sourceId === 'string' && SOURCE_ID_RE.test(r.sourceId))
   if (!ok) throw new Error(t('Ungültige Anfrage für die Analyse'))
   return {
@@ -270,7 +283,8 @@ export function checkRunRequest(v: unknown): RunRequest {
     ...(r.followUp !== undefined && { followUp: r.followUp as boolean }),
     ...(r.folderId !== undefined && { folderId: r.folderId as string }),
     ...(r.companyData === false && { companyData: false as const }),
-    ...(r.localContext !== undefined && { localContext: r.localContext as number })
+    ...(r.localContext !== undefined && { localContext: r.localContext as number }),
+    ...(r.peers !== undefined && { peers: r.peers as string[] })
   }
 }
 
@@ -318,7 +332,7 @@ export async function inGroups<T, R>(items: T[], size: number, fn: (x: T) => Pro
 
 export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAnalysis> {
   const req = checkRunRequest(reqArg)
-  const sec = req.method === 'balance' || req.method === 'valuation' || req.method === 'profile'
+  const sec = req.method === 'balance' || req.method === 'valuation' || req.method === 'profile' || req.method === 'peers'
   // The same reason as the coverage row, before any data is loaded.
   if (sec && !secEligible(req.symbols[0])) throw new Error(t('Firmendaten nur für Firmen mit US-Börsenmeldung (SEC)'))
   const createdAt = deps.now()
@@ -351,7 +365,7 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
     ...rest
   })
   // One text in, its checked report out (every method but the rating).
-  const single = (asOf: number, sheet: FactSheet, answer: ChatResult, allowed: readonly number[], rest: Partial<NewAnalysis> = {}, fetched: Fetched = NOT_FETCHED): NewAnalysis => {
+  const single = (asOf: number, sheet: FactSheet, answer: ChatResult, allowed: readonly number[], rest: Partial<NewAnalysis> = {}, fetched: Fetched = NOT_FETCHED, table: string | null = null): NewAnalysis => {
     // Stray rating lines are no report text: checked, shown and stored without them.
     const raw = readRating(answer.text).text
     const checked = checkNumbers(raw, sheet.facts, sheet.lang, allowed, sheet.notes)
@@ -359,7 +373,7 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
     const check = { untagged: checked.untagged, mismatched: checked.mismatched }
     const fu = fetched.followUp
     const extra = fu && { tokens: { in: answer.tokensIn + fu.tokens.in, out: answer.tokensOut + fu.tokens.out }, followUp: fu }
-    return done(asOf, sheet, answer, { report: compose([checked.text], notes, sheet), check, raw, ...extra, ...rest })
+    return done(asOf, sheet, answer, { report: compose([checked.text], notes, sheet, table), check, raw, ...extra, ...rest })
   }
   // Each symbol's events load at most once per run (risk and follow-up share them); a failed load may be tried again.
   const eventLoads = new Map<string, Promise<EventsResult>>()
@@ -413,10 +427,10 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
 
   const asOf = req.asOf ?? Math.floor(createdAt / 1000)
   step('data')
-  // Technical analysis, the scenarios, the balance-sheet check and the portrait compare with nothing.
+  // Technical analysis, the scenarios, the balance-sheet check and the portrait compare with nothing, similar companies with each other.
   const common = req.method === 'watchlist' ? commonBenchmark(req.symbols) : null
   const benchSymbol =
-    req.method === 'technical' || req.method === 'scenarios' || req.method === 'balance' || req.method === 'profile' ? null : common ? ('symbol' in common ? common.symbol : null) : benchmarkFor(req.symbols[0])
+    req.method === 'technical' || req.method === 'scenarios' || req.method === 'balance' || req.method === 'profile' || req.method === 'peers' ? null : common ? ('symbol' in common ? common.symbol : null) : benchmarkFor(req.symbols[0])
   const [values, bench] = await Promise.all([
     inGroups(req.symbols, req.method === 'watchlist' ? 4 : req.symbols.length, (s) => deps.daily(s, asOf)),
     benchSymbol ? deps.daily(benchSymbol, asOf) : Promise.resolve<Gap>({ what: t('Vergleichsindex'), reason: common && 'reason' in common ? common.reason : t('Kein Vergleichsindex für diesen Markt') })
@@ -579,7 +593,7 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
       if (!bookEntry) notes.push(t('Kein Eintrag im Entscheidungs-Buch (Speichern fehlgeschlagen)'))
     }
     return done(asOf, sheet, a1, {
-      report: compose(c2 ? [c1.text, `## ${t('Gegenprüfung')}`, c2.text] : [c1.text], notes, sheet),
+      report: compose(c2 ? [c1.text, `## ${t('Gegenprüfung')}`, c2.text] : [c1.text], notes, sheet, company.table),
       // The reason and risk lines are not in the report text, so their marks are counted here.
       check: { untagged: c1.untagged + (lineReason?.untagged ?? 0) + (riskCheck?.untagged ?? 0), mismatched: c1.mismatched + (lineReason?.mismatched ?? 0) + (riskCheck?.mismatched ?? 0) },
       tokens: {
@@ -597,6 +611,7 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
 
   step('compute')
   let sheet: FactSheet
+  let table: string | null = null
   if (req.method === 'compare') sheet = compareSheet(values, bench, asOf, lang)
   else if (req.method === 'watchlist') sheet = watchlistSheet(values, bench, asOf, lang)
   else if (isGap(first)) throw new Error(`${first.what}: ${first.reason}`)
@@ -611,6 +626,18 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
     if (!isGap(c.f)) {
       if (req.method === 'balance') fillBalance(sheet, c.f, c.cap, false, c.adr)
       else if (req.method === 'profile') fillProfile(sheet, c.f, { adr: c.adr, splitSince: await splitSince(c.f, c.adr, first, req, deps) })
+      else if (req.method === 'peers') {
+        const set = await findPeers({ symbol: first.symbol, f: c.f }, asOf, deps, { prices: true, replay: req.asOf !== undefined, manual: req.peers })
+        if (isGap(set)) sheet.gaps.push(set)
+        else {
+          fillPeers(sheet, c.f, figuresOf(c.f, c.cap, first), first, set, { adr: c.adr, replay: req.asOf !== undefined, short: false })
+          const name = nameNote(c.name, c.master, asOf, req.asOf !== undefined)
+          if (name) sheet.notes.unshift(name)
+          // The user chose these firms: one that fell out is missing data, not a detail of the search.
+          if (set.edited) sheet.gaps.push(...set.dropped.map((x) => ({ what: x.symbol, reason: x.reason })))
+          table = peerTable(set)
+        }
+      }
       else fillImplied(sheet, c.f, c, req.asOf !== undefined, false)
     }
     // The market cap alone is no basis for a report: the run ends below with the gaps.
@@ -634,11 +661,10 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
   const answer = await ask(writeMessages(sheet))
 
   step('check')
-  return single(asOf, sheet, answer, ALLOWED[req.method], {}, fetched)
+  return single(asOf, sheet, answer, ALLOWED[req.method], {}, fetched, table)
 }
 
 const NY = 'America/New_York'
-const STALE_MONTHS = 18
 
 /** The description for the sheet; a replay does not ask, the text is today's. */
 async function descriptionOf(symbol: string, req: RunRequest, deps: RunDeps): Promise<string | Gap> {
@@ -661,10 +687,10 @@ async function splitSince(f: Fundamentals, adr: boolean, first: Daily, req: RunR
 }
 
 /**
- * The company block of the balance-sheet check, the valuation, the portrait and the rating: SEC figures at the
- * cut-off, the market cap (a fact, or a gap), the beta against the index and, except for the balance-sheet check, the
- * portrait and an ADR, the 10-year rate. When the figures are missing, too old or of a kind not read here, `f` is that
- * gap (also on the sheet). `name` is today's: only fillMaster may put a name on a sheet.
+ * The company block of the balance-sheet check, the valuation, the portrait, the similar companies and the rating: SEC
+ * figures at the cut-off, the market cap (a fact, or a gap), the beta against the index and, for the valuation and the
+ * rating, the 10-year rate (never for an ADR). When the figures are missing, too old or of a kind not read here, `f` is that
+ * gap (also on the sheet). `name` is today's: only nameNote may put a name on a sheet.
  */
 export async function companyBlock(
   s: FactSheet,
@@ -682,55 +708,45 @@ export async function companyBlock(
   // The company facts can lag the submissions (TSMC): an annual report known at the cut-off but newer than the figures
   // is named, so old figures never pass unnoticed.
   const newer = !isGap(c) && !isGap(f) && f.lastAnnual ? newerReport(c.annualFilings, f.lastAnnual.filed, asOf) : null
-  // A firm that stopped filing (or moved to IFRS) would otherwise be judged on figures from years ago. The clock runs
-  // from the last annual report in the facts: the scores read annual figures, a later 10-Q does not renew them.
-  if (!isGap(f) && f.lastAnnual) {
-    const limit = new Date(`${f.lastAnnual.filed}T00:00:00Z`)
-    limit.setUTCMonth(limit.getUTCMonth() + STALE_MONTHS)
-    if (asOfDay(asOf, NY) > limit.toISOString().slice(0, 10))
-      f = {
-        what,
-        reason: newer
-          ? t('Firmendaten zu alt: der neueste Jahresbericht vom {date} ist in den SEC-Daten noch nicht enthalten', { date: newer })
-          : t('Firmendaten zu alt (letzter Jahresbericht vom {date})', { date: f.lastAnnual.filed })
-      }
-  }
+  if (!isGap(f) && f.lastAnnual && tooOld(f, asOf))
+    f = {
+      what,
+      reason: newer
+        ? t('Firmendaten zu alt: der neueste Jahresbericht vom {date} ist in den SEC-Daten noch nicht enthalten', { date: newer })
+        : t('Firmendaten zu alt (letzter Jahresbericht vom {date})', { date: f.lastAnnual.filed })
+    }
   if (isGap(f)) {
     s.gaps.push(f)
     return { f, cap: f, beta: f, rate: f, adr: false, name: '' }
   }
   if (newer) s.notes.push(t('Der neueste Jahresbericht vom {date} ist in den SEC-Daten noch nicht enthalten; die Zahlen stammen aus dem Bericht davor.', { date: newer }))
   const who = { name: f.name, ...(!isGap(c) && c.master && { master: c.master }) }
-  // Banks and insurers: balance-sheet check and valuation give their own gap; only the portrait shows a market cap.
-  if (isFinance(f.sic) && req.method !== 'profile') {
-    const no: Gap = { what: t('Börsenwert'), reason: t('nicht sinnvoll bei Finanzfirmen') }
-    return { f, cap: no, beta: no, rate: no, adr: false, ...who }
-  }
-  const anchor = shareAnchor(f)
-  const splits: Gap = { what: t('Splits'), reason: t('Splits nicht bekannt') }
   const adr = isAdr(first.symbol, f, !isGap(c) && c.receipt === true)
-  const from = priceUnit(first.currency).cur
-  const last = first.candles.at(-1)
-  const adrGap: Gap = { what: t('Börsenwert'), reason: t('Börsenwert nicht sicher: Verhältnis von gehandeltem Papier zu Aktie unbekannt') }
-  // The day of the close the cap uses, but never after the cut-off day in New York: an Asian close is dated a day ahead.
-  const fxDay = last && [asOfDay(last.time, first.timeZone), asOfDay(asOf, NY)].sort()[0]
-  const [factor, rate, fx] = await Promise.all([
-    anchor && !adr ? deps.splitFactor(first.symbol, anchor, first.source).catch(() => splits) : splits,
+  // Banks and insurers: balance-sheet check and valuation give their own gap; only the portrait and the similar companies use a market cap.
+  if (isFinance(f.sic) && req.method !== 'profile' && req.method !== 'peers') {
+    const no: Gap = { what: t('Börsenwert'), reason: t('nicht sinnvoll bei Finanzfirmen') }
+    return { f, cap: no, beta: no, rate: no, adr, ...who }
+  }
+  const [cap, rate] = await Promise.all([
+    capOf(first, f, adr, asOf, deps),
     // An ADR has no cap to discount: the rate is not asked.
-    req.method === 'balance' || req.method === 'profile' || adr ? null : deps.tenYear(asOf, f.currency).catch(silent(t('Zins 10 Jahre'))),
-    !adr && fxDay && from !== f.currency ? deps.fx(from, f.currency, fxDay).catch(silent(t('Wechselkurs'))) : null
+    (req.method !== 'valuation' && req.method !== 'rating') || adr ? null : deps.tenYear(asOf, f.currency).catch(silent(t('Zins 10 Jahre')))
   ])
-  const cap: MarketCap | Gap = adr ? adrGap : marketCap(first, f, factor, fx)
-  if (isGap(cap)) s.gaps.push(cap)
+  if (isGap(cap)) {
+    // For the similar companies an ADR's reason stands with the figures that fillPeers leaves out.
+    if (!adr || req.method !== 'peers') s.gaps.push(cap)
+  }
   // Only the balance-sheet check and the portrait show it: "what the price implies" has no value in money (spec), nor has the rating.
   else if (req.method === 'balance' || req.method === 'profile') {
     // In billions: "3.120 Mrd. USD [1]" is what a model writes, and the number check can compare it.
     addFact(s, { label: t('Börsenwert (Mrd. {currency})', { currency: cap.currency }), value: cap.value / 1e9, unit: 'ratio', source: t('Schlusskurs mal Aktienzahl (SEC)'), date: cap.date })
-    if (cap.approx && f.latest.shares?.meaning) s.notes.push(t('{label}: ersatzweise: {meaning}', { label: t('Börsenwert'), meaning: t(f.latest.shares.meaning) }))
   }
-  // The rate is a fact only on a sheet of its own; the rating names the conversion in words.
+  // The valuation says it itself, also in the rating.
+  if (!isGap(cap) && cap.approx && f.latest.shares?.meaning && req.method !== 'valuation' && req.method !== 'rating')
+    s.notes.push(t('{label}: ersatzweise: {meaning}', { label: t('Börsenwert'), meaning: t(f.latest.shares.meaning) }))
+  // The rate is a fact only on a sheet of its own; the rating and the similar companies name the conversion in words.
   if (!isGap(cap) && cap.fx) {
-    if (req.method !== 'rating')
+    if (req.method !== 'rating' && req.method !== 'peers')
       addFact(s, { label: t('Wechselkurs {from} in {to} (EZB)', { from: cap.fx.from, to: cap.currency }), value: cap.fx.rate, unit: 'ratio', source: t('EZB'), date: cap.fx.date, digits: 4 })
     else s.notes.push(t('Börsenwert mit EZB-Kurs in {to} umgerechnet', { to: cap.currency }))
   }
@@ -758,10 +774,10 @@ function fillImplied(s: FactSheet, f: Fundamentals, c: Awaited<ReturnType<typeof
  * The rating's company data in short form (US and home listings): the blocks in a fixed order, each only while the whole sheet
  * still fits the model. Returns the book parts they brought (`fundamentals` once any block brought a fact) and a note for
  * the report (never for the sheet) when a block was cut, with the context used and the one needed, or when a local server
- * did not report its context.
+ * did not report its context; `table` is the list of the compared firms for the report.
  */
-async function addCompany(s: FactSheet, first: Daily, bench: Daily | Gap, req: RunRequest, deps: RunDeps): Promise<{ parts: string[]; note: string | null }> {
-  const none = { parts: [], note: null }
+async function addCompany(s: FactSheet, first: Daily, bench: Daily | Gap, req: RunRequest, deps: RunDeps): Promise<{ parts: string[]; note: string | null; table: string | null }> {
+  const none = { parts: [], note: null, table: null }
   if (req.companyData === false || !secEligible(first.symbol)) return none
   const notes = s.notes.length
   const c = await companyBlock(s, req, first, bench, s.asOf, deps)
@@ -775,7 +791,7 @@ async function addCompany(s: FactSheet, first: Daily, bench: Daily | Gap, req: R
   // Both prompts are measured: write and counter-review each send the whole sheet; the draft is in the reserve.
   // Both with the rules they get once the blocks and the description are in.
   const full: FactSheet = { ...s, about: { text: '', source: '', date: '' } }
-  const guide = Math.max(...[writeMessages(full), counterMessages(full, '', true)].map((m) => estimateTokens(m[0].content)))
+  const guide = Math.max(...[writeMessages(full, true), counterMessages(full, '', true, true)].map((m) => estimateTokens(m[0].content)))
   const budget = deps.tokenBudget ?? contextBudget(req.provider, loaded, context, guide)
   // KandleOS never raises the context itself (memory, speed): the user is told where to.
   const reason = local ? t('gekürzt, damit es zum Modell passt – in LM Studio/Ollama beim Laden eine größere Kontextlänge wählen') : t('gekürzt, damit es zum Modell passt')
@@ -795,6 +811,27 @@ async function addCompany(s: FactSheet, first: Daily, bench: Daily | Gap, req: R
     if (fits) fits = addIfFits(s, budget, fill, what, reason)
     else s.gaps.push({ what, reason })
     if (s.facts.length > before) parts.push(part)
+  }
+  const similar = t('Ähnliche Firmen')
+  let table: string | null = null
+  // Asked only while there is room: the search takes seconds and many requests.
+  if (!fits) s.gaps.push({ what: similar, reason })
+  else {
+    const set = await findPeers({ symbol: first.symbol, f }, s.asOf, deps, { prices: true, replay: req.asOf !== undefined, needWide: true, limitMs: deps.peerLimitMs }).catch((e): Gap => {
+      if (deps.cancelled() || (e as Error)?.message === t('Analyse abgebrochen')) throw new Error(t('Analyse abgebrochen'))
+      return { what: similar, reason: t('Quelle hat nicht geantwortet') }
+    })
+    if (isGap(set)) s.gaps.push(set)
+    else {
+      // The block above leaves a finance firm without a market cap; its places need one.
+      const cap = isFinance(f.sic) ? await capOf(first, f, c.adr, s.asOf, deps) : c.cap
+      const before = s.facts.length
+      fits = addIfFits(s, budget, (x) => fillPeers(x, f, figuresOf(f, cap, first), first, set, { adr: c.adr, replay: req.asOf !== undefined, short: true }), similar, reason)
+      if (s.facts.length > before) {
+        parts.push('sec-peers')
+        table = peerTable(set)
+      }
+    }
   }
   // The description comes last and only next to figures; without any at the source it is not even a gap.
   if (parts.length || !fits) {
@@ -824,7 +861,7 @@ async function addCompany(s: FactSheet, first: Daily, bench: Daily | Gap, req: R
         ].join(' ')
   // The block's notes (conversion, newer report) speak of figures: without any on the sheet they go.
   if (!parts.length) s.notes.splice(notes, blockNotes)
-  return { parts: parts.length ? ['fundamentals', ...parts] : [], note }
+  return { parts: parts.length ? ['fundamentals', ...parts] : [], note, table }
 }
 
 /** Fills the price scenarios; true when they came. The model is never downloaded by an analysis. */
@@ -875,8 +912,8 @@ const pastNote = (replay: boolean): string[] => (replay ? [t('Das Modell kann sp
 const cutNote = (answers: ChatResult[]): string[] => (answers.some((a) => a.stop === 'length') ? [t('Bericht abgeschnitten (Längengrenze des Modells)')] : [])
 const markNote = (u: number, m: number): string[] =>
   u || m ? [t('Markiert: {u} Zahlen ohne Kennung [?], {m} Zahlen, die nicht zum Faktenblatt passen [n≠].', { u, m })] : []
-/** The description stands after the checked texts: a quote, its figures are not the model's. */
-const compose = (texts: string[], notes: string[], sheet: FactSheet): string => {
+/** The description and the list of compared firms (`table`) stand after the checked texts: their figures are not the model's. */
+const compose = (texts: string[], notes: string[], sheet: FactSheet, table: string | null = null): string => {
   const quote = aboutQuote(sheet)
-  return [...texts, ...(quote ? [quote] : []), ...notes.map((n) => `> ${n}`), sourceList(sheet)].join('\n\n')
+  return [...texts, ...(quote ? [quote] : []), ...(table ? [table] : []), ...notes.map((n) => `> ${n}`), sourceList(sheet)].join('\n\n')
 }

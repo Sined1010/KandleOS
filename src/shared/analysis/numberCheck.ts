@@ -1,6 +1,6 @@
 // Checks a report against its fact sheet: every figure needs the id of a fact right after it ("12,3 % [4]"), and the
 // figure must be that fact's value as rounded; up to 3 words later in the same clause, the id counts only when it fits. Untagged figures get " [?]", wrong ones "[n≠]"; nothing is deleted.
-// Periods (SMA 200, 20 Tage), dates, years, list numbers, names with digits (8-K, Q3, Szenario 2) and quoted text do not count.
+// Periods (SMA 200, 20 Tage), dates, years, list numbers, names with digits (8-K, Q3, Szenario 2, a firm's "Phillips 66") and quoted text do not count.
 import type { Fact } from './facts.ts'
 import type { MethodId } from './coverage.ts'
 
@@ -20,7 +20,8 @@ export const ALLOWED: Record<MethodId, readonly number[]> = {
   // The F-Score's total (9, or the sheet's testable points) is exempt only right after "von"/"of", never on its own.
   balance: [],
   valuation: [],
-  profile: []
+  profile: [],
+  peers: []
 }
 
 /** A figure as written in the report's language: German 1.234,56, English 1,234.56; both minus signs. */
@@ -51,6 +52,9 @@ const skipFor = (lang: 'de' | 'en'): RegExp[] => [
   /\d{4}-\d{2}-\d{2}/g,
   // German dates (10.12.); in English this would swallow a decimal at a sentence's end ("at 12.34.").
   ...(lang === 'de' ? [/\b\d{1,2}\.\d{1,2}\.(\d{2,4})?/g] : []),
+  // Both days of a range (2. bis 25. Juni, 2-25 June, June 2-25); a day needs its dot or a tight dash: "stieg auf 5 bis 25. Juni" and "In June 20-25 analysts" hold figures.
+  new RegExp(`(?<![\\d.,])\\d{1,2}(?:\\.${GAP}(?:bis|und|-)${GAP}|\\.?-)(?=\\d{1,2}\\.?\\s?(?:${MONTHS_DE}|${MONTHS_EN})\\b)`, 'g'),
+  new RegExp(`\\b(?:${MONTHS_EN})\\s\\d{1,2}-\\d{1,2}(?=,?\\s\\d{4}\\b|[),;:.](?!\\d)|$)`, 'gm'),
   new RegExp(`\\b\\d{1,2}\\.?\\s?(${MONTHS_DE}|${MONTHS_EN})\\b(\\s\\d{4})?`, 'g'),
   new RegExp(`\\b(${MONTHS_DE}|${MONTHS_EN})\\s\\d{1,2}(,\\s?\\d{4})?\\b`, 'g'),
   /S&P\s?\d+/g,
@@ -85,6 +89,9 @@ const UNIT = /^(\s?(%|€|\$|£|¥|×|(US-Dollar|Dollar|Euro|Yen|GBp|[A-Z]{3,5}|
 // (12,3 % ([4])) or come with more ids ([4, 6], [9][10][11]).
 const TAG = /^[*_]{0,2}\)?\s?\(?((?:\[\d+(?:\s*[,-]\s*\d+)*\]\s?)+)/
 const IDS = String.raw`\[\d+(?:\s*[,-]\s*\d+)*\]`
+// A further average of a list that shares the name: "SMA 20, 50 und 200", "SMA 20 [3], 50 [5] und 200 [7]".
+const LIST_SEP = String.raw`(?:\s*[,/]\s*(?:(?:und|and|oder|or)\s+)?|\s+(?:und|and|oder|or)\s+)`
+const AVERAGE_LIST = new RegExp(String.raw`\b(?:SMA|EMA|MA|GD)[ -]?\d{1,3}(?:\s?${IDS})*(?:${LIST_SEP}\d{1,3}(?:\s?${IDS})*)*${LIST_SEP}$`, 'i')
 // "von (möglichen)", "(out) of (a possible)" or a slash between a score and its total.
 const OF = String.raw`(?:\s+(?:von(?:\s+möglichen)?|(?:out\s+)?of(?:\s+a\s+possible)?)\s+|\s*\/\s*)`
 const POINTS = String.raw`\s+(?:prüfbaren\s+|testable\s+|möglichen\s+|possible\s+)?(?:Punkten|points)\b`
@@ -102,6 +109,40 @@ const TOTAL_AFTER = new RegExp(`^${POINTS}`)
 const TOTAL_NEXT = new RegExp(`^${OF}(\\d+)(?![\\d.,]\\d|[*_]{0,2}\\)?\\s?\\(?\\[)`)
 // The F-Score itself, not its count of testable points.
 const isScore = (f: Fact | undefined): boolean => !!f && f.label.endsWith('F-Score')
+// A whole figure: no decimals, time, unit or name follows ("7,5", "14:30", "5 %", "10-K").
+const WHOLE = String.raw`(?![.,:]?\d|-?\p{L}|\s?(?:%|€|\$|£|¥|×|(?:Prozent|percent)(?!\p{L})))`
+const GAP = String.raw`[^\S\n]`
+const BOLD = '[*_]{0,2}'
+const rankIds = (name: string): string => String.raw`${GAP}*${BOLD}\)?${BOLD}${GAP}?\(?(?<${name}>(?:${IDS}${GAP}?)+)`
+// Where a place lies, in the sheet's words (peers.ts), also bent ("im oberen Viertel").
+const QUARTER = String.raw`${BOLD}[,:-]?${GAP}*(?:-${GAP}*)?\(?(?:(?:im|in der|in the)${GAP}+)?(?:(?:[Oo]bere|[Uu]ntere)[sn]${GAP}Viertel|[Mm]ittleren?${GAP}Hälfte|(?:[Tt]op|[Bb]ottom)${GAP}quarter|[Mm]iddle${GAP}half)`
+// A word before the id, also bold or in brackets; as one of the first two, some make it another count ("7 von 9 Jahren", "9 möglichen Punkten").
+// One class for all marks: several optional ones in a row would backtrack exponentially over bold words.
+const WORD_START = String.raw`[*_)]{0,3}${GAP}+[*_(]{0,3}`
+const WORD = String.raw`${WORD_START}[^\s\d.,;:!?()[\]|*_]+`
+const OTHER_COUNT = String.raw`${WORD_START}(?:${PERIOD_WORDS}|Punkten?|points?|Quartalen?|quarters?|Schritten?|steps?)\b`
+// Right after the total only: "1st of 5 this year" is a rank.
+const COUNTS_OTHER = new RegExp(`^${OTHER_COUNT}`, 'u')
+// A place among the compared firms: "Platz 7 von 9 [12]", "7 [12] von 9", "auf dem 7. Platz von 9 Firmen [12]", "7th of 9, top quarter [12]".
+// Up to two words stand before the id; a later one is LATER_ID's.
+const RANK = new RegExp(
+  [
+    // The rank word before the place (not "took place 5 times"), else no range ("3 bis 5 von 9") and no part of a figure or name.
+    String.raw`(?:(?<![\p{L}\d]|\b[Tt](?:ak(?:e|es|en|ing)|ook)\s)(?<word>[Pp]latz|[Rr]ang|[Rr]ank(?:s|ed|ing)?|[Pp]lace)(?:${GAP}*\((?:höchster Wert zuerst|highest value first)\))?(?:${GAP}|[:|*_#])+|(?<![\p{L}\d.,:/$€£¥+[-]|\d\s?(?:-|bis|to)\s?))`,
+    String.raw`(?<place>\d{1,3})(?:(?<ord>st|nd|rd|th|\.(?=${GAP}))(?:${BOLD}${GAP}+(?<after>Platz|Rang|Stelle|place|rank)(?!\p{L}|${GAP}+\d))?)?${WHOLE}(?!\.?[\s-]*(?:${PERIOD_WORDS})\b)`,
+    String.raw`(?:(?:${rankIds('first')})?${BOLD}(?:(?:${GAP}+\(?|\()(?:von|(?:out${GAP}+)?of|unter|aus|among)${GAP}+(?:(?:insgesamt|den|allen|seinen|ihren|the|all|its|a total of)${GAP}+){0,2}|${GAP}*/${GAP}*)${BOLD}(?<total>\d{1,3})${WHOLE})?`,
+    String.raw`(?:(?<gap>(?:(?!(?:${WORD})?${OTHER_COUNT})(?:${WORD}){1,2}?)??)(?:${QUARTER})?${rankIds('last')})?`
+  ].join(''),
+  'dgu'
+)
+// The first id after a whole place in the same sentence, no figure in between; the dot of a ticker (SAP.DE, BRK.B) ends none, unlike a missing space ("KGV.Die").
+const LATER_ID = new RegExp(String.raw`(?!(?:${WORD})?${OTHER_COUNT})(?:[^\d[.…?!;|\n]|(?<=\p{L})\.(?=\p{Lu}{1,2}(?![\p{L}\d])))*(?<later>(?:${IDS}${GAP}?)+)`, 'dyu')
+const MONTH_BEFORE = new RegExp(`\\b(?:${MONTHS_DE}|${MONTHS_EN})\\s$`)
+// The notes that name the compared firms (peers.ts) and the firm itself (profile.ts), and a word with the figure after it ("Phillips 66").
+const NAME_NOTES = /^(?:Vergleichsfirmen|Compared companies|Name laut SEC|Name according to the SEC|Name am Stichtag|Name on the cut-off date): /
+const NAME_FIGURE = new RegExp(String.raw`(?<![\p{L}\d])\p{L}[\p{L}\d&.'’-]*${GAP}+(\d+)${WHOLE}`, 'gu')
+// Written units after a figure that UNIT leaves out: "Phillips 66 billion" is no name.
+const WRITTEN_UNIT = /^(?:Mrd|Mio|Milliarden?|Millionen?|(?:m|b|tr)illions?|bn|(?:basis |percentage )?points?|(?:Basis|Prozent)?punkten?)(?!\p{L})/iu
 const NUMBER = /[-−]?\d[\d.,]*\d|[-−]?\d/g
 
 /** The ids of a tag: "4, 6" and a short range "9-10" (a long one, "1-29", cites only its ends). */
@@ -144,6 +185,17 @@ export function checkNumbers(
     const long = inner.length >= 12 || inner.split(' ').length >= 3
     if (long && quoted.some((q) => q.includes(inner))) skipped.push([m.index, m.index + m[0].length])
   }
+  const nameOf = (m: RegExpExecArray) => m[0].toLowerCase().replace(/\s+/g, ' ')
+  const firmNames = new Set(headlines.filter((h) => NAME_NOTES.test(h)).flatMap((h) => [...readable(h, lang).matchAll(NAME_FIGURE)].map(nameOf)))
+  for (const m of seen.matchAll(NAME_FIGURE)) {
+    if (!firmNames.has(nameOf(m))) continue
+    const end = m.index + m[0].length
+    const rest = /^[^\S\n]*(.*)/.exec(seen.slice(end))![1]
+    // Capitals are a unit ("66 USD") unless the note's own name goes on with them ("MOTEL 6 CORP").
+    const unit = UNIT.exec(rest)?.[0]
+    const isFigure = WRITTEN_UNIT.test(rest) || (!!unit && !headlines.some((h) => NAME_NOTES.test(h) && h.toLowerCase().includes(`${nameOf(m)} ${unit.toLowerCase()}`)))
+    if (!isFigure) skipped.push([m.index, end])
+  }
   const inSkip = (a: number, b: number) => skipped.some(([s, e]) => a < e && b > s)
   // The total of a score that passed: its own id (if any) belongs to the score. `m` starts at `from`, the total is its first figure.
   const skipTotal = (from: number, m: RegExpExecArray) => {
@@ -158,6 +210,43 @@ export function checkNumbers(
   const tagged: [number, number][] = [] // the ids right after a figure, checked with it
   let untagged = 0
   let mismatched = 0
+  const citedBy = (ids: string) => [...ids.matchAll(/\[([^\]]+)\]/g)].flatMap((b) => idsOf(b[1])).map((id) => byId.get(id))
+
+  // Ranks first, as a whole: both figures and the ids are done here and get one mark at most. A sheet without a rank
+  // has none to cite: a comparison gives its orders in notes ("Platz 2").
+  for (const m of facts.some((f) => f.total !== undefined) ? seen.matchAll(RANK) : []) {
+    const { word, place, ord, after, total, first, gap, last } = m.groups!
+    const at = m.indices!.groups!
+    const fits = (c: (Fact | undefined)[]) => c.every(Boolean) && c.some((f) => f?.total !== undefined && f.value === Number(place) && (!total || f.total === Number(total)))
+    // A later id counts only when the whole rank fits.
+    if (total) LATER_ID.lastIndex = at.total[1]
+    const found = total && !first && !last ? LATER_ID.exec(seen)?.indices!.groups!.later : undefined
+    // Without a rank word or an ordinal it may be a score: after a comma the id belongs to something else.
+    const later = found && (word || ord || !seen.slice(at.total[1], found[0]).includes(',')) ? found : undefined
+    // "Platz 1. Die Marge [16]": the dot ends the sentence, the id belongs to the next one.
+    const nextSentence = !!gap && ord === '.' && !after && !total
+    // After "7 [12] von 9" an id some words later cites something else.
+    const lastCounts = last && !(first && gap) && !nextSentence
+    const ids = [first && at.first, lastCounts && at.last, later && fits(citedBy(seen.slice(...later))) && later].filter((x) => !!x)
+    const cited = ids.map(([s, e]) => citedBy(seen.slice(s, e)))
+    const ranked = !!word || (!!ord && (!!after || (!!total && !COUNTS_OTHER.test(seen.slice(at.total[1])))))
+    if (cited.flat().some((f) => f?.total !== undefined)) {
+      // Without a rank word: "7 von 9 [12]" or "7th [12]", never a score, a date ("December 14th [12]") or a list number.
+      const before = seen.slice(Math.max(0, m.index - 40), m.index)
+      const bare = total ? !SCORE_NAME.test(before) : !!ord && ord !== '.' && !gap && !MONTH_BEFORE.test(before)
+      if (!ranked && !bare) continue
+    } else if (!ranked || inSkip(...at.place)) continue
+    skipped.push(at.place, ...(total ? [at.total] : []))
+    tagged.push(...ids)
+    const wrong = cited.findIndex((c) => !fits(c))
+    if (!ids.length) {
+      untagged++
+      edits.push([(total ? at.total : after ? at.after : ord && ord !== '.' ? at.ord : at.place)[1], 0, ' [?]'])
+    } else if (wrong >= 0) {
+      mismatched++
+      edits.push([seen.indexOf(']', ids[wrong][0]), 0, '≠'])
+    }
+  }
 
   for (const m of seen.matchAll(NUMBER)) {
     let start = m.index
@@ -187,7 +276,6 @@ export function checkNumbers(
     const group = /\(\s*$/.test(before) && (/^\d+(,\d+){2,}$/.test(token) || (/^\d+,\d+$/.test(token) && /Bollinger[^(]*\(\s*$/i.test(before)))
     // Untagged, only a usual period or one of the sheet's labels counts as a period: "(RSI) 85" is a value.
     if (!tag && INDICATOR.test(before) && ((plain && periods.has(parsed.value)) || group)) continue
-    const citedBy = (ids: string) => [...ids.matchAll(/\[([^\]]+)\]/g)].flatMap((b) => idsOf(b[1])).map((id) => byId.get(id))
     // With two ids the figure must fit one of them.
     const fits = (fact: Fact | undefined): boolean => {
       if (!fact) return false
@@ -201,7 +289,8 @@ export function checkNumbers(
       tagged.push([end + unit.length, end + unit.length + tag[0].length])
       const cited = citedBy(tag[1])
       // "SMA 200 [6]": the id cites the indicator, whose label carries the period.
-      if (plain && INDICATOR.test(before) && cited.some((f) => f?.label.split(/\D+/).includes(token))) continue
+      const named = INDICATOR.test(before) || (!unit && AVERAGE_LIST.test(before) && cited.every(Boolean))
+      if (plain && named && cited.some((f) => f?.label.split(/\D+/).includes(token))) continue
       // Every id must exist: a fitting one does not excuse an unknown one ([1, 99]).
       if (!cited.some(fits) || cited.some((f) => !f)) {
         mismatched++

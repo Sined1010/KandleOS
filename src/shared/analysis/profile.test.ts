@@ -7,7 +7,7 @@ import { isGap } from './asof.ts'
 import { aboutQuote, addIfFits, newSheet, sheetBlock, type Fact, type FactSheet } from './facts.ts'
 import { renderMarkdown } from '../../renderer/src/lib/markdown.ts'
 import { checkNumbers } from './numberCheck.ts'
-import { fillAbout, fillMaster, fillProfile, nameAt, plainText } from './profile.ts'
+import { fillAbout, fillMaster, fillProfile, nameAt, nameNote, plainText } from './profile.ts'
 
 setLang('de')
 afterEach(() => setLang('de'))
@@ -309,6 +309,17 @@ test('fillMaster replay', () => {
   }
   const early = master(META_NAME, META, '2004-01-01', { replay: true })
   assert.doesNotMatch(JSON.stringify(early.notes), /Meta|Facebook/)
+})
+
+test('a name of digits only is the company number, not a name: no note', () => {
+  for (const replay of [false, true]) {
+    assert.equal(nameNote('0000320193', undefined, at('2026-12-15'), replay), null)
+    assert.equal(nameNote('0000320193', { ...META, formerNames: [] }, at('2026-12-15'), replay), null)
+    assert.ok(!master('0000320193', { ...META, formerNames: [] }, '2026-12-15', { replay }).notes.some((n) => n.startsWith('Name ')))
+    // The name of that day counts, and one with other characters stays.
+    assert.ok(nameNote('0000320193', META, at('2020-03-26'), replay)?.endsWith(': Facebook Inc'))
+    assert.ok(nameNote('PHILLIPS 66', { ...META, formerNames: [] }, at('2026-12-15'), replay)?.endsWith(': PHILLIPS 66'))
+  }
 })
 
 test('plainText', () => {

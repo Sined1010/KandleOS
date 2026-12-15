@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { NewAnalysis, RunRequest } from '../../../../main/analysisRun'
 import type { CoverageRow, MethodId } from '../../../../shared/analysis/coverage'
+import { listBlocked, peersFor, type PeerList } from '../../../../shared/analysis/peerList'
 import { runsInView } from '../../../../shared/analysis/simple'
 import { WATCH_MAX, WATCH_MIN } from '../../../../shared/analysis/watchlist'
 import { locale, msg, t } from '../../../../shared/i18n'
@@ -9,13 +10,14 @@ import { fixed } from '../../lib/format'
 import { IS_MOBILE } from '../../lib/platform'
 import { useStore } from '../../store/useStore'
 import { METHOD, PART } from './labels'
+import PeerPicker from './PeerPicker'
 
 // The rating is the simple part's own run.
-const METHODS: MethodId[] = ['technical', 'risk', 'compare', 'watchlist', 'scenarios', 'profile', 'balance', 'valuation', 'thesis']
+const METHODS: MethodId[] = ['technical', 'risk', 'compare', 'watchlist', 'scenarios', 'profile', 'peers', 'balance', 'valuation', 'thesis']
 // A thesis review checks the report of one of these.
 const REVIEWABLE: MethodId[] = ['technical', 'risk', 'compare', 'scenarios', 'balance', 'valuation']
 // These methods have no tool that fits them.
-const NO_FOLLOW_UP: MethodId[] = ['thesis', 'scenarios', 'watchlist', 'profile', 'balance', 'valuation']
+const NO_FOLLOW_UP: MethodId[] = ['thesis', 'scenarios', 'watchlist', 'profile', 'peers', 'balance', 'valuation']
 const STATE: Record<CoverageRow['state'], [string, string]> = {
   full: [msg('vorhanden'), 'text-up'],
   partial: [msg('teilweise'), 'text-amber-300'],
@@ -43,6 +45,8 @@ export default function MoreAnalyses({ symbol, running, test, onTest, onRun, onS
   const [others, setOthers] = useState('')
   const [folderId, setFolderId] = useState('')
   const [rows, setRows] = useState<CoverageRow[]>([])
+  // The picker's list; it knows the value it was made for, so a list of another value is never used.
+  const [peerList, setPeerList] = useState<PeerList | null>(null)
   const [sourceId, setSourceId] = useState<string | null>(null)
   const [saved, setSaved] = useState<NewAnalysis[]>([])
   const [folderRuns, setFolderRuns] = useState<NewAnalysis[]>([])
@@ -101,7 +105,7 @@ export default function MoreAnalyses({ symbol, running, test, onTest, onRun, onS
   const reviewable = saved.filter((a) => a.raw && REVIEWABLE.includes(a.method))
   const needsSource = method === 'thesis' && !reviewable.some((a) => a.id === sourceId)
   const noScenarios = pcOnly && method === 'scenarios'
-  const blocked = running || noScenarios || (method === 'compare' && symbols.length < 2) || (method === 'watchlist' && (!folder || symbols.length < WATCH_MIN || symbols.length > WATCH_MAX)) || needsSource
+  const blocked = running || noScenarios || (method === 'compare' && symbols.length < 2) || (method === 'watchlist' && (!folder || symbols.length < WATCH_MIN || symbols.length > WATCH_MAX)) || needsSource || (method === 'peers' && listBlocked(peerList, symbol))
   const shownFolderRuns = runsInView(folderRuns, replayTime).listed
   const start = () => {
     if (method === 'watchlist' && folder) before.current = { folder: folder.id, ids: new Set(folderRuns.map((a) => a.id)) }
@@ -110,7 +114,8 @@ export default function MoreAnalyses({ symbol, running, test, onTest, onRun, onS
         method,
         symbols,
         ...(method === 'thesis' && sourceId ? { sourceId } : {}),
-        ...(method === 'watchlist' && folder ? { folderId: folder.id } : {})
+        ...(method === 'watchlist' && folder ? { folderId: folder.id } : {}),
+        ...(method === 'peers' && peersFor(peerList, symbol) ? { peers: peersFor(peerList, symbol) } : {})
       },
       method === 'watchlist' ? folderRuns : saved
     )
@@ -148,6 +153,7 @@ export default function MoreAnalyses({ symbol, running, test, onTest, onRun, onS
           {symbols.length < WATCH_MIN && <p className="text-muted">{t('Mindestens {n} Werte nötig', { n: fixed(WATCH_MIN, 0) })}</p>}
         </>
       )}
+      {method === 'peers' && <PeerPicker symbol={symbol} asOf={asOf} asOfDay={asOfDay} disabled={running} list={peerList} onList={setPeerList} />}
       {method === 'thesis' && (
         <div className="flex flex-wrap gap-1" role="radiogroup" aria-label={t('Thesen-Prüfung')}>
           {reviewable.length === 0 && <p className="text-muted">{t('Erst eine Analyse dieses Werts erstellen')}</p>}

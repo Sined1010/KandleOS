@@ -127,6 +127,27 @@ function ltdNoncurrent(f: Fundamentals, r: Reader, end?: string): number {
   return Math.max(0, v - std!.value)
 }
 
+/** All debt minus cash and securities at a year end; null when neither debt figure is reported, NaN (noted in `r`) without cash. */
+function netDebtWith(f: Fundamentals, r: Reader, y: string): number | null {
+  const ltd = atYear(f, 'longTermDebt', y)
+  const std = atYear(f, 'shortTermDebt', y)
+  if (!ltd && !std) return null
+  // Only where LongTermDebt or IFRS Borrowings holds the current part would a current debt tag add it a second time.
+  if (ltd?.tag === 'LongTermDebt' && ltd.includesCurrent === undefined) r.subs.add(sub('longTermDebt', UNSURE))
+  const dup = ltd?.includesCurrent === true && currentTag(std?.tag)
+  return r.opt('longTermDebt', y) + (dup ? 0 : r.opt('shortTermDebt', y)) - r.get('cash', y) - r.opt('securities', y)
+}
+/** Net debt at a year end, or null when debt or cash is not reported: never zero for a missing figure. */
+export function netDebtOf(f: Fundamentals, y: string): number | null {
+  const r = reader(f, false)
+  const net = netDebtWith(f, r, y)
+  return r.miss.size ? null : net
+}
+
+/** The one debt figure netDebtOf counts as zero because only the other one is reported. */
+export const zeroDebt = (f: Fundamentals, y: string): Concept | null =>
+  !atYear(f, 'longTermDebt', y) ? 'longTermDebt' : !atYear(f, 'shortTermDebt', y) && atYear(f, 'longTermDebt', y)?.includesCurrent !== true ? 'shortTermDebt' : null
+
 /** The prior year end about one year back, never the one before by position (a 10-KT or a missing year would pair wrongly). */
 const priorYear = (f: Fundamentals, y?: string): { p: string } | Extract<Score, { missing: Concept[] }> => {
   const p = y && back(f, y, 1)
@@ -318,19 +339,15 @@ export function fillBalance(s: FactSheet, f: Fundamentals, cap: MarketCap | Gap,
   }
   const netDebt = t('Nettoschulden zu EBITDA')
   // Only one of the two debt figures is reported: the other counts as zero, and the sheet says so in words (design §2).
-  const zero = !atYear(f, 'longTermDebt', y)
+  const none = zeroDebt(f, y)
+  const zero = none === 'longTermDebt'
     ? t('{label}: im Bericht vom {date} keine langfristigen Schulden ausgewiesen, als null gerechnet', { label: netDebt, date: annual.filed })
-    : !atYear(f, 'shortTermDebt', y) && atYear(f, 'longTermDebt', y)?.includesCurrent !== true
+    : none
       ? t('{label}: im Bericht vom {date} keine kurzfristigen Schulden ausgewiesen, als null gerechnet', { label: netDebt, date: annual.filed })
       : null
   const nd = ratio(netDebt, 'ratio', (r) => {
-    if (!atYear(f, 'longTermDebt', y) && !atYear(f, 'shortTermDebt', y)) return t('Schulden nicht gemeldet')
-    const ltd = atYear(f, 'longTermDebt', y)
-    const std = atYear(f, 'shortTermDebt', y)
-    // Only where LongTermDebt or IFRS Borrowings holds the current part would a current debt tag add it a second time.
-    if (ltd?.tag === 'LongTermDebt' && ltd.includesCurrent === undefined) r.subs.add(sub('longTermDebt', UNSURE))
-    const dup = ltd?.includesCurrent === true && currentTag(std?.tag)
-    const net = r.opt('longTermDebt', y) + (dup ? 0 : r.opt('shortTermDebt', y)) - r.get('cash', y) - r.opt('securities', y)
+    const net = netDebtWith(f, r, y)
+    if (net === null) return t('Schulden nicht gemeldet')
     const ebitda = r.get('operatingIncome', y) + r.get('da', y)
     return ebitda > 0 ? net / ebitda : t('EBITDA nicht positiv')
   })

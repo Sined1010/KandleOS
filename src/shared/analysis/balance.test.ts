@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { getLang, setLang } from '../i18n.ts'
 import { STOCKS } from '../sec/concepts.ts'
 import { normalize, type Concept, type Fundamentals, type SecValue } from '../sec/normalize.ts'
-import { altman, beneish, fillBalance, fillBalanceShort, piotroski, type Score } from './balance.ts'
+import { altman, beneish, fillBalance, fillBalanceShort, netDebtOf, piotroski, type Score } from './balance.ts'
 import { ALLOWED, checkNumbers } from './numberCheck.ts'
 import { newSheet } from './facts.ts'
 import type { MarketCap } from './marketCap.ts'
@@ -594,4 +594,15 @@ test("Z′ zones 1.23 / 2.90 and its label", () => {
   for (const l of [label, 'Altman Z mit Buchwert: Gefahrenzone unter', 'Altman Z mit Buchwert: sichere Zone ab']) assert.ok(!/\d/.test(l), l)
   // Without the ADR flag a manufacturer without a market value still has no score.
   assert.ok('missing' in altman(fund(alt), adr))
+})
+
+test('netDebtOf: the current part counts once (HPE), missing debt or cash is null, never zero', () => {
+  const only = (rows: Partial<Record<Concept, Row>>) => netDebtOf(fund(rows), Y1)
+  const total = { tag: 'LongTermDebt', includes: true }
+  const part = { tag: 'LongTermDebtCurrent' }
+  assert.equal(only({ longTermDebt: [0, 300, total], shortTermDebt: [0, 50, part], cash: [0, 100] }), 200)
+  assert.equal(only({ longTermDebt: [0, 250, { ...total, includes: false }], shortTermDebt: [0, 50, part], cash: [0, 100], securities: [0, 30] }), 170)
+  assert.equal(only({ shortTermDebt: [0, 50], cash: [0, 100] }), -50)
+  assert.equal(only({ cash: [0, 100] }), null)
+  assert.equal(only({ longTermDebt: [0, 250] }), null)
 })

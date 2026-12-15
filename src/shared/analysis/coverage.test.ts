@@ -63,7 +63,8 @@ test('coverage of scenarios without model says why', () => {
 })
 
 test('rating covers all parts', () => {
-  assert.deepEqual(coverageOf('rating', ['AAPL'], ctx).map((r) => r.part), ['candles', 'benchmark', 'events', 'riskFree', 'company', 'description', 'forecast'])
+  assert.deepEqual(coverageOf('rating', ['AAPL'], ctx).map((r) => r.part), ['candles', 'benchmark', 'events', 'riskFree', 'company', 'peers', 'description', 'forecast'])
+  assert.ok(!coverageOf('rating', ['BTCUSDT'], ctx).some((r) => r.part === 'peers'))
   assert.deepEqual(coverageOf('thesis', ['AAPL'], ctx), [])
 })
 
@@ -122,6 +123,12 @@ test('company data: only for US filers, a row for the balance check, the valuati
   assert.deepEqual(sap, { part: 'company', state: 'partial', reason: 'Firmendaten nur bei Firmen mit SEC-Meldung (z. B. SAP, ASML)' })
   assert.equal(coverageOf('rating', ['MSFT'], ctx).find((r) => r.part === 'company')?.state, 'full')
   assert.equal(coverageOf('rating', ['BTCUSDT'], ctx).find((r) => r.part === 'company')?.state, 'none')
+  // Similar companies stand or fall with the firm's own company data.
+  for (const symbol of ['MSFT', 'SAP.DE', 'BTCUSDT']) {
+    const rows = coverageOf('peers', [symbol], ctx)
+    assert.deepEqual(rows.map((r) => r.part), ['candles', 'company', 'peers'])
+    assert.deepEqual({ ...rows[2], part: 'company' }, rows[1])
+  }
 })
 
 test('description: only with Yahoo as the price source of the value, and never for a past cut-off', () => {

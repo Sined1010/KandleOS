@@ -224,3 +224,15 @@ test('importBatch takes a rating with the portrait parts and a portrait run with
   assert.deepEqual(r, { kept: [e.id, '2026-01-01_2'], refused: ['2026-01-01_3'], lines: 1 })
   assert.equal(files.test.text(), JSON.stringify({ entry: e }) + '\n')
 })
+
+test('importBatch and merge take a rating with the part sec-peers', async () => {
+  const e = entry(1, { basis: { methods: ['technical', 'risk', 'scenarios'], parts: ['candles', 'fundamentals', 'sec-peers'], version: 2 } })
+  const { io, files } = fakeIo()
+  const text = JSON.stringify({ entry: e })
+  const list = run('2026-01-01_2', { method: 'peers', sheet: { method: 'peers', lang: 'de', notes: [], facts: [], gaps: [] } })
+  assert.deepEqual(await importBatch({ runs: [ratingOf(e), list], books: { test: text } }, io, NOW), { kept: [e.id, list.id], refused: [], lines: 1 })
+  assert.equal(files.test.text(), text + '\n')
+  const other = fakeIo().io.book('test')
+  await other.merge(text, 'test')
+  assert.deepEqual((await other.read()).entries, [e])
+})

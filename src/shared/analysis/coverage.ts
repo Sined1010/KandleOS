@@ -4,8 +4,8 @@ import { t } from '../i18n.ts'
 import { alpacaKnows, cryptoQuoteAsset, isCrypto, stockRoute, type StockSource } from '../types.ts'
 import { rateCurrency } from './rateCurrency.ts'
 
-export type MethodId = 'technical' | 'risk' | 'compare' | 'watchlist' | 'scenarios' | 'rating' | 'thesis' | 'balance' | 'valuation' | 'profile'
-export type CoverageRow = { part: 'candles' | 'benchmark' | 'events' | 'riskFree' | 'forecast' | 'company' | 'description'; symbol?: string; state: 'full' | 'partial' | 'none'; reason?: string }
+export type MethodId = 'technical' | 'risk' | 'compare' | 'watchlist' | 'scenarios' | 'rating' | 'thesis' | 'balance' | 'valuation' | 'profile' | 'peers'
+export type CoverageRow = { part: 'candles' | 'benchmark' | 'events' | 'riskFree' | 'forecast' | 'company' | 'peers' | 'description'; symbol?: string; state: 'full' | 'partial' | 'none'; reason?: string }
 export type SourceChoice = { source: StockSource | null; yahooExtra: boolean }
 
 const GERMAN = /\.(DE|F)$/
@@ -64,6 +64,8 @@ export function coverageOf(method: MethodId, symbols: string[], ctx: SourceChoic
       : { part: 'company', state: 'none', reason: t('Firmendaten nur für Firmen mit US-Börsenmeldung (SEC)') }
   // The balance-sheet check compares with nothing.
   if (method === 'balance') return [...rows, company]
+  const peers: CoverageRow = { ...company, part: 'peers' }
+  if (method === 'peers') return [...rows, company, peers]
   // A set cut-off is a replay, also one of today: the run leaves the description out then.
   const description: CoverageRow =
     company.state === 'none'
@@ -103,5 +105,5 @@ export function coverageOf(method: MethodId, symbols: string[], ctx: SourceChoic
   rows.push(events)
   // Without the candles' currency: the symbol decides, as in the run when the source gives none.
   rows.push(rateCurrency(s) ? { part: 'riskFree', state: 'full' } : { part: 'riskFree', state: 'none', reason: t('Kein Zins in dieser Währung') })
-  return method === 'rating' ? [...rows, company, ...(secEligible(s) ? [description] : []), forecast] : rows
+  return method === 'rating' ? [...rows, company, ...(secEligible(s) ? [peers, description] : []), forecast] : rows
 }

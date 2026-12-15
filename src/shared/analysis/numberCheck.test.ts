@@ -1,7 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { ALLOWED, checkNumbers, parseNumber } from './numberCheck.ts'
-import type { Fact } from './facts.ts'
+import { addFact, newSheet, type Fact } from './facts.ts'
+import { METRICS } from './peers.ts'
+import { EN } from '../i18n-en.ts'
+import { setLang } from '../i18n.ts'
 
 const fact = (id: number, value: number, unit: Fact['unit'] = 'pct'): Fact => ({ id, label: 'f' + id, value, unit, text: '', source: 's', date: '2026-12-10' })
 const facts = [fact(1, 1234.5, 'price'), fact(3, 12.34), fact(4, 42.0), fact(5, 63.2, 'ratio'), fact(7, 3.1)]
@@ -575,4 +578,366 @@ test('every score name: bare figure marked, with id not, in German and English',
     const r = checkNumbers(text, [...sheet, fact(9, 7, 'count')], lang, ALLOWED.risk.concat(70))
     assert.equal(r.untagged, 0, text)
   }
+})
+
+// [2] place 1 of 5 and [12] place 7 of 9, built as the sheet builds them; [11] is an ordinary figure, [4] the F-Score.
+const rankFacts = (lang: 'de' | 'en'): Fact[] => {
+  setLang(lang)
+  const s = newSheet('rating', ['AAPL'], 0, lang)
+  const base = { label: 'KGV, Platz', unit: 'count', source: 's', date: '2026-12-14' } as const
+  const first = addFact(s, { ...base, value: 1, total: 5, part: lang === 'de' ? 'oberes Viertel' : EN['oberes Viertel'] })
+  const seventh = addFact(s, { ...base, value: 7, total: 9, part: lang === 'de' ? 'mittlere Hälfte' : EN['mittlere Hälfte'] })
+  setLang('en')
+  return [{ ...first!, id: 2 }, { ...seventh!, id: 12 }, fact(11, 28.4, 'ratio'), { ...fact(4, 7, 'count'), label: 'Piotroski F-Score' }, fact(13, 7.9), fact(15, 8, 'count'), fact(16, 5.5)]
+}
+const RANKS = { de: rankFacts('de'), en: rankFacts('en') }
+const marks = (text: string, lang: 'de' | 'en', allowed: readonly number[] = ALLOWED.rating) => {
+  const r = checkNumbers(text, RANKS[lang], lang, allowed)
+  return [r.untagged, r.mismatched]
+}
+
+test('a rank with the id of its fact passes', () => {
+  for (const text of [
+    'Platz 7 von 9 [12].',
+    'Platz 7 [12] von 9.',
+    'Platz 7 [12] von 9 Firmen.',
+    'auf Platz 7 von insgesamt 9 Firmen [12].',
+    'auf dem 7. Platz von 9 [12].',
+    'Rang 7 unter 9 Firmen [12].',
+    'Rang 7 unter ihren 9 Vergleichsfirmen [12].',
+    'Platz 7 unter seinen 9 Konkurrenten [12].',
+    'Platz 7 (von 9) [12].',
+    'Platz 7 [12] (von 9).',
+    'Platz 7 von den 9 Firmen ([12]).',
+    'Platz 7/9 [12].',
+    '**Platz 7 von 9** [12]',
+    '**7 von 9** [12] beim KGV',
+    'Platz **7** von **9** [12]',
+    '| KGV | 28,4 [11] | 7 von 9 [12] |',
+    'Platz 7 [12].',
+    'Platz 7 [12] von 9 beim KGV [11].',
+    'Platz 7 von 9 [12], zuvor 28,4 [11].',
+    'Platz 7 von 9 [12] und Platz 1 von 5 [2].',
+    'Platz 7 von 9 [11, 12].',
+    `Platz ${RANKS.de[0].text} [2].`,
+    `${RANKS.de[0].text} [2].`,
+    `KGV, Platz (höchster Wert zuerst): ${RANKS.de[1].text} [12]`,
+    'Platz 1 von 5 (oberes Viertel) [2].',
+    'Platz 1 von 5 (oberes Viertel [2]).',
+    'Platz 1 von 5 – oberes Viertel [2].',
+    'Platz 1 von 5 Firmen, oberes Viertel [2].',
+    'Platz 1 von 5 im oberen Viertel [2].',
+    'Platz 7 von 9 in der mittleren Hälfte [12].'
+  ])
+    assert.deepEqual(marks(text, 'de'), [0, 0], text)
+  for (const text of [
+    'rank 7 of 9 [12].',
+    '7th of 9 [12].',
+    'It ranks 7th out of 9 companies [12].',
+    'rank 7 [12] of 9.',
+    'in 7th place among the 9 companies [12].',
+    'ranked 7th [12].',
+    'Ranked 7th among its 9 peers [12].',
+    `rank ${RANKS.en[0].text} [2].`,
+    `${RANKS.en[0].text} [2].`,
+    `PE, rank (highest value first): ${RANKS.en[1].text} [12]`,
+    'rank 1 of 5 (top quarter) [2].',
+    'Rank 1 of 5 companies, in the top quarter [2].'
+  ])
+    assert.deepEqual(marks(text, 'en'), [0, 0], text)
+  for (const [part, en] of [['unteres Viertel', 'bottom quarter'], ['mittlere Hälfte', 'middle half'], ['oberes Viertel', 'top quarter']] as const) {
+    assert.equal(EN[part], en)
+    assert.deepEqual([marks(`1 von 5, ${part} [2]`, 'de'), marks(`1 of 5, ${en} [2]`, 'en')], [[0, 0], [0, 0]], part)
+  }
+})
+
+test('a rank with a wrong figure or a wrong id gets exactly one mark, at the id', () => {
+  for (const [text, lang] of [
+    ['Platz 6 von 9 [12].', 'de'],
+    ['Platz 7 von 10 [12].', 'de'],
+    ['Platz 7 [12] von 10.', 'de'],
+    ['Platz 6 [12] von 9.', 'de'],
+    ['Platz 9 [12].', 'de'],
+    ['Platz 9 von 7 [12].', 'de'],
+    ['7 von 90 [12].', 'de'],
+    ['17 von 9 [12].', 'de'],
+    ['| 6 von 9 [12] |', 'de'],
+    ['**6 von 9** [12]', 'de'],
+    ['auf dem 6. Platz von 9 [12].', 'de'],
+    ['Platz 7 von 9 [2].', 'de'],
+    ['Platz 7 von 9 [11].', 'de'],
+    ['Platz 7 [11] von 9.', 'de'],
+    ['Platz 28 [11].', 'de'],
+    ['Platz 7 von 9 Firmen [99].', 'de'],
+    ['Platz 7 von 9 [12, 99].', 'de'],
+    ['Platz 1 von 6 (oberes Viertel) [2].', 'de'],
+    ['2 von 5, oberes Viertel [2].', 'de'],
+    ['Platz 1 von 5, oberes Viertel [12].', 'de'],
+    ['Platz 1 von 5 (oberes Viertel) [99].', 'de'],
+    ['6th of 9 [12].', 'en'],
+    ['ranked 6th [12].', 'en'],
+    ['It is 6th [12].', 'en'],
+    ['rank 2 of 5, top quarter [2].', 'en'],
+    ['1 of 6, top quarter [2].', 'en'],
+    ['rank 1 of 5 (top quarter) [12].', 'en']
+  ] as const) {
+    assert.deepEqual(marks(text, lang), [0, 1], text)
+    assert.match(checkNumbers(text, RANKS[lang], lang).text, /\d≠\]/, text)
+  }
+})
+
+test('a rank without an id gets one mark, also where its figures are allowed', () => {
+  for (const [text, want, lang] of [
+    ['Platz 1 von 5.', 'Platz 1 von 5 [?].', 'de'],
+    ['Platz 1.', 'Platz 1 [?].', 'de'],
+    ['Platz 7 von 9 Firmen.', 'Platz 7 von 9 [?] Firmen.', 'de'],
+    ['Platz 1 von 5, oberes Viertel.', 'Platz 1 von 5 [?], oberes Viertel.', 'de'],
+    ['auf dem 1. Platz von 5 Firmen.', 'auf dem 1. Platz von 5 [?] Firmen.', 'de'],
+    ['auf dem 1. Platz.', 'auf dem 1. Platz [?].', 'de'],
+    ['KGV, Platz (höchster Wert zuerst): 1 von 5', 'KGV, Platz (höchster Wert zuerst): 1 von 5 [?]', 'de'],
+    ['| **Rang** | 1 von 5 |', '| **Rang** | 1 von 5 [?] |', 'de'],
+    ['1. Platz 1 von 5 beim KGV', '1. Platz 1 von 5 [?] beim KGV', 'de'],
+    ['place 1 of 5.', 'place 1 of 5 [?].', 'en'],
+    ['It ranks 1st of 5.', 'It ranks 1st of 5 [?].', 'en'],
+    ['the 1st of 5 companies', 'the 1st of 5 [?] companies', 'en'],
+    ['in 1st place', 'in 1st place [?]', 'en'],
+    ['It ranks 7th.', 'It ranks 7th [?].', 'en'],
+    ['It is ranked 1st by margin.', 'It is ranked 1st [?] by margin.', 'en'],
+    ['Cheap, ranking 1 of 5 on the PE.', 'Cheap, ranking 1 of 5 [?] on the PE.', 'en'],
+    ['It is 1st of 5 this year.', 'It is 1st of 5 [?] this year.', 'en'],
+    // The id of the next sentence is not the rank's.
+    ['Die Firma liegt auf Platz 1. Die Marge [16] steigt.', 'Die Firma liegt auf Platz 1 [?]. Die Marge [16] steigt.', 'de'],
+    ['Platz 7. Das KGV [12] ist hoch.', 'Platz 7 [?]. Das KGV [12] ist hoch.', 'de'],
+    ['It ranks 1. The margin [16] rises.', 'It ranks 1 [?]. The margin [16] rises.', 'en'],
+    ['It ranks 7. The PE [12] is high.', 'It ranks 7 [?]. The PE [12] is high.', 'en']
+  ] as const) {
+    const r = checkNumbers(text, RANKS[lang], lang, ALLOWED.rating)
+    assert.deepEqual([r.text, r.untagged, r.mismatched], [want, 1, 0])
+  }
+  assert.deepEqual(marks('Platz 2 im Vergleich.', 'de', ALLOWED.compare), [1, 0])
+})
+
+test('on a sheet without a rank fact, ranks are read as before: a comparison gives its orders without ids', () => {
+  const plain = [fact(11, 28.4, 'ratio')]
+  for (const [text, want, lang, allowed] of [
+    ['Platz 2 im Vergleich.', 'Platz 2 im Vergleich.', 'de', ALLOWED.compare],
+    ['rank 2 of 4.', 'rank 2 of 4.', 'en', ALLOWED.compare],
+    ['It ranks 6th [11].', 'It ranks 6th [11].', 'en', ALLOWED.compare],
+    ['Platz 1 von 5.', 'Platz 1 von 5.', 'de', ALLOWED.rating],
+    ['auf dem 1. Platz von 5 Firmen.', 'auf dem 1. Platz von 5 Firmen.', 'de', ALLOWED.rating],
+    ['the 1st of 5 companies', 'the 1st of 5 companies', 'en', ALLOWED.rating],
+    ['Platz 28 [11].', 'Platz 28 [11].', 'de', ALLOWED.rating],
+    ['Platz 2 [11].', 'Platz 2 [11≠].', 'de', ALLOWED.compare],
+    ['Platz 7 von 9 Firmen.', 'Platz 7 [?] von 9 [?] Firmen.', 'de', ALLOWED.compare],
+    ['Platz 7 von 9 [11].', 'Platz 7 [?] von 9 [11≠].', 'de', ALLOWED.rating]
+  ] as const)
+    assert.equal(checkNumbers(text, plain, lang, allowed).text, want)
+  for (const [text, lang] of [['Platz 2 im Vergleich.', 'de'], ['rank 2 of 4.', 'en'], ['Platz 1 von 5.', 'de'], ['auf dem 1. Platz von 5 Firmen.', 'de'], ['the 1st of 5 companies', 'en'], ['Platz 7 von 9 Firmen.', 'de']] as const)
+    assert.deepEqual(marks(text, lang, ALLOWED.compare), [1, 0], text)
+})
+
+// Sentences of real reports; each [n] there is the place's own fact.
+const REAL: [text: string, lang: 'de' | 'en', place: number, total: number, id: number, other?: Fact][] = [
+  ['- Im Ranking steht Apple an **Platz 4 von 5**, also in der mittleren Hälfte des Bereichs [8].', 'de', 4, 5, 8],
+  ['- In der Rangliste ist Apple auf **Platz 2 von 5** – die zweite höchste operative Marge unter den Vergleichsfirmen [10].', 'de', 2, 5, 10],
+  ['  Das Unternehmen belegt Platz 1 von 6 und befindet sich damit im oberen Viertel der Gruppe [5].', 'de', 1, 6, 5],
+  ['  Das Unternehmen belegt Platz 4 von 5 und liegt damit in der mittleren Hälfte der Vergleichsgruppe [7].', 'de', 4, 5, 7],
+  ['Der Unternehmenswert zu Umsatz beträgt 44,60 [2] und liegt damit an **Platz 1 von 10**, das oberste Viertel der Vergleichsgruppe [3].', 'de', 1, 10, 3, fact(2, 44.6, 'ratio')],
+  ['In comparison it ranks 3 of 5 among its peers, placing it in the middle half of the group [2].', 'en', 3, 5, 2],
+  ['Its EV/Revenue equals 13.73 [4] and is ranked 3 of 6, again in the middle half [5].', 'en', 3, 6, 5, fact(4, 13.73, 'ratio')],
+  ['The price fell and is ranked 6 of 6, in the bottom quarter of its peers [14].', 'en', 6, 6, 14]
+]
+
+test('the id of a place later in the same sentence clears it when both figures fit', () => {
+  for (const [text, lang, place, total, id, other] of REAL) {
+    const run = (p: number, t: number) => checkNumbers(text, [{ ...fact(id, p, 'count'), total: t }, ...(other ? [other] : [])], lang)
+    assert.deepEqual(run(place, total), { text, untagged: 0, mismatched: 0 })
+    // A place or a total the fact does not have: one mark at the place, none at the id.
+    const marked = text.replace(/(?:Platz|ranks|ranked) \d+ (?:von|of) \d+/, '$& [?]')
+    for (const [p, t] of [[place + 1, total + 1], [place, total + 1]]) assert.deepEqual(run(p, t), { text: marked, untagged: 1, mismatched: 0 })
+  }
+})
+
+test('a place without an id in its own sentence stays marked', () => {
+  const six: Fact[] = [[2, 1, 6], [5, 6, 8], [10, 2, 6]].map(([id, place, total]) => ({ ...fact(id, place, 'count'), total }))
+  for (const [text, lang] of [
+    ['KO verzeichnet ein moderates Umsatzwachstum (Platz 6/8 [?]).', 'de'],
+    ['AMZN ist mit Platz 2 von 6 [?] in der mittleren Hälfte der Vergleichsgruppe.', 'de'],
+    ['Bei einigen Größen wie dem Unternehmenswert-zu-Umsatz (Platz 1 von 6 [?]) erreicht AAPL die höchste Position, während es bei anderen in der mittleren Hälfte liegt.', 'de'],
+    // The id stands behind the end of the sentence, the line or the table cell, or behind another figure.
+    ...['. Die Marge ist hoch', '! Die Marge ist hoch', '? Die Marge ist hoch', '; die Marge ist hoch', ', und zwar:\n- die Marge', '\nDie Marge ist hoch', ' | die Marge', ', nach 5 Tagen also hoch', ', beim KGV.Die Marge ist hoch', '… Die Marge der Gruppe ist hoch'].map((x) => [`Platz 1 von 6 [?]${x} [2].`, 'de'] as const),
+    ...['. The margin is high', '; the margin is high', ' by the PE.The margin is high', '… The margin of the group is high', ', namely:\n- the margin', ' | the margin'].map((x) => [`It ranks 1 of 6 [?]${x} [2].`, 'en'] as const)
+  ] as const)
+    assert.deepEqual(checkNumbers(text.replace(' [?]', ''), six, lang), { text, untagged: 1, mismatched: 0 })
+  // A colon within the line and the dot of a ticker end no sentence; only the first id counts.
+  for (const text of ['Platz 1 von 6: das heißt, der höchste Wert der ganzen Gruppe [2].', 'Platz 1 von 6, womit SAP.DE in der Gruppe ganz vorn liegt [2].', 'Platz 1 von 6 vor BRK.B, BP.L und anderen großen Firmen [2].']) assert.deepEqual(checkNumbers(text, six, 'de'), { text, untagged: 0, mismatched: 0 })
+  assert.equal(checkNumbers('Platz 1 von 6, also ganz vorn beim Wachstum [10] und beim Wert [2].', six, 'de').untagged, 1)
+})
+
+test('a hostile long line with a place is checked at once', () => {
+  for (const x of [' ', ' a', ', ', ': ', ' (', '*', ' -', ' **a**', ', im oberen Viertel']) {
+    const line = 'Platz 7 von 9' + x.repeat(20000 / x.length)
+    const start = performance.now()
+    marks(line, 'de')
+    assert.ok(performance.now() - start < 100, JSON.stringify(x))
+  }
+})
+
+test('an id some words after a whole rank clears it only when both figures fit', () => {
+  for (const [text, want, lang] of [
+    ['Platz 7 von 9 Firmen beim KGV [12].', [0, 0], 'de'],
+    ['Platz 7 von 9 Firmen der Branche beim Verhältnis von Kurs zu Gewinn [12].', [0, 0], 'de'],
+    ['auf dem 7. Platz von 9 Firmen beim Verhältnis von Kurs zu Gewinn [12].', [0, 0], 'de'],
+    ['7 von 9 Firmen beim KGV [12].', [0, 0], 'de'],
+    ['Platz 1 von 5 Firmen beim KGV und damit oberes Viertel [2].', [0, 0], 'de'],
+    ['rank 7 of 9 compared companies by operating margin [12].', [0, 0], 'en'],
+    ['It ranks 7th of 9 companies by growth [12].', [0, 0], 'en'],
+    ['Platz 7 von 9 beim **KGV** [12].', [0, 0], 'de'],
+    ['Platz 7 von 9 **Firmen** beim **KGV (letztes Jahr)** [12].', [0, 0], 'de'],
+    ['Platz 6 von 9 Firmen beim **KGV** [12].', [1, 0], 'de'],
+    // Wrong place, wrong total, the id of an ordinary fact.
+    ['Platz 6 von 9 Firmen beim KGV [12].', [1, 0], 'de'],
+    ['Platz 7 von 10 Firmen beim KGV [12].', [1, 0], 'de'],
+    ['Platz 7 von 9 Firmen beim KGV [11].', [1, 0], 'de'],
+    ['rank 6 of 9 compared companies by operating margin [12].', [1, 0], 'en'],
+    ['It ranks 6th of 9 companies by growth [12].', [1, 0], 'en'],
+    ['rank 7 of 10 compared companies by operating margin [12].', [1, 0], 'en'],
+    ['rank 7 of 9 compared companies by operating margin [11].', [1, 0], 'en'],
+    // Without a rank word or ordinal: the old rules.
+    ['6 von 9 Firmen beim KGV [12].', [2, 0], 'de'],
+    // There a comma stops the search: the id may belong to another figure. With a rank word or an ordinal it does not.
+    ['Der F-Score liegt bei soliden und guten 7 von 9, das KGV im oberen Bereich der Gruppe [12].', [2, 0], 'de'],
+    ['The F-Score shows a solid and good 7 of 9, the PE in the upper range of the group [12].', [2, 0], 'en'],
+    ['auf dem 7. Platz von 9 Firmen, also im Mittelfeld der Gruppe [12].', [0, 0], 'de'],
+    ['It is 7th of 9 companies, in the middle of the whole group [12].', [0, 0], 'en'],
+    // A figure, a clause end or another count in between.
+    ['Platz 7 von 9 Firmen mit 28,4 [11] beim KGV [12].', [1, 0], 'de'],
+    ['Platz 7 von 9 Firmen; beim KGV aber hoch [12].', [1, 0], 'de'],
+    ['Platz 7 von 9 Firmen, beim KGV aber hoch [12].', [0, 0], 'de'],
+    ['Rank 7 of 9 companies. The margin is high [12].', [1, 0], 'en'],
+    ['Platz 7 von 9 Punkten beim KGV [12].', [1, 0], 'de'],
+    // The longer distance needs the total.
+    ['Platz 7 der Firmen beim KGV [12].', [1, 0], 'de'],
+    // Two words or the quarter phrase: still one mark at the id.
+    ['Platz 6 von 9 beim KGV [12].', [0, 1], 'de'],
+    ['Platz 2 von 5 Firmen im oberen Viertel [2].', [0, 1], 'de'],
+    ['Platz 7 [12] von 9 Firmen im Vergleich beim KGV [11].', [0, 0], 'de']
+  ] as const)
+    assert.deepEqual(marks(text, lang), want, text)
+})
+
+test('a long report full of bold words is checked at once', () => {
+  const start = performance.now()
+  marks('7 von 9 a** **b** **c** **d** **e** **f** **g** **h** **i '.repeat(100), 'de')
+  assert.ok(performance.now() - start < 2000) // was about 250 ms per phrase
+})
+
+test('every metric label of the peer sheet may stand between a rank and its id', () => {
+  for (const { label } of Object.values(METRICS))
+    for (const [text, lang] of [
+      [`Platz 7 von 9 Firmen bei ${label} [12].`, 'de'],
+      [`Platz 7 von 9 bei der ${label} [12].`, 'de'],
+      [`rank 7 of 9 companies by ${EN[label]} [12].`, 'en'],
+      [`rank 7 of 9 by the ${EN[label]} [12].`, 'en']
+    ] as const) {
+      assert.deepEqual(marks(text, lang), [0, 0], text)
+      assert.deepEqual(marks(text.replace('7', '6'), lang), [1, 0], text)
+      assert.deepEqual(marks(text.replace('12', '11'), lang), [1, 0], text)
+    }
+})
+
+test('what only looks like a rank is checked as before', () => {
+  for (const [text, lang, want] of [
+    ['F-Score 7 von 9 Punkten [4].', 'de', [0, 0]],
+    ['The F-Score is 7 out of 9 [4].', 'en', [0, 0]],
+    // The right figures with the rank's id are still no F-Score.
+    ['Der F-Score liegt bei 7 von 9 [12].', 'de', [1, 1]],
+    ['in 7 von 9 Jahren [12].', 'de', [1, 0]],
+    ['in 7 of the last 9 quarters [12].', 'en', [2, 0]],
+    ['7 von 9 Quartalen [12].', 'de', [2, 0]],
+    ['in 7 von 9 letzten Jahren [12].', 'de', [2, 0]],
+    ['in 7 von 9 **Jahren** [12].', 'de', [2, 0]],
+    ['7 von 9 möglichen Punkten [12].', 'de', [0, 0]],
+    ['in 3 von 5 Jahren.', 'de', [1, 0]],
+    ['an 5 von 20 Handelstagen.', 'de', [0, 0]],
+    ['von 3,1 % auf 7,9 % [13].', 'de', [1, 0]],
+    ['von 3,1 % auf 7,9 % [12].', 'de', [1, 1]],
+    ['3 bis 5 von 9 [12].', 'de', [1, 1]],
+    ['3 bis 7 von 9 [12].', 'de', [2, 1]],
+    ['Platz 3-7 von 9 [12].', 'de', [2, 1]],
+    ['28,7 von 9 [12].', 'de', [1, 1]],
+    ['7 von 9,5 % [12].', 'de', [1, 1]],
+    ['KGV 28,4 [12].', 'de', [0, 1]],
+    ['KGV 28,4 [11] und 12 Firmen [12].', 'de', [1, 0]],
+    ['1. Platz zwei beim KGV', 'de', [0, 0]],
+    ['Stand 14. Dezember [12].', 'de', [0, 0]],
+    ['1. Umsatzwachstum [12]', 'de', [0, 0]],
+    ['As of December 14th [12].', 'en', [0, 0]],
+    ['Das Treffen fand am 1. statt. Von 5 Firmen fehlt der Wert.', 'de', [0, 0]],
+    ['The split took place 5 times.', 'en', [0, 0]],
+    ['The firm placed 8 [15] orders.', 'en', [0, 0]],
+    ['on the 1st of 12 months', 'en', [0, 0]],
+    ['the 1st of 5 steps', 'en', [0, 0]],
+    ['der 1. von 5 Schritten', 'de', [0, 0]],
+    ['am 1. von 5 Handelstagen', 'de', [0, 0]],
+    ['The meeting takes place 5 January.', 'en', [0, 0]],
+    ['With a stop in place 5 % below.', 'en', [0, 0]],
+    ['The rule has been in place 20 days.', 'en', [0, 0]]
+  ] as const)
+    assert.deepEqual(marks(text, lang), want, text)
+  // A quoted headline of the notes stays unchecked.
+  const q = checkNumbers('„Firma steigt auf Platz 1 von 5“', RANKS.de, 'de', [], ['Schlagzeile: „Firma steigt auf Platz 1 von 5“'])
+  assert.equal(q.untagged, 0)
+})
+
+test("the figure in a compared firm's name is no figure, the same figure elsewhere is", () => {
+  assert.equal(EN['Vergleichsfirmen: {names}'], 'Compared companies: {names}')
+  const names = 'VALERO ENERGY CORP, PHILLIPS 66, Motel 6 Corp'
+  for (const [lang, note] of [['de', 'Vergleichsfirmen: '], ['en', 'Compared companies: ']] as const) {
+    const run = (text: string, notes = [note + names]) => {
+      const r = checkNumbers(text, RANKS[lang], lang, [], notes)
+      return [r.untagged, r.mismatched]
+    }
+    for (const text of ['Phillips 66 und Motel 6 Corp.', '**PHILLIPS 66**, Phillips 66 [11].', 'MOTEL 6 CORP', 'Phillips 66 wächst']) assert.deepEqual(run(text), [0, 0], text)
+    for (const text of ['66 %', 'stieg auf 66', 'Phillips 66 %', 'Phillips 66 USD', 'Phillips 66  USD', 'Phillips 66 billion', 'Phillips 66 Mio. Euro', 'Phillips 66 Mrd. USD', 'Phillips 66 points', 'Phillips 66 Punkte', lang === 'de' ? 'Phillips 66,5' : 'Phillips 66.5', 'Phillips 67', 'McPhillips 66', 'Valero 66', 'Phillips: 66']) assert.deepEqual(run(text), [1, 0], text)
+    // No other note lends its names.
+    assert.deepEqual(run('Phillips 66', ['Klumpen: ' + names, `Schlagzeile: „${note}${names}“`]), [1, 0])
+  }
+})
+
+test("the figure in the analysed firm's own name is no figure either", () => {
+  assert.equal(EN['Name laut SEC: {name}'], 'Name according to the SEC: {name}')
+  assert.equal(EN['Name am Stichtag: {name}'], 'Name on the cut-off date: {name}')
+  for (const [lang, start, free, marked] of [
+    ['de', ['Name laut SEC: ', 'Name am Stichtag: '], ['Phillips 66 liegt auf Platz 7 von 9 [12].', '**PHILLIPS 66** wächst'], ['66 %', 'stieg auf 66', 'Phillips 66 %', 'Phillips 66 USD', 'Phillips 66 Mrd. USD', 'Phillips 67']],
+    ['en', ['Name according to the SEC: ', 'Name on the cut-off date: '], ['Phillips 66 ranks 7 of 9 [12].', '**PHILLIPS 66** grows'], ['66 %', 'rose to 66', 'Phillips 66 %', 'Phillips 66 USD', 'Phillips 66 billion', 'Phillips 67']]
+  ] as const) for (const note of start.map((x) => x + 'PHILLIPS 66')) {
+    const run = (text: string, n: string) => {
+      const r = checkNumbers(text, RANKS[lang], lang, [], [n])
+      return [r.untagged, r.mismatched]
+    }
+    for (const text of free) assert.deepEqual(run(text, note), [0, 0], text)
+    for (const text of marked) assert.deepEqual(run(text, note), [1, 0], text)
+    // Only the note itself, at its start.
+    for (const other of [`Schlagzeile: „${note}“`, (lang === 'de' ? 'Früherer Name: ' : 'Former name: ') + 'PHILLIPS 66']) assert.deepEqual(run('Phillips 66', other), [1, 0], other)
+  }
+})
+
+test('both days of a date range are a date, a figure beside a date is not', () => {
+  for (const [lang, free, marked] of [
+    ['de', ['Rückgang (2. bis 25. Juni)', 'vom 2. bis 25. Juni 2026', 'am 2. und 25. Juni', '2.–25. Juni', '2. – 25. Juni'], ['stieg auf 5 bis 25. Juni', 'stieg auf 5. Bis 25. Juni fiel sie', 'stieg auf 12 – 3. Juni war das Hoch', 'stieg auf 3,12-25. Juni', 'stieg um 2 % bis 25. Juni', 'stieg auf 72.\n- 25. Juni: neues Hoch']],
+    ['en', ['fell (June 2–25)', 'from June 2-25, 2026', 'from 2-25 June 2026'], ['rose from June 2 to 25 %', 'rose to 12 – 3 June was the high', 'June 2-25 %', 'In June 20-25 analysts raised targets', 'In March 40-45 USD was support', 'rose to 72.\n- 25 June: new high']]
+  ] as const) {
+    for (const text of free) assert.equal(checkNumbers(text, facts, lang).untagged, 0, text)
+    for (const text of marked) assert.equal(checkNumbers(text, facts, lang).untagged, 1, text)
+  }
+})
+
+test('averages in a list share the name: "SMA 20, 50 und 200 [3] [5] [7]" holds no wrong value', () => {
+  const sheet = [20, 50, 200].map((n, i) => ({ ...fact(3 + 2 * i, -4.2 - i), label: 'Abstand Kurs zu SMA ' + n }))
+  const run = (text: string, lang: 'de' | 'en' = 'de') => checkNumbers(text, sheet, lang, ALLOWED.rating).mismatched
+  for (const text of ['Der Kurs liegt unter SMA 20, 50 und 200 [3] [5] [7].', 'unter SMA 20 [3], 50 [5] und 200 [7]', 'unter SMA 20/50/200 [3][5][7]', 'unter SMA 50 und 200 [5, 7]']) assert.equal(run(text), 0, text)
+  assert.equal(run('below the SMA 20, 50, and 200 [3] [5] [7]', 'en'), 0)
+  // The id must cite that average, exist, and the figure must belong to the list.
+  for (const text of ['unter SMA 20, 50 und 200 [3]', 'unter SMA 20, 50 und 200 [7, 99]', 'unter SMA 20, der Kurs bei 200 [7]', 'unter SMA 20 und 200 % [7]', 'RSI 14 und 200 [7]']) assert.equal(run(text), 1, text)
 })

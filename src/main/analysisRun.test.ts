@@ -9,9 +9,10 @@ import type { SecOpts } from '../data/sec/client.ts'
 import { getLang, setLang, t } from '../shared/i18n.ts'
 import { fixed } from '../renderer/src/lib/format.ts'
 import type { SecCompany } from '../data/sec/company.ts'
+import type { Candidate } from '../data/sec/peers.ts'
 import { SYMBOL_RE, symbolFolder } from '../shared/types.ts'
 import { checkRunRequest, checkSaved, companyBlock, FOLDER_ID_RE, inGroups, runAnalysis, settleDue, type NewAnalysis, type RunDeps, type RunRequest, type Step } from './analysisRun.ts'
-import { newSheet } from '../shared/analysis/facts.ts'
+import { estimateTokens, newSheet } from '../shared/analysis/facts.ts'
 import type { Daily } from '../shared/analysis/asof.ts'
 import { BOOK_VERSION, type BookEntry, type BookKind } from '../shared/analysis/book.ts'
 import { COMPANY_READING, counterMessages, WEIGHING, writeMessages } from '../shared/analysis/prompts.ts'
@@ -83,6 +84,7 @@ function deps(over: Partial<RunDeps> = {}, answer = 'Der Kurs [1] ist da.'): Run
     tenYear: async () => ({ pct: 4.2, date: '2026-12-09' }),
     fx: async () => ({ rate: 1, date: '2026-12-09' }),
     splitFactor: async () => 1,
+    candidates: async () => ({ what: t('Ähnliche Firmen'), reason: 'off' }),
     ...over
   }
 }
@@ -621,6 +623,13 @@ test('checkSaved lets a good file through and stops damaged ones', () => {
   delete noSymbols.symbols
   assert.equal(checkSaved(noSymbols), null)
   assert.equal(checkSaved(null), null)
+})
+
+test('checkSaved refuses a fact with a broken total', async () => {
+  const good = await runAnalysis(req, deps())
+  const withTotal = (x: object) => checkSaved({ ...good, sheet: { ...good.sheet, facts: [{ ...good.sheet.facts[0], ...x }] } })
+  assert.ok(withTotal({}) && withTotal({ total: 9 }))
+  for (const total of ['9', 1.5, null]) assert.equal(withTotal({ total }), null, String(total))
 })
 
 test('checkSaved checks the rating the panel shows', () => {
@@ -1298,6 +1307,7 @@ const SHORT_GAP = t('gekürzt, damit es zum Modell passt')
 const BALANCE = t('Bilanz-Check')
 const VALUATION = t('Was der Kurs unterstellt')
 const PROFILE = t('Kurzporträt')
+const PEERS = t('Ähnliche Firmen')
 const ABOUT = t('Firmenbeschreibung')
 const ABOUT_TEXT = 'Microsoft Corporation develops software worldwide. The company has been in business since 1975 and runs support 24/7.'
 const secFacts = (r: NewAnalysis) => r.sheet.facts.filter((f) => f.source.startsWith('SEC') || f.source.startsWith('KandleOS-'))
@@ -1362,11 +1372,11 @@ test('companyData: false only in the test book, and then no company data', async
   assert.ok(!(await entryOf(d, 'test')).basis.parts.includes('fundamentals'))
 })
 
-test('a small budget drops from the end: the description, the portrait, what the price implies; one gap each', async () => {
-  const order = [BALANCE, VALUATION, PROFILE, ABOUT]
+test('a small budget drops from the end: the description, the similar companies, the portrait, what the price implies; one gap each', async () => {
+  const order = [BALANCE, VALUATION, PROFILE, PEERS, ABOUT]
   const cutOf = (r: NewAnalysis) => r.sheet.gaps.filter((g) => g.reason.startsWith(SHORT_GAP)).map((g) => g.what)
   let asked = 0
-  const run = (tokenBudget: number) => runAnalysis(msftRating, usDeps({ tokenBudget, description: async () => (asked++, ABOUT_TEXT) }))
+  const run = (tokenBudget: number) => runAnalysis(msftRating, usDeps({ ...peerDeps(), tokenBudget, description: async () => (asked++, ABOUT_TEXT) }))
   const none = await run(0)
   assert.equal(secFacts(none).length, 0)
   assert.equal(none.sheet.about, undefined)
@@ -1381,9 +1391,10 @@ test('a small budget drops from the end: the description, the portrait, what the
     if (cut.join() !== seen.at(-1)) seen.push(cut.join())
     assert.equal(!!r.sheet.about, !cut.includes(ABOUT))
     assert.equal(has(r, t('Umsatzwachstum pro Jahr, 3 Jahre')), !cut.includes(PROFILE))
+    assert.equal(r.sheet.facts.some((f) => f.total !== undefined), !cut.includes(PEERS))
     assert.equal(r.sheet.facts.some((f) => f.label.startsWith(t('Vom Kurs unterstelltes Wachstum'))), !cut.includes(VALUATION))
   }
-  assert.deepEqual(seen, [order.join(), order.slice(1).join(), order.slice(2).join(), order.slice(3).join(), ''])
+  assert.deepEqual(seen, [order.join(), order.slice(1).join(), order.slice(2).join(), order.slice(3).join(), order.slice(4).join(), ''])
 })
 
 test('a local model loaded with 8 000 tokens cuts with a hint on the context length; 64 000 does not', async () => {
@@ -1392,7 +1403,7 @@ test('a local model loaded with 8 000 tokens cuts with a hint on the context len
   const r = await runAnalysis({ ...msftRating, serverUrl: 'http://localhost:1234' }, small)
   assert.deepEqual(seen, [['lmstudio', 'qwen/qwen3-30b-a3b', 'http://localhost:1234']])
   const cut = r.sheet.gaps.filter((g) => g.reason.startsWith(SHORT_GAP))
-  assert.deepEqual(cut.map((g) => g.what), [BALANCE, VALUATION, PROFILE, ABOUT])
+  assert.deepEqual(cut.map((g) => g.what), [BALANCE, VALUATION, PROFILE, PEERS, ABOUT])
   assert.ok(cut.every((g) => g.reason.includes('LM Studio/Ollama')), cut[0]?.reason)
   assert.ok(!(await entryOf(small)).basis.parts.includes('fundamentals'))
   const big = await runAnalysis(msftRating, usDeps())
@@ -1401,13 +1412,27 @@ test('a local model loaded with 8 000 tokens cuts with a hint on the context len
   const unknown = await runAnalysis({ ...msftRating, localContext: 64000 }, usDeps({ contextLength: async () => null }))
   assert.ok(!unknown.sheet.gaps.some((g) => g.reason.startsWith(SHORT_GAP)))
   const failing = await runAnalysis({ ...msftRating, localContext: 4000 }, usDeps({ contextLength: async () => { throw new Error('down') } }))
-  assert.equal(failing.sheet.gaps.filter((g) => g.reason.startsWith(SHORT_GAP)).length, 4)
+  assert.equal(failing.sheet.gaps.filter((g) => g.reason.startsWith(SHORT_GAP)).length, 5)
+})
+
+test('the room for the sheet counts the rules about places, which the prompt gets only with them', async () => {
+  let least: number | null = null
+  for (let context = 8000; least === null; context += 20) {
+    assert.ok(context < 20000)
+    const r = await runAnalysis({ ...msftRating, followUp: false }, usDeps({ ...peerDeps(6, portrait), contextLength: async () => context }))
+    if (!r.sheet.facts.some((f) => f.total !== undefined)) continue
+    least = context
+    // 7 000: the reserve for the draft and the answer.
+    const [system, user] = writeMessages(r.sheet)
+    assert.match(system.content, /A place among similar companies is a rank/)
+    assert.ok(estimateTokens(system.content) + estimateTokens(user.content) + 7000 <= context, String(context))
+  }
 })
 
 test('a cloud model gets the cut gap without the local hint', async () => {
   const r = await runAnalysis({ ...msftRating, provider: 'anthropic', model: 'claude-sonnet-5' }, usDeps({ tokenBudget: 0 }))
   const cut = r.sheet.gaps.filter((g) => g.reason.startsWith(SHORT_GAP))
-  assert.deepEqual(cut.map((g) => g.what), [BALANCE, VALUATION, PROFILE, ABOUT])
+  assert.deepEqual(cut.map((g) => g.what), [BALANCE, VALUATION, PROFILE, PEERS, ABOUT])
   assert.ok(cut.every((g) => g.reason === SHORT_GAP))
 })
 
@@ -2130,4 +2155,232 @@ test('rating takes the portrait in short form', async () => {
   assert.equal(r.report.split('since 1975').length, 2)
   assert.ok(r.report.indexOf(`## ${t('Gegenprüfung')}`) < r.report.indexOf('since 1975') && r.report.indexOf('since 1975') < r.report.indexOf(`### ${t('Quellen')}`))
   assert.equal(r.check.untagged + r.counter!.untagged, 0)
+})
+
+// ---- Stage 2-3c, task 4: similar companies ----
+
+/** `n` firms with MSFT's figures (all ranks are shared ones), each with its own number, name and listed revenue. */
+const pool = (n: number): Candidate[] =>
+  Array.from({ length: n }, (_, i) => ({ cik: String(5000 + i).padStart(10, '0'), symbol: 'P' + i, sic: msft().sic!, revenue: 282e9 + i * 1e8, end: '2025-06-30' }))
+/** The firm under test keeps its own company data; every other symbol is one of the pool. */
+function peerDeps(n = 6, own: () => SecCompany = msft): Pick<RunDeps, 'candidates' | 'company'> {
+  const all = pool(n)
+  return {
+    candidates: async () => all,
+    company: async (s) => {
+      const c = all.find((x) => x.symbol === s)
+      return c ? { ...own(), cik: c.cik, name: `Peer ${'ABCDEFGHIJKL'[+s.slice(1)]} Inc` } : own()
+    }
+  }
+}
+const peersReq = { ...company, method: 'peers' }
+/** A bank with an equity figure, which the price-book ratio needs. */
+function equityBank(): SecCompany {
+  const c = asBank(portrait()) as SecCompany & { facts: Record<string, Record<string, unknown>> }
+  c.facts['us-gaap'].StockholdersEquity = { units: { USD: YEARS.map(([, end, accn, filed]) => ({ end, val: 3e11, accn, form: '10-K', filed })) } }
+  return c
+}
+const ranks = (r: NewAnalysis) => r.sheet.facts.filter((f) => f.total !== undefined)
+const few = t('Zu wenige ähnliche Firmen')
+
+test('checkRunRequest: a list by hand only for the method peers, three to ten symbols', () => {
+  const ok = { ...peersReq, peers: ['AAPL', 'GOOG', 'SAP.DE'] }
+  assert.deepEqual(checkRunRequest(ok).peers, ok.peers)
+  assert.equal('peers' in checkRunRequest(peersReq), false)
+  const many = Array.from({ length: 11 }, (_, i) => 'A' + i)
+  assert.equal(checkRunRequest({ ...ok, peers: many.slice(1) }).peers?.length, 10)
+  for (const peers of [['AAPL', 'GOOG'], many, ['AAPL', 'GOOG', 'AAPL'], ['AAPL', 'GOOG', 'MSFT'], ['AAPL', 'GOOG', 'BTCUSDT'], ['AAPL', 'GOOG', '<x>'], ['AAPL', 'GOOG', 5], 'AAPL', null])
+    assert.throws(() => checkRunRequest({ ...ok, peers }), /Ungültige Anfrage|Invalid analysis request/, JSON.stringify(peers))
+  // Never in the book: the rating always takes the automatic list.
+  for (const method of ['rating', 'balance']) assert.throws(() => checkRunRequest({ ...ok, method }), /Ungültige Anfrage|Invalid analysis request/)
+})
+
+test('peers: places with ids, the list after the checked text, no market cap, no index, no rate', async () => {
+  const loaded: string[] = []
+  let rates = 0
+  const over = { ...peerDeps(5), daily: async (s: string) => (loaded.push(s), stock(s)), tenYear: async () => (rates++, { pct: 4, date: 'x' }) }
+  const first = await runAnalysis(peersReq, deps(over))
+  const pe = ranks(first)[0]
+  assert.equal(pe.label, t('{label}, Platz (höchster Wert zuerst)', { label: t('Kurs-Gewinn-Verhältnis (letztes Geschäftsjahr)') }))
+  assert.equal(pe.total, 6)
+  assert.deepEqual(loaded, ['MSFT', 'P0', 'P1', 'P2', 'P3', 'P4'])
+  assert.equal(rates, 0)
+  assert.ok(!first.sheet.facts.some((f) => /Mrd|bn|EZB|ECB/.test(f.label)), first.sheet.facts.map((f) => f.label).join('|'))
+  const word = getLang() === 'de' ? ['Platz', 'von'] : ['rank', 'of']
+  const d = deps(over, `Beim KGV ${word[0]} ${pe.value} ${word[1]} 6 [${pe.id}]. Schluss 777.`)
+  const r = await runAnalysis(peersReq, d)
+  assert.deepEqual(r.check, { untagged: 1, mismatched: 0 })
+  assert.deepEqual(d.steps, ['data', 'compute', 'write', 'check'])
+  assert.equal(d.tooled.length, 0)
+  const at = (x: string) => r.report.indexOf(x)
+  const table = `### ${t('Vergleichsfirmen')}`
+  assert.ok(at('777') > 0 && at('777') < at(table) && at(table) < at('| Peer A Inc | P0 |') && at('| Peer E Inc | P4 |') < at('\n> ') && at('\n> ') < at(`### ${t('Quellen')}`), r.report)
+  assert.ok(r.sheet.notes.some((n) => n.includes('Peer A Inc')))
+  assert.ok(checkSaved(JSON.parse(JSON.stringify(r))))
+})
+
+test("peers: the firm's own name is the first note, live and in a replay; the rating has it once", async () => {
+  const named = (r: NewAnalysis, name: string) => {
+    assert.equal(r.sheet.notes[0], name)
+    assert.match(r.sheet.notes[1], new RegExp('^' + t('Vergleichsfirmen: {names}', { names: '' })))
+    assert.ok(checkSaved(JSON.parse(JSON.stringify(r))))
+  }
+  const own = portrait().name
+  const live = t('Name laut SEC: {name}', { name: own })
+  const over = (company = () => portrait()) => ({ ...peerDeps(5, company), daily: upTo('USD') })
+  named(await runAnalysis(peersReq, deps(over())), live)
+  // Nothing else of the master data.
+  assert.equal((await runAnalysis(peersReq, deps(over()))).sheet.notes.filter((n) => n.includes('SEC: ')).length, 1)
+  const replay = { ...peersReq, book: 'replay', asOf: PAST }
+  named(await runAnalysis(replay, deps(over())), t('Name am Stichtag: {name}', { name: 'OLD SOFT INC' }))
+  // Without master data a live run knows today's name, a replay none.
+  const bare = () => { const c = portrait(); delete c.master; return c }
+  named(await runAnalysis(peersReq, deps(over(bare))), live)
+  const none = await runAnalysis(replay, deps(over(bare)))
+  assert.ok(none.sheet.notes[0].startsWith(t('Vergleichsfirmen: {names}', { names: '' })), none.sheet.notes[0])
+  assert.ok(!JSON.stringify(none.sheet).includes(own))
+  // Before the notes of the market cap.
+  const converted = await runAnalysis(peersReq, deps({ ...over(), daily: async (s) => stock(s, 'GBp'), fx: async () => ({ rate: 1.2345, date: '2026-12-09' }) }))
+  assert.equal(converted.sheet.notes[0], live)
+  assert.ok(converted.sheet.notes.includes(CONVERTED()))
+  const rating = await runAnalysis(msftRating, usDeps({ ...peerDeps(6, portrait), description: async () => ABOUT_TEXT }))
+  assert.ok(ranks(rating).length > 0)
+  assert.equal(rating.sheet.notes.filter((n) => n === live).length, 1)
+})
+
+test('peers refuses a coin before any call', async () => {
+  let calls = 0
+  const d = deps({ daily: async (s) => (calls++, stock(s)), company: async () => (calls++, msft()), candidates: async () => (calls++, []) })
+  await assert.rejects(runAnalysis({ ...peersReq, symbols: ['BTCUSDT'] }, d), (e: Error) => e.message === t('Firmendaten nur für Firmen mit US-Börsenmeldung (SEC)'))
+  assert.equal(calls + d.asked.length, 0)
+})
+
+test('peers of a bank: price-earnings and price-book with a real market cap', async () => {
+  const r = await runAnalysis(peersReq, deps({ ...peerDeps(5, equityBank), candidates: async () => pool(5).map((c) => ({ ...c, sic: 6021 })), daily: async (s) => stock(s) }))
+  const labels = ranks(r).map((f) => f.label)
+  for (const label of [t('Kurs-Gewinn-Verhältnis (letztes Geschäftsjahr)'), t('Kurs-Buchwert-Verhältnis')]) assert.ok(labels.includes(t('{label}, Platz (höchster Wert zuerst)', { label })), labels.join('|'))
+  assert.equal(gapOf(r, t('Börsenwert')), undefined)
+})
+
+test('peers of an ADR: the reason stands once, the figures without a market cap are compared', async () => {
+  const r = await runAnalysis({ ...peersReq, symbols: ['BP'] }, deps({ ...peerDeps(5), company: async (s) => (s === 'BP' ? { ...filer20F(), sic: msft().sic } : peerDeps(5).company(s)), daily: async (s) => stock(s) }))
+  assert.equal(r.sheet.gaps.filter((g) => g.reason === ADR()).length, 1)
+  assert.equal(gapOf(r, t('Börsenwert')), undefined)
+  assert.ok(ranks(r).some((f) => f.label.includes(t('Kursveränderung in einem Jahr'))))
+})
+
+test('peers with an average share count for the market cap says so', async () => {
+  const noCover = () => {
+    const c = portrait() as SecCompany & { facts: Record<string, unknown> }
+    delete c.facts.dei
+    return c
+  }
+  const r = await runAnalysis(peersReq, deps({ ...peerDeps(5, noCover), daily: async (s) => stock(s) }))
+  assert.ok(r.sheet.notes.includes(t('{label}: ersatzweise: {meaning}', { label: t('Börsenwert'), meaning: t('gewichteter Durchschnitt statt Stand am Stichtag') })))
+})
+
+test('peers converted from another currency names it in words, never with the rate', async () => {
+  const r = await runAnalysis(peersReq, deps({ ...peerDeps(5), daily: async (s) => stock(s, 'GBp'), fx: async () => ({ rate: 1.2345, date: '2026-12-09' }) }))
+  assert.ok(r.sheet.notes.includes(CONVERTED()))
+  assert.ok(!r.sheet.facts.some((f) => f.value === 1.2345))
+})
+
+test('peers ends with the reason when there is no comparison, before the model', async () => {
+  for (const [over, reason] of [
+    [peerDeps(2), few],
+    [{ candidates: async () => { throw new Error('boom C:\\x') } }, t('Quelle hat nicht geantwortet')],
+    [{ company: async () => ({ what: t('Firmendaten'), reason: t('Keine SEC-Meldung gefunden') }) }, t('Keine SEC-Meldung gefunden')]
+  ] as const) {
+    const d = deps({ daily: async (s) => stock(s), ...over })
+    await assert.rejects(runAnalysis(peersReq, d), (e: Error) => e.message.includes(reason) && !e.message.includes('boom'))
+    assert.equal(d.asked.length, 0)
+  }
+})
+
+test('peers with a list by hand: no search, the note, and each firm that fell out as a gap and in the list', async () => {
+  const hand = { ...peerDeps(4), candidates: async () => assert.fail('no search for a list by hand'), daily: async (s: string) => (s === 'P1' ? { what: 'x', reason: 'raw error' } : stock(s)) }
+  const r = await runAnalysis({ ...peersReq, peers: ['P0', 'P1', 'P2', 'P3'] }, deps(hand))
+  assert.ok(r.sheet.notes.includes(t('Vergleichsliste von Hand geändert')))
+  assert.equal(gapOf(r, 'P1'), t('Keine Kurse am Stichtag'))
+  assert.ok(r.report.includes(t('Nicht verwendet: {symbol} ({reason})', { symbol: 'P1', reason: t('Keine Kurse am Stichtag') })))
+  assert.doesNotMatch(JSON.stringify(r), /raw error/)
+  assert.equal(ranks(r)[0].total, 4)
+  await assert.rejects(runAnalysis({ ...peersReq, peers: ['P0', 'P1', 'P2'] }, deps(hand)), (e: Error) => e.message.includes(`${few} (P1: ${t('Keine Kurse am Stichtag')})`) && !e.message.includes('raw'))
+})
+
+test('rating takes the places in short form', async () => {
+  const d = usDeps({ ...peerDeps(6, portrait), description: async () => ABOUT_TEXT })
+  const plain = await runAnalysis(msftRating, usDeps({ company: async () => portrait(), description: async () => ABOUT_TEXT }))
+  const r = await runAnalysis(msftRating, d)
+  assert.deepEqual((await entryOf(d)).basis.parts.slice(-6), ['fundamentals', 'sec-balance', 'sec-valuation', 'sec-profile', 'sec-peers', 'description'])
+  assert.deepEqual((await entryOf(d)).basis.methods, ['technical', 'risk', 'scenarios'])
+  const added = r.sheet.facts.slice(plain.sheet.facts.length)
+  assert.ok(added.length >= 4 && added.length <= 6 && added.every((f) => f.total === 7), JSON.stringify(added))
+  assert.ok(!r.sheet.facts.some((f) => f.label.startsWith(t('Börsenwert'))))
+  // Portrait, places, description: the list stands after the description's quote and before the sources.
+  assert.ok(r.sheet.facts.findIndex((f) => f.label.startsWith(t('Nettomarge'))) < r.sheet.facts.findIndex((f) => f.total))
+  const table = r.report.indexOf(`### ${t('Vergleichsfirmen')}`)
+  assert.ok(r.report.indexOf('since 1975') < table && table < r.report.indexOf(`### ${t('Quellen')}`), r.report)
+})
+
+test('rating of a bank: places with a market cap of its own, which is not shown; a bank that is an ADR has none', async () => {
+  const bank = (form = '10-K') => (): SecCompany => JSON.parse(JSON.stringify(equityBank()).replaceAll('"form":"10-K"', `"form":"${form}"`))
+  const over = (own: () => SecCompany) => usDeps({ ...peerDeps(5, bank()), candidates: async () => pool(5).map((c) => ({ ...c, sic: 6021 })), company: async (s) => (s === 'MSFT' ? own() : peerDeps(5, bank()).company(s)) })
+  const pb = t('{label}, Platz (höchster Wert zuerst)', { label: t('Kurs-Buchwert-Verhältnis') })
+  const d = over(bank())
+  const r = await runAnalysis(msftRating, d)
+  assert.ok(has(r, pb), JSON.stringify(r.sheet.gaps))
+  assert.ok(!r.sheet.facts.some((f) => f.label.startsWith(t('Börsenwert'))) && !JSON.stringify(r.sheet.notes).includes(CONVERTED()))
+  assert.deepEqual((await partsOf(d)).slice(-2), ['sec-profile', 'sec-peers'])
+  const adr = await runAnalysis(msftRating, over(bank('20-F')))
+  assert.ok(!has(adr, pb))
+  assert.ok(adr.sheet.gaps.some((g) => g.reason === ADR()))
+  assert.equal(gapOf(adr, VALUATION), t('nicht sinnvoll bei Finanzfirmen'))
+})
+
+test('rating without similar firms goes on: too few of a similar size are a gap, the book entry has no sec-peers', async () => {
+  const all = [...pool(2), ...pool(6).slice(2).map((c) => ({ ...c, revenue: c.revenue * 100 }))]
+  const d = usDeps({ ...peerDeps(6), candidates: async () => all })
+  const r = await runAnalysis(msftRating, d)
+  assert.equal(gapOf(r, PEERS), t('Zu wenige Firmen ähnlicher Größe'))
+  assert.equal(r.bookEntry, true)
+  assert.ok(!(await partsOf(d)).includes('sec-peers') && (await partsOf(d)).includes('sec-profile'))
+  assert.ok(!r.report.includes(`### ${t('Vergleichsfirmen')}`))
+})
+
+test('rating: a source failing half-way leaves the rating saved, the reason without its error text', async () => {
+  const boom = (): never => { throw new Error('HTTP 429 C:\\Users\\x') }
+  // The fifth firm on has no prices: four are left to compare with.
+  const half = usDeps({ ...peerDeps(6), daily: async (s) => (['P4', 'P5'].includes(s) ? boom() : stock(s)) })
+  const r = await runAnalysis(msftRating, half)
+  assert.equal(ranks(r)[0].total, 5)
+  assert.ok((await partsOf(half)).includes('sec-peers'))
+  const none = usDeps({ ...peerDeps(6), candidates: async () => boom() })
+  const s = await runAnalysis(msftRating, none)
+  assert.equal(gapOf(s, PEERS), t('Quelle hat nicht geantwortet'))
+  // No prices for any of them: an outage does not read like a firm without similar ones.
+  const all = await runAnalysis(msftRating, usDeps({ ...peerDeps(6), daily: async (x) => (x.startsWith('P') ? boom() : stock(x)) }))
+  assert.equal(gapOf(all, PEERS), `${few} (${t('häufigster Grund: {reason}', { reason: t('Keine Kurse am Stichtag') })})`)
+  for (const x of [r, s, all]) {
+    assert.equal(x.bookEntry, true)
+    assert.doesNotMatch(JSON.stringify(x), /429|Users/)
+  }
+})
+
+test('rating: a cancel during the search ends the run; a search that takes too long is a gap', async () => {
+  let cancel = false
+  const d = usDeps({ ...peerDeps(6), candidates: async () => ((cancel = true), pool(6)), cancelled: () => cancel })
+  await assert.rejects(runAnalysis(msftRating, d), (e: Error) => e.message === t('Analyse abgebrochen'))
+  assert.equal((await d.book('live').read()).entries.length, 0)
+  const slow = usDeps({ ...peerDeps(6), candidates: () => new Promise(() => {}), peerLimitMs: 10 })
+  const r = await runAnalysis(msftRating, slow)
+  assert.equal(gapOf(r, PEERS), t('Dauert ohne PC zu lange'))
+  assert.equal(r.bookEntry, true)
+})
+
+test('a tight budget loads no similar firms', async () => {
+  let asked = 0
+  const r = await runAnalysis(msftRating, usDeps({ ...peerDeps(6), candidates: async () => (asked++, pool(6)), tokenBudget: 0 }))
+  assert.equal(asked, 0)
+  assert.ok(gapOf(r, PEERS)?.startsWith(SHORT_GAP))
 })

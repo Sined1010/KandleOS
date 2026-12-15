@@ -47,6 +47,7 @@ export interface RemoteDeps {
     job(started?: number): unknown
     cancel(): void
     coverage(method: unknown, symbols: unknown): Promise<unknown>
+    peers(symbol: unknown): Promise<unknown>
     list(symbol: unknown): Promise<unknown>
     listFolder(id: unknown): Promise<unknown>
     book(kind: unknown): Promise<unknown>
@@ -151,6 +152,7 @@ export function createRemoteOps(deps: RemoteDeps): (op: string, args: unknown, d
     Object.assign(ops, {
       'analysis.available': () => true,
       'analysis.coverage': (a: unknown) => an.coverage(o(a).method, o(a).symbols),
+      'analysis.peers': (a: unknown) => an.peers(o(a).symbol),
       'analysis.start': (req: unknown, device: string) => {
         // Provider, model, server, follow-up and calibration are the PC's; replay dates and the live book never come from a phone.
         const c = deps.agents.config() as PcAgentsConfig | null
@@ -162,6 +164,7 @@ export function createRemoteOps(deps: RemoteDeps): (op: string, args: unknown, d
             symbols: r.symbols,
             sourceId: r.sourceId,
             folderId: r.folderId,
+            ...(r.method === 'peers' && r.peers !== undefined && { peers: r.peers }),
             ...(r.book === 'test' && { book: 'test' }),
             provider: c.provider,
             model: modelsFor(c.provider, c.models?.[c.provider]).deep,

@@ -4,6 +4,7 @@ import type { AnalysisEnd, AnalysisJob } from '../main/analysisJob'
 import type { NewAnalysis, RunRequest, Step } from '../main/analysisRun'
 import type { BookView } from '../shared/analysis/book'
 import type { CoverageRow } from '../shared/analysis/coverage'
+import { checkPreview } from '../shared/analysis/peerList'
 import type { SummaryRow } from '../shared/archive'
 import { setHttp } from '../data/http'
 import { trimSeries, waitForModel, waitForRun, type AgentsEnd, type AgentsJob, type Call } from './remote'
@@ -151,23 +152,25 @@ export async function createMobileApi(): Promise<Api> {
     }
   )
 
+  const ownOpts = async (cancelled: () => boolean) => ({
+    store: await appOwnStore(),
+    key: (p: string) => secret(`ai-${p}`),
+    finnhub: () => finnhub,
+    cancelled,
+    onStep: (s: Step) => steps.forEach((cb) => cb(s)),
+    used: { in: 0, out: 0 },
+    secCache: secCache(appFiles),
+    // async: a synchronous throw of the plugin must not replace the run's result.
+    screen: async (on: boolean) => KandleNative.keepScreenOn({ on })
+  })
+
   // One analysis run on the way it was started on (analysis.run below sets inFlight around it).
   const runOn = async (path: 'pc' | 'own', req: RunRequest): Promise<NewAnalysis> => {
     cancelOwn = false
     await KandleNative.requestNotify().catch(() => {})
     if (path === 'own') {
       const { runOwn } = await ownRun()
-      const o = {
-        store: await appOwnStore(),
-        key: (p: string) => secret(`ai-${p}`),
-        finnhub: () => finnhub,
-        cancelled: () => cancelOwn,
-        onStep: (s: Step) => steps.forEach((cb) => cb(s)),
-        used: { in: 0, out: 0 },
-        secCache: secCache(appFiles),
-        // async: a synchronous throw of the plugin must not replace the run's result.
-        screen: async (on: boolean) => KandleNative.keepScreenOn({ on })
-      }
+      const o = await ownOpts(() => cancelOwn)
       try {
         const a = await runOwn(req, o)
         // No verdict in the notification.
@@ -179,7 +182,7 @@ export async function createMobileApi(): Promise<Api> {
       }
     }
     // Field by field: replay dates and the live book never go from the phone (the PC drops them too).
-    const sent = { method: req.method, symbols: req.symbols, sourceId: req.sourceId, folderId: req.folderId, ...(req.book === 'test' && { book: 'test' }) }
+    const sent = { method: req.method, symbols: req.symbols, sourceId: req.sourceId, folderId: req.folderId, ...(req.method === 'peers' && req.peers !== undefined && { peers: req.peers }), ...(req.book === 'test' && { book: 'test' }) }
     const { started } = (await pc('analysis.start', sent, 15_000)) as { started: number }
     await KandleNative.watchAnalysis({ symbol: req.symbols[0], started, op: 'analysis.job' }).catch(() => {})
     try {
@@ -340,6 +343,16 @@ export async function createMobileApi(): Promise<Api> {
           : pcOff()
             ? []
             : ((await pc('analysis.coverage', { method, symbols }, 15_000)) as CoverageRow[]),
+      peers: async (symbol) => {
+        const gap = (reason: string) => ({ what: t('Ähnliche Firmen'), reason })
+        if (ownWay()) return (await ownRun()).ownPeers(symbol, await ownOpts(() => false))
+        if (pcOff()) return gap(t('PC nicht erreichbar'))
+        try {
+          return checkPreview(await pc('analysis.peers', { symbol }, 60_000))
+        } catch (e) {
+          return gap((e as Error).message === 'unknown-op' ? t('Der PC kennt diese Analyse noch nicht') : t('Quelle hat nicht geantwortet'))
+        }
+      },
       run: async (req) => {
         // The way shown, never chosen again: a run shown as "on your PC" must not become a paid run here.
         const path = runPath(useAiRoute.getState().route, pcOff())

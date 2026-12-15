@@ -35,6 +35,20 @@ test('German text uses a decimal comma', () => {
   }
 })
 
+test('a place carries how many were compared, in the sheet language', () => {
+  const before = getLang()
+  try {
+    setLang('de')
+    const s = newSheet('risk', ['AAPL'], 0, 'de')
+    const f = addFact(s, { label: 'x', value: 7, unit: 'count', total: 9, part: 'mittlere Hälfte', ...base })
+    assert.deepEqual([f?.text, f?.value, f?.total], ['7 von 9, mittlere Hälfte', 7, 9])
+    setLang('en')
+    assert.equal(addFact(s, { label: 'x', value: 2, unit: 'count', total: 4, ...base })?.text, '2 of 4')
+  } finally {
+    setLang(before)
+  }
+})
+
 test('sheetBlock lists facts with ids, notes and gaps', () => {
   const s = newSheet('technical', ['BTCUSDT'], 0, 'en')
   addFact(s, { label: 'RSI 14', value: 63.2, unit: 'ratio', digits: 1, ...base })

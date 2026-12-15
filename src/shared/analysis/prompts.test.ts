@@ -132,3 +132,41 @@ test('the rule on the company description comes with the description only, in ev
   for (const c of all(s)) assert.doesNotMatch(c, RULE)
   for (const c of all({ ...s, about: { text: 'Software maker.', source: 'Yahoo Finance', date: '2026-12-10' } })) assert.match(c, RULE)
 })
+
+test('a place among similar companies: the reading rule in both guides, in the counter-review only with a place on the sheet', () => {
+  const RULE = /A place among similar companies is a rank by size of the figure: place one has the highest value/
+  const sheet = (method: 'peers' | 'rating' | 'balance', lang: 'de' | 'en', total?: number) => {
+    const s = newSheet(method, ['AAPL'], 0, lang)
+    addFact(s, { label: 'P/E, rank', value: 3, unit: 'count', source: 'SEC', date: '2026-12-10', total })
+    return s
+  }
+  const EXAMPLE = { de: '"Platz 3 von 8 [5]"', en: '"rank 3 of 8 [5]"' }
+  for (const lang of ['de', 'en'] as const) {
+    for (const method of ['peers', 'rating'] as const) {
+      const c = writeMessages(sheet(method, lang, 8))[0].content
+      assert.match(c, RULE)
+      assert.ok(c.includes(EXAMPLE[lang]), c)
+      const counter = counterMessages(sheet(method, lang, 8), 'x')[0].content
+      assert.ok(RULE.test(counter) && counter.includes(EXAMPLE[lang]))
+      assert.doesNotMatch(counterMessages(sheet(method, lang), 'x')[0].content, RULE)
+      // Without a place the writing prompt has none of it, and nothing else changes; measuring can ask for it before the places come in.
+      const bare = writeMessages(sheet(method, lang))[0].content
+      assert.doesNotMatch(bare, /places? among similar|a place alone/)
+      assert.equal(writeMessages(sheet(method, lang), true)[0].content, c)
+      const lines = bare.split('\n')
+      assert.deepEqual(c.split('\n').filter((l) => !lines.includes(l)).length, method === 'rating' ? 2 : 1)
+    }
+    assert.doesNotMatch(writeMessages(sheet('balance', lang))[0].content, RULE)
+  }
+  assert.match(methodGuide('rating'), /a place alone is never a reason to buy or sell/)
+  assert.match(methodGuide('peers'), /other fiscal years/)
+  // Measured: summaries and tables without ids, "unter den 6 Unternehmen", and a report that took a compared bank for the firm under review.
+  for (const method of ['peers', 'rating'] as const) {
+    assert.match(methodGuide(method), /Give the id again each time you mention a place, also in a summary or a table/)
+    assert.match(methodGuide(method), /never write how many companies are compared as a figure of its own/)
+  }
+  assert.match(methodGuide('peers'), /The company under review is the one in the note with its name, never one of the compared companies/)
+  assert.match(methodGuide('peers'), /In a table every figure keeps its own id in its own cell, also the company's own value beside a place/)
+  // Measuring the prompt before the places come in.
+  assert.match(counterMessages(sheet('rating', 'en'), '', true, true)[0].content, RULE)
+})

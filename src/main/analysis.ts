@@ -9,6 +9,7 @@ import { binanceDaily } from '../data/binance'
 import type { Http } from '../data/http'
 import { symbolEvents } from '../data/events/symbolEvents'
 import { companyFor } from '../data/sec/company'
+import { candidatePool } from '../data/sec/peers'
 import { homeIsins } from '../data/isin'
 import type { SecOpts } from '../data/sec/client'
 import { splitFactorOf, stockCandles, stockSourceNow, yahooDescription } from '../data/stocks'
@@ -16,6 +17,7 @@ import { ecbFx } from '../data/ecb'
 import { ratesFor, tenYearFor } from '../data/rates'
 import type { RateOpts } from '../data/rateBase'
 import { daysBack as daysBackOf } from '../shared/analysis/asof'
+import { peerPreview } from './peerRun'
 import { bookSummary, horizonsOf, type BookKind, type BookView } from '../shared/analysis/book'
 import { coverageOf, type MethodId } from '../shared/analysis/coverage'
 import { WATCH_MAX } from '../shared/analysis/watchlist'
@@ -59,6 +61,7 @@ const longWait: Http = async (url, init) => {
 const load = { stock: (s: string) => stockCandles(s, '1D', finnhubKey(), false), binance: binanceDaily }
 
 // The SEC answers, cached apart from the saved runs: never in a backup or the phone sync (backup.ts reads analysisRoot only).
+// shortcut: SEC answers are never deleted (about 0.7 MB per compared firm), add an age sweep when the folder grows past a few hundred MB.
 const secOpts = (): SecOpts => ({ cache: fileCache(join(app.getPath('userData'), 'sec')), now: () => Date.now(), version: app.getVersion() })
 // The same folder as the SEC answers: rate keys start with treasury- or ecb- and never meet an SEC key.
 const rateOpts = (): RateOpts => ({ cache: fileCache(join(app.getPath('userData'), 'sec')), now: () => Date.now(), version: app.getVersion() })
@@ -133,6 +136,7 @@ async function run(reqArg: unknown, onStep: (s: Step) => void, by: string): Prom
       tenYear: (asOf, currency) => tenYearFor(asOf, currency, rateOpts()),
       fx: (from, to, day) => ecbFx(from, to, day, app.getVersion()),
       splitFactor: splitFactorOf,
+      candidates: (sic, year, revenue) => candidatePool(sic, year, revenue, secOpts()),
       contextLength
     })
     const dir = runDir(analysisRoot(), a)
@@ -173,6 +177,20 @@ export async function coverage(method: unknown, symbols: unknown, asOf?: unknown
   const daysBack = Number.isInteger(asOf) && (asOf as number) <= now ? daysBackOf(asOf as number, now) : undefined
   // Only whether keys exist goes to the window, never the keys.
   return coverageOf(method as MethodId, symbols as string[], { ...stockSourceNow(), hasFinnhub: !!finnhubKey(), hasModel: await modelReady(), daysBack })
+}
+
+/** The list the automatic run would compare, without prices (the picker before the start). */
+export async function peers(symbol: unknown, asOf?: unknown) {
+  const now = Math.floor(Date.now() / 1000)
+  return peerPreview(symbol, Number.isInteger(asOf) && (asOf as number) <= now ? (asOf as number) : null, {
+    company: (s) => companyFor(s, secOpts(), homeIsins),
+    daily: (s, at) => dailyCandles(s, at, load),
+    fx: (from, to, day) => ecbFx(from, to, day, app.getVersion()),
+    splitFactor: splitFactorOf,
+    candidates: (sic, year, revenue) => candidatePool(sic, year, revenue, secOpts()),
+    cancelled: () => false,
+    now: () => Date.now()
+  })
 }
 
 const isKind = (kind: unknown): kind is BookKind => kind === 'live' || kind === 'replay' || kind === 'test'
@@ -231,6 +249,7 @@ export function registerAnalysisIpc(): void {
   setOtherRun(analysisRunning)
   ipcMain.handle('analysis:available', () => true)
   ipcMain.handle('analysis:coverage', (_e, method, symbols, asOf) => coverage(method, symbols, asOf))
+  ipcMain.handle('analysis:peers', (_e, symbol, asOf) => peers(symbol, asOf))
   ipcMain.handle('analysis:run', (e, req) => {
     const send = (s: Step | null) => !e.sender.isDestroyed() && e.sender.send('analysis:step', s)
     // null: the run is over, however it ended (the window may have been rebuilt since it started).

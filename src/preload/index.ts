@@ -1,6 +1,8 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { AgentsEnd, AgentsEvent, AgentsJob, AgentsRequest, AgentsStatus, SavedAnalysis, SetupProgress } from '../main/agents'
 import type { NewAnalysis, RunRequest, Step } from '../main/analysisRun'
+import type { PeerPreview } from '../shared/analysis/peerList'
+import type { Gap } from '../shared/analysis/asof'
 import type { BackupSummary } from '../main/backup'
 import type { BookKind, BookView } from '../shared/analysis/book'
 import type { CoverageRow, MethodId } from '../shared/analysis/coverage'
@@ -122,6 +124,7 @@ const api = {
   analysis: {
     available: (): Promise<boolean> => ipcRenderer.invoke('analysis:available').catch(() => false),
     coverage: (method: MethodId, symbols: string[], asOf?: number): Promise<CoverageRow[]> => ipcRenderer.invoke('analysis:coverage', method, symbols, asOf),
+    peers: (symbol: string, asOf?: number): Promise<PeerPreview | Gap> => ipcRenderer.invoke('analysis:peers', symbol, asOf),
     run: (req: RunRequest): Promise<NewAnalysis> => ipcRenderer.invoke('analysis:run', req),
     onStep: (cb: (s: Step | null) => void): (() => void) => listen('analysis:step', cb),
     cancel: (): Promise<void> => ipcRenderer.invoke('analysis:cancel'),

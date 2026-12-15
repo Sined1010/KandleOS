@@ -15,7 +15,7 @@ export const STEP: Record<Step, string> = {
   counter: msg('Gegenprüfung …'),
   check: msg('Zahlen prüfen …')
 }
-export const PART: Record<CoverageRow['part'], string> = { candles: msg('Kurse'), benchmark: msg('Vergleichsindex'), events: msg('Insider und Meldungen'), riskFree: msg('Zinsen'), forecast: msg('Prognosemodell'), company: msg('Firmendaten (SEC)'), description: msg('Firmenbeschreibung') }
+export const PART: Record<CoverageRow['part'], string> = { candles: msg('Kurse'), benchmark: msg('Vergleichsindex'), events: msg('Insider und Meldungen'), riskFree: msg('Zinsen'), forecast: msg('Prognosemodell'), company: msg('Firmendaten (SEC)'), peers: msg('Ähnliche Firmen'), description: msg('Firmenbeschreibung') }
 export const METHOD: Record<MethodId, string> = {
   technical: msg('Technik'),
   risk: msg('Risiko'),
@@ -26,7 +26,8 @@ export const METHOD: Record<MethodId, string> = {
   thesis: msg('Thesen-Prüfung'),
   balance: msg('Bilanz-Check'),
   valuation: msg('Was der Kurs unterstellt'),
-  profile: msg('Kurzporträt')
+  profile: msg('Kurzporträt'),
+  peers: msg('Ähnliche Firmen')
 }
 export const OUTCOME: Record<Outcome, string> = {
   added: msg('hinzugefügt'),

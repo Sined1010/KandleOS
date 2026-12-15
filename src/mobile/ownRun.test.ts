@@ -7,7 +7,7 @@ import type { Files } from './storeFile.ts'
 import { createOwnStore, OUTBOX_MAX, type OwnStore } from './ownStore.ts'
 import { setStockSource } from '../data/stocks.ts'
 import { t } from '../shared/i18n.ts'
-import { ownBook, ownCoverage, ownDeps, ownGiveUp, ownList, ownListFolder, runOwn, type OwnOpts } from './ownRun.ts'
+import { ownBook, ownCoverage, ownDeps, ownGiveUp, ownList, ownListFolder, ownPeers, runOwn, type OwnOpts } from './ownRun.ts'
 
 ;(globalThis as { __APP_VERSION__?: string }).__APP_VERSION__ = '0.0.0-test'
 
@@ -307,4 +307,30 @@ test('own run on the phone: a .DE/.F line maps only through a German ISIN (no Xe
   const gap = { what: t('Firmendaten'), reason: t('Firmendaten am Handy für diese Zeile nicht sicher zuzuordnen') }
   for (const symbol of ['AHLA.DE', 'AHLA.DE', 'AHLA.F']) assert.deepEqual(await ownDeps(o).company(symbol), gap, symbol)
   assert.ok(disk.has('isins-AHLA.DE'), 'the second AHLA.DE run read the kept ISINs')
+})
+
+test('own run on the phone: the candidates for similar companies go through the phone cache, with a time limit', async () => {
+  const send = (body: unknown): HttpRes => ({ status: 200, ok: true, json: async () => body, text: async () => JSON.stringify(body), setCookies: [] })
+  setHttp(async (url) => {
+    if (url.includes('company_tickers')) return send({ 0: { cik_str: 320193, ticker: 'AAPL', title: 'Apple' } })
+    if (url.includes('/frames/')) return send({ data: [{ cik: 320193, val: 4e11, end: '2025-09-27' }] })
+    throw new Error('unexpected request ' + url)
+  })
+  const written: string[] = []
+  const { o } = opts({ secCache: { read: async () => null, write: async (k) => void written.push(k) } })
+  const d = ownDeps(o)
+  assert.deepEqual(await d.candidates(3571, 2025, 4e11), [{ cik: '0000320193', symbol: 'AAPL', sic: 3571, revenue: 4e11, end: '2025-09-27' }])
+  assert.ok(written.includes('frames-Revenues-2025'), written.join())
+  assert.equal(d.peerLimitMs, 60_000)
+})
+
+test('ownPeers: crypto and nonsense are a gap without any request; the list is checked before the SEC is asked', async () => {
+  setHttp(async (url) => {
+    throw new Error('unexpected request ' + url)
+  })
+  const { o } = opts()
+  for (const symbol of ['BTCUSDT', 'x y', 5, null]) {
+    const r = await ownPeers(symbol, o)
+    assert.ok('reason' in r && 'what' in r, String(symbol))
+  }
 })

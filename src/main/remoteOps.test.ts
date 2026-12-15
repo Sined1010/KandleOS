@@ -151,6 +151,7 @@ function analysisDeps(over: Record<string, unknown> = {}) {
     job: rec('job'),
     cancel: rec('cancel'),
     coverage: rec('coverage', []),
+    peers: rec('peers', null),
     list: rec('list', []),
     listFolder: rec('listFolder', []),
     book: rec('book'),
@@ -165,7 +166,7 @@ function analysisDeps(over: Record<string, unknown> = {}) {
 
 test('without analysis deps every analysis op is unknown', async () => {
   const op = createRemoteOps(deps())
-  for (const n of ['available', 'start', 'job', 'cancel', 'coverage', 'list', 'listFolder', 'book', 'settle', 'giveUp', 'import', 'bookText'])
+  for (const n of ['available', 'start', 'job', 'cancel', 'coverage', 'peers', 'list', 'listFolder', 'book', 'settle', 'giveUp', 'import', 'bookText'])
     await assert.rejects(op(`analysis.${n}`, null, 'dev'), /unknown-op/)
 })
 
@@ -209,6 +210,7 @@ test('analysis ops pass only what they need and take no asOf from the phone', as
   await op('analysis.job', 1700, 'p')
   await op('analysis.job', { evil: 1 }, 'p')
   await op('analysis.coverage', { method: 'single', symbols: ['AAPL'], asOf: 5 }, 'p')
+  await op('analysis.peers', { symbol: 'AAPL', asOf: 5, evil: 1 }, 'p')
   await op('analysis.list', 'AAPL', 'p')
   await op('analysis.listFolder', 'f1', 'p')
   await op('analysis.book', 'test', 'p')
@@ -218,7 +220,7 @@ test('analysis ops pass only what they need and take no asOf from the phone', as
   await op('analysis.import', { runs: [], books: {} }, 'p')
   await op('analysis.bookText', 'live', 'p')
   assert.deepEqual(calls, [
-    ['job', 1700], ['job', undefined], ['coverage', 'single', ['AAPL']], ['list', 'AAPL'], ['listFolder', 'f1'],
+    ['job', 1700], ['job', undefined], ['coverage', 'single', ['AAPL']], ['peers', 'AAPL'], ['list', 'AAPL'], ['listFolder', 'f1'],
     ['book', 'test'], ['settle', 'test'], ['giveUp', 'test', 'a1'], ['cancel'],
     ['importFromPhone', { runs: [], books: {} }], ['bookText', 'live']
   ])
@@ -231,4 +233,15 @@ test('analysis.start sends a custom LM Studio address as serverUrl, the field th
   const sent = calls[0][1] as Record<string, unknown>
   assert.equal(sent.serverUrl, 'http://192.168.1.5:4321')
   assert.equal('lmstudioUrl' in sent, false)
+})
+
+test('analysis.start passes the hand-made list of peers only for the method peers', async () => {
+  const { calls, analysis } = analysisDeps()
+  const op = createRemoteOps(deps({ analysis, agents: { ...deps().agents, config: () => ({ provider: 'ollama', models: {} }) } }))
+  const list = ['MSFT', 'IBM', 'DELL']
+  await op('analysis.start', { method: 'peers', symbols: ['AAPL'], peers: list }, 'p')
+  await op('analysis.start', { method: 'rating', symbols: ['AAPL'], peers: list }, 'p')
+  const [a, b] = calls.map((c) => c[1] as Record<string, unknown>)
+  assert.deepEqual(a.peers, list)
+  assert.equal('peers' in b, false)
 })

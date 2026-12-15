@@ -4,6 +4,7 @@ import { dailyCandles } from '../data/analysisData.ts'
 import { binanceDaily } from '../data/binance.ts'
 import type { SecCache } from '../data/sec/client.ts'
 import { companyFor } from '../data/sec/company.ts'
+import { candidatePool } from '../data/sec/peers.ts'
 import { homeIsins } from '../data/isin.ts'
 import { splitFactorOf, stockCandles, yahooDescription } from '../data/stocks.ts'
 import { ecbFx } from '../data/ecb.ts'
@@ -16,6 +17,7 @@ import { SYMBOL_RE, symbolFolder } from '../shared/types.ts'
 import { fixed } from '../renderer/src/lib/format.ts'
 import { checkRunRequest, FOLDER_ID_RE, runAnalysis, SOURCE_ID_RE, type NewAnalysis, type RunDeps, type RunRequest, type Step } from '../main/analysisRun.ts'
 import { chat, chatTools, waitForPause } from '../main/llm.ts'
+import { peerPreview } from '../main/peerRun.ts'
 import { CLOUD, type CloudProvider } from './aiRoute.ts'
 import { ownRunning, setOwnRunning } from './ownGate.ts'
 import { OUTBOX_MAX, type OwnStore } from './ownStore.ts'
@@ -85,6 +87,8 @@ export function ownDeps(o: OwnOpts): RunDeps {
     tenYear: (asOf, currency) => tenYearFor(asOf, currency, { cache: o.secCache, now: () => Date.now(), version: __APP_VERSION__ }),
     fx: (from, to, day) => ecbFx(from, to, day, __APP_VERSION__),
     splitFactor: splitFactorOf,
+    candidates: (sic, year, revenue) => candidatePool(sic, year, revenue, { cache: o.secCache, now: () => Date.now(), version: __APP_VERSION__ }),
+    peerLimitMs: 60_000,
     // runOwn takes cloud providers only: no local server to ask.
     contextLength: async () => null,
     writesBook: false,
@@ -121,6 +125,9 @@ export async function runOwn(reqArg: RunRequest, o: OwnOpts, deps: RunDeps = own
     setOwnRunning(false)
   }
 }
+
+/** The list the automatic run would compare (the picker): the same deps as a run, no prices; the phone has no replay. */
+export const ownPeers = (symbol: unknown, o: OwnOpts, deps: RunDeps = ownDeps(o)) => peerPreview(symbol, null, deps)
 
 /** What the phone can load: no forecast model. */
 export function ownCoverage(method: MethodId, symbols: string[], ctx: SourceChoice & { hasFinnhub: boolean }) {
