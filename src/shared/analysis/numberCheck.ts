@@ -1,6 +1,6 @@
 // Checks a report against its fact sheet: every figure needs the id of a fact right after it ("12,3 % [4]"), and the
-// figure must be that fact's value as rounded; up to 3 words later in the same clause, the id counts only when it fits. Untagged figures get " [?]", wrong ones "[n≠]"; nothing is deleted.
-// Periods (SMA 200, 20 Tage), dates, years, list numbers, names with digits (8-K, Q3, Szenario 2, a firm's "Phillips 66") and quoted text do not count.
+// figure must be that fact's value as rounded; up to 3 words later in the same clause, the id counts only when it fits (a whole figure: when it cites a count of that value). Untagged figures get " [?]", wrong ones "[n≠]"; nothing is deleted.
+// Periods (SMA 200, 20 Tage), dates, years, list numbers, names with digits (8-K, Q3, Form 4, Szenario 2, a firm's "Phillips 66") and quoted text do not count.
 import type { Fact } from './facts.ts'
 import type { MethodId } from './coverage.ts'
 
@@ -58,6 +58,7 @@ const skipFor = (lang: 'de' | 'en'): RegExp[] => [
   new RegExp(`\\b\\d{1,2}\\.?\\s?(${MONTHS_DE}|${MONTHS_EN})\\b(\\s\\d{4})?`, 'g'),
   new RegExp(`\\b(${MONTHS_DE}|${MONTHS_EN})\\s\\d{1,2}(,\\s?\\d{4})?\\b`, 'g'),
   /S&P\s?\d+/g,
+  /\b10b5-1\b(?![.,]\d)/gi, // the rule for fixed trading plans
   // A pre-mortem's numbered scenario: one digit before a heading's colon, bold end, dash, clause end or a named case
   // ("Scenario 2:", "Szenario 3 –", "Scenario 2 (bear case)"); "Szenario 7 € …" or "scenario 3 analysts" stay figures.
   /\b(?:Szenario|Scenario)\s+\d(?=\s*(?:[:)]|\*\*|-\s|[.,](?!\d)|\s\((?=[A-Za-zÄÖÜäöü])|$))/gim,
@@ -142,7 +143,17 @@ const MONTH_BEFORE = new RegExp(`\\b(?:${MONTHS_DE}|${MONTHS_EN})\\s$`)
 const NAME_NOTES = /^(?:Vergleichsfirmen|Compared companies|Name laut SEC|Name according to the SEC|Name am Stichtag|Name on the cut-off date): /
 const NAME_FIGURE = new RegExp(String.raw`(?<![\p{L}\d])\p{L}[\p{L}\d&.'’-]*${GAP}+(\d+)${WHOLE}`, 'gu')
 // Written units after a figure that UNIT leaves out: "Phillips 66 billion" is no name.
-const WRITTEN_UNIT = /^(?:Mrd|Mio|Milliarden?|Millionen?|(?:m|b|tr)illions?|bn|(?:basis |percentage )?points?|(?:Basis|Prozent)?punkten?)(?!\p{L})/iu
+const WRITTEN_UNIT = /^(?:Mrd|Mio|Milliarden?|Millionen?|(?:m|b|tr)illions?|bn|thousand|Tausend|Tsd|pct|(?:basis |percentage )?points?|(?:Basis|Prozent)?punkten?)(?!\p{L})/iu
+// Units that only matter before a late id ("8 cents per share [14]"); not for names, whose note may go on with them.
+// shortcut: a fixed list, an unlisted unit ("8 Yuan") reads as a noun; extend it when a report shows one.
+const LATE_UNIT = /^(?:[kmb]|mn|mln|(?:B|Tr)illionen|Billiarden?|Hundert|hundred|Dutzend|dozen|Prozent|percent|bps?|Dollars?|Cents?|Euros?|Yen|pounds?|pence|Pfund|Franken|francs?|USD[CT]?|EUR|GBP|CHF|JPY|times|mal|fach|Zähler|Indexpunkten?)(?!\p{L})/iu
+// A currency before a figure, also of a range ("$8", "USD rund 8", "USD 5 bis 8"), but not "laut SEC 8 Personen".
+const CURRENCY_BEFORE = new RegExp(String.raw`(?:\p{Sc}|\b(?!SEC\b)(?:[A-Z]{3}|USD[CT]|FDUSD|GBp|US-Dollar|Dollar|Euro|Yen))(?:${GAP}|[*_:(]|(?:rund|etwa|knapp|about|around|nearly|roughly)(?!\p{L})|[\d.,]+${GAP}?(?:-|bis|to)(?!\p{L}))*$`, 'u')
+// A unit among the words between a figure and its late id.
+const hasUnit = (words: string): boolean =>
+  !!UNIT.exec(words.replace(/^[\s*_]+/, ''))?.[0] || /[\p{Sc}%×‰]/u.test(words) || words.split(/[^\p{L}]+/u).some((w) => WRITTEN_UNIT.test(w) || LATE_UNIT.test(w))
+// The SEC's insider form, unless "4,2", "4-5 %" or "4 - 5 %" follows; what else makes the 4 a figure is checked with its unit.
+const FORM4 = new RegExp(String.raw`\bForm(?:ular)?${GAP}+4(?![.,:/-]?\d|\p{L}|${GAP}*-${GAP}*[\d.,]+${GAP}?(?:%|Prozent|percent|pct))[*_]{0,2}${GAP}*`, 'gu')
 const NUMBER = /[-−]?\d[\d.,]*\d|[-−]?\d/g
 
 /** The ids of a tag: "4, 6" and a short range "9-10" (a long one, "1-29", cites only its ends). */
@@ -155,13 +166,13 @@ const idsOf = (tag: string): number[] =>
 /**
  * The report as the rules read it, of the same length so positions stay valid: typographic hyphens and the en dash
  * as "-" (52‑Wochen, 2026‑12‑05, –4,2 %), and a narrow or no-break space between digit groups (46 920,25) as the
- * language's thousands separator. A normal space never joins figures ("SMA 50 200"). The dot of "Mrd." inside a
+ * language's thousands separator. A normal space never joins figures ("SMA 50 200"). The dot of "Mrd." or "Mio." inside a
  * sentence before a currency (with any of these spaces) is no clause end, so the id after "3.120 Mrd. USD [1]" still reaches the figure.
  */
 const readable = (report: string, lang: 'de' | 'en'): string =>
   report
     .replace(/[‐-–]/g, '-')
-    .replace(/\bMrd\.(?=[ \u00A0\u202F](?:[A-Z]{3,5}\b|€|\$|US-Dollar|Dollar|Euro|Yen))/g, 'Mrd ')
+    .replace(/\b(Mrd|Mio)\.(?=[ \u00A0\u202F](?:[A-Z]{3,5}\b|€|\$|US-Dollar|Dollar|Euro|Yen))/g, '$1 ')
     .replace(/(?<![\d.,])\d{1,3}(?:[   ]\d{3})+(?!\d)/g, (m) => m.replace(/[   ]/g, lang === 'de' ? '.' : ','))
 
 /** Quotation for comparing: typographic apostrophes and dashes as plain ones, spaces collapsed. */
@@ -195,6 +206,13 @@ export function checkNumbers(
     const unit = UNIT.exec(rest)?.[0]
     const isFigure = WRITTEN_UNIT.test(rest) || (!!unit && !headlines.some((h) => NAME_NOTES.test(h) && h.toLowerCase().includes(`${nameOf(m)} ${unit.toLowerCase()}`)))
     if (!isFigure) skipped.push([m.index, end])
+  }
+  for (const m of seen.matchAll(FORM4)) {
+    const rest = seen.slice(m.index + m[0].length)
+    const unit = UNIT.exec(rest)?.[0] ?? ''
+    // "Form 4 $2 million": a currency, and only that, may belong to the next figure.
+    const isFigure = WRITTEN_UNIT.test(rest) || (!!unit && (/%|×|x|Prozent|percent/.test(unit) || !/^\s?\d/.test(rest.slice(unit.length))))
+    if (!isFigure) skipped.push([m.index, m.index + m[0].length])
   }
   const inSkip = (a: number, b: number) => skipped.some(([s, e]) => a < e && b > s)
   // The total of a score that passed: its own id (if any) belongs to the score. `m` starts at `from`, the total is its first figure.
@@ -324,10 +342,14 @@ export function checkNumbers(
     if ((!unit || YEAR_BEFORE.test(before)) && plain && token.length === 4 && parsed.value >= 1990 && parsed.value <= 2100) continue
     // A late id counts only for a figure with a unit or decimals, and only when its value fits: otherwise the figure
     // stays untagged, the id may cite something else ("Rund 3 Analysten … [7]" for 3,1 %).
-    const lateTag = (unit || !plain) && LATE_TAG.exec(after.slice(unit.length))
+    // A plain whole figure takes it too when the id cites a count (no total) of exactly that value: a count is no rounded percent.
+    // A written unit or a currency before it makes it no count ("8 Mio. USD [14]", "$8 per share [14]").
+    const lateTag = LATE_TAG.exec(after.slice(unit.length))
     if (lateTag && lateTag[1].trim().split(/\s+/).length <= 3) {
       const cited = citedBy(lateTag[2])
-      if (cited.some(fits) && cited.every(Boolean)) continue
+      const isCount = (f: Fact | undefined) => f?.unit === 'count' && f.total === undefined && f.value === parsed.value
+      const bare = !/^[-−]/.test(token) && !before.endsWith('+') && !CURRENCY_BEFORE.test(before) && !hasUnit(lateTag[1])
+      if ((unit || !plain ? cited.some(fits) : bare && cited.some(isCount)) && cited.every(Boolean)) continue
     }
     untagged++
     edits.push([end + unit.length, 0, ' [?]'])

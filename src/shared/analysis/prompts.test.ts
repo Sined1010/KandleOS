@@ -1,7 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { addFact, newSheet } from './facts.ts'
-import { COMPANY_READING, counterMessages, followUpMessages, methodGuide, WEIGHING, writeMessages } from './prompts.ts'
+import { INSIDER_SOURCE } from './methods.ts'
+import { COMPANY_READING, counterMessages, followUpMessages, INSIDER_READING, methodGuide, WEIGHING, writeMessages } from './prompts.ts'
 
 test('each method has its own guide', () => {
   assert.notEqual(methodGuide('technical'), methodGuide('risk'))
@@ -104,7 +105,7 @@ test('the rating and valuation guides and the rating counter-review read company
   const bank = newSheet('rating', ['JPM'], 0, 'en')
   bank.gaps.push({ what: 'Balance-sheet check', reason: 'not meaningful for finance firms' })
   const filings = newSheet('rating', ['AAPL'], 0, 'en')
-  addFact(filings, { label: 'Insider sales', value: 3, unit: 'count', source: 'SEC Form 4 (Finnhub)', date: '2026-12-10' })
+  addFact(filings, { label: 'Insider sales', value: 3, unit: 'count', source: INSIDER_SOURCE, date: '2026-12-10' })
   for (const s of [coin, newSheet('rating', ['SAP.DE'], 0, 'de'), bank, filings, newSheet('thesis', ['AAPL'], 0, 'en')]) {
     const c = counterMessages(s, 'x')[0].content
     assert.ok(!c.includes(COMPANY_READING) && !/company figures/.test(c), s.symbols[0])
@@ -169,4 +170,40 @@ test('a place among similar companies: the reading rule in both guides, in the c
   assert.match(methodGuide('peers'), /In a table every figure keeps its own id in its own cell, also the company's own value beside a place/)
   // Measuring the prompt before the places come in.
   assert.match(counterMessages(sheet('rating', 'en'), '', true, true)[0].content, RULE)
+})
+
+test('the insider rule: in the guides of risk and rating, the write prompt and the counter-review only with SEC insiders on the sheet', () => {
+  assert.doesNotMatch(INSIDER_READING, /\d/)
+  // The example is filled in the report's language in every prompt that holds the rule.
+  const EXAMPLE = { de: '"8 Personen [5] haben verkauft"', en: '"8 people [5] sold"' }
+  const times = (prompt: string, lang: 'de' | 'en') => {
+    assert.ok(!prompt.includes('{people}'))
+    assert.equal(prompt.includes(EXAMPLE[lang]), prompt.includes('count people, not trades'))
+    return prompt.split(INSIDER_READING.replace('"{people}"', EXAMPLE[lang])).length - 1
+  }
+  for (const lang of ['de', 'en'] as const) for (const places of [true, false]) {
+    for (const m of ['risk', 'rating'] as const) assert.equal(times(methodGuide(m, lang, places), lang), 1, m)
+    for (const m of ['technical', 'balance', 'thesis'] as const) assert.equal(times(methodGuide(m, lang, places), lang), 0, m)
+  }
+  for (const method of ['risk', 'rating'] as const) for (const lang of ['de', 'en'] as const) {
+    const counter = (source: string) => {
+      const s = newSheet(method, ['AAPL'], 0, lang)
+      addFact(s, { label: 'x', value: 3, unit: 'count', source, date: '2026-12-10' })
+      // As a saved sheet comes back from its file.
+      return counterMessages(JSON.parse(JSON.stringify(s)), 'x')[0].content
+    }
+    assert.equal(times(counter(INSIDER_SOURCE), lang), 1, method)
+    // The write prompt follows the same rule: BaFin counts deals, not people.
+    const write = (source?: string) => {
+      const s = newSheet(method, ['AAPL'], 0, lang)
+      if (source) addFact(s, { label: 'x', value: 3, unit: 'count', source, date: '2026-12-10' })
+      return writeMessages(s)[0].content
+    }
+    assert.equal(times(write(INSIDER_SOURCE), lang), 1, method)
+    assert.equal(times(write(), lang), 0, method)
+    for (const other of ['BaFin', 'Finnhub', 'SEC (10-K vom 2025-02-10)']) {
+      assert.equal(times(counter(other), lang), 0, other)
+      assert.equal(times(write(other), lang), 0, other)
+    }
+  }
 })

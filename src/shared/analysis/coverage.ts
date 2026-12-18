@@ -8,7 +8,7 @@ export type MethodId = 'technical' | 'risk' | 'compare' | 'watchlist' | 'scenari
 export type CoverageRow = { part: 'candles' | 'benchmark' | 'events' | 'riskFree' | 'forecast' | 'company' | 'peers' | 'description'; symbol?: string; state: 'full' | 'partial' | 'none'; reason?: string }
 export type SourceChoice = { source: StockSource | null; yahooExtra: boolean }
 
-const GERMAN = /\.(DE|F)$/
+export const GERMAN = /\.(DE|F)$/
 
 /** The index a value is measured against: SPY for US listings, the DAX for German ones, Bitcoin for other coins. */
 export function benchmarkFor(symbol: string): string | null {
@@ -91,16 +91,18 @@ export function coverageOf(method: MethodId, symbols: string[], ctx: SourceChoic
   const events: CoverageRow = isCrypto(s)
     ? { part: 'events', state: 'none', reason: t('Keine Insider-Daten für Krypto') }
     : GERMAN.test(s)
-      ? { part: 'events', state: 'partial', reason: t('Insider nur bei deutschen Unternehmen (BaFin), keine Schlagzeilen') }
+      ? { part: 'events', state: 'partial', reason: t('Insider von BaFin und, falls gemeldet, SEC; keine Schlagzeilen') }
       : alpacaKnows(s)
         ? ctx.hasFinnhub
           ? { part: 'events', state: 'full' }
-          : { part: 'events', state: 'partial', reason: t('Kein Finnhub-Schlüssel') }
-        : { part: 'events', state: 'none', reason: t('Für diese Börse gibt es keine offene Quelle.') }
-  // Past cut-off: news reach 30 days back and insider/8-K 12 months from today, so a full row is only partial.
+          : { part: 'events', state: 'partial', reason: t('Insider von der SEC, falls gemeldet; für Nachrichten und 8-K fehlt der Finnhub-Schlüssel') }
+        : secHome(s)
+          ? { part: 'events', state: 'partial', reason: t('Insider nur, wenn die Firma sie der SEC meldet; keine Schlagzeilen') }
+          : { part: 'events', state: 'none', reason: t('Für diese Börse gibt es keine offene Quelle.') }
+  // Past cut-off: news reach 30 days back and 8-K 12 months from today (the SEC's insiders have no limit), so a full row is only partial.
   if (events.state === 'full' && (ctx.daysBack ?? 0) >= 1) {
     events.state = 'partial'
-    events.reason = t('Nachrichten nur für die letzten 30 Tage, Insider und 8-K für 12 Monate')
+    events.reason = t('Nachrichten nur für die letzten 30 Tage, 8-K für 12 Monate')
   }
   rows.push(events)
   // Without the candles' currency: the symbol decides, as in the run when the source gives none.

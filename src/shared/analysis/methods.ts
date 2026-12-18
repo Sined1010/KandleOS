@@ -6,6 +6,7 @@ import { correlate } from '../compute/correlation.ts'
 import { relativeOf, riskOf, type PriceSeries } from '../compute/risk.ts'
 import type { Filing, InsiderDeal, NewsItem } from '../events.ts'
 import { t } from '../i18n.ts'
+import type { SecInsider } from '../sec/form4.ts'
 import { currentPatterns, findPatterns, PATTERN_NAME } from '../patterns.ts'
 import { isCrypto, type Candle } from '../types.ts'
 import { asOfDay, isGap, type Daily, type Gap } from './asof.ts'
@@ -17,7 +18,34 @@ import type { Rates } from './rateCurrency.ts'
 
 type Lang = 'de' | 'en'
 /** `missing`: parts whose source gave nothing (no key, no source, no answer); their empty lists mean unknown, not none. */
-export type Events = { deals: InsiderDeal[]; filings: Filing[]; news: NewsItem[]; gaps: Gap[]; missing?: string[] }
+export type Events = { deals: InsiderDeal[]; filings: Filing[]; news: NewsItem[]; gaps: Gap[]; missing?: string[]; /** who gives the deal list, also when it did not answer */ source?: 'BaFin' | 'Finnhub'; insider?: SecInsider }
+
+/** The source of the SEC's insider facts, the same in both languages: saved sheets are recognised by it. */
+export const INSIDER_SOURCE = 'SEC (Insider)'
+/** The SEC's gap for a firm without insider filings; withInsider compares against it. */
+export const noInsiderFilings = (): string => t('Keine Insider-Meldungen dieser Firma bei der SEC gefunden')
+
+/** SEC filings over the events: they replace Finnhub's insiders or its gap; BaFin's, figures or gap, stay beside them. */
+export function withInsider(ev: Events, sec: SecInsider | Gap | null): Events {
+  if (!sec) return ev
+  if (isGap(sec) && ev.source === 'Finnhub' && !ev.deals.length && !ev.missing?.includes('insider') && sec.reason === noInsiderFilings())
+    // Finnhub's empty list for a firm without insider filings at the SEC is unknown, not 0.
+    return { ...ev, missing: [...(ev.missing ?? []), 'insider'], gaps: [...ev.gaps, sec] }
+  if (isGap(sec)) return ev.source === 'BaFin' ? ev : { ...ev, gaps: ev.gaps.map((g) => (g.what === t('Insider') ? { ...g, reason: sec.reason } : g)) }
+  // Without an answer BaFin's empty list means unknown: kept, it would read as "0" once 'insider' is no longer missing.
+  const bafin = ev.source === 'BaFin' && !ev.missing?.includes('insider')
+  return {
+    ...ev,
+    insider: sec,
+    ...(!bafin && { deals: [], source: undefined }),
+    missing: ev.missing?.filter((p) => p !== 'insider'),
+    gaps: ev.gaps.flatMap((g) => {
+      const left = ev.source === 'BaFin' ? [t('Insider (BaFin)')] : []
+      const parts = g.what === t('Insider') ? left : g.what === t('Events') ? [...left, t('8-K'), t('Nachrichten')] : [g.what]
+      return parts.map((what) => ({ what, reason: g.reason }))
+    })
+  }
+}
 
 const dayOf = (d: Daily, time: number): string => wall(time, d.timeZone ?? 'UTC').date
 
@@ -177,6 +205,22 @@ export function riskSheet(d: Daily, bench: Daily | Gap, rates: Rates | Gap, ev: 
 export const INSIDER_DAYS = 90
 export const FILING_DAYS = 30
 
+function fillInsider(s: FactSheet, i: SecInsider, date: string): void {
+  const put = (label: string, value: number | null, unit: 'count' | 'ratio', reason = '', digits?: number) =>
+    value === null ? s.gaps.push({ what: label, reason }) : addFact(s, { label, value, unit, digits, source: INSIDER_SOURCE, date })
+  // Four digits for a small sum: two would show a purchase of some ten thousand dollars as 0.01.
+  const sum = (label: string, usd: number | null) => put(label, usd === null ? null : usd / 1e6, 'ratio', t('nicht eindeutig zu berechnen'), usd !== null && usd < 100_000 ? 4 : 2)
+  put(t('Insider laut SEC: Personen mit Käufen, 90 Tage vor dem Stichtag'), i.buyers, 'count')
+  put(t('Insider laut SEC: Personen mit Verkäufen, 90 Tage vor dem Stichtag'), i.sellers, 'count')
+  if (i.sellers) put(t('Insider laut SEC: Personen, die nur nach festem Verkaufsplan verkauft haben'), i.planOnly, 'count', t('in den Meldungen nicht eindeutig angegeben'))
+  if (i.buyers) sum(t('Insider laut SEC: Kaufsumme (Mio. USD)'), i.bought)
+  if (i.sellers) sum(t('Insider laut SEC: Verkaufssumme (Mio. USD)'), i.sold)
+  if (i.program) s.notes.push(t('Automatische Käufe über Mitarbeiterprogramme oder Dividenden sind nicht mitgezählt.'))
+  if (i.planBuys) s.notes.push(t('Ein Teil der Insider-Käufe lief nach einem festen Plan.'))
+  if (i.holders) s.notes.push(t('Unter den Insidern sind Großaktionäre ohne Amt in der Firma.'))
+  if (i.foreign) s.notes.push(t('Bei Auslandsfirmen melden oft nicht alle Insider an die SEC.'))
+}
+
 export function fillRisk(s: FactSheet, d: Daily, bench: Daily | Gap, rates: Rates | Gap, ev: Events, asOf: number): void {
   const rf = shortRate(rates)
   const series = yearSeries(d)
@@ -235,8 +279,9 @@ export function fillRisk(s: FactSheet, d: Daily, bench: Daily | Gap, rates: Rate
   const since = (days: number) => asOfDay(asOf - days * 86400, d.timeZone)
   if (!isCrypto(d.symbol)) {
     const recent = ev.deals.filter((x) => x.published > since(INSIDER_DAYS) && x.published <= day)
-    const evAt = { source: recent[0]?.source ?? t('Insider'), date: day }
-    if (!ev.missing?.includes('insider')) {
+    const evAt = { source: recent[0]?.source ?? ev.source ?? t('Insider'), date: day }
+    if (ev.insider) fillInsider(s, ev.insider, day)
+    if (!ev.missing?.includes('insider') && (!ev.insider || ev.source === 'BaFin')) {
       addFact(s, { label: t('Insider-Käufe, 90 Tage vor dem Stichtag'), value: recent.filter((x) => x.side === 'buy').length, unit: 'count', ...evAt })
       addFact(s, { label: t('Insider-Verkäufe, 90 Tage vor dem Stichtag'), value: recent.filter((x) => x.side === 'sell').length, unit: 'count', ...evAt })
     }

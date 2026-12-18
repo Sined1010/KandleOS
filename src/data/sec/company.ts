@@ -32,6 +32,17 @@ export type SecCompany = {
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 
+/** The CIK (10 digits) of a US ticker; throws when the source does not answer. */
+async function cikOfTicker(symbol: string, o: SecOpts): Promise<string | Gap> {
+  const tickers = await secFetch('tickers', 'https://www.sec.gov/files/company_tickers.json', TICKERS_MAX_AGE, o)
+  // The SEC writes share classes with a dash (BRK-B).
+  const want = symbol.trim().toUpperCase().replace(/\./g, '-')
+  const row = isObj(tickers) ? Object.values(tickers).find((r) => isObj(r) && r.ticker === want) : undefined
+  const num = isObj(row) ? Number(row.cik_str) : NaN
+  if (!Number.isInteger(num) || num <= 0) return { what: t('Firmendaten'), reason: t('Keine SEC-Meldung für dieses Symbol') }
+  return String(num).padStart(10, '0')
+}
+
 export async function secCompany(
   symbol: string,
   o: SecOpts,
@@ -39,24 +50,18 @@ export async function secCompany(
   /** Names `keep` in the cache key, so a narrower cached answer is never read for a wider filter. */
   keepSig = ''
 ): Promise<SecCompany | Gap> {
-  const what = t('Firmendaten')
   try {
-    const tickers = await secFetch('tickers', 'https://www.sec.gov/files/company_tickers.json', TICKERS_MAX_AGE, o)
-    // The SEC writes share classes with a dash (BRK-B).
-    const want = symbol.trim().toUpperCase().replace(/\./g, '-')
-    const row = isObj(tickers) ? Object.values(tickers).find((r) => isObj(r) && r.ticker === want) : undefined
-    const num = isObj(row) ? Number(row.cik_str) : NaN
-    if (!Number.isInteger(num) || num <= 0) return { what, reason: t('Keine SEC-Meldung für dieses Symbol') }
-    return await secCompanyByCik(String(num).padStart(10, '0'), o, keep, keepSig)
+    const cik = await cikOfTicker(symbol, o)
+    return isGap(cik) ? cik : await secCompanyByCik(cik, o, keep, keepSig)
   } catch {
-    return { what, reason: t('Quelle hat nicht geantwortet') }
+    return { what: t('Firmendaten'), reason: t('Quelle hat nicht geantwortet') }
   }
 }
 
 const ANNUAL = /^(10-K|20-F|40-F)(\/A)?$/
 
 /** Annual forms of `filings.recent` (parallel arrays), junk entries skipped, newest first. */
-function annualFilings(sub: unknown): { form: string; filed: string }[] {
+export function annualFilings(sub: unknown): { form: string; filed: string }[] {
   const recent = isObj(sub) && isObj(sub.filings) ? sub.filings.recent : undefined
   if (!isObj(recent) || !Array.isArray(recent.form) || !Array.isArray(recent.filingDate)) return []
   const dates: unknown[] = recent.filingDate
@@ -144,13 +149,13 @@ function signature(list: string[]): string {
 export const CONCEPT_SIG = signature([...conceptTags('us-gaap')].map((x) => `us-gaap:${x}`).concat([...conceptTags('ifrs-full')].map((x) => `ifrs-full:${x}`)))
 /** What normalize reads: the concept tags of us-gaap and ifrs-full, and dei. */
 const keepConcepts = (tx: string, tag: string): boolean => tx === 'dei' || ((tx === 'us-gaap' || tx === 'ifrs-full') && conceptTags(tx).has(tag))
-/** A company with only the figures normalize reads, cached per tag list (PC and phone). */
-export const conceptCompany = (symbol: string, o: SecOpts): Promise<SecCompany | Gap> => secCompany(symbol, o, keepConcepts, CONCEPT_SIG)
 
 const ISINS_MAX_AGE = 30 * 86_400_000
+/** The ISIN of a home listing; may name several of one listing. */
+export type IsinOf = (symbol: string) => Promise<string | string[] | undefined>
 
 /** The ISINs of a home listing, kept per symbol (each run would ask Wikidata again); a failed lookup throws and is not kept. */
-async function keptIsins(symbol: string, o: SecOpts, isinOf: (symbol: string) => Promise<string | string[] | undefined>): Promise<string[]> {
+async function keptIsins(symbol: string, o: SecOpts, isinOf: IsinOf): Promise<string[]> {
   // The symbol passed secHome, so it is safe as a file name.
   const key = `isins-${symbol}`
   const hit = await o.cache.read(key).catch(() => null)
@@ -169,14 +174,17 @@ async function keptIsins(symbol: string, o: SecOpts, isinOf: (symbol: string) =>
 }
 
 /**
- * Company for any symbol: a US ticker from the ticker list, a home listing (SAP.DE) via its ISINs (at most 3, the
- * first that maps to a CIK wins). `isinOf` may name several ISINs of one listing.
+ * The CIK of any symbol, without the company figures: a US ticker from the ticker list, a home listing (SAP.DE) via
+ * its ISINs (at most 3, the first that maps to a CIK wins).
  */
-export async function companyFor(symbol: string, o: SecOpts, isinOf: (symbol: string) => Promise<string | string[] | undefined>): Promise<SecCompany | Gap> {
-  // A home listing never takes the US list: BA.PA is not the preferred share BA-PA.
-  if (!secHome(symbol)) return conceptCompany(symbol, o)
+export async function cikOf(symbol: string, o: SecOpts, isinOf: IsinOf): Promise<{ cik: string; isin?: string } | Gap> {
   let isins: string[]
   try {
+    // A home listing never takes the US list: BA.PA is not the preferred share BA-PA.
+    if (!secHome(symbol)) {
+      const cik = await cikOfTicker(symbol, o)
+      return isGap(cik) ? cik : { cik }
+    }
     isins = await keptIsins(symbol, o, isinOf)
   } catch {
     return { what: t('Firmendaten'), reason: t('Quelle hat nicht geantwortet') }
@@ -186,12 +194,18 @@ export async function companyFor(symbol: string, o: SecOpts, isinOf: (symbol: st
   let last = none
   for (const isin of isins) {
     const cik = await cikForIsin(isin, o)
-    if (!isGap(cik)) {
-      const c = await secCompanyByCik(cik, o, keepConcepts, CONCEPT_SIG)
-      return isGap(c) ? c : { ...c, isin, ...(isin.startsWith('US') && { receipt: true as const }) }
-    }
+    if (!isGap(cik)) return { cik, isin }
     // A source that did not answer outranks a later "no match": that ISIN might have matched.
     if (cik.reason !== none.reason) last = cik
   }
   return last
+}
+
+/** Company for any symbol (found as in cikOf) with only the figures normalize reads, cached per tag list (PC and phone). */
+export async function companyFor(symbol: string, o: SecOpts, isinOf: IsinOf): Promise<SecCompany | Gap> {
+  const found = await cikOf(symbol, o, isinOf)
+  if (isGap(found)) return found
+  const { cik, isin } = found
+  const c = await secCompanyByCik(cik, o, keepConcepts, CONCEPT_SIG)
+  return isGap(c) || !isin ? c : { ...c, isin, ...(isin.startsWith('US') && { receipt: true as const }) }
 }

@@ -1,6 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { dailyCandles, eventsAsOf } from './analysisData.ts'
+import { withInsider } from '../shared/analysis/methods.ts'
+import type { EventsResult } from '../shared/events.ts'
 import { setLang } from '../shared/i18n.ts'
 import { isGap } from '../shared/analysis/asof.ts'
 import { riskSheet } from '../shared/analysis/methods.ts'
@@ -46,9 +48,12 @@ test('a part no source was asked for is missing, never "none"', () => {
   // BaFin answers insiders only: 8-K and news were never asked.
   const bafin = eventsAsOf({ deals: [], filings: [], news: [], notes: [], fetchedAt: D, source: 'BaFin' }, D, D)
   assert.deepEqual(bafin.missing, ['filings', 'news'])
+  // Who gave the deal list goes along: BaFin's stays beside the SEC's, Finnhub's is replaced.
+  assert.equal(bafin.source, 'BaFin')
   // A US share listed in Frankfurt (route "home"), no Finnhub key, and a coin: nothing was asked.
   const home = eventsAsOf({ deals: [], filings: [], news: [], notes: [{ part: 'insider', state: 'home' }], fetchedAt: D }, D, D)
   assert.deepEqual(home.missing, ['insider', 'filings', 'news'])
+  assert.equal(home.source, undefined)
   const noKey = eventsAsOf({ deals: [], filings: [], news: [], notes: ['insider', 'filings', 'news'].map((part) => ({ part: part as 'news', state: 'no-key' as const })), fetchedAt: D }, D, D)
   assert.equal(noKey.missing.length, 3)
   assert.match(noKey.gaps[2].reason, /Finnhub/)
@@ -90,4 +95,32 @@ test('eventsAsOf: a cut-off 10 days back says news are partial, no "no headlines
   const said = (ev: ReturnType<typeof ago>) => riskSheet(d, gap, gap, ev, asOf, 'de').notes.some((n) => /Keine Schlagzeilen|No headlines/.test(n))
   assert.equal(said(out), false)
   assert.equal(said(ago(0)), true)
+})
+
+test('a missing BaFin answer is always named beside the SEC: no answer, a window past its 12 months, no known ISIN', () => {
+  const none = { deals: [], filings: [], news: [], fetchedAt: D }
+  const cases: [EventsResult, number, string][] = [
+    [{ ...none, notes: [{ part: 'insider', state: 'error', source: 'BaFin' }], source: 'BaFin' }, 0, 'Quelle hat nicht geantwortet'],
+    [{ ...none, notes: [], source: 'BaFin' }, 300, 'Insider-Meldungen gibt es nur für die letzten 12 Monate'],
+    // Only the note names BaFin here (src/data/events/index.ts leaves the source open).
+    [{ ...none, notes: [{ part: 'insider', state: 'no-isin', source: 'BaFin' }] }, 0, 'Keine ISIN gefunden']
+  ]
+  const sec = { buyers: 0, sellers: 2, planOnly: 1, bought: 0, sold: 1e6, program: false, planBuys: false, holders: false, foreign: false }
+  setLang('de')
+  try {
+    for (const [r, days, reason] of cases) {
+      const ev = eventsAsOf(r, D - days * 86400, D)
+      const insider = (x: ReturnType<typeof withInsider>) => x.gaps.filter((g) => g.what.startsWith('Insider'))
+      const both = withInsider(ev, sec)
+      assert.deepEqual(insider(both), [{ what: 'Insider (BaFin)', reason }])
+      assert.equal(both.source, undefined, 'no BaFin facts')
+      assert.deepEqual(insider(withInsider(ev, { what: 'Insider', reason: 'Grund der SEC' })), [{ what: 'Insider', reason }])
+    }
+    // A US share in Frankfurt has no source here: the SEC's reason says more, and its figures leave no gap.
+    const home = eventsAsOf({ ...none, notes: [{ part: 'insider', state: 'home' }] }, D, D)
+    assert.equal(withInsider(home, { what: 'Insider', reason: 'Grund der SEC' }).gaps[0].reason, 'Grund der SEC')
+    assert.ok(!withInsider(home, sec).gaps.some((g) => g.what.startsWith('Insider')))
+  } finally {
+    setLang('en')
+  }
 })

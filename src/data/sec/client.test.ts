@@ -1,7 +1,7 @@
 import { test, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { setHttp, fetchHttp } from '../http.ts'
-import { secJson, secUserAgent, type SecCache, type SecOpts } from './client.ts'
+import { secFetch, secJson, secUserAgent, type SecCache, type SecOpts } from './client.ts'
 
 afterEach(() => setHttp(fetchHttp))
 
@@ -53,4 +53,15 @@ test('25 parallel requests: at most 10 per second', async () => {
   await Promise.all(Array.from({ length: 25 }, (_, i) => secJson(`https://data.sec.gov/p${i}.json`, 1000, o)))
   assert.equal(times.length, 25)
   for (const t0 of times) assert.ok(times.filter((t) => t >= t0 && t < t0 + 1000).length <= 10)
+})
+
+test('a text answer is shaped and kept', async () => {
+  let n = 0
+  setHttp(async () => (n++, { ...reply(200, null), text: async () => '<a>7</a>' }))
+  const c = memCache()
+  const get = () => secFetch('x', 'https://www.sec.gov/x.xml', Infinity, opts(c), (v) => ({ a: Number(/\d/.exec(v as string)?.[0]) }), (text) => text)
+  assert.deepEqual(await get(), { a: 7 })
+  assert.equal(c.m.get('x')?.body, '{"a":7}')
+  assert.deepEqual(await get(), { a: 7 })
+  assert.equal(n, 1)
 })

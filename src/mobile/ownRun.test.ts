@@ -334,3 +334,25 @@ test('ownPeers: crypto and nonsense are a gap without any request; the list is c
     assert.ok('reason' in r && 'what' in r, String(symbol))
   }
 })
+
+test('ownDeps: the SEC insiders go through the phone cache; a .DE line needs no sure listing, insiders belong to the firm', async () => {
+  const send = (body: unknown): HttpRes => ({ status: 200, ok: true, json: async () => body, text: async () => JSON.stringify(body), setCookies: [] })
+  const lists: string[] = []
+  setHttp(async (raw) => {
+    const url = decodeURIComponent(raw)
+    if (url.includes('deutsche-boerse')) throw new Error('the phone must not load the Xetra list')
+    if (url.includes('wikidata') && url.includes('P5531')) return send({ results: { bindings: [{ cik: { value: '1577552' }, label: { value: 'Alibaba Group' } }] } })
+    if (url.includes('wikidata')) return send({ results: { bindings: [{ isin: { value: 'US01609W1027' } }] } })
+    if (url.includes('submissions')) {
+      lists.push(url)
+      return send({ name: 'Alibaba Group Holding Ltd', filings: { recent: { form: [], filingDate: [], accessionNumber: [], primaryDocument: [] }, files: [] } })
+    }
+    throw new Error('unexpected request ' + url)
+  })
+  const disk = new Map<string, { savedAt: number; body: string }>()
+  const { o } = opts({ secCache: { read: async (k) => disk.get(k) ?? null, write: async (k, b) => void disk.set(k, { savedAt: Date.now(), body: b }) } })
+  // The firm is found and asked; it just never reported insiders.
+  assert.deepEqual(await ownDeps(o).insider('AHLA.DE', NOW / 1000), { what: t('Insider'), reason: t('Keine Insider-Meldungen dieser Firma bei der SEC gefunden') })
+  assert.equal(lists.length, 1)
+  assert.ok(disk.has('sub-0001577552'))
+})

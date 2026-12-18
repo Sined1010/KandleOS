@@ -48,7 +48,22 @@ test('a crypto comparison is fully covered', () => {
 test('US events without a Finnhub key are partial', () => {
   const rows = coverageOf('risk', ['AAPL'], ctx)
   assert.equal(rows.find((r) => r.part === 'events')?.state, 'partial')
-  assert.equal(coverageOf('risk', ['AAPL'], { ...ctx, hasFinnhub: true }).find((r) => r.part === 'events')?.state, 'full')
+  const row = (symbol: string, c: Parameters<typeof coverageOf>[2] = ctx) => coverageOf('risk', [symbol], c).find((r) => r.part === 'events')
+  assert.deepEqual(row('AAPL', { ...ctx, hasFinnhub: true }), { part: 'events', state: 'full' })
+  setLang('de')
+  const reasons = ['AAPL', 'SAP.DE', 'SAP.F', 'SHEL.L', '2330.TW', 'BTCUSDT', '^GDAXI'].map((s) => [s, row(s)?.state, row(s)?.reason])
+  setLang('en')
+  const home = 'Insider nur, wenn die Firma sie der SEC meldet; keine Schlagzeilen'
+  const german = 'Insider von BaFin und, falls gemeldet, SEC; keine Schlagzeilen'
+  assert.deepEqual(reasons, [
+    ['AAPL', 'partial', 'Insider von der SEC, falls gemeldet; für Nachrichten und 8-K fehlt der Finnhub-Schlüssel'],
+    ['SAP.DE', 'partial', german],
+    ['SAP.F', 'partial', german],
+    ['SHEL.L', 'partial', home],
+    ['2330.TW', 'partial', home],
+    ['BTCUSDT', 'none', 'Keine Insider-Daten für Krypto'],
+    ['^GDAXI', 'none', 'Für diese Börse gibt es keine offene Quelle.']
+  ])
 })
 
 test('coverage of scenarios without model says why', () => {
@@ -103,8 +118,8 @@ test('coverage: a past cut-off marks events partial', () => {
   setLang('de')
   assert.equal(ev(0)?.state, 'full')
   assert.equal(ev(60)?.state, 'partial')
-  assert.match(ev(60)?.reason ?? '', /30 Tage|30 days/)
-  assert.equal(coverageOf('risk', ['AAPL'], { ...ctx, daysBack: 60 }).find((r) => r.part === 'events')?.reason, 'Kein Finnhub-Schlüssel')
+  assert.equal(ev(60)?.reason, 'Nachrichten nur für die letzten 30 Tage, 8-K für 12 Monate')
+  assert.equal(coverageOf('risk', ['AAPL'], { ...ctx, daysBack: 60 }).find((r) => r.part === 'events')?.reason, 'Insider von der SEC, falls gemeldet; für Nachrichten und 8-K fehlt der Finnhub-Schlüssel')
   setLang('en')
 })
 

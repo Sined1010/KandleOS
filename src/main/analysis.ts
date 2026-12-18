@@ -9,6 +9,7 @@ import { binanceDaily } from '../data/binance'
 import type { Http } from '../data/http'
 import { symbolEvents } from '../data/events/symbolEvents'
 import { companyFor } from '../data/sec/company'
+import { secInsider } from '../data/sec/insider'
 import { candidatePool } from '../data/sec/peers'
 import { homeIsins } from '../data/isin'
 import type { SecOpts } from '../data/sec/client'
@@ -132,6 +133,7 @@ async function run(reqArg: unknown, onStep: (s: Step) => void, by: string): Prom
       saved,
       book,
       company: (symbol) => companyFor(symbol, secOpts(), homeIsins),
+      insider: (symbol, asOf) => secInsider(symbol, asOf, secOpts(), homeIsins),
       description: yahooDescription,
       tenYear: (asOf, currency) => tenYearFor(asOf, currency, rateOpts()),
       fx: (from, to, day) => ecbFx(from, to, day, app.getVersion()),

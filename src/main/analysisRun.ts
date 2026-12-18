@@ -8,17 +8,18 @@ import type { SummaryRow } from '../shared/archive.ts'
 import { asOfDay, isGap, type Daily, type Gap } from '../shared/analysis/asof.ts'
 import { BOOK_VERSION, giveUpAt, horizonsOf, settleBook, type BookData, type BookEntry, type BookKind } from '../shared/analysis/book.ts'
 import { fillBalance, fillBalanceShort } from '../shared/analysis/balance.ts'
-import { benchmarkFor, commonBenchmark, secEligible, type MethodId } from '../shared/analysis/coverage.ts'
+import { benchmarkFor, commonBenchmark, GERMAN, secEligible, type MethodId } from '../shared/analysis/coverage.ts'
 import { aboutQuote, addFact, addIfFits, contextBudget, estimateTokens, newSheet, sourceList, type FactSheet } from '../shared/analysis/facts.ts'
 import { fillValuation, weeklyBeta } from '../shared/analysis/implied.ts'
 import { isAdr, type MarketCap } from '../shared/analysis/marketCap.ts'
 import { figuresOf, fillPeers, PEERS, peerTable } from '../shared/analysis/peers.ts'
 import { fillAbout, fillMaster, fillProfile, nameNote } from '../shared/analysis/profile.ts'
 import { atYear, isFinance, knownAt, normalize, type Fundamentals } from '../shared/sec/normalize.ts'
+import type { SecInsider } from '../shared/sec/form4.ts'
 import type { SecCompany, SecMaster } from '../data/sec/company.ts'
 import type { Candidate } from '../data/sec/peers.ts'
 import { acceptLesson, fillLessons, lessonHorizon, lessonMessages, LESSONS_PER_RUN, visibleLessons } from '../shared/analysis/lessons.ts'
-import { compareSheet, dedupeNotes, fillRisk, fillTechnical, riskSheet, technicalSheet, type Events } from '../shared/analysis/methods.ts'
+import { compareSheet, dedupeNotes, fillRisk, fillTechnical, riskSheet, technicalSheet, withInsider, type Events } from '../shared/analysis/methods.ts'
 import { ALLOWED, checkNumbers } from '../shared/analysis/numberCheck.ts'
 import { fillMarket, fillRates } from '../shared/analysis/rates.ts'
 import { rateCurrency, type Rates } from '../shared/analysis/rateCurrency.ts'
@@ -91,6 +92,8 @@ export interface RunDeps {
   appVersion: string
   /** The company's SEC data (only the tags normalize reads). */
   company(symbol: string): Promise<SecCompany | Gap>
+  /** Insider dealings reported to the SEC in the 90 days before the cut-off. */
+  insider(symbol: string, asOf: number): Promise<SecInsider | Gap>
   /** The company description in words (foreign text of today: a replay never asks for it). */
   description(symbol: string): Promise<string | Gap>
   /** 10-year yield of the reporting currency up to the cut-off (US Treasury, ECB). */
@@ -436,15 +439,26 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
     benchSymbol ? deps.daily(benchSymbol, asOf) : Promise.resolve<Gap>({ what: t('Vergleichsindex'), reason: common && 'reason' in common ? common.reason : t('Kein Vergleichsindex für diesen Markt') })
   ])
   const first = values[0]
+  const insiderOf = async (symbol: string): Promise<SecInsider | Gap | null> => {
+    if (req.companyData === false || !secEligible(symbol)) return null
+    try {
+      return await deps.insider(symbol, asOf)
+    } catch {
+      return { what: t('Insider'), reason: t('Quelle hat nicht geantwortet') }
+    }
+  }
   const risk =
     (req.method === 'risk' || req.method === 'rating') && !isGap(first)
       ? // Coins have no insiders or filings: their events (exchange flows) are not used.
-        await Promise.all([isCrypto(first.symbol) ? NO_EVENTS : events(first.symbol).catch(() => null), ratesOf(first, asOf, deps)])
+        await Promise.all([isCrypto(first.symbol) ? NO_EVENTS : events(first.symbol).catch(() => null), ratesOf(first, asOf, deps), insiderOf(first.symbol)])
       : null
   const eventsOf = (d: Daily): Events =>
-    risk![0]
-      ? eventsAsOf(risk![0], asOf, Math.floor(deps.now() / 1000), d.timeZone)
-      : { deals: [], filings: [], news: [], gaps: [{ what: t('Events'), reason: t('Quelle hat nicht geantwortet') }], missing: ['insider', 'filings', 'news'] }
+    withInsider(
+      risk![0]
+        ? eventsAsOf(risk![0], asOf, Math.floor(deps.now() / 1000), d.timeZone)
+        : { deals: [], filings: [], news: [], gaps: [{ what: t('Events'), reason: t('Quelle hat nicht geantwortet') }], missing: ['insider', 'filings', 'news'], source: GERMAN.test(d.symbol) ? 'BaFin' : undefined },
+      risk![2]
+    )
 
   if (req.method === 'rating') {
     const kind = req.book ?? 'live'
@@ -566,7 +580,9 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
         ...(hasRates ? ['rates'] : []),
         ...(forecast ? ['forecast'] : []),
         ...(fu?.added ? ['followUp'] : []),
-        ...company.parts
+        ...company.parts,
+        // Only beside company data: alone it would open a group of its own in the book (basisKey).
+        ...(ev.insider && company.parts.includes('fundamentals') ? ['sec-insider'] : [])
       ]
       const entry: BookEntry = {
         id,

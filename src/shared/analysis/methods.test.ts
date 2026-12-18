@@ -5,7 +5,8 @@ import { riskOf } from '../compute/risk.ts'
 import type { Rates } from './rateCurrency.ts'
 import type { Daily, Gap } from './asof.ts'
 import { newSheet, sheetBlock } from './facts.ts'
-import { compareSheet, dedupeNotes, fillRisk, fillTechnical, lastYear, noteOf, riskSheet, technicalSheet, toPriceSeries, yearSeries } from './methods.ts'
+import { compareSheet, dedupeNotes, fillRisk, fillTechnical, INSIDER_SOURCE, lastYear, noInsiderFilings, noteOf, riskSheet, technicalSheet, toPriceSeries, withInsider, yearSeries, type Events } from './methods.ts'
+import type { SecInsider } from '../sec/form4.ts'
 import type { InsiderDeal } from '../events.ts'
 
 const START = Date.UTC(2025, 0, 1) / 1000
@@ -304,4 +305,126 @@ test('riskSheet: a missing rate answer is one gap, with the note; a missing 3-mo
   const noShort = riskSheet(d, noRate, { ...rates, levels: { ...rates.levels, m3: null } }, noEvents, asOf, 'en')
   assert.ok(noShort.gaps.some((g) => g.what === t('Risikofreier Zins')))
   assert.ok(noShort.notes.includes(t('Kennzahlen ohne risikofreien Zins')))
+})
+
+// ---- Insider dealings from the SEC (plan 2-4a) ----
+
+const CUT = START + 200 * 86400 // 2025-07-20
+const ins = (over: Partial<SecInsider> = {}): SecInsider => ({ buyers: 1, sellers: 2, planOnly: 1, bought: 250_000, sold: 169_600_000, program: false, planBuys: false, holders: false, foreign: false, ...over })
+const dealsOf = (source: InsiderDeal['source'], n: number): InsiderDeal[] => Array.from({ length: n }, (_, i) => ({ source, person: 'P' + i, side: 'sell', date: '2025-07-01', published: '2025-07-01' }))
+const finnhub: Events = { deals: dealsOf('Finnhub', 5), filings: [{ date: '2025-07-10' } as Events['filings'][number]], news: [], gaps: [], missing: [], source: 'Finnhub' }
+const noKey: Events = { ...noEvents, gaps: ['Insider', '8-K', 'Nachrichten'].map((what) => ({ what, reason: 'kein Schlüssel' })), missing: ['insider', 'filings', 'news'] }
+const german = <T>(fn: () => T): T => {
+  const before = getLang()
+  setLang('de')
+  try { return fn() } finally { setLang(before) }
+}
+/** The insider part of a risk sheet, in German: its facts as [label, text], the notes and the gaps. */
+const insiderSheet = (ev: Events, symbol = 'AAPL') => german(() => {
+  const s = riskSheet(daily(symbol, wave(201)), noRate, noRate, ev, CUT, 'de')
+  return { s, facts: s.facts.filter((f) => f.label.startsWith('Insider')), text: s.facts.filter((f) => f.label.startsWith('Insider')).map((f) => [f.label.replace('Insider laut SEC: ', ''), f.text]) }
+})
+const PEOPLE = [['Personen mit Käufen, 90 Tage vor dem Stichtag', '1'], ['Personen mit Verkäufen, 90 Tage vor dem Stichtag', '2'], ['Personen, die nur nach festem Verkaufsplan verkauft haben', '1'], ['Kaufsumme (Mio. USD)', '0,25'], ['Verkaufssumme (Mio. USD)', '169,60']]
+
+test("SEC insiders replace Finnhub's, the 8-K count stays", () => {
+  const { s, facts, text } = insiderSheet(german(() => withInsider(finnhub, ins())))
+  assert.deepEqual(text, PEOPLE)
+  assert.ok(facts.every((f) => f.source === INSIDER_SOURCE && f.source === 'SEC (Insider)' && f.date === '2025-07-20'))
+  assert.equal(s.facts.find((f) => f.label.startsWith('8-K'))?.value, 1)
+  assert.doesNotMatch(sheetBlock(s), /Form 4|10b5/)
+})
+
+test('BaFin stays beside the SEC, but never as a 0 it did not report', () => {
+  const bafin: Events = { deals: dealsOf('BaFin', 3), filings: [], news: [], gaps: [], missing: ['filings', 'news'], source: 'BaFin' }
+  assert.deepEqual(insiderSheet(german(() => withInsider(bafin, ins())), 'SAP.DE').text, [...PEOPLE, ['Insider-Käufe, 90 Tage vor dem Stichtag', '0'], ['Insider-Verkäufe, 90 Tage vor dem Stichtag', '3']])
+  // BaFin's own answer failed: its empty list is unknown, the SEC's people stand alone.
+  const failed: Events = { ...bafin, deals: [], gaps: [{ what: 'Insider', reason: 'weg' }], missing: ['insider', 'filings', 'news'] }
+  const only = insiderSheet(german(() => withInsider(failed, ins())), 'SAP.DE')
+  assert.deepEqual(only.text, PEOPLE)
+  // Never silently: BaFin's gap stays under its own name, with its own reason.
+  assert.deepEqual(only.s.gaps.filter((g) => g.what.startsWith('Insider')), [{ what: 'Insider (BaFin)', reason: 'weg' }])
+  // A gap of the SEC changes nothing about BaFin's.
+  assert.deepEqual(german(() => withInsider(failed, { what: 'Insider', reason: 'Grund der SEC' })), failed)
+  // With both on the sheet every figure names its own source, also a count of nobody.
+  const none = insiderSheet(german(() => withInsider({ ...bafin, deals: [] }, ins())), 'SAP.DE').facts
+  assert.deepEqual(none.slice(5).map((f) => [f.text, f.source]), [['0', 'BaFin'], ['0', 'BaFin']])
+})
+
+test('a gap of the SEC leaves Finnhub as it is; without any source the gap names the SEC\'s reason', () => {
+  const gap: Gap = { what: 'Insider', reason: 'Grund der SEC' }
+  german(() => {
+    for (const ev of [finnhub, noKey]) assert.equal(withInsider(ev, null), ev)
+    assert.deepEqual(withInsider(finnhub, gap), finnhub)
+    const out = withInsider(noKey, gap)
+    assert.deepEqual(out, { ...noKey, gaps: [gap, ...noKey.gaps.slice(1)] })
+    assert.equal(insiderSheet(out).facts.length, 0)
+    // Nothing answered at all: the one gap stays.
+    const down: Events = { ...noEvents, gaps: [{ what: 'Events', reason: 'weg' }], missing: ['insider', 'filings', 'news'] }
+    assert.deepEqual(withInsider(down, gap), down)
+  })
+})
+
+test('failed events with SEC insiders keep two gaps', () => {
+  const out = german(() => withInsider({ ...noEvents, gaps: [{ what: 'Events', reason: 'weg' }], missing: ['insider', 'filings', 'news'] }, ins()))
+  assert.deepEqual(out.gaps, [{ what: '8-K', reason: 'weg' }, { what: 'Nachrichten', reason: 'weg' }])
+  assert.deepEqual(out.missing, ['filings', 'news'])
+  assert.deepEqual(insiderSheet(out).text, PEOPLE)
+})
+
+test('no sale: no plan fact and no sum; nobody at all is a count of 0', () => {
+  const of = (over: Partial<SecInsider>) => insiderSheet(german(() => withInsider(noKey, ins(over))))
+  assert.deepEqual(of({ sellers: 0, planOnly: 0, sold: 0 }).text, [PEOPLE[0], [PEOPLE[1][0], '0'], PEOPLE[3]])
+  const none = of({ buyers: 0, sellers: 0, planOnly: 0, bought: 0, sold: 0 })
+  assert.deepEqual(none.text, [[PEOPLE[0][0], '0'], [PEOPLE[1][0], '0']])
+  assert.deepEqual(none.s.gaps.filter((g) => g.what.startsWith('Insider')), [])
+  // A small purchase never reads as a sum of nothing.
+  assert.deepEqual(of({ bought: 3_000 }).text[3], ['Kaufsumme (Mio. USD)', '0,0030'])
+  assert.deepEqual(of({ bought: 14_900 }).text[3], ['Kaufsumme (Mio. USD)', '0,0149'])
+  assert.deepEqual(of({ bought: 100_000 }).text[3], ['Kaufsumme (Mio. USD)', '0,10'])
+})
+
+test('planOnly null is a gap, not zero; a sum that cannot be had neither', () => {
+  const { s, text } = insiderSheet(german(() => withInsider(noKey, ins({ planOnly: null, bought: null, sold: null }))))
+  assert.deepEqual(text, PEOPLE.slice(0, 2))
+  assert.deepEqual(s.gaps.filter((g) => g.what.startsWith('Insider')), [
+    { what: 'Insider laut SEC: Personen, die nur nach festem Verkaufsplan verkauft haben', reason: 'in den Meldungen nicht eindeutig angegeben' },
+    { what: 'Insider laut SEC: Kaufsumme (Mio. USD)', reason: 'nicht eindeutig zu berechnen' },
+    { what: 'Insider laut SEC: Verkaufssumme (Mio. USD)', reason: 'nicht eindeutig zu berechnen' }
+  ])
+})
+
+test('the three notes on insiders come only when they are true', () => {
+  const NOTES = ['Automatische Käufe über Mitarbeiterprogramme oder Dividenden sind nicht mitgezählt.', 'Ein Teil der Insider-Käufe lief nach einem festen Plan.', 'Unter den Insidern sind Großaktionäre ohne Amt in der Firma.']
+  const of = (over: Partial<SecInsider>) => insiderSheet(german(() => withInsider(noKey, ins(over)))).s.notes.filter((n) => NOTES.includes(n))
+  assert.deepEqual(of({}), [])
+  assert.deepEqual(of({ program: true, planBuys: true, holders: true }), NOTES)
+  assert.deepEqual([of({ program: true }), of({ planBuys: true }), of({ holders: true })], NOTES.map((n) => [n]))
+  const FOREIGN = 'Bei Auslandsfirmen melden oft nicht alle Insider an die SEC.'
+  const notes = (foreign: boolean) => insiderSheet(german(() => withInsider(noKey, ins({ foreign })))).s.notes
+  assert.ok(notes(true).includes(FOREIGN))
+  assert.ok(!notes(false).includes(FOREIGN))
+})
+
+test("Finnhub's empty list is unknown when the SEC finds no insider filings of the firm", () => german(() => {
+  const empty: Events = { ...finnhub, deals: [] }
+  const none: Gap = { what: 'Insider', reason: noInsiderFilings() }
+  assert.equal(none.reason, 'Keine Insider-Meldungen dieser Firma bei der SEC gefunden')
+  const out = withInsider(empty, none)
+  assert.deepEqual(out, { ...empty, missing: ['insider'], gaps: [none] })
+  const { s, facts } = insiderSheet(out)
+  assert.equal(facts.length, 0)
+  assert.deepEqual(s.gaps.filter((g) => g.what.startsWith('Insider')), [none])
+  // Any deal, even an old one, shows that Finnhub knows the firm: its 0 stays.
+  const old: Events = { ...finnhub, deals: [{ ...dealsOf('Finnhub', 1)[0], date: '2024-01-02', published: '2024-01-02' }] }
+  assert.deepEqual(withInsider(old, none), old)
+  assert.deepEqual(insiderSheet(old).text, [['Insider-Käufe, 90 Tage vor dem Stichtag', '0'], ['Insider-Verkäufe, 90 Tage vor dem Stichtag', '0']])
+  // Any other reason of the SEC, and BaFin, stay as they are.
+  for (const reason of ['Quelle hat nicht geantwortet', 'Zu viele Insider-Meldungen für eine vollständige Auswertung', 'Keine SEC-Meldung für dieses Symbol'])
+    assert.deepEqual(withInsider(empty, { what: 'Insider', reason }), empty)
+  const bafin: Events = { deals: [], filings: [], news: [], gaps: [], missing: ['filings', 'news'], source: 'BaFin' }
+  assert.equal(withInsider(bafin, none), bafin)
+}))
+
+test('a coin never gets insider facts', () => {
+  assert.equal(insiderSheet(german(() => withInsider(noEvents, ins())), 'ETHUSDT').facts.length, 0)
 })

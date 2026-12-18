@@ -9,13 +9,14 @@ import type { SecOpts } from '../data/sec/client.ts'
 import { getLang, setLang, t } from '../shared/i18n.ts'
 import { fixed } from '../renderer/src/lib/format.ts'
 import type { SecCompany } from '../data/sec/company.ts'
+import type { SecInsider } from '../shared/sec/form4.ts'
 import type { Candidate } from '../data/sec/peers.ts'
 import { SYMBOL_RE, symbolFolder } from '../shared/types.ts'
 import { checkRunRequest, checkSaved, companyBlock, FOLDER_ID_RE, inGroups, runAnalysis, settleDue, type NewAnalysis, type RunDeps, type RunRequest, type Step } from './analysisRun.ts'
 import { estimateTokens, newSheet } from '../shared/analysis/facts.ts'
 import type { Daily } from '../shared/analysis/asof.ts'
 import { BOOK_VERSION, type BookEntry, type BookKind } from '../shared/analysis/book.ts'
-import { COMPANY_READING, counterMessages, WEIGHING, writeMessages } from '../shared/analysis/prompts.ts'
+import { COMPANY_READING, counterMessages, INSIDER_READING, WEIGHING, writeMessages } from '../shared/analysis/prompts.ts'
 import { counterLine } from '../shared/analysis/simple.ts'
 import { createBook, type Book } from './decisionsFile.ts'
 import type { EventsResult } from '../shared/events.ts'
@@ -85,6 +86,7 @@ function deps(over: Partial<RunDeps> = {}, answer = 'Der Kurs [1] ist da.'): Run
     fx: async () => ({ rate: 1, date: '2026-12-09' }),
     splitFactor: async () => 1,
     candidates: async () => ({ what: t('Ähnliche Firmen'), reason: 'off' }),
+    insider: async () => ({ what: t('Insider'), reason: 'off' }),
     ...over
   }
 }
@@ -2383,4 +2385,89 @@ test('a tight budget loads no similar firms', async () => {
   const r = await runAnalysis(msftRating, usDeps({ ...peerDeps(6), candidates: async () => (asked++, pool(6)), tokenBudget: 0 }))
   assert.equal(asked, 0)
   assert.ok(gapOf(r, PEERS)?.startsWith(SHORT_GAP))
+})
+
+// ---- Plan 2-4a: insider dealings from the SEC ----
+
+const PEOPLE: SecInsider = { buyers: 0, sellers: 8, planOnly: 7, bought: 0, sold: 169_600_000, program: true, planBuys: true, holders: true, foreign: false }
+const insiderFacts = (r: NewAnalysis) => r.sheet.facts.filter((f) => f.source === 'SEC (Insider)')
+const noKeyEvents = async (): Promise<EventsResult> => ({ deals: [], filings: [], news: [], notes: (['insider', 'filings', 'news'] as const).map((part) => ({ part, state: 'no-key' })), fetchedAt: 0 })
+
+test('risk and rating ask the SEC once, a coin and a run without company data never', async () => {
+  const asked: [string, number][] = []
+  const insider = async (s: string, at: number) => (asked.push([s, at]), PEOPLE)
+  for (const r of [{ ...msftRating, method: 'risk' }, msftRating, { ...msftRating, book: 'replay', asOf: PAST }]) {
+    asked.length = 0
+    const a = await runAnalysis(r, usDeps({ insider }))
+    assert.deepEqual(asked, [['MSFT', a.asOf]])
+    assert.deepEqual(insiderFacts(a).map((f) => f.text), ['0', '8', '7', fixed(169.6, 2)])
+  }
+  asked.length = 0
+  for (const r of [rating, { ...req, method: 'risk' }, { ...msftRating, book: 'test', companyData: false }, { ...msftRating, method: 'technical' }, { ...msftRating, method: 'risk', symbols: ['^GDAXI'] }])
+    assert.equal(insiderFacts(await runAnalysis(r, usDeps({ insider }))).length, 0)
+  assert.deepEqual(asked, [])
+})
+
+test('a failing SEC call does not stop the rating: rejected, thrown or a gap', async () => {
+  const fails: RunDeps['insider'][] = [() => Promise.reject(new Error('down')), () => { throw new Error('broken') }]
+  for (const insider of fails) {
+    const d = usDeps({ insider, events: noKeyEvents })
+    const r = await runAnalysis(msftRating, d)
+    assert.equal(r.bookEntry, true)
+    assert.equal(insiderFacts(r).length, 0)
+    assert.deepEqual(r.sheet.gaps.filter((g) => g.what === t('Insider')), [{ what: t('Insider'), reason: t('Quelle hat nicht geantwortet') }])
+    assert.ok(!(await entryOf(d)).basis.parts.includes('sec-insider'))
+  }
+  // Both the events and the SEC are down: one gap.
+  const both = await runAnalysis({ ...msftRating, method: 'risk' }, usDeps({ insider: fails[0], events: async () => Promise.reject(new Error('down')) }))
+  assert.deepEqual(both.sheet.gaps.filter((g) => [t('Events'), t('Insider'), '8-K', t('Nachrichten')].includes(g.what)).map((g) => g.what), [t('Events')])
+  // Only the events are down: a German line still names BaFin's part, a US value has none.
+  for (const [symbol, named] of [['SAP.DE', [t('Insider (BaFin)')]], ['MSFT', []]] as [string, string[]][]) {
+    const r = await runAnalysis({ ...msftRating, symbols: [symbol], method: 'risk' }, usDeps({ insider: async () => PEOPLE, events: async () => Promise.reject(new Error('down')) }))
+    assert.deepEqual(r.sheet.gaps.filter((g) => g.reason === t('Quelle hat nicht geantwortet')).map((g) => g.what), [...named, '8-K', t('Nachrichten')])
+  }
+})
+
+test('sec-insider is a book part only beside fundamentals', async () => {
+  const parts = async (over: Partial<RunDeps>) => {
+    const d = usDeps({ insider: async () => PEOPLE, ...over })
+    await runAnalysis(msftRating, d)
+    return (await entryOf(d)).basis.parts
+  }
+  const full = await parts({})
+  assert.ok(full.includes('fundamentals') && full.includes('sec-insider'))
+  const bare = await parts({ company: async () => ({ what: t('Firmendaten'), reason: 'off' }) })
+  assert.ok(!bare.includes('fundamentals') && !bare.includes('sec-insider'))
+  assert.ok(!(await parts({ insider: async () => ({ what: t('Insider'), reason: 'off' }) })).includes('sec-insider'))
+})
+
+test('a US value without a Finnhub key gets the events part once the SEC answered', async () => {
+  for (const [insider, has] of [[async () => PEOPLE, true], [async () => ({ what: t('Insider'), reason: 'off' }), false]] as [RunDeps['insider'], boolean][]) {
+    const d = usDeps({ insider, events: noKeyEvents })
+    await runAnalysis(msftRating, d)
+    assert.equal((await entryOf(d)).basis.parts.includes('events'), has)
+  }
+})
+
+test('no digit in the new notes and gaps; the counter-review reads the insiders by their rule', async () => {
+  const before = getLang()
+  try {
+    for (const lang of ['de', 'en'] as const) {
+      setLang(lang)
+      const run = (insider: RunDeps['insider']) => {
+        const a = answers(DRAFT, COUNTER)
+        return runAnalysis(msftRating, usDeps({ insider, events: noKeyEvents, chat: a.chat })).then((r) => ({ r, asked: a.asked }))
+      }
+      const none = (await run(async () => ({ what: t('Insider'), reason: 'off' }))).r
+      const { r, asked } = await run(async () => ({ ...PEOPLE, buyers: 1, planOnly: null, bought: null, sold: null }))
+      const notes = r.sheet.notes.filter((n) => !none.sheet.notes.includes(n))
+      const old = new Set(none.sheet.gaps.map((g) => g.what + g.reason))
+      const gaps = r.sheet.gaps.filter((g) => !old.has(g.what + g.reason))
+      assert.deepEqual([notes.length, gaps.length], [3, 3], lang)
+      for (const x of [...notes, ...gaps.flatMap((g) => [g.what, g.reason])]) assert.doesNotMatch(x, /\d/)
+      assert.deepEqual(asked.map((m) => m.messages[0].content.includes(INSIDER_READING.replace('{people}', lang === 'de' ? '8 Personen [5] haben verkauft' : '8 people [5] sold'))), [true, true])
+    }
+  } finally {
+    setLang(before)
+  }
 })

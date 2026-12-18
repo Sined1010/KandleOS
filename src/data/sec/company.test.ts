@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { setHttp, fetchHttp } from '../http.ts'
 import { isGap } from '../../shared/analysis/asof.ts'
 import type { SecCache, SecOpts } from './client.ts'
-import { CONCEPT_SIG, companyFor, conceptCompany, secCompany } from './company.ts'
+import { CONCEPT_SIG, cikOf, companyFor, secCompany } from './company.ts'
 
 import { setLang } from '../../shared/i18n.ts'
 setLang('de')
@@ -62,11 +62,11 @@ test('keep removes all other tags before saving', async () => {
   assert.ok(saved.includes('Revenues') && !saved.includes('Assets') && !saved.includes('EntityCommon'))
 })
 
-test('conceptCompany keeps the concept tags of both taxonomies and dei, marks other taxonomies, and keys the cache by the tag list', async () => {
+test('companyFor keeps the concept tags of both taxonomies and dei, marks other taxonomies, and keys the cache by the tag list', async () => {
   written.clear()
   const both = { facts: { dei: { EntityCommonStockSharesOutstanding: { units: {} }, EntityPublicFloat: { units: {} } }, 'us-gaap': { Revenues: { units: {} }, Goodwill: { units: {} } }, 'ifrs-full': { ProfitLoss: { units: {} }, Revenues: { units: {} } }, srt: { Revenue: { units: {} } } } }
   setHttp(async (url) => (url.includes('company_tickers') ? reply(200, tickers) : url.includes('submissions') ? reply(200, { sic: '7372' }) : reply(200, both)))
-  const c = await conceptCompany('MSFT', o)
+  const c = await companyFor('MSFT', o, async () => assert.fail('no ISIN for a US ticker'))
   assert.ok(!isGap(c))
   assert.deepEqual(c.facts, { dei: { EntityCommonStockSharesOutstanding: { units: {} }, EntityPublicFloat: { units: {} } }, 'us-gaap': { Revenues: { units: {} } }, 'ifrs-full': { ProfitLoss: { units: {} } }, srt: {} })
   assert.match(CONCEPT_SIG, /^[a-z0-9]+$/)
@@ -205,4 +205,12 @@ test('companyFor: no ISIN → gap', async () => {
   assert.ok(!urls.some((u) => u.includes('wikidata')))
   assert.deepEqual(await companyFor('SAP.DE', o, async () => Promise.reject(new Error('x'))), { what: 'Firmendaten', reason: 'Quelle hat nicht geantwortet' })
   assert.deepEqual(await companyFor('ZZZZ', o, async () => 'DE0007164600'), { what: 'Firmendaten', reason: 'Keine SEC-Meldung für dieses Symbol' })
+})
+
+test('cikOf asks no company facts', async () => {
+  const urls: string[] = []
+  setHttp(sapServer(urls))
+  assert.deepEqual(await cikOf('MSFT', o, async () => assert.fail('no ISIN for a US ticker')), { cik: '0000789019' })
+  assert.deepEqual(await cikOf('SAP.DE', o, async () => 'DE0007164600'), { cik: '0001000184', isin: 'DE0007164600' })
+  assert.ok(urls.length && !urls.some((u) => u.includes('companyfacts')))
 })

@@ -58,7 +58,7 @@ export function eventsAsOf(
   asOf: number,
   now: number,
   timeZone?: string
-): { deals: InsiderDeal[]; filings: Filing[]; news: NewsItem[]; gaps: Gap[]; missing: SourceNote['part'][] } {
+): { deals: InsiderDeal[]; filings: Filing[]; news: NewsItem[]; gaps: Gap[]; missing: SourceNote['part'][]; source?: EventsResult['source'] } {
   const gaps: Gap[] = []
   const missing: SourceNote['part'][] = []
   for (const part of ['insider', 'filings', 'news'] as const) {
@@ -79,5 +79,7 @@ export function eventsAsOf(
   else if (back >= 1) lose('news', t('Nachrichten nur teilweise (die Quelle reicht 30 Tage zurück)'))
   if (back + INSIDER_DAYS > EVENT_DAYS.insider) lose('insider', t('Insider-Meldungen gibt es nur für die letzten 12 Monate'))
   if (back + FILING_DAYS > EVENT_DAYS.filings) lose('filings', t('8-K-Meldungen gibt es nur für die letzten 12 Monate'))
-  return { ...cutEvents(r, asOf, timeZone), gaps, missing }
+  // A German line without a known ISIN: only the note says that BaFin is its source.
+  const bafin = r.notes.some((n) => n.part === 'insider' && n.source === 'BaFin')
+  return { ...cutEvents(r, asOf, timeZone), gaps, missing, source: r.source ?? (bafin ? 'BaFin' : undefined) }
 }

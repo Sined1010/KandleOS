@@ -941,3 +941,90 @@ test('averages in a list share the name: "SMA 20, 50 und 200 [3] [5] [7]" holds 
   // The id must cite that average, exist, and the figure must belong to the list.
   for (const text of ['unter SMA 20, 50 und 200 [3]', 'unter SMA 20, 50 und 200 [7, 99]', 'unter SMA 20, der Kurs bei 200 [7]', 'unter SMA 20 und 200 % [7]', 'RSI 14 und 200 [7]']) assert.equal(run(text), 1, text)
 })
+
+test('Form 4 and 10b5-1 are names', () => {
+  const sheet = [fact(1, 169.6, 'ratio'), fact(2, 8, 'count'), fact(3, 2, 'count')]
+  const marks = (text: string, lang: 'de' | 'en') => {
+    const r = checkNumbers(text, sheet, lang)
+    return r.untagged + r.mismatched
+  }
+  const names: [string, 'de' | 'en'][] = [
+    ['Zwei Personen verkauften laut Form 4 [3].', 'de'], ['Two people sold according to Form 4 [3].', 'en'],
+    ['Das steht in Form 4. Danach kam nichts.', 'de'], ['This is in Form 4. Nothing followed.', 'en'],
+    ['Laut Form 4, Form 4/A und Formular 4 gab es Verkäufe.', 'de'], ['Per Form 4, Form 4/A and the Form 4 filings there were sales.', 'en'],
+    ['Die Form 4-Meldung und die Form-4-Meldung.', 'de'], ['The **Form\u00A04** filing.', 'en'],
+    ['Verkauft wurde nach einem 10b5-1-Plan.', 'de'], ['Sold under a 10b5-1 plan, Rule 10b5-1(c).', 'en'],
+    ['Verkauft wurde nach 10b5\u20111.', 'de'], ['Sold under a 10b5\u20111 plan.', 'en'],
+    // A real figure right after the name is checked as ever: here with its id.
+    ['Laut Form 4 169,6 Mio. USD [1] und laut Form 4 8 [2] Personen.', 'de'], ['Per Form 4 169.6 million USD [1], per Form 4 8 [2] people, per 10b5-1 2 [3].', 'en'],
+    // A currency before that figure belongs to it, not to the 4.
+    ['Per Form 4 $169.6 million [1], per Form 4 USD 169.6 million [1].', 'en'], ['Laut Form 4 EUR 169,6 [1] Mio.', 'de'], ['The Form 4 European filers.', 'en']
+  ]
+  for (const [text, lang] of names) assert.equal(marks(text, lang), 0, text)
+  const figures: [string, 'de' | 'en'][] = [
+    ['Es stieg in Form 4 % an.', 'de'], ['It rose in Form 4 % more.', 'en'],
+    ['Es stieg in Form 4,2 % an.', 'de'], ['It rose in Form 4.2 % more.', 'en'],
+    ['Es fiel in Form 4 Prozent.', 'de'], ['It fell in Form 4 percent.', 'en'],
+    ['Es waren in Form 4 Mio. USD.', 'de'], ['It was in Form 4 million USD.', 'en'], ['It was in Form 4 USD.', 'en'],
+    // Every unit the check knows, also written out, in a range and after bold.
+    ...['Tsd. Stück', 'Tausend Stück', 'Mrd. USD', 'Punkte', 'Basispunkte', 'CHF', 'JPY', 'x', '€'].map((u): [string, 'de'] => [`Es waren in Form 4 ${u} mehr.`, 'de']),
+    ...['thousand shares', 'bn USD', 'trillion', 'points', 'basis points', 'pct', 'CHF', 'JPY', 'x', '$'].map((u): [string, 'en'] => [`It was in Form 4 ${u} more.`, 'en']),
+    ['Es stieg in **Form 4** % an.', 'de'], ['It rose in **Form 4** % more.', 'en'],
+    // Only a currency can belong to the next figure, a percent sign or "x" never.
+    ['Es stieg in Form 4 % 8 Tage lang.', 'de'], ['Es stieg in Form 4 Prozent 2025.', 'de'], ['It rose in Form 4 percent 8 days later.', 'en'], ['It rose in Form 4 x 2026.', 'en'],
+    ['Laut Form 4 7 Personen.', 'de'], ['Per Form 4. 7 people sold.', 'en'], ['Laut Form 4 9 [2] Personen.', 'de'],
+    ['Der Plan 10b5-1 betraf 7 Personen.', 'de'], ['Plan 10b5-1 covered 7 people.', 'en'], ['Form 42 gibt es nicht.', 'de'], ['The platform 4 rose.', 'en']
+  ]
+  for (const [text, lang] of figures) assert.equal(marks(text, lang), 1, text)
+  // Both ends of a range.
+  for (const [text, lang] of [['Es stieg in Form 4 - 5 % an.', 'de'], ['It rose in Form 4 – 5 % more.', 'en']] as const) assert.equal(marks(text, lang), 2, text)
+  // "10b5-1" ends at a comma or dot, not before a decimal.
+  for (const [text, lang, n] of [['Nach 10b5-1, dann Schluss. Nach 10b5-1.', 'de', 0], ['Under 10b5-1, then none. Under 10b5-1.', 'en', 0], ['Es waren 10b5-1,5 Mio. Stück.', 'de', 1], ['It was 10b5-1.5 million.', 'en', 1]] as const)
+    assert.equal(marks(text, lang), n, text)
+})
+
+test('Mio. before a currency ends no clause', () => {
+  const sheet = [fact(1, 169.6, 'ratio')]
+  const marks = (text: string, lang: 'de' | 'en') => checkNumbers(text, sheet, lang).untagged
+  for (const space of [' ', '\u00A0', '\u202F']) {
+    assert.equal(marks(`Verkauft wurden 169,6${space}Mio.${space}USD [1].`, 'de'), 0)
+    const wrong = checkNumbers(`Verkauft wurden 170,6${space}Mio.${space}USD [1].`, sheet, 'de')
+    assert.deepEqual([wrong.untagged, wrong.text], [1, `Verkauft wurden 170,6 [?]${space}Mio.${space}USD [1].`])
+  }
+  assert.equal(marks('Sold were 169.6 million USD [1].', 'en'), 0)
+  assert.equal(marks('Sold were 170.6 million USD [1].', 'en'), 1)
+  assert.equal(marks('Es waren 169,6 Mio. Danach [1] kam nichts.', 'de'), 1)
+})
+
+test('a late id counts for a whole figure only when it cites a count of exactly that value', () => {
+  const count = (id: number, value: number): Fact => ({ ...fact(id, value, 'count') })
+  const sheet = [count(14, 8), count(15, 6), fact(7, 3.1), fact(8, 3, 'ratio'), { ...count(12, 3), total: 9 }]
+  const n = (s: string, lang: 'de' | 'en') => checkNumbers(s, sheet, lang).untagged
+  assert.equal(n('Es verkauften 8 Personen [14].', 'de'), 0)
+  assert.equal(n('8 people sold [14].', 'en'), 0)
+  assert.equal(n('Davon 6 nach festem Plan [15].', 'de'), 0)
+  assert.equal(n('Of these 6 under a plan [15].', 'en'), 0)
+  assert.equal(n('7 Personen [14].', 'de'), 1)
+  assert.equal(n('7 people [14].', 'en'), 1)
+  assert.equal(n('Rund 3 Analysten sehen das so [7].', 'de'), 1)
+  assert.equal(n('Around 3 analysts see it so [8].', 'en'), 1)
+  assert.equal(n('3 Firmen liegen vorn [12].', 'de'), 1)
+  assert.equal(n('8 Personen [99].', 'de'), 1)
+  assert.equal(n('8 Personen, die verkauften [14].', 'de'), 1)
+  assert.equal(n('8 people who sold, said [14].', 'en'), 1)
+  assert.equal(n('Minus 8 Personen [14].', 'de'), 0)
+  // A unit or a currency makes it another figure than a count of 8.
+  const figures: [string, 'de' | 'en'][] = [
+    ...['Verkauft wurden 8 Mio. USD [14].', 'Verkauft wurden 8 Mrd. USD [14].', 'Es waren 8 Tausend Stück [14].', 'Der Kurs fiel um 8 Prozentpunkte [14].', 'Das sind €8 je Aktie [14].', 'Das sind **8** € je Aktie [14].',
+      'Es waren 8 Billionen USD [14].', 'Es waren 8 volle Prozent [14].', 'Das sind 8 Cent je Aktie [14].', 'Das sind EUR 8 je Aktie [14].', 'Der Kurs stieg 8 mal [14].'].map((s): [string, 'de'] => [s, 'de']),
+    ...['Insiders sold 8 million USD [14].', 'It fell 8 basis points [14].', 'It fell 8 basis-points [14].', 'That is $8 per share [14].', 'That is **$8** per share [14].', 'They sold USD 8 million [14].', 'They sold **8** USD million [14].',
+      'That is 8 cents per share [14].', 'That is 8 dollars per share [14].', 'It costs 8 times earnings [14].', 'They sold for CHF 8 each [14].', 'That is USD about 8 per share [14].', 'That is USD: 8 per share [14].'].map((s): [string, 'en'] => [s, 'en'])
+  ]
+  for (const [text, lang] of figures) assert.equal(n(text, lang), 1, text)
+  // Both ends of a range; a sum with its own id before the people is none of theirs.
+  assert.equal(n('That is $5\u20138 per share [14].', 'en'), 2)
+  assert.equal(n('Das sind USD 5 bis 8 je Aktie [14].', 'de'), 2)
+  for (const [text, lang] of [['3,1 % USD [7] von 8 Personen [14]', 'de'], ['8 Personen [14]', 'de'], ['8 people [14]', 'en'], ['**8** Personen verkauften [14].', 'de'], ['Laut SEC 8 Personen [14].', 'de'], ['Per SEC 8 people sold [14].', 'en'], ['8 insiders of IBM [14].', 'en']] as const)
+    assert.equal(n(text, lang), 0, text)
+  assert.equal(n('Es waren −8 Personen [14].', 'de'), 1)
+})
