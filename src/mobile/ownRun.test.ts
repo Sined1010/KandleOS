@@ -192,6 +192,16 @@ test('a quarterly review runs on the phone with its own deps: one model call, no
   assert.deepEqual((await o.store.pending()).runs.map((x) => x.id), [a.id])
 })
 
+test('ownRun filing ends with the gap "only with the PC" before any request', async () => {
+  const { o } = opts()
+  const d = ownDeps(o)
+  const gap = { what: t('Risiken im Jahresbericht'), reason: t('Nur mit dem PC möglich') }
+  assert.deepEqual(await d.risks('AAPL', NOW / 1000), gap)
+  assert.deepEqual(await d.reasons('AAPL', '0000320193-26-000026', NOW / 1000), { what: t('Begründungen aus dem Lagebericht'), reason: t('Nur mit dem PC möglich') })
+  await assert.rejects(runOwn({ ...req, method: 'filing', symbols: ['AAPL'] }, o, deps(o)), (e: Error) => e.message === `${gap.what}: ${gap.reason}`)
+  assert.deepEqual(calls, [])
+})
+
 test('lists and book views refuse odd names and kinds', async () => {
   const { o } = opts()
   assert.deepEqual(await ownList(o.store, '../x'), [])
@@ -260,6 +270,14 @@ test('ownCoverage: no model; the forecast row says it needs the PC; rates withou
   assert.equal(forecast?.state, 'none')
   assert.match(forecast?.reason ?? '', /Kurs-Szenarien nur mit dem PC|Price scenarios only with the PC/)
   assert.equal(rows.find((r) => r.part === 'riskFree')?.state, 'full')
+  const filing = ownCoverage('filing', ['AAPL'], { source: null, yahooExtra: false, hasFinnhub: false }).find((r) => r.part === 'company')
+  assert.equal(filing?.state, 'none')
+  assert.match(filing?.reason ?? '', /Nur mit dem PC möglich|Only possible with the PC/)
+  // A symbol without SEC filing keeps its more specific reason.
+  const coin = ownCoverage('filing', ['ETHUSDT'], { source: null, yahooExtra: false, hasFinnhub: false }).find((r) => r.part === 'company')
+  assert.equal(coin?.state, 'none')
+  assert.match(coin?.reason ?? '', /US-Börsenmeldung|US stock-exchange filing|SEC/)
+  assert.doesNotMatch(coin?.reason ?? '', /Nur mit dem PC möglich|Only possible with the PC/)
   assert.equal(ownCoverage('rating', ['AAPL'], { source: 'alpaca', yahooExtra: false, hasFinnhub: false }).find((r) => r.part === 'riskFree')?.state, 'full')
 })
 

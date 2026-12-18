@@ -1,7 +1,9 @@
 // Checks a report against its fact sheet: every figure needs the id of a fact right after it ("12,3 % [4]"), and the
 // figure must be that fact's value as rounded; up to 3 words later in the same clause, the id counts only when it fits (a whole figure: when it cites a count of that value). Untagged figures get " [?]", wrong ones "[n≠]"; nothing is deleted.
 // Periods (SMA 200, 20 Tage), dates, years, list numbers, names with digits (8-K, Q3, Form 4, Szenario 2, a firm's "Phillips 66") and quoted text do not count.
+// A long quote on a sheet with foreign text must stand in it word for word, else it gets " [z≠]".
 import type { Fact } from './facts.ts'
+import { normQuote } from '../sec/filingText.ts'
 import type { MethodId } from './coverage.ts'
 
 /** Fixed figures a method's guide talks about (RSI 30/70, VaR at 95 %, the number of values compared). */
@@ -22,7 +24,8 @@ export const ALLOWED: Record<MethodId, readonly number[]> = {
   valuation: [],
   profile: [],
   peers: [],
-  quarter: []
+  quarter: [],
+  filing: []
 }
 
 /** A figure as written in the report's language: German 1.234,56, English 1,234.56; both minus signs. */
@@ -178,24 +181,46 @@ const readable = (report: string, lang: 'de' | 'en'): string =>
 
 /** Quotation for comparing: typographic apostrophes and dashes as plain ones, spaces collapsed. */
 const plainQuote = (s: string): string => s.replace(/[’‘`]/g, "'").replace(/[–—]/g, '-').replace(/\s+/g, ' ').trim()
+const words = (s: string): number => s.split(' ').length
+/** A piece of a quote stands in a normalized text as whole words: "increased 8" is not in "increased 8.5%" or "increased 85%". */
+const standsIn = (text: string, piece: string): boolean =>
+  new RegExp(`(?<![\\p{L}\\d])${piece.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\d]|[.,]\\d)`, 'u').test(text)
 
 export function checkNumbers(
   report: string,
   facts: Fact[],
   lang: 'de' | 'en',
   allowed: readonly number[] = [],
-  headlines: readonly string[] = []
-): { text: string; untagged: number; mismatched: number } {
+  headlines: readonly string[] = [],
+  texts: readonly string[] = []
+): { text: string; untagged: number; mismatched: number; misquoted: number } {
   // Rules read `seen`; the marks go into the report itself.
   const seen = readable(report, lang)
   const skipped: [number, number][] = []
   for (const re of skipFor(lang)) for (const m of seen.matchAll(re)) skipped.push([m.index, m.index + m[0].length])
   // Quoted parts of the headline notes; a quote counts only when it is a real piece of one (3 words or 12 characters).
   const quoted = headlines.flatMap((h) => [...readable(h, lang).matchAll(QUOTE)].map((q) => plainQuote(q[1] ?? q[2] ?? q[3])))
+  // Edits as [position, length to replace, new text], applied from the end.
+  const edits: [number, number, string][] = []
+  let misquoted = 0
+  const sources = texts.length ? [...texts, ...quoted].map(normQuote) : []
   for (const m of seen.matchAll(QUOTE)) {
     const inner = plainQuote(m[1] ?? m[2] ?? m[3])
-    const long = inner.length >= 12 || inner.split(' ').length >= 3
-    if (long && quoted.some((q) => q.includes(inner))) skipped.push([m.index, m.index + m[0].length])
+    if (inner.length < 12 && words(inner) < 3) continue
+    const end = m.index + m[0].length
+    if (quoted.some((q) => q.includes(inner))) skipped.push([m.index, end])
+    else if (sources.length) {
+      // Each part around an ellipsis of 2 words or more must be found; a lone figure between the dots never is.
+      // The model's ids are no part of the source ("8 % [5] due to"); they stay in the text and are checked as usual.
+      const parts = normQuote(inner.replace(/\s*\[\d+(?:\s*[,-]\s*\d+)*\]/g, '')).split('...').map((p) => p.replace(/^[\s,.;:!?()[\]]+|[\s,.;:!?()[\]]+$/g, '')).filter(Boolean)
+      // Without a part of 2 words it is a term, not a quote: left as before, its figures checked as usual.
+      if (!parts.some((p) => words(p) >= 2)) continue
+      if (parts.every((p) => (words(p) >= 2 ? sources.some((s) => standsIn(s, p)) : !/\d/.test(p)))) skipped.push([m.index, end])
+      else {
+        misquoted++
+        edits.push([end, 0, ' [z≠]'])
+      }
+    }
   }
   const nameOf = (m: RegExpExecArray) => m[0].toLowerCase().replace(/\s+/g, ' ')
   const firmNames = new Set(headlines.filter((h) => NAME_NOTES.test(h)).flatMap((h) => [...readable(h, lang).matchAll(NAME_FIGURE)].map(nameOf)))
@@ -224,8 +249,6 @@ export function checkNumbers(
   const byId = new Map(facts.map((f) => [f.id, f]))
   const totals = [9, ...facts.filter((f) => /(prüfbare Punkte|testable points)$/.test(f.label)).map((f) => f.value)]
   const periods = new Set([2, 3, 5, 9, 10, 12, 14, 20, 26, 50, 100, 200, ...facts.flatMap((f) => f.label.split(/\D+/).filter(Boolean).map(Number))])
-  // Edits as [position, length to replace, new text], applied from the end.
-  const edits: [number, number, string][] = []
   const tagged: [number, number][] = [] // the ids right after a figure, checked with it
   let untagged = 0
   let mismatched = 0
@@ -363,5 +386,5 @@ export function checkNumbers(
   }
   let text = report
   for (const [at, len, put] of edits.sort((a, b) => b[0] - a[0])) text = text.slice(0, at) + put + text.slice(at + len)
-  return { text, untagged, mismatched }
+  return { text, untagged, mismatched, misquoted }
 }

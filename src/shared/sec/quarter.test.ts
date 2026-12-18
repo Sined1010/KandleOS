@@ -178,3 +178,21 @@ test('a sixteen-week first quarter is a reported quarter', () => {
   const q = ok(quarterOf(c, fund(c, at('2026-12-18')), at('2026-12-18')))
   assert.equal(q.values.epsDiluted?.how, 'reported')
 })
+
+test('jpm: revenue from the lender tag when the year matches', () => {
+  const q = run('jpm', '2026-12-18')
+  assert.equal(q.values.revenue?.tag, 'RevenuesNetOfInterestExpense')
+  assert.equal(q.values.revenue?.how, 'reported')
+  assert.equal(q.values.revenue?.meaning, 'im Quartalsbericht unter anderem Namen gemeldet, Jahreswert gleich')
+  assert.equal(q.missing.revenue, undefined)
+})
+
+test('another tag with a different year value stays a gap', () => {
+  const c = load('jpm') as { facts: any } & SecCompany
+  const f = fund(c, at('2026-12-18'))
+  const year = f.annual.revenue!.at(-1)!
+  for (const x of c.facts['us-gaap'].RevenuesNetOfInterestExpense.units.USD) if (x.accn === year.accn && x.end === year.end) x.val += 1
+  const q = ok(quarterOf(c, f, at('2026-12-18')))
+  assert.equal(q.values.revenue, undefined)
+  assert.equal(q.missing.revenue, 'im Quartalsbericht anders gemeldet')
+})

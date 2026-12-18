@@ -19,7 +19,9 @@ const TABS: [Tab, string][] = [
   ['book', msg('Buch')],
   ['more', msg('Weitere Analysen')]
 ]
-const marks = (c: { untagged: number; mismatched: number }) => t('Zahlen ohne Kennung: {u} · abweichend: {m}', { u: fixed(c.untagged, 0), m: fixed(c.mismatched, 0) })
+// misquoted is absent in files before stage 2-4c and in the counter-review.
+const marks = (c: { untagged: number; mismatched: number; misquoted?: number }) =>
+  [t('Zahlen ohne Kennung: {u} · abweichend: {m}', { u: fixed(c.untagged, 0), m: fixed(c.mismatched, 0) }), ...(c.misquoted ? [t('Zitate nicht in der Quelle: {q}', { q: fixed(c.misquoted, 0) })] : [])].join(' · ')
 
 /** A reason or risk of the rating; what the simple part leaves out (figures, action words, a missing line) is said here. */
 function Line({ label, text, missing }: { label: string; text: string | null | undefined; missing: boolean }) {
@@ -93,7 +95,7 @@ export default function AdvancedTabs({ symbol, shown, toReport, running, test, o
           )}
           <Line label={t('Wichtigster Grund')} text={r?.reason} missing={lines} />
           <Line label={t('Größtes Risiko')} text={r?.risk} missing={lines} />
-          <p className={`text-[11px] ${a.check.untagged || a.check.mismatched ? 'text-amber-300' : 'text-muted'}`}>{marks(a.check)}</p>
+          <p className={`text-[11px] ${a.check.untagged || a.check.mismatched || a.check.misquoted ? 'text-amber-300' : 'text-muted'}`}>{marks(a.check)}</p>
           {a.counter && (
             <p className={`text-[11px] ${a.counter.failed || a.counter.untagged || a.counter.mismatched ? 'text-amber-300' : 'text-muted'}`}>
               {/* A counter without a rating line failed, but its text is in the report with its marks. */}
@@ -125,6 +127,15 @@ export default function AdvancedTabs({ symbol, shown, toReport, running, test, o
                 – {f.source}, {t('Stand {date}', { date: f.date })}
               </span>
             </p>
+          ))}
+          {/* Foreign text as plain text only (React escapes it), so R-numbers and quote marks can be looked up. */}
+          {a.sheet.reading?.map((r, i) => (
+            <div key={i} className="select-text border-t border-line pt-1.5">
+              <p className="text-muted">
+                {r.title} – {r.source}, {t('Stand {date}', { date: r.date })}
+              </p>
+              <div className="whitespace-pre-wrap text-slate-300">{r.text}</div>
+            </div>
           ))}
           {a.followUp && (
             <div className="border-t border-line pt-1.5 text-muted">

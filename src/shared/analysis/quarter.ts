@@ -5,14 +5,14 @@ import { isFinance, type Fundamentals } from '../sec/normalize.ts'
 import type { QConcept, QValue, Quarter } from '../sec/quarter.ts'
 import { isGap, type Gap } from './asof.ts'
 import { names } from './balance.ts'
-import { addFact, type FactSheet, type Unit } from './facts.ts'
+import { addFact, readingText, type FactSheet, type Unit } from './facts.ts'
 import { billionDigits, tellNotes } from './profile.ts'
 
 type Part = { c: QConcept; x: QValue }
 /** A figure of both quarters with the reported values it was made from; a string is the reason it cannot be had. */
 type Pair = { value: number; prior: number; parts: Part[] }
 
-export function fillQuarter(s: FactSheet, f: Fundamentals, q: Quarter | Gap, o: { short?: boolean }): void {
+export function fillQuarter(s: FactSheet, f: Fundamentals, q: Quarter | Gap, o: { short?: boolean; reasons?: string[] | Gap }): void {
   if (isGap(q)) { s.gaps.push(q); return }
   const short = !!o.short
   const finance = isFinance(f.sic)
@@ -88,6 +88,17 @@ export function fillQuarter(s: FactSheet, f: Fundamentals, q: Quarter | Gap, o: 
   if (!short || finance) show(L.cfo, one('cfo'), 'flow', full)
   if (!finance) show(L.fcf, minus('cfo', 'capex'), 'flow', full)
 
+  if (o.reasons) {
+    const title = t('Begründungen aus dem Lagebericht')
+    if (isGap(o.reasons)) gap(title, o.reasons.reason)
+    else if (o.reasons.length) {
+      const max = short ? 1500 : 4000
+      // Whole sentences while they fit; a first sentence over the cap is cut by readingText.
+      let text = ''
+      for (const x of o.reasons) { const next = text ? `${text} ${x}` : x; if (next.length > max) break; text = next }
+      ;(s.reading ??= []).push({ title, text: readingText(text || o.reasons[0], max), source, date: q.filed })
+    }
+  }
   if (derived.size) s.notes.push(t('Aus aufgelaufenen Werten gerechnet (bis zum Quartal minus bis zum Quartal davor): {names}', { names: names([...derived]) }))
   if (q.days !== null && q.priorDays !== null && Math.abs(q.days - q.priorDays) > 3) s.notes.push(q.days > q.priorDays ? t('Das Quartal ist länger als das Vorjahresquartal') : t('Das Quartal ist kürzer als das Vorjahresquartal'))
 }

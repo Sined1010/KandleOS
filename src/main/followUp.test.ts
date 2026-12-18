@@ -261,3 +261,15 @@ test('a malformed answer without calls ends the follow-up with a note, a plain e
   const q = await followUp(sheet(), loaded(), deps([{ calls: [], text: 'DONE', stop: 'end', tokensIn: 10, tokensOut: 1 }]))
   assert.equal(q.stopped, undefined)
 })
+
+test('filing_section adds an excerpt, repeats and a full sheet end as repeat and limit', async () => {
+  const s = sheet(['AAPL'], 'filing')
+  s.reading = Array.from({ length: 4 }, (_, i) => ({ title: `x${i}`, text: 't', source: 's', date: 'd' }))
+  const risks = [{ head: 'A', body: ' body one' }, { head: 'B', body: 'body two' }]
+  const d = deps([answer([call('filing_section', { number: 1 }), call('filing_section', { number: 1 }), call('filing_section', { number: 2 })]), answer([])], { risks, report: { source: 'SEC (10-K vom 2026-02-01)', date: '2026-02-01' } })
+  const r = await followUp(s, loaded(), d)
+  assert.deepEqual(r.calls.map((c) => [c.args, c.outcome]), [['R1', 'added'], ['R1', 'repeat'], ['R2', 'limit']])
+  assert.equal(s.reading.length, 5)
+  assert.equal(s.reading[4].title, 'Risiko R1 (Text)')
+  assert.equal(s.reading[4].text, 'A body one')
+})

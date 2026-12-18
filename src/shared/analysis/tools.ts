@@ -8,7 +8,8 @@ import { t } from '../i18n.ts'
 import { isCrypto, SYMBOL_RE } from '../types.ts'
 import { asOfDay, type Daily } from './asof.ts'
 import type { MethodId } from './coverage.ts'
-import { addFact, type FactSheet } from './facts.ts'
+import type { Risk } from '../sec/filingText.ts'
+import { addFact, readingText, type FactSheet } from './facts.ts'
 import { lastYear, WINDOWS, yearSeries } from './methods.ts'
 
 export const FOLLOW_UP = {
@@ -17,6 +18,8 @@ export const FOLLOW_UP = {
   peers: 3,
   returns: 4,
   news: 10,
+  sections: 3,
+  sectionChars: 6000,
   tokens: 60_000,
   maxTokens: 8000,
   stepMs: { cloud: 120_000, local: 300_000 },
@@ -38,12 +41,18 @@ export const TOOLS: ToolSpec[] = [
   }
 ]
 
+export const SECTION_TOOL: ToolSpec = {
+  name: 'filing_section',
+  description: 'Read the full text of one risk of the newest annual report by its number in the excerpt (R1, R2 …).',
+  parameters: schema({ number: { type: 'integer', minimum: 1, description: 'Number of the risk, e.g. 2 for R2' } })
+}
+
 export type Outcome = 'added' | 'none' | 'refused' | 'failed' | 'repeat' | 'limit'
 export type CallLog = { name: string; args: string; outcome: Outcome; ids: number[]; reason?: string }
 
 /** `bench`: the index whose facts are on the sheet already (rating and risk). */
-type Ctx = { method: MethodId; symbols: string[]; peers: string[]; asOfDay: string; counts: Record<string, number>; bench?: string }
-type Checked = { ok: true; name: 'peer' | 'news' | 'return_between'; symbol: string; from?: string; to?: string } | { ok: false; reason: string }
+type Ctx = { method: MethodId; symbols: string[]; peers: string[]; asOfDay: string; counts: Record<string, number>; bench?: string; /** How many risks the sheet lists. */ risks?: number }
+type Checked = { ok: true; name: 'peer' | 'news' | 'return_between' | 'filing_section'; symbol: string; from?: string; to?: string; number?: number } | { ok: false; reason: string }
 
 // Total: an impossible day (2026-13-01) is invalid input, never a RangeError from toISOString.
 const isDay = (v: unknown): v is string => {
@@ -55,6 +64,12 @@ const isDay = (v: unknown): v is string => {
 export function checkCall(c: ToolCall, ctx: Ctx): Checked {
   const no = (reason: string): Checked => ({ ok: false, reason })
   const name = c.name
+  if (name === 'filing_section') {
+    if (ctx.method !== 'filing') return no(t('Unbekanntes Werkzeug'))
+    const n = (c.args as { number?: unknown } | null)?.number
+    if (typeof n !== 'number' || !Number.isInteger(n) || n < 1 || n > (ctx.risks ?? 0)) return no(t('Ungültige Angaben'))
+    return (ctx.counts[name] ?? 0) >= FOLLOW_UP.sections ? no(t('Grenze für dieses Werkzeug erreicht')) : { ok: true, name, symbol: '', number: n }
+  }
   if (name !== 'peer' && name !== 'news' && name !== 'return_between') return no(t('Unbekanntes Werkzeug'))
   const a = c.args
   if (!a || typeof a !== 'object' || typeof (a as { symbol?: unknown }).symbol !== 'string') return no(t('Ungültige Angaben'))
@@ -110,6 +125,13 @@ export function fillReturn(s: FactSheet, d: Daily, from: string, to: string): nu
   if (!a || !b || a.day === b.day) return []
   const f = addFact(s, { label: t('{symbol}: Rendite {from} bis {to}', { symbol: d.symbol, from: a.day, to: b.day }), value: (b.close / a.close - 1) * 100, unit: 'pct', source: d.source, date: b.day })
   return f ? [f.id] : []
+}
+
+/** At most 5 excerpts on a sheet: a sixth would replace nothing, so it is refused. */
+export function fillSection(s: FactSheet, r: Risk, n: number, source: string, date: string): boolean {
+  if ((s.reading?.length ?? 0) >= 5) return false
+  ;(s.reading ??= []).push({ title: t('Risiko R{n} (Text)', { n }), text: readingText(`${r.head} ${r.body}`, FOLLOW_UP.sectionChars), source, date })
+  return true
 }
 
 export function fillNews(s: FactSheet, news: NewsItem[], timeZone: string | undefined): number {

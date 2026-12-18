@@ -13,7 +13,7 @@ import { METHOD, PART } from './labels'
 import PeerPicker from './PeerPicker'
 
 // The rating is the simple part's own run.
-const METHODS: MethodId[] = ['technical', 'risk', 'compare', 'watchlist', 'scenarios', 'profile', 'quarter', 'peers', 'balance', 'valuation', 'thesis']
+const METHODS: MethodId[] = ['technical', 'risk', 'compare', 'watchlist', 'scenarios', 'profile', 'quarter', 'filing', 'peers', 'balance', 'valuation', 'thesis']
 // A thesis review checks the report of one of these.
 const REVIEWABLE: MethodId[] = ['technical', 'risk', 'compare', 'scenarios', 'balance', 'valuation']
 // These methods have no tool that fits them.

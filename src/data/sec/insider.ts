@@ -22,7 +22,7 @@ type Entry = { filed: string; accn: unknown; doc: unknown }
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 const dayBefore = (asOf: number, days: number): string => asOfDay(asOf - days * 86_400, 'America/New_York')
 // Yesterday's filings count from today on (knownAt), so a list saved before New York's midnight may lack them.
-const sinceMidnight = (o: SecOpts): number => Math.min(COMPANY_MAX_AGE, o.now() - fromWall(wall(o.now() / 1000, 'America/New_York').date, 0, 'America/New_York') * 1000)
+export const sinceMidnight = (o: SecOpts): number => Math.min(COMPANY_MAX_AGE, o.now() - fromWall(wall(o.now() / 1000, 'America/New_York').date, 0, 'America/New_York') * 1000)
 
 /** The insider filings of one list (parallel arrays); throws when the list or a filing's day is unusable. */
 function entries(list: unknown): Entry[] {

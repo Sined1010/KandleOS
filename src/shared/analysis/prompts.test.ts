@@ -216,4 +216,15 @@ test('the quarterly review guide: in order, nothing computed, no estimates, the 
   assert.match(g, /Name the quarter by its end date from the fact's bracket, never by a quarter number you work out yourself/)
   assert.match(g, /Put the id directly after the figure and its unit\./)
   assert.match(methodGuide('rating'), /When the sheet has the quarterly review, use it for the latest direction of the business; compare only with the same quarter one year earlier, never with estimates\./)
+  assert.match(g, /Reasons come only from the excerpt of the quarterly report; say which reason the company gives, never one of your own\./)
+})
+
+test('the risks guide: in order, no judging of a risk, quotes word for word, risks by number', () => {
+  const g = methodGuide('filing')
+  assert.match(g, /^Method: what changed in the risk factors of the newest annual report against the year before, from the company's SEC report\./)
+  assert.match(g, /Go in this order: how many risks and how many are new, dropped or reworded; what the new risks are about; what was dropped; what is missing and why\./)
+  assert.match(g, /Use only the excerpts; never judge how likely or how large a risk is\. A reworded heading is not a new risk\./)
+  assert.match(g, /Quote only word for word and in English; translate outside the quotation marks\./)
+  assert.match(g, /Name a risk by its number \(R3\) when you refer to it\./)
+  assert.match(methodGuide('rating'), /When the sheet has the risk-factor changes, mention new risks only as named in the excerpt\./)
 })

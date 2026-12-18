@@ -4,7 +4,7 @@ import { t } from '../i18n.ts'
 import { alpacaKnows, cryptoQuoteAsset, isCrypto, stockRoute, type StockSource } from '../types.ts'
 import { rateCurrency } from './rateCurrency.ts'
 
-export type MethodId = 'technical' | 'risk' | 'compare' | 'watchlist' | 'scenarios' | 'rating' | 'thesis' | 'balance' | 'valuation' | 'profile' | 'peers' | 'quarter'
+export type MethodId = 'technical' | 'risk' | 'compare' | 'watchlist' | 'scenarios' | 'rating' | 'thesis' | 'balance' | 'valuation' | 'profile' | 'peers' | 'quarter' | 'filing'
 export type CoverageRow = { part: 'candles' | 'benchmark' | 'events' | 'riskFree' | 'forecast' | 'company' | 'peers' | 'description'; symbol?: string; state: 'full' | 'partial' | 'none'; reason?: string }
 export type SourceChoice = { source: StockSource | null; yahooExtra: boolean }
 
@@ -64,6 +64,8 @@ export function coverageOf(method: MethodId, symbols: string[], ctx: SourceChoic
       : { part: 'company', state: 'none', reason: t('Firmendaten nur für Firmen mit US-Börsenmeldung (SEC)') }
   // Home listings are mostly foreign firms with a 20-F or 40-F, which has no quarters.
   if (method === 'quarter') return [...rows, company.state === 'partial' ? { ...company, reason: t('Quartalszahlen nur von Firmen mit US-Quartalsbericht (10-Q)') } : company]
+  // A 20-F's risk section passes the check far less often than a 10-K's (probe: 3 of 12).
+  if (method === 'filing') return [...rows, company.state === 'partial' ? { ...company, reason: t('Risiken bei Auslandsfirmen nur, wenn der Bericht sauber lesbar ist') } : company]
   // The balance-sheet check compares with nothing.
   if (method === 'balance') return [...rows, company]
   const peers: CoverageRow = { ...company, part: 'peers' }

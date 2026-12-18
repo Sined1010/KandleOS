@@ -3,6 +3,7 @@
 import { asOfDay, type Gap } from '../analysis/asof.ts'
 import type { SecCompany } from '../../data/sec/company.ts'
 import { msg, t } from '../i18n.ts'
+import { CONCEPTS as TAGS, LENDER_REVENUE } from './concepts.ts'
 import { readFacts, type Fundamentals, type Mark, type RawFact, type SecValue } from './normalize.ts'
 
 export type QConcept = 'revenue' | 'grossProfit' | 'costOfRevenue' | 'operatingIncome' | 'netIncome' | 'epsDiluted' | 'cfo' | 'capex'
@@ -65,7 +66,21 @@ export function quarterOf(c: SecCompany, f: Fundamentals, asOf: number): Quarter
 
   const values: Quarter['values'] = {}
   let lengths: [number, number, string] | undefined // days, prior days, prior end of the first concept read
-  for (const [k, last, fs] of series) {
+  for (const [k, year, yearFacts] of series) {
+    let last = year
+    let fs = yearFacts
+    // Revenue under another name in the 10-Q (JPM, Oracle): only a tag the year's own 10-K reports with exactly the same value.
+    if (k === 'revenue' && !fs.some((x) => x.accn === top.accn && near(x.end, E))) {
+      for (const { tag } of [...TAGS.revenue.tags.filter((d) => d.kind === 'exact'), ...LENDER_REVENUE.tags]) {
+        if (tag === year.tag) continue
+        const alt = factsOf(c, tag, f.currency, asOf)
+        if (!alt.some((x) => x.accn === year.accn && x.end === year.end && x.val === year.value && x.start && len(x) > 350)) continue
+        if (!alt.some((x) => x.accn === top.accn && near(x.end, E))) continue
+        last = { ...year, tag, mark: 'substitute', meaning: msg('im Quartalsbericht unter anderem Namen gemeldet, Jahreswert gleich') }
+        fs = alt
+        break
+      }
+    }
     const here = fs.filter((x) => x.accn === top.accn)
     const put = (value: number, prior: number, how: QValue['how'], days: number, priorDays: number, priorEnd: string): void => {
       values[k] = { value, prior, how, tag: last.tag, mark: last.mark, ...(last.meaning ? { meaning: last.meaning } : {}) }

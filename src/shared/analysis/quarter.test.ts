@@ -6,7 +6,7 @@ import { setLang } from '../i18n.ts'
 import type { SecCompany } from '../../data/sec/company.ts'
 import { normalize } from '../sec/normalize.ts'
 import { quarterOf, type Quarter } from '../sec/quarter.ts'
-import { isGap } from './asof.ts'
+import { isGap, type Gap } from './asof.ts'
 import { newSheet, type Fact, type FactSheet } from './facts.ts'
 import { fillQuarter } from './quarter.ts'
 
@@ -77,14 +77,16 @@ test('no revenue in one quarter: margins a gap, cash flow stays', () => {
 })
 
 test('a bank: net margin and cash flow, one gap for the rest', () => {
-  // JPM reports the quarter's revenue under another tag than the year, so the net margin is a gap with that reason (ruling F4).
+  // JPM reports the quarter's revenue under another tag than the year; the 10-K gives the same year value under it, so it is read.
   const s = sheetOf('jpm', '2026-12-18')
   assert.deepEqual(gapOf(s, 'Rohmarge, Operative Marge, Freier Cashflow'), [
     { what: 'Rohmarge, Operative Marge, Freier Cashflow', reason: 'nicht sinnvoll bei Finanzfirmen' }
   ])
-  assert.deepEqual(gapOf(s, 'Nettomarge'), [{ what: 'Nettomarge', reason: 'Bestandteil fehlt: Umsatz' }])
+  assert.deepEqual(gapOf(s, 'Nettomarge'), [])
+  assert.ok(fact(s, 'Nettomarge, letztes Quartal').value > 0)
+  assert.ok(s.notes.includes('Umsatz: ersatzweise: im Quartalsbericht unter anderem Namen gemeldet, Jahreswert gleich'), s.notes.join('|'))
   assert.ok(fact(s, CHANGE('Gewinn je Aktie (verwässert)')).value > 0)
-  assert.deepEqual(gapOf(s, 'Umsatz'), [{ what: 'Umsatz', reason: 'im Quartalsbericht anders gemeldet' }])
+  assert.deepEqual(gapOf(s, 'Umsatz'), [])
   assert.ok(fact(s, 'Cashflow aus dem laufenden Geschäft (Mrd. USD), Vorjahresquartal').value < 0)
   // The prior year's cash flow was negative: the change is a difference in billions, no gap.
   const cfo = (w: string) => fact(s, `Cashflow aus dem laufenden Geschäft (Mrd. USD), ${w}`).value
@@ -137,4 +139,34 @@ test('a gap quarter puts only the gap', () => {
   fillQuarter(s, { sic: 3571 } as never, gap, {})
   assert.deepEqual(s.gaps, [gap])
   assert.deepEqual([s.facts, s.notes], [[], []])
+})
+
+const reasonsOf = (reasons: string[] | Gap, short = false): FactSheet => {
+  const c: SecCompany = JSON.parse(readFileSync(join(import.meta.dirname, '..', 'sec', 'testdata', 'quarter', 'aapl.json'), 'utf8'))
+  const f = normalize(c, at('2026-01-15'))
+  assert.ok(!isGap(f))
+  const s = newSheet('balance', ['X'], at('2026-01-15'), 'de')
+  fillQuarter(s, f, quarterOf(c, f, at('2026-01-15')), { short, reasons })
+  return s
+}
+
+test('reasons go into an excerpt, short is cut at whole sentences', () => {
+  const sentence = 'Net sales rose because of higher iPhone demand. '
+  const reasons = Array.from({ length: 100 }, () => sentence.trim())
+  const long = reasonsOf(reasons).reading!
+  assert.equal(long.length, 1)
+  assert.equal(long[0].title, 'Begründungen aus dem Lagebericht')
+  assert.match(long[0].source, /^SEC \(10-K vom \d{4}-\d\d-\d\d\)$/)
+  assert.ok(long[0].text.length <= 4000 && long[0].text.endsWith('demand.'), long[0].text.slice(-20))
+  const short = reasonsOf(reasons, true).reading![0].text
+  assert.ok(short.length <= 1500 && short.endsWith('demand.') && short.length > 1400)
+  assert.equal(reasonsOf(['x'.repeat(2000)], true).reading![0].text.length, 1500)
+})
+
+test('a reasons gap stands on the sheet; no reasons, nothing', () => {
+  const gap = { what: 'Begründungen aus dem Lagebericht', reason: 'nicht lesbar' }
+  const s = reasonsOf(gap)
+  assert.ok(s.gaps.some((g) => g.what === gap.what && g.reason === gap.reason))
+  assert.equal(s.reading, undefined)
+  assert.equal(reasonsOf([]).reading, undefined)
 })

@@ -11,6 +11,8 @@ import { fixed } from '../renderer/src/lib/format.ts'
 import type { SecCompany } from '../data/sec/company.ts'
 import type { SecInsider } from '../shared/sec/form4.ts'
 import type { Candidate } from '../data/sec/peers.ts'
+import { secRisks, type SecRisks } from '../data/sec/filing.ts'
+import type { Risk } from '../shared/sec/filingText.ts'
 import { SYMBOL_RE, symbolFolder } from '../shared/types.ts'
 import { checkRunRequest, checkSaved, companyBlock, FOLDER_ID_RE, inGroups, runAnalysis, settleDue, type NewAnalysis, type RunDeps, type RunRequest, type Step } from './analysisRun.ts'
 import { estimateTokens, newSheet } from '../shared/analysis/facts.ts'
@@ -21,7 +23,7 @@ import { counterLine } from '../shared/analysis/simple.ts'
 import { createBook, type Book } from './decisionsFile.ts'
 import type { EventsResult } from '../shared/events.ts'
 import type { Rates } from '../shared/analysis/rateCurrency.ts'
-import { FOLLOW_UP, TOOLS } from '../shared/analysis/tools.ts'
+import { FOLLOW_UP, SECTION_TOOL, TOOLS } from '../shared/analysis/tools.ts'
 import type { ChatRequest, ChatResult, ToolCall, ToolRequest, ToolStep } from './llm.ts'
 
 const NOW = Date.UTC(2026, 11, 10, 12) // ms
@@ -87,8 +89,16 @@ function deps(over: Partial<RunDeps> = {}, answer = 'Der Kurs [1] ist da.'): Run
     splitFactor: async () => 1,
     candidates: async () => ({ what: t('Ähnliche Firmen'), reason: 'off' }),
     insider: async () => ({ what: t('Insider'), reason: 'off' }),
+    risks: async () => RISKS,
+    reasons: async () => ({ what: t('Begründungen aus dem Lagebericht'), reason: 'off' }),
     ...over
   }
+}
+/** Risk lists of two annual reports: a group title, one same, one new, one dropped, one reworded. */
+const risk = (head: string, body: string): Risk => ({ head, body: ` ${body} `.repeat(3) })
+const RISKS: SecRisks = {
+  now: { form: '10-K', filed: '2026-07-29', accn: '0001193125-26-323660', items: [risk('Risks Related to Our Business', 'Overview.'), risk('We face intense competition', 'Rivals sell similar software at lower prices.'), risk('Tariffs may raise our costs', 'New import duties on chips and servers raise what our hardware costs.'), risk('Cyberattacks could disrupt our cloud services', 'Hackers may break into our data centers.')] },
+  old: { form: '10-K', filed: '2025-07-30', accn: '0000950170-25-100235', items: [risk('Risks Related to Our Business', 'Overview.'), risk('We face intense competition', 'Rivals sell similar software at lower prices.'), risk('Key staff may leave us', 'Engineers are hard to hire and keep.'), risk('Cyberattacks could disrupt our cloud service', 'Hackers may break into our data centers.')] }
 }
 const toolStep = (calls: ToolCall[], tokens = 5): ToolStep => ({ calls, text: calls.length ? '' : 'DONE', stop: calls.length ? 'tools' : 'end', tokensIn: tokens, tokensOut: tokens })
 // One scripted answer per follow-up step, then DONE.
@@ -113,7 +123,7 @@ test('a full run checks the figures and adds the sources', async () => {
   const close = (await runAnalysis(req, deps())).sheet.facts[0]
   const answer = `Schlusskurs ${close.text} [1], RSI 14 bei 999 [2].`
   const r = await runAnalysis(req, deps({}, answer))
-  assert.deepEqual(r.check, { untagged: 0, mismatched: 1 })
+  assert.deepEqual(r.check, { untagged: 0, mismatched: 1, misquoted: 0 })
   assert.match(r.report, /≠/)
   assert.match(r.report, /### (Quellen|Sources)/)
   assert.equal(r.format, 1)
@@ -312,7 +322,7 @@ test('figures in the reason and risk lines count in the check', async () => {
   const draft = `Draft.\n${line('Hold')}\nKANDLEOS-REASON: Es gibt 777 Gründe.\nKANDLEOS-RISK: Ein Rückschlag auf 555 ist möglich.`
   const r = await runAnalysis(rating, deps({ chat: answers(draft, new Error('HTTP 500')).chat }))
   assert.match(r.rating?.risk ?? '', /555 \[\?\]/)
-  assert.deepEqual(r.check, { untagged: 2, mismatched: 0 })
+  assert.deepEqual(r.check, { untagged: 2, mismatched: 0, misquoted: 0 })
 })
 
 test('no rating line, no entry', async () => {
@@ -429,7 +439,7 @@ test('thesis on a compare source uses ALLOWED.compare', async () => {
   assert.deepEqual(d.steps, ['data', 'write', 'check'])
   assert.equal(r.method, 'thesis')
   assert.equal(r.sourceId, '2026-12-05_1')
-  assert.deepEqual(r.check, { untagged: 0, mismatched: 0 })
+  assert.deepEqual(r.check, { untagged: 0, mismatched: 0, misquoted: 0 })
   assert.match(d.asked[0].messages[1].content, /Compared draft\./)
   assert.deepEqual(r.sheet, saved.sheet)
   assert.notEqual(r.sheet, saved.sheet)
@@ -580,7 +590,7 @@ test('a stock rating books events and the rates as parts', async () => {
 
 test('other methods check and show their text without stray rating lines', async () => {
   const r = await runAnalysis(req, deps({}, `Der Kurs [1] ist da.\n${line('Buy')}\nKANDLEOS-REASON: 777 reasons`))
-  assert.deepEqual(r.check, { untagged: 0, mismatched: 0 })
+  assert.deepEqual(r.check, { untagged: 0, mismatched: 0, misquoted: 0 })
   assert.doesNotMatch(r.report, /KANDLEOS|777/)
   assert.equal(r.raw, 'Der Kurs [1] ist da.')
 })
@@ -1319,6 +1329,7 @@ const BALANCE = t('Bilanz-Check')
 const VALUATION = t('Was der Kurs unterstellt')
 const PROFILE = t('Kurzporträt')
 const QUARTER = t('Quartals-Rückblick')
+const FILING = t('Risiken im Jahresbericht')
 const QUARTER_REVENUE = t('{label}, Veränderung gegenüber dem Vorjahresquartal', { label: t('Umsatz') })
 const PEERS = t('Ähnliche Firmen')
 const ABOUT = t('Firmenbeschreibung')
@@ -1335,8 +1346,8 @@ test('a US rating takes both company blocks in short form and books the fundamen
   const sec = secFacts(r)
   const portraitAt = sec.findIndex((f) => f.label.startsWith(t('{label} (Mrd. {currency})', { label: t('Umsatz'), currency: 'USD' })))
   assert.ok(portraitAt > 0 && portraitAt <= 16, String(portraitAt))
-  // Up to 8 facts each from three blocks, up to 5 from the quarterly review.
-  assert.ok(sec.length <= 29)
+  // Up to 8 facts each from three blocks, up to 5 from the quarterly review, 4 counts of the risks.
+  assert.ok(sec.length <= 33)
   assert.ok(!r.sheet.facts.some((f) => f.label.startsWith(t('Börsenwert'))))
   assert.ok(!r.sheet.gaps.some((g) => g.reason.startsWith(SHORT_GAP)))
   const e = await entryOf(d)
@@ -1358,7 +1369,7 @@ test("a bank's rating has company figures from the portrait only, the finance ga
   // Figures are on the sheet now, so a report newer than them is named as for any other firm.
   assert.ok(r.sheet.notes.includes(LATE('2026-11-20')), r.sheet.notes.join('|'))
   const { parts } = (await entryOf(d)).basis
-  assert.deepEqual(parts.filter((p) => p === 'fundamentals' || p.startsWith('sec-')), ['fundamentals', 'sec-profile', 'sec-quarter'])
+  assert.deepEqual(parts.filter((p) => p === 'fundamentals' || p.startsWith('sec-')), ['fundamentals', 'sec-profile', 'sec-quarter', 'sec-filing'])
 })
 
 test('the SEC not answering leaves a gap and the rating goes on', async () => {
@@ -1386,30 +1397,35 @@ test('companyData: false only in the test book, and then no company data', async
   assert.ok(!(await entryOf(d, 'test')).basis.parts.includes('fundamentals'))
 })
 
-test('a small budget drops from the end: the description, the similar companies, the quarterly review, the portrait, what the price implies; one gap each', async () => {
-  const order = [BALANCE, VALUATION, PROFILE, QUARTER, PEERS, ABOUT]
+test('a small budget drops from the end: the description, the similar companies, the risks, the quarterly review, the portrait, what the price implies; one gap each', async () => {
+  const order = [BALANCE, VALUATION, PROFILE, QUARTER, FILING, PEERS, ABOUT]
+  let risks = 0
   const cutOf = (r: NewAnalysis) => r.sheet.gaps.filter((g) => g.reason.startsWith(SHORT_GAP)).map((g) => g.what)
   let asked = 0
-  const run = (tokenBudget: number) => runAnalysis(msftRating, usDeps({ ...peerDeps(), tokenBudget, description: async () => (asked++, ABOUT_TEXT) }))
+  const run = (tokenBudget: number) => runAnalysis(msftRating, usDeps({ ...peerDeps(), tokenBudget, description: async () => (asked++, ABOUT_TEXT), risks: async () => (risks++, RISKS) }))
   const none = await run(0)
   assert.equal(secFacts(none).length, 0)
   assert.equal(none.sheet.about, undefined)
-  // Nothing fits: the description is listed as cut too, without asking the source.
+  // Nothing fits: the description and the risks are listed as cut too, without asking their sources.
   assert.deepEqual(cutOf(none), order)
-  assert.equal(asked, 0)
+  assert.equal(asked + risks, 0)
   // Growing budgets: each time one more part is in, never a later one before an earlier one.
   const seen: string[] = []
   for (let budget = 0; budget < 20000 && seen.at(-1) !== ''; budget += 25) {
+    risks = 0
     const r = await run(budget)
     const cut = cutOf(r)
     if (cut.join() !== seen.at(-1)) seen.push(cut.join())
+    // The risks are fetched only while the blocks before them fit.
+    if (cut.includes(QUARTER)) assert.equal(risks, 0)
     assert.equal(!!r.sheet.about, !cut.includes(ABOUT))
     assert.equal(has(r, t('Umsatzwachstum pro Jahr, 3 Jahre')), !cut.includes(PROFILE))
     assert.equal(has(r, QUARTER_REVENUE), !cut.includes(QUARTER))
+    assert.equal(has(r, FILING), !cut.includes(FILING))
     assert.equal(r.sheet.facts.some((f) => f.total !== undefined), !cut.includes(PEERS))
     assert.equal(r.sheet.facts.some((f) => f.label.startsWith(t('Vom Kurs unterstelltes Wachstum'))), !cut.includes(VALUATION))
   }
-  assert.deepEqual(seen, [order.join(), order.slice(1).join(), order.slice(2).join(), order.slice(3).join(), order.slice(4).join(), order.slice(5).join(), ''])
+  assert.deepEqual(seen, [...order.map((_, i) => order.slice(i).join()), ''])
 })
 
 test('a local model loaded with 8 000 tokens cuts with a hint on the context length; 64 000 does not', async () => {
@@ -1418,7 +1434,7 @@ test('a local model loaded with 8 000 tokens cuts with a hint on the context len
   const r = await runAnalysis({ ...msftRating, serverUrl: 'http://localhost:1234' }, small)
   assert.deepEqual(seen, [['lmstudio', 'qwen/qwen3-30b-a3b', 'http://localhost:1234']])
   const cut = r.sheet.gaps.filter((g) => g.reason.startsWith(SHORT_GAP))
-  assert.deepEqual(cut.map((g) => g.what), [BALANCE, VALUATION, PROFILE, QUARTER, PEERS, ABOUT])
+  assert.deepEqual(cut.map((g) => g.what), [BALANCE, VALUATION, PROFILE, QUARTER, FILING, PEERS, ABOUT])
   assert.ok(cut.every((g) => g.reason.includes('LM Studio/Ollama')), cut[0]?.reason)
   assert.ok(!(await entryOf(small)).basis.parts.includes('fundamentals'))
   const big = await runAnalysis(msftRating, usDeps())
@@ -1427,7 +1443,7 @@ test('a local model loaded with 8 000 tokens cuts with a hint on the context len
   const unknown = await runAnalysis({ ...msftRating, localContext: 64000 }, usDeps({ contextLength: async () => null }))
   assert.ok(!unknown.sheet.gaps.some((g) => g.reason.startsWith(SHORT_GAP)))
   const failing = await runAnalysis({ ...msftRating, localContext: 4000 }, usDeps({ contextLength: async () => { throw new Error('down') } }))
-  assert.equal(failing.sheet.gaps.filter((g) => g.reason.startsWith(SHORT_GAP)).length, 6)
+  assert.equal(failing.sheet.gaps.filter((g) => g.reason.startsWith(SHORT_GAP)).length, 7)
 })
 
 test('the room for the sheet counts the rules about places, which the prompt gets only with them', async () => {
@@ -1447,7 +1463,7 @@ test('the room for the sheet counts the rules about places, which the prompt get
 test('a cloud model gets the cut gap without the local hint', async () => {
   const r = await runAnalysis({ ...msftRating, provider: 'anthropic', model: 'claude-sonnet-5' }, usDeps({ tokenBudget: 0 }))
   const cut = r.sheet.gaps.filter((g) => g.reason.startsWith(SHORT_GAP))
-  assert.deepEqual(cut.map((g) => g.what), [BALANCE, VALUATION, PROFILE, QUARTER, PEERS, ABOUT])
+  assert.deepEqual(cut.map((g) => g.what), [BALANCE, VALUATION, PROFILE, QUARTER, FILING, PEERS, ABOUT])
   assert.ok(cut.every((g) => g.reason === SHORT_GAP))
 })
 
@@ -2163,12 +2179,12 @@ test('rating takes the portrait in short form', async () => {
   const d = usDeps({ company: async () => portrait(), description: async () => ABOUT_TEXT })
   const r = await runAnalysis(msftRating, d)
   const { parts } = (await entryOf(d)).basis
-  assert.deepEqual(parts.slice(-6), ['fundamentals', 'sec-balance', 'sec-valuation', 'sec-profile', 'sec-quarter', 'description'])
+  assert.deepEqual(parts.slice(-7), ['fundamentals', 'sec-balance', 'sec-valuation', 'sec-profile', 'sec-quarter', 'sec-filing', 'description'])
   const index = (label: string) => r.sheet.facts.findIndex((f) => f.label.startsWith(label))
   const order = [index(t('Liquiditätsgrad')), index(t('Vom Kurs unterstelltes Wachstum')), index(t('Nettomarge'))]
   assert.ok(order[0] >= 0 && order[0] < order[1] && order[1] < order[2], order.join())
   assert.ok(!r.sheet.facts.some((f) => f.label.startsWith(t('Börsenwert')) || f.label.startsWith(t('Dividende je Aktie'))))
-  assert.ok(secFacts(r).length <= 29)
+  assert.ok(secFacts(r).length <= 33)
   // The quote stands once, after both texts and before the notes and sources.
   assert.equal(r.report.split('since 1975').length, 2)
   assert.ok(r.report.indexOf(`## ${t('Gegenprüfung')}`) < r.report.indexOf('since 1975') && r.report.indexOf('since 1975') < r.report.indexOf(`### ${t('Quellen')}`))
@@ -2227,7 +2243,7 @@ test('peers: places with ids, the list after the checked text, no market cap, no
   const word = getLang() === 'de' ? ['Platz', 'von'] : ['rank', 'of']
   const d = deps(over, `Beim KGV ${word[0]} ${pe.value} ${word[1]} 6 [${pe.id}]. Schluss 777.`)
   const r = await runAnalysis(peersReq, d)
-  assert.deepEqual(r.check, { untagged: 1, mismatched: 0 })
+  assert.deepEqual(r.check, { untagged: 1, mismatched: 0, misquoted: 0 })
   assert.deepEqual(d.steps, ['data', 'compute', 'write', 'check'])
   assert.equal(d.tooled.length, 0)
   const at = (x: string) => r.report.indexOf(x)
@@ -2330,7 +2346,7 @@ test('rating takes the places in short form', async () => {
   const d = usDeps({ ...peerDeps(6, portrait), description: async () => ABOUT_TEXT })
   const plain = await runAnalysis(msftRating, usDeps({ company: async () => portrait(), description: async () => ABOUT_TEXT }))
   const r = await runAnalysis(msftRating, d)
-  assert.deepEqual((await entryOf(d)).basis.parts.slice(-7), ['fundamentals', 'sec-balance', 'sec-valuation', 'sec-profile', 'sec-quarter', 'sec-peers', 'description'])
+  assert.deepEqual((await entryOf(d)).basis.parts.slice(-8), ['fundamentals', 'sec-balance', 'sec-valuation', 'sec-profile', 'sec-quarter', 'sec-filing', 'sec-peers', 'description'])
   assert.deepEqual((await entryOf(d)).basis.methods, ['technical', 'risk', 'scenarios'])
   const added = r.sheet.facts.slice(plain.sheet.facts.length)
   assert.ok(added.length >= 4 && added.length <= 6 && added.every((f) => f.total === 7), JSON.stringify(added))
@@ -2349,7 +2365,7 @@ test('rating of a bank: places with a market cap of its own, which is not shown;
   const r = await runAnalysis(msftRating, d)
   assert.ok(has(r, pb), JSON.stringify(r.sheet.gaps))
   assert.ok(!r.sheet.facts.some((f) => f.label.startsWith(t('Börsenwert'))) && !JSON.stringify(r.sheet.notes).includes(CONVERTED()))
-  assert.deepEqual((await partsOf(d)).slice(-3), ['sec-profile', 'sec-quarter', 'sec-peers'])
+  assert.deepEqual((await partsOf(d)).slice(-4), ['sec-profile', 'sec-quarter', 'sec-filing', 'sec-peers'])
   const adr = await runAnalysis(msftRating, over(bank('20-F')))
   assert.ok(!has(adr, pb))
   assert.ok(adr.sheet.gaps.some((g) => g.reason === ADR()))
@@ -2550,7 +2566,7 @@ test('replay quarter shows no later report', async () => {
 test('rating takes the quarter in short form', async () => {
   const d = usDeps({ ...peerDeps(6, portrait), description: async () => ABOUT_TEXT })
   const r = await runAnalysis(msftRating, d)
-  assert.deepEqual((await entryOf(d)).basis.parts.slice(-4), ['sec-profile', 'sec-quarter', 'sec-peers', 'description'])
+  assert.deepEqual((await entryOf(d)).basis.parts.slice(-5), ['sec-profile', 'sec-quarter', 'sec-filing', 'sec-peers', 'description'])
   const quarter = r.sheet.facts.filter((f) => f.source === quarterSource('10-Q', '2026-10-28'))
   // Short: changes only, no amount of a single quarter; at most five facts.
   assert.ok(quarter.length >= 1 && quarter.length <= 5, JSON.stringify(quarter))
@@ -2560,4 +2576,234 @@ test('rating takes the quarter in short form', async () => {
   const at = r.sheet.facts.findIndex((f) => f.label === QUARTER_REVENUE)
   assert.ok(r.sheet.facts.findIndex((f) => f.label.startsWith(t('Nettomarge'))) < at && at < r.sheet.facts.findIndex((f) => f.total), String(at))
   assert.ok(writeMessages(r.sheet)[1].content.includes(QUARTER_REVENUE))
+})
+
+test('checkSaved refuses a reading with a frame mark or too long', async () => {
+  const good = await runAnalysis(req, deps())
+  const one = { title: 'Risks', text: 'R1. Supply chain', source: 'SEC (10-K of 2026-01-02)', date: '2026-01-02' }
+  const withReading = (x: unknown) => checkSaved({ ...good, sheet: { ...good.sheet, reading: x } })
+  assert.ok(withReading([one]) && withReading([one, one, one, one, one]) && withReading([{ ...one, text: 'x'.repeat(13000) }]))
+  for (const bad of [
+    'text', [one, one, one, one, one, one], [null], [{ ...one, text: 'x'.repeat(13001) }], [{ ...one, title: 'x'.repeat(121) }], [{ ...one, source: 'x'.repeat(61) }],
+    ...['a >>> b', 'a <<< b', 'a\nb', 'a\u2028b', 'a\u200bb'].flatMap((x) => [{ ...one, text: x }, { ...one, title: x }, { ...one, source: x }]).map((r) => [r]),
+    [{ ...one, date: '2026-1-2' }], [{ ...one, text: 5 }]
+  ]) assert.equal(withReading(bad), null, JSON.stringify(bad)?.slice(0, 80))
+})
+
+// Stage 2-4c, task 4: quotes are checked against the sheet's foreign text (description and report excerpts).
+const MISQUOTED = (q: number) => t('{q} Zitate, die so nicht in der Quelle stehen [z≠].', { q })
+
+test('a thesis review checks quotes against the saved report excerpts', async () => {
+  const saved = await runAnalysis(req, deps())
+  saved.sheet.reading = [{ title: 'MD&A', text: 'Net sales increased 8% due to higher iPhone sales.', source: 'SEC (10-K of 2026-01-02)', date: '2026-01-02' }]
+  const answer = 'Laut Bericht „net sales increased 8% due to higher iPhone sales“, nicht „net sales fell 8% on weak demand“.'
+  const r = await runAnalysis({ ...req, method: 'thesis', sourceId: '2026-12-05_1' }, deps({ saved: async () => saved }, answer))
+  assert.deepEqual(r.check, { untagged: 1, mismatched: 0, misquoted: 1 })
+  assert.ok(r.report.includes('„net sales fell 8% [?] on weak demand“ [z≠].'), r.report)
+  assert.ok(r.report.includes(`> ${MISQUOTED(1)}`), r.report)
+  assert.ok(checkSaved(JSON.parse(JSON.stringify(r))))
+  // Without misquotes the summary has no quote sentence.
+  const plain = await runAnalysis({ ...req, method: 'thesis', sourceId: '2026-12-05_1' }, deps({ saved: async () => saved }, 'Laut Bericht „net sales increased 8% due to higher iPhone sales“.'))
+  assert.equal(plain.check.misquoted, 0)
+  assert.ok(!plain.report.includes(MISQUOTED(0)), plain.report)
+})
+
+test('a rating checks quotes against the description in both texts and counts them', async () => {
+  const draft = `Die Firma: „The company has been in business since 1975 and runs support 24/7.“ Aber „Microsoft baut Software für alle Welt“.\n\n${line('Hold')}\nKANDLEOS-REASON: Trend weak.`
+  const counter = `Dagegen: „Microsoft develops hardware worldwide“.\n\n## ${WEIGHING.en}\n\nThe risks weigh more.\n\n${line('Underweight', 'SHORT')}`
+  const r = await runAnalysis(msftRating, usDeps({ chat: answers(draft, counter).chat, description: async () => ABOUT_TEXT }))
+  assert.ok(r.sheet.about)
+  // The draft's quote is counted in `check`, the counter's only in the summary (as with the other marks).
+  assert.equal(r.check.misquoted, 1)
+  assert.ok(r.report.includes('„Microsoft baut Software für alle Welt“ [z≠]') && r.report.includes('„Microsoft develops hardware worldwide“ [z≠]'), r.report)
+  assert.ok(!r.report.includes('24/7.“ [z≠]'), r.report)
+  assert.ok(r.report.includes(`> ${MISQUOTED(2)}`), r.report)
+})
+
+test('checkSaved takes the quote count missing or finite', async () => {
+  const good = await runAnalysis(req, deps())
+  const withCount = (misquoted: unknown) => checkSaved({ ...good, check: { untagged: 0, mismatched: 0, misquoted } })
+  assert.ok(checkSaved({ ...good, check: { untagged: 0, mismatched: 0 } }) && withCount(0) && withCount(2))
+  for (const bad of ['1', null, Infinity, {}]) assert.equal(withCount(bad), null, String(bad))
+})
+
+// ---- Stage 2-4c, task 7: the risks of the annual report, the MD&A reasons ----
+
+const filingReq = { ...company, method: 'filing' }
+const SEC_NOW = quarterSource('10-K', '2026-07-29')
+const SENTENCES = ['Revenue increased in the quarter, primarily due to higher cloud demand.', 'Gross margin improved, driven by lower hardware costs.', 'Operating income increased due to higher revenue.']
+const REASONS = t('Begründungen aus dem Lagebericht')
+
+test('filing: counts and excerpts, no index, no company figures', async () => {
+  const loaded: string[] = []
+  const asked: unknown[][] = []
+  let calls = 0
+  const d = deps({ daily: async (s) => (loaded.push(s), stock(s)), company: async () => (calls++, msft()), tenYear: async () => (calls++, { pct: 4, date: 'x' }), risks: async (...a) => (asked.push(a), RISKS) })
+  const r = await runAnalysis(filingReq, d)
+  assert.deepEqual([loaded, calls, asked], [['MSFT'], 0, [['MSFT', NOW / 1000]]])
+  assert.deepEqual(d.steps, ['data', 'compute', 'fetch', 'write', 'check'])
+  assert.deepEqual(r.sheet.facts.map((f) => [f.label, f.value, f.unit]), [[FILING, 3, 'count'], [t('davon neu'), 1, 'count'], [t('gestrichen'), 1, 'count'], [t('umformuliert'), 1, 'count']])
+  assert.ok(r.sheet.facts.every((f) => f.source.startsWith('SEC (10-K')), JSON.stringify(r.sheet.facts))
+  assert.deepEqual(r.sheet.reading!.map((x) => [x.title, x.source]), [[t('Risiken im Jahresbericht (Überschriften)'), SEC_NOW], [t('Neue Risiken (Text)'), SEC_NOW]])
+  // Group titles carry no number: R2 is the new risk.
+  assert.ok(r.sheet.reading![0].text.startsWith(`R1. We face intense competition; R2. Tariffs may raise our costs (${t('neu')})`), r.sheet.reading![0].text)
+  assert.ok(r.sheet.reading![1].text.includes('New import duties'))
+  assert.match(d.asked[0].messages[0].content, /what changed in the risk factors of the newest annual report/)
+  assert.ok(checkSaved(JSON.parse(JSON.stringify(r))))
+})
+
+test('filing refuses a coin or an index before any call', async () => {
+  for (const symbol of ['BTCUSDT', '^GDAXI']) {
+    let calls = 0
+    const d = deps({ daily: async (s) => (calls++, stock(s)), risks: async () => (calls++, RISKS) })
+    await assert.rejects(runAnalysis({ ...filingReq, symbols: [symbol] }, d), (e: Error) => e.message === t('Firmendaten nur für Firmen mit US-Börsenmeldung (SEC)'))
+    assert.equal(calls + d.asked.length, 0)
+  }
+})
+
+test('filing of a 20-F that fails the check ends with the gap', async () => {
+  const unsure = t('Überschriften im Bericht nicht sicher erkennbar')
+  for (const [risks, reason] of [
+    [async () => ({ what: FILING, reason: unsure }), unsure],
+    [async () => { throw new Error('down C:\\Users\\x') }, t('Quelle hat nicht geantwortet')]
+  ] as const) {
+    const d = deps({ daily: async (s) => stock(s), risks })
+    await assert.rejects(runAnalysis({ ...filingReq, symbols: ['SAP.DE'] }, d), (e: Error) => e.message === `${FILING}: ${reason}`)
+    assert.equal(d.asked.length + d.tooled.length, 0)
+  }
+})
+
+test('filing follow-up offers only filing_section', async () => {
+  const s = script([{ name: 'filing_section', args: { number: 2 } }])
+  const r = await runAnalysis(filingReq, deps({ daily: async (x) => stock(x), chatTools: s.chatTools }))
+  assert.deepEqual(s.asked[0].tools, [SECTION_TOOL])
+  assert.deepEqual(r.followUp!.calls.map((c) => c.outcome), ['added'])
+  // Number 2 without the group title is the new risk, with the report's source.
+  const last = r.sheet.reading!.at(-1)!
+  assert.deepEqual([last.source, last.date], [SEC_NOW, '2026-07-29'])
+  assert.ok(last.text.startsWith('Tariffs may raise our costs'), last.text)
+  // Any other method keeps the other tools.
+  const other = script()
+  await runAnalysis(req, deps({ chatTools: other.chatTools }))
+  assert.equal(other.asked[0].tools, TOOLS)
+})
+
+test('replay filing reads no later report', async () => {
+  // Three 10-Ks; the cut-off is the afternoon of the newest one's filing day, so it counts only from the next day.
+  const asOf = Date.parse('2026-11-20T20:00:00Z') / 1000
+  const body = (k: number) => `<div>Risk text ${k}. ${'Our results could be harmed by events outside our control, including shifts in demand and competition. '.repeat(10)}</div><div>${'These events could also affect our suppliers, partners and customers in ways that are hard to predict. '.repeat(10)}</div>`
+  const bold = (x: string) => `<div><span style="font-weight:700">${x}</span></div>`
+  const tenK = (tag: string) => `<html><body>${bold('Item 1A. Risk Factors')}<div>The following risks could materially affect our business.</div>${Array.from({ length: 10 }, (_, k) => bold(`The Company may lose market share ${tag} number ${k} to new competitors`) + body(k)).join('')}${bold('Item 1B. Unresolved Staff Comments')}<div>None.</div></body></html>`
+  const list = [['2026-11-20', '0000000111-26-000003'], ['2025-11-20', '0000000111-25-000002'], ['2024-11-20', '0000000111-24-000001']]
+  const asked: string[] = []
+  const answer = (text: string) => ({ status: 200, ok: true, json: async () => JSON.parse(text), text: async () => text, setCookies: [] })
+  setHttp(async (url) => {
+    asked.push(url)
+    if (url.includes('company_tickers')) return answer(JSON.stringify({ 0: { cik_str: 111, ticker: 'MSFT', title: 'MICROSOFT' } }))
+    if (url.endsWith('/CIK0000000111.json')) return answer(JSON.stringify({ filings: { recent: { form: list.map(() => '10-K'), filingDate: list.map((x) => x[0]), accessionNumber: list.map((x) => x[1]), primaryDocument: list.map(() => 'report.htm') }, files: [] } }))
+    const hit = list.find(([, accn]) => url.includes(accn.replace(/-/g, '')))
+    if (!hit) throw new Error('unexpected ' + url)
+    return answer(tenK(hit[0]))
+  })
+  try {
+    let clock = NOW
+    const store = new Map<string, { savedAt: number; body: string }>()
+    const o: SecOpts = { cache: { read: async (k) => store.get(k) ?? null, write: async (k, b) => void store.set(k, { savedAt: clock, body: b }) }, now: () => clock, version: 'dev', sleep: async (ms) => void (clock += ms) }
+    const r = await runAnalysis({ ...filingReq, book: 'replay', asOf }, deps({ daily: upTo('USD'), risks: (s, at) => secRisks(s, at, o, async () => undefined) }))
+    assert.ok(!asked.some((u) => u.includes('000011126000003')), asked.join('\n'))
+    assert.deepEqual(r.sheet.facts.map((f) => [f.label, f.value, f.date]), [[FILING, 10, '2025-11-20'], [t('davon neu'), 0, '2025-11-20'], [t('gestrichen'), 0, '2024-11-20'], [t('umformuliert'), 10, '2025-11-20']])
+    assert.doesNotMatch(JSON.stringify(r.sheet), /2026-11-20/)
+  } finally {
+    setHttp(fetchHttp)
+  }
+})
+
+test('rating takes the risk changes in short form', async () => {
+  const asked: unknown[][] = []
+  const d = usDeps({ ...peerDeps(6, portrait), description: async () => ABOUT_TEXT, risks: async (...a) => (asked.push(a), RISKS), reasons: async (...a) => (asked.push(a), SENTENCES) })
+  const r = await runAnalysis(msftRating, d)
+  assert.deepEqual((await entryOf(d)).basis.parts.slice(-4), ['sec-quarter', 'sec-filing', 'sec-peers', 'description'])
+  assert.deepEqual(asked, [['MSFT', '0001193125-26-400000', NOW / 1000], ['MSFT', NOW / 1000]])
+  // Short: the quarter's reasons and the new and dropped headings, no risk text; at most two excerpts from the blocks.
+  assert.deepEqual(r.sheet.reading!.map((x) => x.title), [REASONS, t('Risiken im Jahresbericht: neu und gestrichen')])
+  const heads = r.sheet.reading![1].text
+  assert.ok(heads.includes('Tariffs may raise our costs') && heads.includes('Key staff may leave us') && !heads.includes('import duties'), heads)
+  assert.ok(has(r, FILING) && has(r, t('davon neu')))
+  assert.match(writeMessages(r.sheet)[0].content, /mention new risks only as named in the excerpt/)
+  assert.ok(checkSaved(JSON.parse(JSON.stringify(r))))
+})
+
+test('quarter: reasons from the quarter\'s report', async () => {
+  const asked: unknown[][] = []
+  const reasons = async (...a: unknown[]) => (asked.push(a), SENTENCES)
+  // A replay before the 10-K reads the 10-Q's reasons.
+  const asOf = Date.parse('2026-11-03T22:00:00Z') / 1000
+  const r = await runAnalysis({ ...quarterReq, book: 'replay', asOf }, quarterDeps('aapl', { daily: upTo('USD'), reasons }))
+  assert.deepEqual(asked, [['AAPL', '0000320193-26-000020', asOf]])
+  assert.deepEqual(r.sheet.reading!.map((x) => x.title), [REASONS])
+  assert.ok(r.sheet.reading![0].text.includes('higher cloud demand'))
+  assert.match(d0(r), /Reasons come only from the excerpt of the quarterly report/)
+})
+const d0 = (r: NewAnalysis) => writeMessages(r.sheet)[0].content
+
+test('a quarter from a 10-K asks for no reasons: its MD&A is about the year', async () => {
+  let asked = 0
+  const r = await runAnalysis(quarterReq, quarterDeps('aapl', { reasons: async () => (asked++, SENTENCES) }))
+  assert.equal(asked, 0)
+  assert.equal(r.sheet.reading, undefined)
+  assert.equal(gapOf(r, REASONS), t('nur aus Quartalsberichten'))
+  assert.doesNotMatch(t('nur aus Quartalsberichten'), /\d/)
+})
+
+test('a failing reasons source gives the gap without its error text', async () => {
+  const asOf = Date.parse('2026-11-03T22:00:00Z') / 1000
+  const down = await runAnalysis({ ...quarterReq, book: 'replay', asOf }, quarterDeps('aapl', { daily: upTo('USD'), reasons: async () => { throw new Error('down C:\\Users\\x') } }))
+  assert.equal(gapOf(down, REASONS), t('Quelle hat nicht geantwortet'))
+})
+
+test('a counter-review may quote the draft word for word, but nothing else that is missing from the sources', async () => {
+  const cases = [
+    ['The chart shows an intact long-term uptrend, with rising volume.', 'The draft calls it "an intact long-term uptrend, with rising volume", but it is "a pure invention of the bot".'],
+    ['Der Chart zeigt einen intakten langfristigen Aufwärtstrend mit steigenden Umsätzen.', 'Der Entwurf nennt ihn „einen intakten langfristigen Aufwärtstrend mit steigenden Umsätzen“, doch das ist „eine reine Erfindung des Bots“.']
+  ]
+  for (const [draft, counter] of cases) {
+    const r = await runAnalysis({ ...profileReq, method: 'rating' }, profileDeps({ chat: answers(`${draft}\n\n${line('Hold')}`, `${counter}\n\n${line('Hold')}`).chat }))
+    assert.equal((r.report.match(/[“”"] \[z≠\]/g) ?? []).length, 1, r.report)
+  }
+})
+
+test('a counter-review quoting a draft sentence with an id or markdown gets no [z≠]', async () => {
+  const cases = [
+    ['The price lies 8.52 % [18] above the long-term average. **Risk:** contained by cash.', 'Draft: "The price lies 8.52 % [18] above the long-term average", then "The price lies 8.52 % above the long-term average", and "Risk: contained by cash".'],
+    ['Der Kurs liegt 8,52 % [18] unter dem Hoch. **Risiko:** durch Kasse begrenzt.', 'Entwurf: „Der Kurs liegt 8,52 % [18] unter dem Hoch“, dann „Der Kurs liegt 8,52 % unter dem Hoch“ und „Risiko: durch Kasse begrenzt“.']
+  ]
+  for (const [draft, counter] of cases) {
+    const r = await runAnalysis({ ...profileReq, method: 'rating' }, profileDeps({ chat: answers(`${draft}\n\n${line('Hold')}`, `${counter}\n\n${line('Hold')}`).chat }))
+    assert.equal((r.report.match(/[“”\"] \[z≠\]/g) ?? []).length, 0, r.report)
+  }
+})
+
+test('a counter quote is not checked against the draft when the sheet has no foreign text', async () => {
+  for (const [draft, counter] of [['Die Lage ist ruhig und stabil im Handel.', 'Dagegen: „Die Lage ist ruhig, aber fragil“.'], ['The market is calm and stable in trading.', 'Against: "The market is calm, but fragile".']]) {
+    const r = await runAnalysis(rating, deps({ chat: answers(`${draft}\n\n${line('Hold')}`, `${counter}\n\n${line('Hold')}`).chat }))
+    assert.ok(!r.sheet.about && !r.sheet.reading)
+    assert.equal(r.check.misquoted, 0)
+    assert.ok(!r.report.includes('[z≠]'), r.report)
+  }
+})
+
+test('a counter reason line quoting the draft keeps the mark on a figure', async () => {
+  for (const [draft, quote] of [['Der Kurs liegt 9,99 % über dem Schnitt.', 'Der Kurs liegt 9,99 % über dem Schnitt'], ['The price lies 9.99 % above the average.', 'The price lies 9.99 % above the average']]) {
+    const d = usDeps({ chat: answers(`${draft}\n\n${line('Hold')}`, `Counter.\n\n${line('Hold')}\nKANDLEOS-REASON: Draft: "${quote}".`).chat, description: async () => ABOUT_TEXT })
+    await runAnalysis(msftRating, d)
+    assert.match((await entryOf(d)).reason, /\[\?\]/)
+  }
+})
+
+test('a misquote is counted and named in the summary', async () => {
+  const answer = 'Neu ist R2: „Tariffs may raise our costs“. Gestrichen wurde „Key staff may never leave us“.'
+  const r = await runAnalysis(filingReq, deps({ daily: async (s) => stock(s) }, answer))
+  assert.deepEqual(r.check, { untagged: 0, mismatched: 0, misquoted: 1 })
+  assert.ok(r.report.includes('„Key staff may never leave us“ [z≠]') && !r.report.includes('costs“ [z≠]'), r.report)
+  assert.ok(r.report.includes(`> ${MISQUOTED(1)}`), r.report)
 })

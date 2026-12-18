@@ -86,6 +86,7 @@ const GUIDE: Record<MethodId, string> = {
     'Company figures change over months, not days: they weigh more for a longer horizon than for weeks. Where the sheet lists company figures as missing, say so in the answer and what that leaves open.',
     'When the sheet has the company portrait (size, growth, margins, share count), use it to describe the business behind the figures; compare only with the company\'s own earlier years and compute no change yourself.',
     'When the sheet has the quarterly review, use it for the latest direction of the business; compare only with the same quarter one year earlier, never with estimates.',
+    'When the sheet has the risk-factor changes, mention new risks only as named in the excerpt.',
     COMPANY_READING,
     COMPANY_NO_MATH,
     RATING_PLACES,
@@ -130,7 +131,15 @@ const GUIDE: Record<MethodId, string> = {
     'Go in this order: revenue; margins; earnings per share; operating and free cash flow; what is missing and why.',
     'Say only what changed and by how much, as the sheet gives it; compute nothing. There are no analyst estimates: never say whether a figure beat or missed expectations.',
     'Name the quarter by its end date from the fact\'s bracket, never by a quarter number you work out yourself; the day beside the form is only when the report was filed.',
-    'Put the id directly after the figure and its unit.'
+    'Put the id directly after the figure and its unit.',
+    'Reasons come only from the excerpt of the quarterly report; say which reason the company gives, never one of your own.'
+  ].join('\n'),
+  filing: [
+    'Method: what changed in the risk factors of the newest annual report against the year before, from the company\'s SEC report.',
+    'Go in this order: how many risks and how many are new, dropped or reworded; what the new risks are about; what was dropped; what is missing and why.',
+    'Use only the excerpts; never judge how likely or how large a risk is. A reworded heading is not a new risk.',
+    'Quote only word for word and in English; translate outside the quotation marks.',
+    'Name a risk by its number (R3) when you refer to it.'
   ].join('\n')
 }
 

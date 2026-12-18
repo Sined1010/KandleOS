@@ -4,7 +4,8 @@ import { eventsAsOf } from '../data/analysisData.ts'
 import { asOfDay, daysBack, isGap, type Daily, type Gap } from '../shared/analysis/asof.ts'
 import type { FactSheet } from '../shared/analysis/facts.ts'
 import { followUpMessages } from '../shared/analysis/prompts.ts'
-import { alreadyAsked, checkCall, FETCH_REASONS, fillNews, fillPeer, fillReturn, FOLLOW_UP, type CallLog } from '../shared/analysis/tools.ts'
+import { alreadyAsked, checkCall, FETCH_REASONS, fillNews, fillPeer, fillReturn, fillSection, FOLLOW_UP, type CallLog } from '../shared/analysis/tools.ts'
+import type { Risk } from '../shared/sec/filingText.ts'
 import type { EventsResult } from '../shared/events.ts'
 import { t } from '../shared/i18n.ts'
 import type { ChatMessage, ToolCall, ToolStep } from './llm.ts'
@@ -18,6 +19,10 @@ export interface FollowUpDeps {
   local: boolean
   /** The index already on the sheet; refused as a peer. */
   bench?: string
+  /** The report's risks without group titles: number n is risks[n - 1]. */
+  risks?: Risk[]
+  /** Source line and day of the excerpts taken from the report. */
+  report?: { source: string; date: string }
 }
 
 export interface FollowUpResult {
@@ -30,6 +35,7 @@ export interface FollowUpResult {
 // The model's own words, cut short: only strings, on one line (they go back into the prompt), at most 60 characters.
 function argText(c: ToolCall): string {
   const a = (c.args && typeof c.args === 'object' ? c.args : {}) as Record<string, unknown>
+  if (typeof a.number === 'number') return `R${a.number}`.slice(0, 60)
   const [symbol, from, to] = ['symbol', 'from', 'to'].map((k) => (typeof a[k] === 'string' ? (a[k] as string) : ''))
   return (c.name === 'return_between' ? `${symbol} ${from}…${to}` : symbol).replace(/\s+/g, ' ').slice(0, 60)
 }
@@ -82,12 +88,12 @@ export async function followUp(sheet: FactSheet, loaded: Map<string, Daily>, dep
         log('limit')
         continue
       }
-      const ok = checkCall(c, { method: sheet.method, symbols: sheet.symbols, peers, asOfDay: asOfText, counts, bench: deps.bench })
+      const ok = checkCall(c, { method: sheet.method, symbols: sheet.symbols, peers, asOfDay: asOfText, counts, bench: deps.bench, risks: deps.risks?.length })
       if (!ok.ok) {
         log('refused', [], ok.reason)
         continue
       }
-      const args = ok.name === 'return_between' ? `${ok.symbol} ${ok.from}…${ok.to}` : ok.symbol
+      const args = ok.name === 'filing_section' ? `R${ok.number}` : ok.name === 'return_between' ? `${ok.symbol} ${ok.from}…${ok.to}` : ok.symbol
       const key = `${ok.name}|${args}`
       if (seen.has(key)) {
         log('repeat', [], undefined, args)
@@ -109,6 +115,10 @@ export async function followUp(sheet: FactSheet, loaded: Map<string, Daily>, dep
             peers.push(ok.symbol)
             done(fillPeer(sheet, base, d), FETCH_REASONS.noPrices())
           }
+        } else if (ok.name === 'filing_section') {
+          const r = deps.risks![ok.number! - 1]
+          if (fillSection(sheet, r, ok.number!, deps.report?.source ?? '', deps.report?.date ?? '')) log('added', [], undefined, args)
+          else log('limit', [], undefined, args)
         } else if (ok.name === 'news') {
           // A second ask for the same symbol is a repeat above, so its events are loaded at most once per run.
           const tz = loaded.get(ok.symbol)?.timeZone

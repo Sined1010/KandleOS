@@ -51,7 +51,7 @@ test('English decimals at the end of a sentence are checked', () => {
 
 test('bold figures and crypto quote units keep their tag', () => {
   const coin = [fact(6, 0.0523, 'price'), fact(8, 1.0, 'price')]
-  assert.deepEqual(Object.values(checkNumbers('Rendite **12,3 %** [3].', facts, 'de')).slice(1), [0, 0])
+  assert.deepEqual(Object.values(checkNumbers('Rendite **12,3 %** [3].', facts, 'de')).slice(1), [0, 0, 0])
   const r = checkNumbers('Kurs 0,0523 BTC [6], Stablecoin 1,00 USDC [8], ETH 0,1 ETH ohne.', coin, 'de')
   assert.deepEqual([r.untagged, r.mismatched], [1, 0])
   assert.match(r.text, /0,1 ETH \[\?\] ohne/)
@@ -751,10 +751,10 @@ const REAL: [text: string, lang: 'de' | 'en', place: number, total: number, id: 
 test('the id of a place later in the same sentence clears it when both figures fit', () => {
   for (const [text, lang, place, total, id, other] of REAL) {
     const run = (p: number, t: number) => checkNumbers(text, [{ ...fact(id, p, 'count'), total: t }, ...(other ? [other] : [])], lang)
-    assert.deepEqual(run(place, total), { text, untagged: 0, mismatched: 0 })
+    assert.deepEqual(run(place, total), { text, untagged: 0, mismatched: 0, misquoted: 0 })
     // A place or a total the fact does not have: one mark at the place, none at the id.
     const marked = text.replace(/(?:Platz|ranks|ranked) \d+ (?:von|of) \d+/, '$& [?]')
-    for (const [p, t] of [[place + 1, total + 1], [place, total + 1]]) assert.deepEqual(run(p, t), { text: marked, untagged: 1, mismatched: 0 })
+    for (const [p, t] of [[place + 1, total + 1], [place, total + 1]]) assert.deepEqual(run(p, t), { text: marked, untagged: 1, mismatched: 0, misquoted: 0 })
   }
 })
 
@@ -768,9 +768,9 @@ test('a place without an id in its own sentence stays marked', () => {
     ...['. Die Marge ist hoch', '! Die Marge ist hoch', '? Die Marge ist hoch', '; die Marge ist hoch', ', und zwar:\n- die Marge', '\nDie Marge ist hoch', ' | die Marge', ', nach 5 Tagen also hoch', ', beim KGV.Die Marge ist hoch', '… Die Marge der Gruppe ist hoch'].map((x) => [`Platz 1 von 6 [?]${x} [2].`, 'de'] as const),
     ...['. The margin is high', '; the margin is high', ' by the PE.The margin is high', '… The margin of the group is high', ', namely:\n- the margin', ' | the margin'].map((x) => [`It ranks 1 of 6 [?]${x} [2].`, 'en'] as const)
   ] as const)
-    assert.deepEqual(checkNumbers(text.replace(' [?]', ''), six, lang), { text, untagged: 1, mismatched: 0 })
+    assert.deepEqual(checkNumbers(text.replace(' [?]', ''), six, lang), { text, untagged: 1, mismatched: 0, misquoted: 0 })
   // A colon within the line and the dot of a ticker end no sentence; only the first id counts.
-  for (const text of ['Platz 1 von 6: das heißt, der höchste Wert der ganzen Gruppe [2].', 'Platz 1 von 6, womit SAP.DE in der Gruppe ganz vorn liegt [2].', 'Platz 1 von 6 vor BRK.B, BP.L und anderen großen Firmen [2].']) assert.deepEqual(checkNumbers(text, six, 'de'), { text, untagged: 0, mismatched: 0 })
+  for (const text of ['Platz 1 von 6: das heißt, der höchste Wert der ganzen Gruppe [2].', 'Platz 1 von 6, womit SAP.DE in der Gruppe ganz vorn liegt [2].', 'Platz 1 von 6 vor BRK.B, BP.L und anderen großen Firmen [2].']) assert.deepEqual(checkNumbers(text, six, 'de'), { text, untagged: 0, mismatched: 0, misquoted: 0 })
   assert.equal(checkNumbers('Platz 1 von 6, also ganz vorn beim Wachstum [10] und beim Wert [2].', six, 'de').untagged, 1)
 })
 
@@ -1036,4 +1036,84 @@ test('the quarterly review: the end date, a quarter number and the form are no f
     const r = checkNumbers(text, q, lang, ALLOWED.quarter)
     assert.deepEqual([r.untagged, r.mismatched, r.text], [0, 0, text], lang)
   }
+})
+
+test('the risks: a risk number (R3) and the form are no figures to mark, the counts need their ids', () => {
+  assert.deepEqual(ALLOWED.filing, [])
+  const q = [fact(1, 23, 'count'), fact(2, 4, 'count')]
+  for (const [text, lang] of [['Von 23 [1] Risiken sind 4 [2] neu, darunter R3 und R12 (10-K).', 'de'], ['Of 23 [1] risks, 4 [2] are new, among them R3 and R12 (10-K).', 'en']] as const) {
+    const r = checkNumbers(text, q, lang, ALLOWED.filing)
+    assert.deepEqual([r.untagged, r.mismatched, r.text], [0, 0, text], lang)
+  }
+  assert.equal(checkNumbers('Es sind 4 neue Risiken.', q, 'de', ALLOWED.filing).untagged, 1)
+  assert.equal(checkNumbers('There are 4 new risks.', q, 'en', ALLOWED.filing).untagged, 1)
+})
+
+// Stage 2-4c: a quote from the sheet's foreign text (description, report excerpts) must stand there word for word.
+const READING = ['Net sales increased 8% due to higher iPhone® sales; Services grew on higher demand for advertising. Apple’s gross margin was 46.2% – up from 45.9%.']
+const quoteCheck = (text: string, lang: 'de' | 'en', texts: readonly string[] = READING, notes: string[] = []) => {
+  const r = checkNumbers(text, facts, lang, [], notes, texts)
+  return [r.untagged, r.mismatched, r.misquoted, r.text] as const
+}
+
+test('a word-for-word quote is skipped and its figures count', () => {
+  for (const [text, lang] of [['Laut Bericht: „net sales increased 8% due to higher iPhone sales“.', 'de'], ['The report says "net sales increased 8% due to higher iPhone sales".', 'en']] as const) {
+    assert.deepEqual(quoteCheck(text, lang), [0, 0, 0, text], lang)
+    // Without foreign text the figure is checked as before.
+    assert.deepEqual(quoteCheck(text, lang, []), [1, 0, 0, text.replace('8%', '8% [?]')], lang)
+  }
+})
+
+test('a changed quote is marked right after its closing mark, its figures checked', () => {
+  assert.deepEqual(quoteCheck('Laut Bericht: „net sales increased 9% due to higher iPhone sales“.', 'de'), [1, 0, 1, 'Laut Bericht: „net sales increased 9% [?] due to higher iPhone sales“ [z≠].'])
+  assert.deepEqual(quoteCheck('The report says "net sales rose 8% due to higher iPhone sales".', 'en'), [1, 0, 1, 'The report says "net sales rose 8% [?] due to higher iPhone sales" [z≠].'])
+  // A figure cut short is no word-for-word quote ("increased 1" in "increased 12%", "was 46" in "was 46.2%").
+  assert.deepEqual(quoteCheck('„gross margin was 46“', 'de', READING).slice(2), [1, '„gross margin was 46 [?]“ [z≠]'])
+  assert.deepEqual(quoteCheck('"net sales increased 8"', 'en', ['Net sales increased 85% in the year.']).slice(2), [1, '"net sales increased 8 [?]" [z≠]'])
+})
+
+test('typographic variants pass: quotation marks, apostrophes, dashes, ® and spaces', () => {
+  for (const [text, lang] of [['Apple meldet: „Apple\'s gross margin was 46.2% - up from 45.9%“.', 'de'], ['Apple wrote “higher  iPhone sales; Services grew” and "Apple’s gross margin was 46.2%".', 'en']] as const)
+    assert.deepEqual(quoteCheck(text, lang), [0, 0, 0, text], lang)
+})
+
+test('ellipsis parts are checked one by one', () => {
+  for (const [text, lang] of [['„net sales increased 8% … higher demand for advertising“', 'de'], ['"... due to ... higher demand"', 'en'], ['"net sales increased 8% [...] Services grew"', 'en']] as const)
+    assert.deepEqual(quoteCheck(text, lang), [0, 0, 0, text], text)
+  // One part not in the source marks the whole quote.
+  assert.deepEqual(quoteCheck('„net sales increased 8% … higher demand for hardware“', 'de').slice(1), [0, 1, '„net sales increased 8% [?] … higher demand for hardware“ [z≠]'])
+  assert.deepEqual(quoteCheck('"net sales increased 8% ... higher demand for hardware"', 'en').slice(1), [0, 1, '"net sales increased 8% [?] ... higher demand for hardware" [z≠]'])
+  // A figure on its own between the dots is not proven by the words around it.
+  assert.deepEqual(quoteCheck('"net sales increased … 12% … due to higher iPhone sales"', 'en').slice(0, 3), [1, 0, 1])
+})
+
+test('a German translation in quotes is marked', () => {
+  assert.deepEqual(quoteCheck('Apple schreibt: „Der Umsatz stieg um 8 % wegen höherer iPhone-Verkäufe“.', 'de'), [1, 0, 1, 'Apple schreibt: „Der Umsatz stieg um 8 % [?] wegen höherer iPhone-Verkäufe“ [z≠].'])
+  assert.deepEqual(quoteCheck('Apple writes "Umsatz stieg wegen iPhone".', 'en'), [0, 0, 1, 'Apple writes "Umsatz stieg wegen iPhone" [z≠].'])
+})
+
+test('short quotes and sheets without foreign text stay as before', () => {
+  // Short: under 3 words and 12 characters.
+  for (const [text, lang] of [['Das Wort „Rekord“ und „8 %“ fielen.', 'de'], ['The word "record" and "8 %" came up.', 'en']] as const)
+    assert.deepEqual(quoteCheck(text, lang), [1, 0, 0, text.replace('8 %', '8 % [?]')], lang)
+  // A quoted headline of the notes stays skipped, with or without foreign text.
+  const notes = ['Schlagzeile vom 2026-12-09 (AP): „Umsatz steigt um 12 % im Quartal“', 'Headline (AP): „Q4 sales up 8 % on iPhone“']
+  for (const texts of [[], READING]) {
+    assert.deepEqual(quoteCheck('AP: „Umsatz steigt um 12 % im Quartal“.', 'de', texts, notes).slice(0, 3), [0, 0, 0])
+    assert.deepEqual(quoteCheck('AP: "Q4 sales up 8 % on iPhone".', 'en', texts, notes).slice(0, 3), [0, 0, 0])
+  }
+  assert.equal(checkNumbers('Kurs 12,34 % [3].', facts, 'de').misquoted, 0)
+})
+
+test('an id inside a quote does not make it a misquote, and stays in the text', () => {
+  for (const [text, lang] of [['Laut Bericht: „Apple’s gross margin was 46.2% [3]“.', 'de'], ['The report says "net sales increased 8% [5] due to higher iPhone sales".', 'en']] as const)
+    assert.deepEqual(quoteCheck(text, lang), [0, 0, 0, text], lang)
+  // Only ids are left out: a bracket with a figure of the model's own is no part of the source.
+  assert.deepEqual(quoteCheck('"net sales increased [12% more] due to higher iPhone sales"', 'en').slice(0, 3), [1, 0, 1])
+})
+
+test('a quote of one word is no quote to check; a figure in it is checked as usual', () => {
+  for (const [text, lang] of [['Das ist eine „Kaufgelegenheit“ für Anleger.', 'de'], ['A real "turnaround-story" for investors.', 'en']] as const)
+    assert.deepEqual(quoteCheck(text, lang), [0, 0, 0, text], lang)
+  assert.deepEqual(quoteCheck('Ein „Rekordquartal/12%“.', 'de'), [1, 0, 0, 'Ein „Rekordquartal/12% [?]“.'])
 })

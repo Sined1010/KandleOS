@@ -165,6 +165,14 @@ test('description: only with Yahoo as the price source of the value, and never f
   assert.equal(row('rating', 'BTCUSDT', yahoo), undefined)
 })
 
+test('filing: prices and company data only; a home listing is partial with the reason, a coin has none', () => {
+  setLang('de')
+  assert.deepEqual(coverageOf('filing', ['AAPL'], ctx), [{ part: 'candles', symbol: 'AAPL', state: 'full' }, { part: 'company', state: 'full' }])
+  assert.deepEqual(coverageOf('filing', ['SAP.DE'], ctx).find((r) => r.part === 'company'), { part: 'company', state: 'partial', reason: 'Risiken bei Auslandsfirmen nur, wenn der Bericht sauber lesbar ist' })
+  assert.deepEqual(coverageOf('filing', ['BTCUSDT'], ctx).map((r) => [r.part, r.state]), [['candles', 'full'], ['company', 'none']])
+  setLang('en')
+})
+
 test('secHome: home listings with an exchange suffix only', () => {
   for (const s of ['SAP.DE', '2330.TW']) assert.equal(secHome(s), true, s)
   for (const s of ['^GDAXI', 'EURUSD=X', 'BTCUSDT', 'AAPL', 'BRK.B']) assert.equal(secHome(s), false, s)

@@ -86,6 +86,9 @@ export function ownDeps(o: OwnOpts): RunDeps {
     },
     // No refusal for .DE/.F as above: insiders belong to the firm, not to one line of its shares.
     insider: (symbol, asOf) => secInsider(symbol, asOf, { cache: o.secCache, now: () => Date.now(), version: __APP_VERSION__ }, (s) => homeIsins(s, { xetra: false })),
+    // Decision 4 (18.12.): the reports run to tens of MB, too much for the phone alone.
+    risks: async () => ({ what: t('Risiken im Jahresbericht'), reason: t('Nur mit dem PC möglich') }),
+    reasons: async () => ({ what: t('Begründungen aus dem Lagebericht'), reason: t('Nur mit dem PC möglich') }),
     description: yahooDescription,
     tenYear: (asOf, currency) => tenYearFor(asOf, currency, { cache: o.secCache, now: () => Date.now(), version: __APP_VERSION__ }),
     fx: (from, to, day) => ecbFx(from, to, day, __APP_VERSION__),
@@ -134,7 +137,9 @@ export const ownPeers = (symbol: unknown, o: OwnOpts, deps: RunDeps = ownDeps(o)
 
 /** What the phone can load: no forecast model. */
 export function ownCoverage(method: MethodId, symbols: string[], ctx: SourceChoice & { hasFinnhub: boolean }) {
-  return coverageOf(method, symbols, { ...ctx, hasModel: false }).map((r) => (r.part === 'forecast' ? { ...r, reason: t('Kurs-Szenarien nur mit dem PC') } : r))
+  return coverageOf(method, symbols, { ...ctx, hasModel: false }).map((r) =>
+    r.part === 'forecast' ? { ...r, reason: t('Kurs-Szenarien nur mit dem PC') }
+      : r.part === 'company' && method === 'filing' && r.state !== 'none' ? { part: r.part, state: 'none' as const, reason: t('Nur mit dem PC möglich') } : r)
 }
 
 /** The phone's runs of a value or a watchlist folder (keys as ownStore names them); the names become file paths. */

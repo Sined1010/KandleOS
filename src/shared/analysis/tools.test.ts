@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { setLang } from '../i18n.ts'
 import type { Daily } from './asof.ts'
 import { newSheet } from './facts.ts'
-import { alreadyAsked, checkCall, fillNews, fillPeer, fillReturn, FOLLOW_UP, TOOLS } from './tools.ts'
+import { alreadyAsked, checkCall, fillNews, fillPeer, fillReturn, fillSection, FOLLOW_UP, SECTION_TOOL, TOOLS } from './tools.ts'
 import type { NewsItem } from '../events.ts'
 import type { MethodId } from './coverage.ts'
 
@@ -153,4 +153,38 @@ test('checkCall refuses the index already on the sheet as a peer, and only as a 
   assert.equal(reasonOf({ symbol: 'SPY' }, 'news', withIndex), 'Nur für Werte dieser Analyse')
   assert.equal(reasonOf({ symbol: 'SPY', from: '2026-11-01', to: '2026-11-20' }, 'return_between', withIndex), 'Nur für Werte dieser Analyse')
   assert.equal(checkCall({ name: 'peer', args: { symbol: 'SPY' } }, ctx).ok, true)
+})
+
+const filingCtx = { ...ctx, method: 'filing' as MethodId, risks: 4 }
+
+test('section is read by number', () => {
+  const r = checkCall({ name: 'filing_section', args: { number: 2 } }, filingCtx)
+  assert.deepEqual(r, { ok: true, name: 'filing_section', symbol: '', number: 2 })
+  assert.equal(SECTION_TOOL.name, 'filing_section')
+  assert.equal(FOLLOW_UP.sections, 3)
+})
+
+test('out of range and not a whole number are refused', () => {
+  for (const number of [0, 5, -1, 1.5, '2', null, NaN]) assert.equal(reasonOf({ number }, 'filing_section', filingCtx), 'Ungültige Angaben', String(number))
+  assert.equal(reasonOf(null, 'filing_section', filingCtx), 'Ungültige Angaben')
+})
+
+test('fourth call is refused', () => {
+  assert.equal(reasonOf({ number: 4 }, 'filing_section', { ...filingCtx, counts: { filing_section: 3 } }), 'Grenze für dieses Werkzeug erreicht')
+})
+
+test('not offered outside filing', () => {
+  assert.equal(TOOLS.some((x) => x.name === 'filing_section'), false)
+  assert.equal(reasonOf({ number: 1 }, 'filing_section', { ...filingCtx, method: 'risk' as MethodId }), 'Unbekanntes Werkzeug')
+})
+
+test('the excerpt is cut at 6000 characters and a sixth never fits', () => {
+  const s = newSheet('risk', ['AAPL'], 1, 'de')
+  assert.equal(fillSection(s, { head: 'Supply', body: '\n' + 'x'.repeat(9000) }, 3, 'SEC (10-K vom 2026-01-01)', '2026-01-01'), true)
+  assert.equal(s.reading?.[0].title, 'Risiko R3 (Text)')
+  assert.equal(s.reading?.[0].text.length, 6000)
+  assert.match(s.reading![0].text, /\[gekürzt\]$/)
+  for (let i = 0; i < 4; i++) assert.equal(fillSection(s, { head: 'h', body: 'b' }, i + 1, 'S', 'D'), true)
+  assert.equal(fillSection(s, { head: 'h', body: 'b' }, 9, 'S', 'D'), false)
+  assert.equal(s.reading?.length, 5)
 })

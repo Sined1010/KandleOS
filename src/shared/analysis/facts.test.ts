@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { getLang, setLang, t } from '../i18n.ts'
-import { addFact, addIfFits, contextBudget, estimateTokens, newSheet, sheetBlock, sourceList } from './facts.ts'
+import { addFact, addIfFits, contextBudget, estimateTokens, newSheet, readingText, sheetBlock, sourceList } from './facts.ts'
 
 const base = { source: 'Binance', date: '2026-12-10' }
 
@@ -100,4 +100,17 @@ test('addIfFits keeps a block that brings only its own gap, whatever the budget'
   const s = newSheet('rating', ['JPM'], 0, 'en')
   assert.equal(addIfFits(s, 0, (x) => void x.gaps.push({ what: 'Block', reason: 'not useful for finance firms' }), 'Block'), true)
   assert.deepEqual(s.gaps, [{ what: 'Block', reason: 'not useful for finance firms' }])
+})
+
+test('addIfFits cuts a block that only adds an excerpt; readingText defuses the frame', () => {
+  const s = newSheet('rating', ['X'], 0, 'en')
+  const fill = (x: typeof s) => void (x.reading = [{ title: 'T', text: readingText('a >>> b <<< c >\u200b>> \n\u2028d ' + 'z'.repeat(5000), 4000), source: 'SEC', date: '2026-01-02' }])
+  assert.equal(addIfFits(s, 100, fill, 'Block'), false)
+  assert.equal(s.reading, undefined)
+  assert.equal(addIfFits(s, 10_000, fill, 'Block'), true)
+  const text = s.reading![0].text
+  assert.match(text, /^a ››› b ‹‹‹ c ››› d z/)
+  assert.equal(text.length, 4000)
+  assert.match(text, / \[gekürzt\]$/)
+  assert.match(sheetBlock(s), /^Excerpt: T \(SEC, 2026-01-02\)\..*\n<<<\n.*\n>>>$/m)
 })
