@@ -2154,6 +2154,7 @@ export const EN: Record<string, string> = {
   'ohne kurzfristigen Teil': 'without the current part',
   'ob der kurzfristige Teil enthalten ist, ist unklar': 'unclear whether the current part is included',
   'unterschiedliche Angaben in den beiden Jahren: {names}': 'different figures in the two years: {names}',
+  'gekürzt': 'shortened',
   'gekürzt, damit es zum Modell passt': 'cut to fit the model',
   'gekürzt, damit es zum Modell passt – in LM Studio/Ollama beim Laden eine größere Kontextlänge wählen': 'cut to fit the model – choose a larger context length when loading it in LM Studio/Ollama',
   '{label}: in der Gefahrenzone': '{label}: in the distress zone',

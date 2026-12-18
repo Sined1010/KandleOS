@@ -176,6 +176,9 @@ export function mdaReasons(html: string): string[] | null {
   return [...unique.filter((t) => QUARTER.test(t)), ...unique.filter((t) => !QUARTER.test(t))]
 }
 
-/** For quote checks: unify apostrophes, quotes, dashes, marks and spacing. */
+/**
+ * For quote checks: unify apostrophes, quotes, dashes, marks and spacing. Double and single quotation marks become one
+ * (a quote inside a quote turns "…" into '…'); list bullets, also the Symbol-font ones of SEC pages, become spaces (a model leaves them out).
+ */
 export const normQuote = (s: string) => s.normalize('NFKC').replace(/[\u00ad\u200b-\u200d\u2060\ufeff®™©]/g, '')
-  .replace(/[‘’ʼ′`´]/g, "'").replace(/[“”„″]/g, '"').replace(/[‐‑‒–—―−]/g, '-').replace(/…/g, '...').replace(/\s+/g, ' ').trim().toLowerCase()
+  .replace(/[•◦▪▫‣⁃●∙·\uf0a7\uf0b7]/g, ' ').replace(/[‘’‚‛ʼ′`´“”„‟″"]/g, "'").replace(/[‐‑‒–—―−]/g, '-').replace(/…/g, '...').replace(/\s+/g, ' ').trim().toLowerCase()

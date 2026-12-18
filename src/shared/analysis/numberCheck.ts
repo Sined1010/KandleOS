@@ -81,6 +81,9 @@ const PERIOD_LIST = new RegExp(
 )
 // The id a few words later in the same clause ("2,77 % darunter [3]"): no other figure, bracket, table border or clause end.
 const LATE_TAG = /^([^\d[\]().,;:!?|\n]{1,40}?)(\[\d+(?:\s*[,-]\s*\d+)*\])/
+// The same for a whole count, up to 8 words (checked where it is used).
+const LATE_COUNT = /^([^\d[\]().,;:!?|\n]{1,80}?)(\[\d+(?:\s*[,-]\s*\d+)*\])/
+const wordCount = (s: string): number => s.trim().split(/\s+/).length
 // An indicator's period (RSI 14, MACD (12, 26, 9)): a whole number right after the name or inside its brackets.
 // Right after the name (RSI 14), or inside its brackets, also after a second word: Bollinger-Bänder (20, 2), MACD line
 // (12, 26, 9). "RSI-Wert 85" is a value.
@@ -368,12 +371,18 @@ export function checkNumbers(
     // stays untagged, the id may cite something else ("Rund 3 Analysten … [7]" for 3,1 %).
     // A plain whole figure takes it too when the id cites a count (no total) of exactly that value: a count is no rounded percent.
     // A written unit or a currency before it makes it no count ("8 Mio. USD [14]", "$8 per share [14]").
+    const isCount = (f: Fact | undefined) => f?.unit === 'count' && f.total === undefined && f.value === parsed.value
+    const bare = (between: string) => !/^[-−]/.test(token) && !before.endsWith('+') && !CURRENCY_BEFORE.test(before) && !hasUnit(between)
     const lateTag = LATE_TAG.exec(after.slice(unit.length))
-    if (lateTag && lateTag[1].trim().split(/\s+/).length <= 3) {
+    if (lateTag && wordCount(lateTag[1]) <= 3) {
       const cited = citedBy(lateTag[2])
-      const isCount = (f: Fact | undefined) => f?.unit === 'count' && f.total === undefined && f.value === parsed.value
-      const bare = !/^[-−]/.test(token) && !before.endsWith('+') && !CURRENCY_BEFORE.test(before) && !hasUnit(lateTag[1])
-      if ((unit || !plain ? cited.some(fits) : bare && cited.some(isCount)) && cited.every(Boolean)) continue
+      if ((unit || !plain ? cited.some(fits) : bare(lateTag[1]) && cited.some(isCount)) && cited.every(Boolean)) continue
+    }
+    // An exact count may cite its id further on, also past a date: "7 are new relative to the prior-year filing [2]".
+    const farTag = !unit && plain ? LATE_COUNT.exec(after.replace(/\d{4}-\d{2}-\d{2}\b/, 'date')) : null
+    if (farTag && wordCount(farTag[1]) <= 8 && bare(farTag[1])) {
+      const cited = citedBy(farTag[2])
+      if (cited.some(isCount) && cited.every(Boolean)) continue
     }
     untagged++
     edits.push([end + unit.length, 0, ' [?]'])

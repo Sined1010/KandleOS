@@ -111,6 +111,14 @@ test('addIfFits cuts a block that only adds an excerpt; readingText defuses the 
   const text = s.reading![0].text
   assert.match(text, /^a ››› b ‹‹‹ c ››› d z/)
   assert.equal(text.length, 4000)
-  assert.match(text, / \[gekürzt\]$/)
+  // The mark is in the report's language (2-4d: English reports showed "[gekürzt]").
+  assert.match(text, / \[shortened\]$/)
+  setLang('de')
+  try {
+    assert.match(readingText('x'.repeat(50), 20), /^x+ \[gekürzt\]$/)
+    assert.equal(readingText('x'.repeat(50), 20).length, 20)
+  } finally {
+    setLang('en')
+  }
   assert.match(sheetBlock(s), /^Excerpt: T \(SEC, 2026-01-02\)\..*\n<<<\n.*\n>>>$/m)
 })

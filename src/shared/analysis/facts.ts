@@ -98,7 +98,7 @@ export function sheetBlock(sheet: FactSheet): string {
 export function readingText(text: string, max: number): string {
   // Invisible format characters (U+200B, U+FEFF ...) go first so they cannot hide a frame mark.
   const line = text.replace(/\p{Cf}/gu, '').replace(/<<</g, '‹‹‹').replace(/>>>/g, '›››').replace(/[\p{Cc}\u2028\u2029]+/gu, ' ').replace(/ {2,}/g, ' ').trim()
-  const cut = ' [gekürzt]'
+  const cut = ` [${t('gekürzt')}]`
   return line.length > max ? line.slice(0, max - cut.length).trimEnd() + cut : line
 }
 

@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import type { FiledRisks } from '../../data/sec/filing.ts'
-import { setLang } from '../i18n.ts'
+import { setLang, t } from '../i18n.ts'
 import { newSheet, sheetBlock, sourceList } from './facts.ts'
 import { fillFiling } from './filing.ts'
 
@@ -44,7 +44,7 @@ test('long text is cut to the budget', () => {
   const big = filed('2026', [...heads.map((h) => risk(h)), ...Array.from({ length: 5 }, (_, i) => risk(`Brand new peril ${'x'.repeat(i)}`, 'y'.repeat(6000)))])
   fillFiling(s, { now: big, old: oldY }, {})
   assert.ok(s.reading!.reduce((n, r) => n + r.text.length, 0) <= 12_000)
-  assert.match(s.reading![1].text, /\[gekürzt\]$/)
+  assert.match(s.reading![1].text, new RegExp(`\\[${t('gekürzt')}\\]$`))
 })
 
 test('short: only new and dropped, within 2 500 characters', () => {

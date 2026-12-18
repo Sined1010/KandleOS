@@ -176,6 +176,8 @@ test('normal case: implied growth, both discount shifts, history, distance, refe
   near(fact(s, 'Abstand des unterstellten Wachstums zur Mitte (Prozentpunkte)')!.value, 5)
   assert.ok(IMPLIED_REFERENCE.firms > 0)
   assert.equal(s.facts.filter((x) => x.label.startsWith('Markt-Referenz')).length, 4)
+  // Percentage points carry no "%" (2-4d: the sources showed "22.09 %").
+  for (const f of s.facts.filter((x) => x.label.includes('(Prozentpunkte)'))) assert.equal(f.unit, 'ratio', f.label)
   assert.equal(fact(s, 'Markt-Referenz: Zahl der Firmen')!.value, IMPLIED_REFERENCE.firms)
   // The firm count is a fact of its own; a figure in the source text would be copied untagged.
   assert.ok(s.facts.every((x) => !x.label.startsWith('Markt-Referenz') || !/\d/.test(x.source)))

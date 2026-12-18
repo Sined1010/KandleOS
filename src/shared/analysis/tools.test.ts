@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { setLang } from '../i18n.ts'
+import { setLang, t } from '../i18n.ts'
 import type { Daily } from './asof.ts'
 import { newSheet } from './facts.ts'
 import { alreadyAsked, checkCall, fillNews, fillPeer, fillReturn, fillSection, FOLLOW_UP, SECTION_TOOL, TOOLS } from './tools.ts'
@@ -183,7 +183,7 @@ test('the excerpt is cut at 6000 characters and a sixth never fits', () => {
   assert.equal(fillSection(s, { head: 'Supply', body: '\n' + 'x'.repeat(9000) }, 3, 'SEC (10-K vom 2026-01-01)', '2026-01-01'), true)
   assert.equal(s.reading?.[0].title, 'Risiko R3 (Text)')
   assert.equal(s.reading?.[0].text.length, 6000)
-  assert.match(s.reading![0].text, /\[gekürzt\]$/)
+  assert.match(s.reading![0].text, new RegExp(`\\[${t('gekürzt')}\\]$`))
   for (let i = 0; i < 4; i++) assert.equal(fillSection(s, { head: 'h', body: 'b' }, i + 1, 'S', 'D'), true)
   assert.equal(fillSection(s, { head: 'h', body: 'b' }, 9, 'S', 'D'), false)
   assert.equal(s.reading?.length, 5)

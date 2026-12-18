@@ -1117,3 +1117,45 @@ test('a quote of one word is no quote to check; a figure in it is checked as usu
     assert.deepEqual(quoteCheck(text, lang), [0, 0, 0, text], lang)
   assert.deepEqual(quoteCheck('Ein „Rekordquartal/12%“.', 'de'), [1, 0, 0, 'Ein „Rekordquartal/12% [?]“.'])
 })
+
+// Stage 2-4d, found in Qwen runs: JPM quotes across a list bullet, SAP turns inner double quotes into single ones.
+test('a list bullet and nested quotation marks in the source do not make a misquote', () => {
+  const src = ['Consequences include: •loss of clients •restrictions on offering certain products or services, and •loss of permission to operate certain businesses. Firms face “zero-day” attacks every week.']
+  for (const [text, lang] of [
+    ['The text names "restrictions on offering certain products or services, and loss of permission to operate certain businesses".', 'en'],
+    ['Der Bericht nennt „restrictions on offering certain products or services, and loss of permission“.', 'de'],
+    ['The report warns that "firms face \'zero-day\' attacks every week".', 'en'],
+    ['Der Bericht warnt: „Firms face ‚zero-day‘ attacks every week“.', 'de']
+  ] as const)
+    assert.deepEqual(quoteCheck(text, lang, src), [0, 0, 0, text], text)
+  // A changed word is still a misquote.
+  assert.equal(quoteCheck('The report warns that "firms face \'one-day\' attacks every week".', 'en', src)[2], 1)
+  assert.equal(quoteCheck('Der Bericht nennt „restrictions on offering certain products, and loss of permission“.', 'de', src)[2], 1)
+})
+
+// Stage 2-4d, found in Qwen runs: "7 are new relative to the prior-year filing [2]" got a false [?].
+test('a whole count may cite its id further on in the clause, also past a date', () => {
+  const count = (id: number, value: number): Fact => fact(id, value, 'count')
+  const sheet = [count(2, 7), count(3, 5), { ...count(4, 6), total: 9 }, fact(5, 7)]
+  const n = (s: string, lang: 'de' | 'en') => checkNumbers(s, sheet, lang).untagged
+  for (const [text, lang] of [
+    ['Of these, 7 are new relative to the prior-year filing [2].', 'en'],
+    ['5 headings from the 2025-02-14 filing were dropped [3].', 'en'],
+    ['Davon sind 7 gegenüber dem Bericht des Vorjahres neu hinzugekommen [2].', 'de'],
+    ['5 Überschriften aus dem Bericht vom 2025-02-14 wurden gestrichen [3].', 'de'],
+    // 8 words between figure and id is the limit; 9 is too far (below).
+    ['Of these, 7 are new when set against the older filing [2].', 'en']
+  ] as const)
+    assert.equal(n(text, lang), 0, text)
+  assert.equal(n('Of these, 7 are new when set against the much older filing [2].', 'en'), 1)
+  for (const [text, lang] of [
+    // Too far, another value, a rank with a total, a percent, a clause end or a unit in between.
+    ['Of these, 7 are new when set against the much older filing of last year [2].', 'en'],
+    ['Davon sind 6 gegenüber dem Bericht des Vorjahres neu hinzugekommen [2].', 'de'],
+    ['Of these, 6 sit in the upper part of the whole group [4].', 'en'],
+    ['Davon sind 7 gegenüber dem Bericht des Vorjahres neu hinzugekommen [5].', 'de'],
+    ['Of these, 7 are new; the prior-year filing had fewer [2].', 'en'],
+    ['Es waren 7 Millionen gegenüber dem Bericht des Vorjahres [2].', 'de']
+  ] as const)
+    assert.equal(n(text, lang), 1, text)
+})

@@ -166,7 +166,7 @@ export function fillValuation(
   else if (typeof implied !== 'number') s.gaps.push({ what: dist, reason: t('Wachstum außerhalb der Suchgrenze') })
   else {
     const d = implied - hist.mid
-    put(dist, d, 'pct')
+    put(dist, d, 'ratio')
     // Notes without figures: most firms sit above their own history, so only a position outside the market's middle half stands out.
     if (IMPLIED_REFERENCE.firms > 0) {
       const { q1, q3 } = IMPLIED_REFERENCE
@@ -181,7 +181,7 @@ export function fillValuation(
     // No figure in the source: a model copies it, and an untagged figure is marked.
     const refSource = t('KandleOS-Prüfstand (US-Firmen)')
     for (const [part, value] of [[t('Median'), ref.median], [t('unteres Quartil'), ref.q1], [t('oberes Quartil'), ref.q3]] as const)
-      addFact(s, { label: label(part), value, unit: 'pct', source: refSource, date: ref.date })
+      addFact(s, { label: label(part), value, unit: 'ratio', source: refSource, date: ref.date })
     if (!short) addFact(s, { label: t('Markt-Referenz: Zahl der Firmen'), value: ref.firms, unit: 'count', source: refSource, date: ref.date })
     if (replay) s.notes.push(t('Referenz vom {date}; sie kann nach dem Stichtag entstanden sein.', { date: ref.date }))
     if (/^(20|40)-F/.test(f.lastAnnual?.form ?? '') || secHome(s.symbols[0] ?? '')) s.notes.push(t('Die Markt-Referenz stammt von US-Firmen.'))

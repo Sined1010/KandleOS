@@ -162,6 +162,7 @@ test('blocks: hidden parts dropped, entities decoded, broken entities harmless',
 
 test('normQuote', () => {
   assert.equal(normQuote('„Company’s \u2011 results®“'), normQuote('"company\'s - results"'))
-  assert.equal(normQuote('„Company’s \u2011 results®“'), '"company\'s - results"')
+  assert.equal(normQuote('„Company’s \u2011 results®“'), "'company's - results'")
+  assert.equal(normQuote('and •loss ‚zero-day‘ “x” \uf0b7a'), normQuote("and loss 'zero-day' 'x' a"))
   assert.equal(normQuote('Wait…  and\u00adsee'), 'wait... andsee')
 })
