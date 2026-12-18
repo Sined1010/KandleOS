@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { setLang } from '../i18n.ts'
 import { isGap } from '../analysis/asof.ts'
 import type { SecCompany } from '../../data/sec/company.ts'
-import { atYear, CONCEPT_TAGS, isFinance, knownAt, normalize, type Fundamentals } from './normalize.ts'
+import { atYear, CONCEPT_TAGS, isFinance, knownAt, normalize, readFacts, type Fundamentals } from './normalize.ts'
 
 const load = (n: string): SecCompany => JSON.parse(readFileSync(join(import.meta.dirname, 'testdata', `${n}.json`), 'utf8'))
 const at = (day: string) => Date.parse(`${day}T12:00:00Z`) / 1000
@@ -575,4 +575,27 @@ test('IFRS capex: the PPE tag beats every substitute in the same year, the intan
   assert.deepEqual([f({ [intang]: 3 })?.value, f({ [intang]: 3 })?.meaning], [3, 'nur immaterielle Werte'])
   assert.equal(f({ PurchaseOfOtherLongtermAssetsClassifiedAsInvestingActivities: 9 }), undefined)
   setLang('en')
+})
+
+test('epsDiluted is read per year in currency per share', () => {
+  const c = withDps({ EarningsPerShareDiluted: { u: 'pure', a: [yr('2024-12-31', 9, '2025-03-01')] } })
+  const g = (c.facts as any)['us-gaap']
+  g.EarningsPerShareDiluted.units.USD = [yr('2024-12-31', 8, '2025-03-01')]
+  g.EarningsPerShareDiluted.units['USD/shares'] = [yr('2024-12-31', 6.1, '2025-03-01'), yr('2023-12-31', 5.9, '2025-03-01')]
+  const v = ok(normalize(c, at('2025-06-01'))).annual.epsDiluted?.find((x) => x.end === '2024-12-31')
+  assert.equal(v?.value, 6.1)
+  assert.equal(v?.prior, 5.9)
+})
+
+test('readFacts keeps quarterly and ten-q year facts, drops unknown and broken ones', () => {
+  const q = { start: '2024-10-01', end: '2024-12-31', val: 1.5, accn: 'q', form: '10-Q', filed: '2025-02-01' }
+  const long = { start: '2024-01-01', end: '2024-12-31', val: 5, accn: 'l', form: '10-Q', filed: '2025-02-01' }
+  const c = fx({ Assets: base.Assets })
+  ;(c.facts as any)['us-gaap'].EarningsPerShareDiluted = { units: { 'USD/shares': [
+    q, long, { ...q, accn: 'today', filed: '2025-06-01' }, { ...q, accn: 'bad', val: '1' }, { ...q, accn: 'nodate', end: 'x' }
+  ] } }
+  const got = readFacts(c, 'us-gaap', 'EarningsPerShareDiluted', at('2025-06-01'))
+  assert.deepEqual(got.map((f) => f.accn), ['q', 'l'])
+  assert.equal(got[0].unit, 'USD/shares')
+  assert.deepEqual(readFacts(c, 'us-gaap', 'Missing', at('2025-06-01')), [])
 })

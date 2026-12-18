@@ -23,7 +23,24 @@ function unlike(a: Part[], b: Part[]): string | null {
   return differs.length ? t('unterschiedliche Angaben in den beiden Jahren: {names}', { names: names(differs) }) : null
 }
 /** Three digits below one billion, more where the amount would otherwise read as zero. */
-const billionDigits = (v: number): number => (v === 0 ? 3 : Math.abs(v) >= 1 ? 2 : Math.min(6, Math.max(3, 1 - Math.floor(Math.log10(Math.abs(v))))))
+export const billionDigits = (v: number): number => (v === 0 ? 3 : Math.abs(v) >= 1 ? 2 : Math.min(6, Math.max(3, 1 - Math.floor(Math.log10(Math.abs(v))))))
+
+/** Says what stands in for a figure; the years are named only when it is not all of those shown. */
+export function tellNotes(s: FactSheet, label: string, rows: { when: string; parts: { c: Concept; x: Pick<SecValue, 'mark' | 'meaning' | 'tag'> }[] }[]): void {
+  const seen = new Map<string, { p: (typeof rows)[number]['parts'][number]; alone: boolean; when: string[] }>()
+  for (const r of rows) for (const p of r.parts) {
+    // Revenue has its own line and note; a margin does not repeat it.
+    if (p.x.mark === 'exact' || (p.c === 'revenue' && r.parts.length > 1)) continue
+    const key = `${p.c}|${p.x.mark}|${p.x.meaning}`
+    const hit = seen.get(key) ?? { p, alone: r.parts.length === 1, when: [] }
+    hit.when.push(r.when)
+    seen.set(key, hit)
+  }
+  for (const { p, alone, when } of seen.values()) {
+    const at = { label: when.length === rows.length ? label : `${label} (${when.join(', ')})`, meaning: t(p.x.meaning ?? p.x.tag) }
+    s.notes.push(p.x.mark === 'composed' ? t('{label}: zusammengesetzt: {meaning}', at) : alone ? t('{label}: ersatzweise: {meaning}', at) : t('{label}: {part} ersatzweise: {meaning}', { ...at, part: names([p.c]) }))
+  }
+}
 
 /** `splitSince`: a share split since the report that holds the dividend per share. `short` (the rating): at most 8 facts. */
 export function fillProfile(s: FactSheet, f: Fundamentals, o: { adr: boolean; splitSince: boolean; short?: boolean }): void {
@@ -42,22 +59,7 @@ export function fillProfile(s: FactSheet, f: Fundamentals, o: { adr: boolean; sp
     const { form, filed } = parts.map((p) => p.x).reduce((a, b) => (b.filed > a.filed ? b : a))
     addFact(s, { label, value, unit, source: t('SEC ({form} vom {filed})', { form, filed }), date: as.date ?? y, digits: as.digits, currency: as.currency })
   }
-  /** Says what stands in for a figure; the years are named only when it is not all of those shown. */
-  const tell = (label: string, rows: Row[]): void => {
-    const seen = new Map<string, { p: Part; alone: boolean; when: string[] }>()
-    for (const r of rows) for (const p of r.parts) {
-      // Revenue has its own line and note; a margin does not repeat it.
-      if (p.x.mark === 'exact' || (p.c === 'revenue' && r.parts.length > 1)) continue
-      const key = `${p.c}|${p.x.mark}|${p.x.meaning}`
-      const hit = seen.get(key) ?? { p, alone: r.parts.length === 1, when: [] }
-      hit.when.push(r.when)
-      seen.set(key, hit)
-    }
-    for (const { p, alone, when } of seen.values()) {
-      const at = { label: when.length === rows.length ? label : `${label} (${when.join(', ')})`, meaning: t(p.x.meaning ?? p.x.tag) }
-      s.notes.push(p.x.mark === 'composed' ? t('{label}: zusammengesetzt: {meaning}', at) : alone ? t('{label}: ersatzweise: {meaning}', at) : t('{label}: {part} ersatzweise: {meaning}', { ...at, part: names([p.c]) }))
-    }
-  }
+  const tell = (label: string, rows: Row[]): void => tellNotes(s, label, rows)
 
   /** The reported values of one year, or the reason with every missing one named. */
   const take = (end: string, cs: Concept[]): Part[] | string => {

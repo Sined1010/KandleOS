@@ -85,6 +85,7 @@ const GUIDE: Record<MethodId, string> = {
     'When the sheet has company figures (balance-sheet check, what the price implies), weigh them as a fourth part: the business and its figures (scores and ratios against their zones), how the market values it (the implied growth against the company\'s own history and the market reference), and the risks they show.',
     'Company figures change over months, not days: they weigh more for a longer horizon than for weeks. Where the sheet lists company figures as missing, say so in the answer and what that leaves open.',
     'When the sheet has the company portrait (size, growth, margins, share count), use it to describe the business behind the figures; compare only with the company\'s own earlier years and compute no change yourself.',
+    'When the sheet has the quarterly review, use it for the latest direction of the business; compare only with the same quarter one year earlier, never with estimates.',
     COMPANY_READING,
     COMPANY_NO_MATH,
     RATING_PLACES,
@@ -123,6 +124,13 @@ const GUIDE: Record<MethodId, string> = {
     'Go in this order: who is compared (the names and the kind of industry from the notes; a list of the companies with their size is printed after your text, so only say that their sizes can differ a lot and name no size yourself); how the market values the company; growth, margin and the price move; what the comparison does not show (other fiscal years, missing values, companies of very different size).',
     'The order of a figure is given by its place; where a figure has no place, say why, as the sheet gives it. In a table every figure keeps its own id in its own cell, also the company\'s own value beside a place.',
     PEER_READING
+  ].join('\n'),
+  quarter: [
+    'Method: review of the newest quarter against the same quarter one year earlier, from the company\'s SEC report.',
+    'Go in this order: revenue; margins; earnings per share; operating and free cash flow; what is missing and why.',
+    'Say only what changed and by how much, as the sheet gives it; compute nothing. There are no analyst estimates: never say whether a figure beat or missed expectations.',
+    'Name the quarter by its end date from the fact\'s bracket, never by a quarter number you work out yourself; the day beside the form is only when the report was filed.',
+    'Put the id directly after the figure and its unit.'
   ].join('\n')
 }
 

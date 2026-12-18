@@ -27,7 +27,8 @@ export const METHOD: Record<MethodId, string> = {
   balance: msg('Bilanz-Check'),
   valuation: msg('Was der Kurs unterstellt'),
   profile: msg('Kurzporträt'),
-  peers: msg('Ähnliche Firmen')
+  peers: msg('Ähnliche Firmen'),
+  quarter: msg('Quartals-Rückblick')
 }
 export const OUTCOME: Record<Outcome, string> = {
   added: msg('hinzugefügt'),

@@ -1,4 +1,6 @@
 import { test, beforeEach } from 'node:test'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import assert from 'node:assert/strict'
 import { setHttp, type HttpInit, type HttpRes } from '../data/http.ts'
 import type { Daily } from '../shared/analysis/asof.ts'
@@ -175,6 +177,19 @@ test('a rating on the phone is listed, waits in the outbox and adds its entry to
   assert.equal(await ownGiveUp(o.store, 'live', a.id, base + 400 * 86400), true)
   assert.equal((await ownBook(o.store, 'live')).dropped.length, 2)
   assert.equal(await ownGiveUp(o.store, 'live', '../x'), false)
+})
+
+test('a quarterly review runs on the phone with its own deps: one model call, no rate, no market cap', async () => {
+  const aapl = JSON.parse(readFileSync(join(import.meta.dirname, '../shared/sec/testdata/quarter/aapl.json'), 'utf8'))
+  const { o } = opts()
+  // Only the model call may leave: a rate, an exchange rate or a split would be an unexpected request.
+  answers = [ok('Der Umsatz stieg.')]
+  const a = await runOwn({ ...req, method: 'quarter', symbols: ['AAPL'] }, o, deps(o, { company: async () => aapl }))
+  assert.equal(a.method, 'quarter')
+  assert.equal(calls.length, 1)
+  assert.ok(a.sheet.facts.length > 0)
+  assert.ok(!a.sheet.facts.some((f) => f.label.startsWith(t('Börsenwert'))))
+  assert.deepEqual((await o.store.pending()).runs.map((x) => x.id), [a.id])
 })
 
 test('lists and book views refuse odd names and kinds', async () => {

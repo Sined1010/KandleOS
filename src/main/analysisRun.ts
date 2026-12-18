@@ -14,8 +14,10 @@ import { fillValuation, weeklyBeta } from '../shared/analysis/implied.ts'
 import { isAdr, type MarketCap } from '../shared/analysis/marketCap.ts'
 import { figuresOf, fillPeers, PEERS, peerTable } from '../shared/analysis/peers.ts'
 import { fillAbout, fillMaster, fillProfile, nameNote } from '../shared/analysis/profile.ts'
+import { fillQuarter } from '../shared/analysis/quarter.ts'
 import { atYear, isFinance, knownAt, normalize, type Fundamentals } from '../shared/sec/normalize.ts'
 import type { SecInsider } from '../shared/sec/form4.ts'
+import { quarterOf, type Quarter } from '../shared/sec/quarter.ts'
 import type { SecCompany, SecMaster } from '../data/sec/company.ts'
 import type { Candidate } from '../data/sec/peers.ts'
 import { acceptLesson, fillLessons, lessonHorizon, lessonMessages, LESSONS_PER_RUN, visibleLessons } from '../shared/analysis/lessons.ts'
@@ -149,7 +151,7 @@ export interface NewAnalysis {
   replay?: true
 }
 
-export const METHODS: MethodId[] = ['technical', 'risk', 'compare', 'watchlist', 'scenarios', 'rating', 'thesis', 'balance', 'valuation', 'profile', 'peers']
+export const METHODS: MethodId[] = ['technical', 'risk', 'compare', 'watchlist', 'scenarios', 'rating', 'thesis', 'balance', 'valuation', 'profile', 'peers', 'quarter']
 
 const isRating = (v: unknown): v is Rating => RATINGS.includes(v as Rating)
 const textOrNone = (v: unknown) => v == null || typeof v === 'string'
@@ -335,7 +337,7 @@ export async function inGroups<T, R>(items: T[], size: number, fn: (x: T) => Pro
 
 export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAnalysis> {
   const req = checkRunRequest(reqArg)
-  const sec = req.method === 'balance' || req.method === 'valuation' || req.method === 'profile' || req.method === 'peers'
+  const sec = req.method === 'balance' || req.method === 'valuation' || req.method === 'profile' || req.method === 'peers' || req.method === 'quarter'
   // The same reason as the coverage row, before any data is loaded.
   if (sec && !secEligible(req.symbols[0])) throw new Error(t('Firmendaten nur für Firmen mit US-Börsenmeldung (SEC)'))
   const createdAt = deps.now()
@@ -430,10 +432,10 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
 
   const asOf = req.asOf ?? Math.floor(createdAt / 1000)
   step('data')
-  // Technical analysis, the scenarios, the balance-sheet check and the portrait compare with nothing, similar companies with each other.
+  // Technical analysis, the scenarios, the balance-sheet check, the portrait and the quarterly review compare with nothing, similar companies with each other.
   const common = req.method === 'watchlist' ? commonBenchmark(req.symbols) : null
   const benchSymbol =
-    req.method === 'technical' || req.method === 'scenarios' || req.method === 'balance' || req.method === 'profile' || req.method === 'peers' ? null : common ? ('symbol' in common ? common.symbol : null) : benchmarkFor(req.symbols[0])
+    req.method === 'technical' || req.method === 'scenarios' || req.method === 'balance' || req.method === 'profile' || req.method === 'peers' || req.method === 'quarter' ? null : common ? ('symbol' in common ? common.symbol : null) : benchmarkFor(req.symbols[0])
   const [values, bench] = await Promise.all([
     inGroups(req.symbols, req.method === 'watchlist' ? 4 : req.symbols.length, (s) => deps.daily(s, asOf)),
     benchSymbol ? deps.daily(benchSymbol, asOf) : Promise.resolve<Gap>({ what: t('Vergleichsindex'), reason: common && 'reason' in common ? common.reason : t('Kein Vergleichsindex für diesen Markt') })
@@ -641,6 +643,7 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
     const capFacts = sheet.facts.length
     if (!isGap(c.f)) {
       if (req.method === 'balance') fillBalance(sheet, c.f, c.cap, false, c.adr)
+      else if (req.method === 'quarter') fillQuarter(sheet, c.f, c.q!, {})
       else if (req.method === 'profile') fillProfile(sheet, c.f, { adr: c.adr, splitSince: await splitSince(c.f, c.adr, first, req, deps) })
       else if (req.method === 'peers') {
         const set = await findPeers({ symbol: first.symbol, f: c.f }, asOf, deps, { prices: true, replay: req.asOf !== undefined, manual: req.peers })
@@ -706,7 +709,9 @@ async function splitSince(f: Fundamentals, adr: boolean, first: Daily, req: RunR
  * The company block of the balance-sheet check, the valuation, the portrait, the similar companies and the rating: SEC
  * figures at the cut-off, the market cap (a fact, or a gap), the beta against the index and, for the valuation and the
  * rating, the 10-year rate (never for an ADR). When the figures are missing, too old or of a kind not read here, `f` is that
- * gap (also on the sheet). `name` is today's: only nameNote may put a name on a sheet.
+ * gap (also on the sheet). `q` is the quarterly review (method quarter and the rating only, else null); for the quarterly
+ * review the block ends right after the SEC figures (no market cap, beta or rate). `name` is today's: only nameNote may
+ * put a name on a sheet.
  */
 export async function companyBlock(
   s: FactSheet,
@@ -715,7 +720,7 @@ export async function companyBlock(
   bench: Daily | Gap,
   asOf: number,
   deps: RunDeps
-): Promise<{ f: Fundamentals | Gap; cap: MarketCap | Gap; beta: ReturnType<typeof weeklyBeta>; rate: { pct: number; date: string } | Gap | null; adr: boolean; name: string; master?: SecMaster }> {
+): Promise<{ f: Fundamentals | Gap; cap: MarketCap | Gap; beta: ReturnType<typeof weeklyBeta>; rate: { pct: number; date: string } | Gap | null; q: Quarter | Gap | null; adr: boolean; name: string; master?: SecMaster }> {
   const what = t('Firmendaten')
   // No error text: the sheet may go to a cloud model, and an error can name a local path.
   const silent = (w: string) => (): Gap => ({ what: w, reason: t('Quelle hat nicht geantwortet') })
@@ -733,15 +738,22 @@ export async function companyBlock(
     }
   if (isGap(f)) {
     s.gaps.push(f)
-    return { f, cap: f, beta: f, rate: f, adr: false, name: '' }
+    return { f, cap: f, beta: f, rate: f, q: f, adr: false, name: '' }
   }
+  // The same cut-off as normalize: quarterOf does not check it.
+  const q = req.method === 'quarter' || req.method === 'rating' ? quarterOf(c as SecCompany, f, asOf) : null
   if (newer) s.notes.push(t('Der neueste Jahresbericht vom {date} ist in den SEC-Daten noch nicht enthalten; die Zahlen stammen aus dem Bericht davor.', { date: newer }))
   const who = { name: f.name, ...(!isGap(c) && c.master && { master: c.master }) }
   const adr = isAdr(first.symbol, f, !isGap(c) && c.receipt === true)
+  if (req.method === 'quarter') {
+    // Not on the sheet: the quarterly review needs no market cap, beta or rate.
+    const no: Gap = { what: t('Börsenwert'), reason: t('für den Quartals-Rückblick nicht gebraucht') }
+    return { f, cap: no, beta: no, rate: no, q, adr, ...who }
+  }
   // Banks and insurers: balance-sheet check and valuation give their own gap; only the portrait and the similar companies use a market cap.
   if (isFinance(f.sic) && req.method !== 'profile' && req.method !== 'peers') {
     const no: Gap = { what: t('Börsenwert'), reason: t('nicht sinnvoll bei Finanzfirmen') }
-    return { f, cap: no, beta: no, rate: no, adr, ...who }
+    return { f, cap: no, beta: no, rate: no, q, adr, ...who }
   }
   const [cap, rate] = await Promise.all([
     capOf(first, f, adr, asOf, deps),
@@ -767,7 +779,7 @@ export async function companyBlock(
     else s.notes.push(t('Börsenwert mit EZB-Kurs in {to} umgerechnet', { to: cap.currency }))
   }
   const beta = isGap(bench) ? { what: t('Beta'), reason: bench.reason } : weeklyBeta(first, bench, asOf)
-  return { f, cap, beta, rate, adr, ...who }
+  return { f, cap, beta, rate, q, adr, ...who }
 }
 
 /** The filing day of the newest original annual report (no /A: an amendment may carry no figures) known at the cut-off when it is newer than `shown`; junk entries are skipped. */
@@ -817,7 +829,8 @@ async function addCompany(s: FactSheet, first: Daily, bench: Daily | Gap, req: R
     ['sec-profile', t('Kurzporträt'), (x) => {
       fillProfile(x, f, { adr: c.adr, splitSince: false, short: true })
       fillMaster(x, c.name, c.master, s.asOf, { replay: req.asOf !== undefined, short: true })
-    }]
+    }],
+    ['sec-quarter', t('Quartals-Rückblick'), (x) => fillQuarter(x, f, c.q!, { short: true })]
   ]
   const parts: string[] = []
   let fits = true

@@ -21,7 +21,8 @@ export const ALLOWED: Record<MethodId, readonly number[]> = {
   balance: [],
   valuation: [],
   profile: [],
-  peers: []
+  peers: [],
+  quarter: []
 }
 
 /** A figure as written in the report's language: German 1.234,56, English 1,234.56; both minus signs. */

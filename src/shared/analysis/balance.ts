@@ -25,7 +25,8 @@ const NAMES: Record<Concept, string> = {
   longTermDebt: msg('langfristige Schulden'), shortTermDebt: msg('kurzfristige Schulden'), equity: msg('Eigenkapital'),
   retainedEarnings: msg('Gewinnrücklagen'), cash: msg('Kasse'), securities: msg('Wertpapiere'), ppe: msg('Sachanlagen'),
   shares: msg('Aktienzahl (Börsenwert)'), dilutedShares: msg('Aktienzahl (Durchschnitt)'), dividendsPaid: msg('Dividenden'),
-  buybacks: msg('Aktienrückkäufe'), sbc: msg('aktienbasierte Vergütung'), dividendPerShare: msg('Dividende je Aktie')
+  buybacks: msg('Aktienrückkäufe'), sbc: msg('aktienbasierte Vergütung'), dividendPerShare: msg('Dividende je Aktie'),
+  epsDiluted: msg('Gewinn je Aktie (verwässert)')
 }
 export const names = (cs: Concept[]): string => cs.map((c) => t(NAMES[c])).join(', ')
 const POINTS: Record<string, string> = {

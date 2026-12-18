@@ -225,6 +225,16 @@ test('importBatch takes a rating with the portrait parts and a portrait run with
   assert.equal(files.test.text(), JSON.stringify({ entry: e }) + '\n')
 })
 
+test('importBatch takes a rating with the part sec-quarter and a quarterly review run', async () => {
+  const e = entry(1, { basis: { methods: ['technical', 'risk', 'scenarios'], parts: ['fundamentals', 'sec-profile', 'sec-quarter'], version: 2 } })
+  const quarter = run('2026-01-01_2', { method: 'quarter', sheet: { method: 'quarter', lang: 'de', notes: [], facts: [], gaps: [] } })
+  const { io, files } = fakeIo()
+  const text = JSON.stringify({ entry: e })
+  assert.deepEqual(await importBatch({ runs: [ratingOf(e), quarter], books: { test: text } }, io, NOW), { kept: [e.id, quarter.id], refused: [], lines: 1 })
+  assert.equal(files.test.text(), text + '\n')
+  assert.deepEqual((await io.book('test').read()).entries, [e])
+})
+
 test('importBatch and merge take a rating with the part sec-peers', async () => {
   const e = entry(1, { basis: { methods: ['technical', 'risk', 'scenarios'], parts: ['candles', 'fundamentals', 'sec-peers'], version: 2 } })
   const { io, files } = fakeIo()

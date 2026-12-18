@@ -169,3 +169,11 @@ test('secHome: home listings with an exchange suffix only', () => {
   for (const s of ['SAP.DE', '2330.TW']) assert.equal(secHome(s), true, s)
   for (const s of ['^GDAXI', 'EURUSD=X', 'BTCUSDT', 'AAPL', 'BRK.B']) assert.equal(secHome(s), false, s)
 })
+
+test('quarter: prices and company data only; a home listing is partial, a coin has none', () => {
+  setLang('de')
+  assert.deepEqual(coverageOf('quarter', ['AAPL'], ctx), [{ part: 'candles', symbol: 'AAPL', state: 'full' }, { part: 'company', state: 'full' }])
+  assert.deepEqual(coverageOf('quarter', ['SAP.DE'], ctx).find((r) => r.part === 'company'), { part: 'company', state: 'partial', reason: 'Quartalszahlen nur von Firmen mit US-Quartalsbericht (10-Q)' })
+  assert.deepEqual(coverageOf('quarter', ['BTCUSDT'], ctx).map((r) => [r.part, r.state]), [['candles', 'full'], ['company', 'none']])
+  setLang('en')
+})

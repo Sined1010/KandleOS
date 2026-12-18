@@ -207,3 +207,13 @@ test('the insider rule: in the guides of risk and rating, the write prompt and t
     }
   }
 })
+
+test('the quarterly review guide: in order, nothing computed, no estimates, the quarter by its end date', () => {
+  const g = methodGuide('quarter')
+  assert.match(g, /^Method: review of the newest quarter against the same quarter one year earlier, from the company's SEC report\./)
+  assert.match(g, /Go in this order: revenue; margins; earnings per share; operating and free cash flow; what is missing and why\./)
+  assert.match(g, /compute nothing\. There are no analyst estimates: never say whether a figure beat or missed expectations\./)
+  assert.match(g, /Name the quarter by its end date from the fact's bracket, never by a quarter number you work out yourself/)
+  assert.match(g, /Put the id directly after the figure and its unit\./)
+  assert.match(methodGuide('rating'), /When the sheet has the quarterly review, use it for the latest direction of the business; compare only with the same quarter one year earlier, never with estimates\./)
+})

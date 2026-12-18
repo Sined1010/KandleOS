@@ -1028,3 +1028,12 @@ test('a late id counts for a whole figure only when it cites a count of exactly 
     assert.equal(n(text, lang), 0, text)
   assert.equal(n('Es waren −8 Personen [14].', 'de'), 1)
 })
+
+test('the quarterly review: the end date, a quarter number and the form are no figures to mark', () => {
+  assert.deepEqual(ALLOWED.quarter, [])
+  const q = [fact(3, 7.94)]
+  for (const [text, lang] of [['Umsatz stieg im Quartal bis 2025-09-27 um 7,94 % [3] (Q4, 10-K)', 'de'], ['Revenue rose in the quarter to 2025-09-27 by 7.94% [3] (Q4, 10-K)', 'en']] as const) {
+    const r = checkNumbers(text, q, lang, ALLOWED.quarter)
+    assert.deepEqual([r.untagged, r.mismatched, r.text], [0, 0, text], lang)
+  }
+})

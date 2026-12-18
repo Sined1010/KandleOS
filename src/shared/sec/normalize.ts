@@ -42,7 +42,8 @@ export interface Fundamentals {
   notReported: Partial<Record<Concept, string[]>>
 }
 
-type Fact = { start?: string; end: string; val: number; accn: string; form: string; filed: string; unit: string }
+export type RawFact = { start?: string; end: string; val: number; accn: string; form: string; filed: string; unit: string }
+type Fact = RawFact
 type Part = { tag: string; fact: Fact; sign: 1 | -1 }
 type Cand = { sv: SecValue; unit: string; rank: number; order: number; parts: Part[] }
 
@@ -82,25 +83,31 @@ function bestPerPeriod(facts: Fact[]): Fact[] {
   return [...m.values()]
 }
 
+/** The checked facts of one tag known at the cut-off, of every form and period length. */
+function checkedFacts(tags: unknown, tag: string, asOf: number): RawFact[] {
+  const units = isObj(tags) && isObj(tags[tag]) && isObj(tags[tag].units) ? tags[tag].units : null
+  const out: RawFact[] = []
+  for (const [unit, arr] of Object.entries(units ?? {})) {
+    if (!Array.isArray(arr)) continue
+    for (const x of arr) {
+      if (!isObj(x) || typeof x.val !== 'number' || !Number.isFinite(x.val)) continue
+      if (!isDate(x.end) || !isDate(x.filed) || (x.start !== undefined && !isDate(x.start))) continue
+      if (typeof x.accn !== 'string' || typeof x.form !== 'string' || !knownAt(x.filed, asOf)) continue
+      out.push({ ...(x.start ? { start: x.start as string } : {}), end: x.end, val: x.val, accn: x.accn, form: x.form, filed: x.filed, unit })
+    }
+  }
+  return out
+}
+
+/** Raw facts of one tag (any form, any period length) known at the cut-off; the quarterly review reads them itself. */
+export const readFacts = (c: SecCompany, tx: Taxonomy | 'dei', tag: string, asOf: number): RawFact[] =>
+  checkedFacts(isObj(c.facts) ? c.facts[tx] : undefined, tag, asOf)
+
 export function normalize(c: SecCompany, asOf: number): Fundamentals | Gap {
   const what = t('Firmendaten')
   const all = isObj(c.facts) ? c.facts : {}
-  // The checked facts of one tag known at the cut-off.
-  const factsOf = (tags: unknown, tag: string): Fact[] => {
-    const units = isObj(tags) && isObj(tags[tag]) && isObj(tags[tag].units) ? tags[tag].units : null
-    const out: Fact[] = []
-    for (const [unit, arr] of Object.entries(units ?? {})) {
-      if (!Array.isArray(arr)) continue
-      for (const x of arr) {
-        if (!isObj(x) || typeof x.val !== 'number' || !Number.isFinite(x.val)) continue
-        if (!isDate(x.end) || !isDate(x.filed) || (x.start !== undefined && !isDate(x.start))) continue
-        if (typeof x.accn !== 'string' || typeof x.form !== 'string' || !knownAt(x.filed, asOf)) continue
-        const f: Fact = { ...(x.start ? { start: x.start as string } : {}), end: x.end, val: x.val, accn: x.accn, form: x.form, filed: x.filed, unit }
-        if (!isYear(f) || YEAR_FORM.test(f.form)) out.push(f)
-      }
-    }
-    return out
-  }
+  // The checked facts of one tag known at the cut-off, without the stray year-long ones of other filings.
+  const factsOf = (tags: unknown, tag: string): Fact[] => checkedFacts(tags, tag, asOf).filter((f) => !isYear(f) || YEAR_FORM.test(f.form))
   const newestOf = (fs: Fact[]): string => fs.reduce((m, f) => (f.end > m ? f.end : m), '')
   // One taxonomy per firm, never mixed: the one whose annual balance sheet is newest (firms move from us-gaap to IFRS).
   let taxonomy: Taxonomy | undefined
@@ -146,7 +153,7 @@ export function normalize(c: SecCompany, asOf: number): Fundamentals | Gap {
     const total = concept === 'revenue' && financeGaap
     const def = total ? (isLender(c.sic) ? LENDER_REVENUE : MARKET_REVENUE) : CONCEPTS_BY[tx][concept]
     const flow = !STOCKS.has(concept)
-    const unitOk = (u: string): boolean => (concept === 'shares' || concept === 'dilutedShares' ? u === 'shares' : concept === 'dividendPerShare' ? u === `${unit}/shares` : unit ? u === unit : u !== 'shares')
+    const unitOk = (u: string): boolean => (concept === 'shares' || concept === 'dilutedShares' ? u === 'shares' : concept === 'dividendPerShare' || concept === 'epsDiluted' ? u === `${unit}/shares` : unit ? u === unit : u !== 'shares')
     const fits = (f: Fact): boolean => unitOk(f.unit) && (flow ? isYear(f) : !f.start)
     const out: Cand[] = []
     def.tags.forEach((d, order) => {
