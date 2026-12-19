@@ -210,7 +210,9 @@ export function checkNumbers(
   texts: readonly string[] = [],
   // The rating's own thresholds ("über 5 %") must come from the sheet: an allowed figure counts only without a unit.
   bareOnly = false,
-  withUnit: readonly number[] = []
+  withUnit: readonly number[] = [],
+  // The sheet's own wording (labels, notes): quoting it is no misquote, but its figures are checked as usual.
+  own: readonly string[] = []
 ): { text: string; untagged: number; mismatched: number; misquoted: number } {
   // Rules read `seen`; the marks go into the report itself.
   const seen = readable(report, lang)
@@ -222,6 +224,7 @@ export function checkNumbers(
   const edits: [number, number, string][] = []
   let misquoted = 0
   const sources = texts.length ? [...texts, ...quoted].map(normQuote) : []
+  const owned = own.map(normQuote)
   for (const m of seen.matchAll(QUOTE)) {
     const inner = plainQuote(m[1] ?? m[2] ?? m[3])
     if (inner.length < 12 && words(inner) < 3) continue
@@ -233,8 +236,10 @@ export function checkNumbers(
       const parts = normQuote(inner.replace(/\s*\[\d+(?:\s*[,-]\s*\d+)*\]/g, '')).split('...').map((p) => p.replace(/^[\s,.;:!?()[\]]+|[\s,.;:!?()[\]]+$/g, '')).filter(Boolean)
       // Without a part of 2 words it is a term, not a quote: left as before, its figures checked as usual.
       if (!parts.some((p) => words(p) >= 2)) continue
-      if (parts.every((p) => (words(p) >= 2 ? sources.some((s) => standsIn(s, p)) : !/\d/.test(p)))) skipped.push([m.index, end])
-      else {
+      // All parts from one and the same source: a quote never joins two texts.
+      const inOne = (list: string[]) => list.some((s) => parts.every((p) => (words(p) >= 2 ? standsIn(s, p) : !/\d/.test(p))))
+      if (inOne(sources)) skipped.push([m.index, end])
+      else if (!inOne(owned)) {
         misquoted++
         edits.push([end, 0, ' [z≠]'])
       }

@@ -128,7 +128,8 @@ export function fillValuation(
 
   const implied = impliedGrowth(base, ratePct, cap.value)
   const at = (shift: number): ReturnType<typeof impliedGrowth> => impliedGrowth(base, ratePct + shift, cap.value)
-  const main = t('Vom Kurs unterstelltes Wachstum')
+  // What the figure is, in words: a bare "implied growth" left readers asking of what and for how long (round 2).
+  const main = t('Vom Kurs unterstelltes Wachstum des freien Cashflows im ersten Jahr, danach über zehn Jahre auslaufend')
   growth(main, implied)
   growth(t('Unterstelltes Wachstum bei einem um einen Punkt niedrigeren Abzinsungssatz'), at(-1))
   growth(t('Unterstelltes Wachstum bei einem um einen Punkt höheren Abzinsungssatz'), at(1))
@@ -167,6 +168,7 @@ export function fillValuation(
   else {
     const d = implied - hist.mid
     put(dist, d, 'ratio')
+    s.notes.push(t('Verglichen wird mit dem eigenen Umsatzwachstum, nicht mit dem freien Cashflow.'))
     // Notes without figures: most firms sit above their own history, so only a position outside the market's middle half stands out.
     if (IMPLIED_REFERENCE.firms > 0) {
       const { q1, q3 } = IMPLIED_REFERENCE

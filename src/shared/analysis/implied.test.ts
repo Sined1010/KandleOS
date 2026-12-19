@@ -141,6 +141,8 @@ const run = (f: Fundamentals, c: MarketCap | Gap, b: ReturnType<typeof weeklyBet
   return s
 }
 const fact = (s: ReturnType<typeof run>, label: string) => s.facts.find((x) => x.label === label)
+const MAIN = 'Vom Kurs unterstelltes Wachstum des freien Cashflows im ersten Jahr, danach über zehn Jahre auslaufend'
+const AGAINST = 'Verglichen wird mit dem eigenen Umsatzwachstum, nicht mit dem freien Cashflow.'
 
 test('historyRange: rolling 3-year rates of 11 years, held within -10 and +30', () => {
   const years = Array.from({ length: 11 }, (_, i) => 2014 + i)
@@ -163,7 +165,7 @@ test('historyRange: fewer than 4 years is a gap', () => {
 test('normal case: implied growth, both discount shifts, history, distance, reference', () => {
   const s = run(fund(YEARS, good), cap(presentValue(base, 10, 10)), beta, rate)
   assert.deepEqual(s.gaps.map((g) => g.what), [])
-  const main = fact(s, 'Vom Kurs unterstelltes Wachstum')
+  const main = fact(s, MAIN)
   assert.ok(main)
   near(main.value, 10)
   const lower = fact(s, 'Unterstelltes Wachstum bei einem um einen Punkt niedrigeren Abzinsungssatz')
@@ -181,7 +183,7 @@ test('normal case: implied growth, both discount shifts, history, distance, refe
   assert.equal(fact(s, 'Markt-Referenz: Zahl der Firmen')!.value, IMPLIED_REFERENCE.firms)
   // The firm count is a fact of its own; a figure in the source text would be copied untagged.
   assert.ok(s.facts.every((x) => !x.label.startsWith('Markt-Referenz') || !/\d/.test(x.source)))
-  assert.deepEqual(s.notes.filter((n) => !/Hälfte/.test(n)), [])
+  assert.deepEqual(s.notes.filter((n) => !/Hälfte/.test(n) && n !== AGAINST), [])
 })
 
 test('no price, no value in money, no distance to the market cap', () => {
@@ -196,13 +198,13 @@ test('no price, no value in money, no distance to the market cap', () => {
 
 test('replay adds the reference note, live does not', () => {
   const s = run(fund(YEARS, good), cap(presentValue(base, 10, 10)), beta, rate, true)
-  assert.deepEqual(s.notes.filter((n) => !/Hälfte/.test(n)), [`Referenz vom ${IMPLIED_REFERENCE.date}; sie kann nach dem Stichtag entstanden sein.`])
+  assert.deepEqual(s.notes.filter((n) => !/Hälfte/.test(n) && n !== AGAINST), [`Referenz vom ${IMPLIED_REFERENCE.date}; sie kann nach dem Stichtag entstanden sein.`])
 })
 
 test('a price above what 150 % growth gives is shown as "more than", not as a number', () => {
   const s = run(fund(YEARS, good), cap(presentValue(base, 150, 10) * 2), beta, rate)
-  assert.equal(fact(s, 'Vom Kurs unterstelltes Wachstum'), undefined)
-  assert.equal(fact(s, 'Vom Kurs unterstelltes Wachstum: mehr als')?.value, 150)
+  assert.equal(fact(s, MAIN), undefined)
+  assert.equal(fact(s, `${MAIN}: mehr als`)?.value, 150)
   assert.ok(s.gaps.some((g) => g.what.startsWith('Abstand')))
 })
 
@@ -223,9 +225,9 @@ test('gaps: negative cash flow, finance firm, no rate, no market cap, too few ye
 
 test('a beta gap calculates with beta 1 and says why', () => {
   const s = run(fund(YEARS, good), cap(presentValue(base, 10, 9)), { what: 'Beta', reason: 'Weniger als 60 Wochenrenditen' }, rate)
-  near(fact(s, 'Vom Kurs unterstelltes Wachstum')!.value, 10)
+  near(fact(s, MAIN)!.value, 10)
   near(fact(s, 'Abzinsungssatz')!.value, 9, 1e-9)
-  assert.deepEqual(s.notes.filter((n) => !/Hälfte/.test(n)), ['Beta eins angenommen: Weniger als 60 Wochenrenditen'])
+  assert.deepEqual(s.notes.filter((n) => !/Hälfte/.test(n) && n !== AGAINST), ['Beta eins angenommen: Weniger als 60 Wochenrenditen'])
   assert.equal(fact(s, 'Beta (angepasst)'), undefined)
 })
 
@@ -244,7 +246,7 @@ const slopedBase = 0.13 * rev(2024)
 
 test('the base is the mean FCF margin of the last three years times the last revenue', () => {
   const s = run(fund(YEARS, sloped), cap(presentValue(slopedBase, 10, 10)), beta, rate)
-  near(fact(s, 'Vom Kurs unterstelltes Wachstum')!.value, 10)
+  near(fact(s, MAIN)!.value, 10)
 })
 
 test('a year inside the last three without capex is a gap that names it, never paired by position', () => {
@@ -279,7 +281,7 @@ test('an unusable discount rate is no number: impliedGrowth is NaN, the 1-point 
   // rate 0.5 + 0.5 x 5 = 3 %: the shift to 2 % lies below the terminal growth
   const lowBeta = { ...beta, beta: 0.5, raw: 0.1, clamped: true }
   const s = run(fund(YEARS, good), cap(presentValue(base, 10, 3)), lowBeta, { pct: 0.5, date: '2025-03-01' })
-  near(fact(s, 'Vom Kurs unterstelltes Wachstum')!.value, 10)
+  near(fact(s, MAIN)!.value, 10)
   assert.equal(s.facts.some((x) => x.label.startsWith('Unterstelltes Wachstum bei einem um einen Punkt niedrigeren')), false)
   assert.ok(s.gaps.some((g) => g.what.startsWith('Unterstelltes Wachstum bei einem um einen Punkt niedrigeren')))
   assert.ok(fact(s, 'Unterstelltes Wachstum bei einem um einen Punkt höheren Abzinsungssatz'))
@@ -288,7 +290,7 @@ test('an unusable discount rate is no number: impliedGrowth is NaN, the 1-point 
   assert.deepEqual(neg.facts, [])
   assert.ok(neg.gaps.some((g) => g.what === 'Was der Kurs unterstellt' && g.reason === 'nicht berechenbar'))
   // with beta one the same yield gives 4.6 %, a normal figure
-  near(fact(run(fund(YEARS, good), cap(presentValue(base, 10, 4.6)), { ...beta, beta: 1 }, { pct: -0.4, date: '2020-06-09' }), 'Vom Kurs unterstelltes Wachstum')!.value, 10)
+  near(fact(run(fund(YEARS, good), cap(presentValue(base, 10, 4.6)), { ...beta, beta: 1 }, { pct: -0.4, date: '2020-06-09' }), MAIN)!.value, 10)
 })
 
 test('a revenue substitute is labelled for revenue, a capex substitute for free cash flow', () => {
@@ -305,7 +307,7 @@ test('fillValuation short (the rating): at most 8 facts, implied growth against 
   fillValuation(s, fund(YEARS, good), cap(presentValue(base, 10, 10)), beta, rate, false, true)
   assert.equal(s.facts.length, 8)
   const labels = s.facts.map((x) => x.label)
-  for (const l of ['Vom Kurs unterstelltes Wachstum', 'Unterstelltes Wachstum bei einem um einen Punkt niedrigeren Abzinsungssatz', 'Unterstelltes Wachstum bei einem um einen Punkt höheren Abzinsungssatz', 'Eigenes Umsatzwachstum, Mitte (rollierende 3 Jahre)', 'Abstand des unterstellten Wachstums zur Mitte (Prozentpunkte)'])
+  for (const l of [MAIN, 'Unterstelltes Wachstum bei einem um einen Punkt niedrigeren Abzinsungssatz', 'Unterstelltes Wachstum bei einem um einen Punkt höheren Abzinsungssatz', 'Eigenes Umsatzwachstum, Mitte (rollierende 3 Jahre)', 'Abstand des unterstellten Wachstums zur Mitte (Prozentpunkte)'])
     assert.ok(labels.includes(l), l)
   assert.equal(labels.filter((l) => l.startsWith('Markt-Referenz')).length, 3)
   assert.ok(!labels.some((l) => l === 'Abzinsungssatz' || /Beta|Tief|Hoch|pro Jahr/.test(l)), labels.join('|'))
@@ -321,7 +323,7 @@ test('the discount rate names the Treasury and its day; the beta facts name the 
   assert.deepEqual([r.source, r.date], ['US-Finanzministerium (Zins 10 Jahre) und Beta', rate.date])
   for (const l of ['Beta (angepasst)', 'Beta (roh, Wochenrenditen)']) assert.deepEqual([fact(s, l)?.source, fact(s, l)?.date], ['Yahoo', '2025-02-28'], l)
   // Everything else stays with the SEC filing and the market cap.
-  assert.match(fact(s, 'Vom Kurs unterstelltes Wachstum')!.source, /^SEC \(10-K vom 2025-02-10\); Börsenwert 2025-03-01$/)
+  assert.match(fact(s, MAIN)!.source, /^SEC \(10-K vom 2025-02-10\); Börsenwert 2025-03-01$/)
 })
 
 // Revenue growing 50 % a year: every rolling 3-year rate is held at +30.
@@ -456,4 +458,29 @@ test('the market reference of US firms is named as such for 20-F and 40-F filers
   const s = newSheet('valuation', ['BP'], 0, 'de')
   fillValuation(s, { ...fund(YEARS, good), lastAnnual: { end: END(2024), filed: '2025-02-10', form: '20-F' } }, { what: 'Börsenwert', reason: 'x' }, beta, rate, false)
   assert.ok(!s.notes.includes(NOTE))
+})
+
+test('the implied growth says what it is: free cash flow, its first year, fading over ten years; compared with revenue growth; no digits', () => {
+  const before = getLang()
+  try {
+    for (const [lang, what, years] of [['de', /freien Cashflows/, /zehn Jahre/], ['en', /free cash flow/, /ten years/]] as const) {
+      setLang(lang)
+      const s = run(fund(YEARS, good), cap(presentValue(base, 10, 10)), beta, rate)
+      const main = s.facts[0]
+      assert.match(main.label, what)
+      assert.match(main.label, years)
+      assert.doesNotMatch(main.label, /\d/)
+      const against = s.notes.filter((n) => /Umsatzwachstum|revenue growth/.test(n) && !/Hälfte|middle half/.test(n))
+      assert.equal(against.length, 1, lang)
+      assert.doesNotMatch(against[0], /\d/)
+    }
+  } finally {
+    setLang(before)
+  }
+})
+
+test('without the distance to the middle there is no note on what the growth is compared with', () => {
+  const s = run(fund([2022, 2023, 2024], good), cap(presentValue(base, 10, 10)), beta, rate)
+  assert.ok(s.gaps.some((g) => g.what.startsWith('Abstand')))
+  assert.ok(!s.notes.includes(AGAINST))
 })

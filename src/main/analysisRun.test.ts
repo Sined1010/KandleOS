@@ -14,8 +14,12 @@ import type { Candidate } from '../data/sec/peers.ts'
 import { secRisks, type SecRisks } from '../data/sec/filing.ts'
 import type { Risk } from '../shared/sec/filingText.ts'
 import { SYMBOL_RE, symbolFolder } from '../shared/types.ts'
-import { checkImported, checkRunRequest, checkSaved, companyBlock, FOLDER_ID_RE, inGroups, runAnalysis, settleDue, type NewAnalysis, type RunDeps, type RunRequest, type Step } from './analysisRun.ts'
-import { estimateTokens, newSheet } from '../shared/analysis/facts.ts'
+import { checkImported, checkRunRequest, checkSaved, companyBlock, FOLDER_ID_RE, inGroups, ownTexts, runAnalysis, settleDue, type NewAnalysis, type RunDeps, type RunRequest, type Step } from './analysisRun.ts'
+import { addFact, estimateTokens, newSheet } from '../shared/analysis/facts.ts'
+import { checkNumbers } from '../shared/analysis/numberCheck.ts'
+import { TERMS } from '../shared/analysis/terms.ts'
+
+const foreign = (s: ReturnType<typeof newSheet>): string[] => (s.reading ?? []).map((r) => r.text)
 import type { Daily } from '../shared/analysis/asof.ts'
 import { BOOK_VERSION, type BookEntry, type BookKind } from '../shared/analysis/book.ts'
 import { COMPANY_READING, counterMessages, INSIDER_READING, WEIGHING, writeMessages } from '../shared/analysis/prompts.ts'
@@ -1206,7 +1210,7 @@ test('valuation: the implied growth with its rate and beta, the split factor ask
   assert.deepEqual(loaded.sort(), ['MSFT', 'SPY'])
   assert.deepEqual(split, [['MSFT', '2026-07-20', 'Alpaca']])
   const labels = r.sheet.facts.map((f) => f.label)
-  assert.ok(labels.some((l) => l.startsWith(t('Vom Kurs unterstelltes Wachstum'))))
+  assert.ok(labels.some((l) => l.startsWith(t('Vom Kurs unterstelltes Wachstum des freien Cashflows im ersten Jahr, danach über zehn Jahre auslaufend'))))
   assert.ok(labels.includes(t('Abzinsungssatz')))
   assert.ok(labels.includes(t('Beta (angepasst)')))
   assert.ok(labels.includes(t('Eigenes Umsatzwachstum, Mitte (rollierende 3 Jahre)')))
@@ -1343,7 +1347,7 @@ test('a US rating takes both company blocks in short form and books the fundamen
   const r = await runAnalysis(msftRating, d)
   const labels = r.sheet.facts.map((f) => f.label)
   assert.ok(labels.includes(t('Liquiditätsgrad')))
-  assert.ok(labels.includes(t('Vom Kurs unterstelltes Wachstum')) || labels.some((l) => l.startsWith(t('Vom Kurs unterstelltes Wachstum'))))
+  assert.ok(labels.includes(t('Vom Kurs unterstelltes Wachstum des freien Cashflows im ersten Jahr, danach über zehn Jahre auslaufend')) || labels.some((l) => l.startsWith(t('Vom Kurs unterstelltes Wachstum des freien Cashflows im ersten Jahr, danach über zehn Jahre auslaufend'))))
   // Short blocks: at most 8 facts each, no market cap, no price per share; the portrait's revenue is the only amount in money.
   const sec = secFacts(r)
   const portraitAt = sec.findIndex((f) => f.label.startsWith(t('{label} (Mrd. {currency})', { label: t('Umsatz'), currency: 'USD' })))
@@ -1400,6 +1404,12 @@ test('companyData: false only in the test book, and then no company data', async
   assert.ok(!(await entryOf(d, 'test')).basis.parts.includes('fundamentals'))
 })
 
+/** Each technical term's explanation is on the sheet exactly when one of its labels is. */
+const termsMatch = (r: NewAnalysis): void => {
+  const labels = new Set(r.sheet.facts.map((f) => f.label))
+  for (const term of TERMS) assert.equal(r.sheet.notes.includes(t(term.note)), term.labels.some((l) => labels.has(t(l))), term.labels[0])
+}
+
 test('a small budget drops from the end: the description, the similar companies, the risks, the quarterly review, the portrait, what the price implies; one gap each', async () => {
   const order = [BALANCE, VALUATION, FIGURES, PROFILE, QUARTER, FILING, PEERS, ABOUT]
   let risks = 0
@@ -1426,7 +1436,9 @@ test('a small budget drops from the end: the description, the similar companies,
     assert.equal(has(r, QUARTER_REVENUE), !cut.includes(QUARTER))
     assert.equal(has(r, FILING), !cut.includes(FILING))
     assert.equal(r.sheet.facts.some((f) => f.total !== undefined), !cut.includes(PEERS))
-    assert.equal(r.sheet.facts.some((f) => f.label.startsWith(t('Vom Kurs unterstelltes Wachstum'))), !cut.includes(VALUATION))
+    // The explanation of a score comes and goes with its block (terms.ts).
+    termsMatch(r)
+    assert.equal(r.sheet.facts.some((f) => f.label.startsWith(t('Vom Kurs unterstelltes Wachstum des freien Cashflows im ersten Jahr, danach über zehn Jahre auslaufend'))), !cut.includes(VALUATION))
   }
   assert.deepEqual(seen, [...order.map((_, i) => order.slice(i).join()), ''])
 })
@@ -1671,7 +1683,7 @@ test('SAP.DE (20-F, EUR, home listing): cap in EUR without fx, valuation with th
   const v = await runAnalysis({ ...company, symbols: ['SAP.DE'], method: 'valuation' }, d)
   const rate = v.sheet.facts.find((f) => f.label === t('Abzinsungssatz'))
   assert.equal(rate?.source, t('EZB-Zinskurve (zehnjährige Staatsanleihen, AAA) und Beta'))
-  assert.ok(v.sheet.facts.some((f) => f.label.startsWith(t('Vom Kurs unterstelltes Wachstum'))))
+  assert.ok(v.sheet.facts.some((f) => f.label.startsWith(t('Vom Kurs unterstelltes Wachstum des freien Cashflows im ersten Jahr, danach über zehn Jahre auslaufend'))))
   assert.ok(v.sheet.notes.includes(MARKET_NOTE()))
   assert.deepEqual(fx, [])
   assert.deepEqual(rates, ['EUR'])
@@ -1696,6 +1708,9 @@ test('SHEL.L (GBp price, USD figures): cap converted with GBp → GBP ÷ 100 and
   const r = await runAnalysis({ ...msftRating, symbols: ['SHEL.L'] }, usDeps(over))
   assert.ok(r.sheet.notes.includes(t('Börsenwert mit EZB-Kurs in {to} umgerechnet', { to: 'USD' })), r.sheet.notes.join('|'))
   assert.ok(!r.sheet.facts.some((f) => f.label.startsWith(t('Wechselkurs'))))
+  // A score of the balance block brings its explanation along (terms.ts).
+  assert.ok(r.sheet.notes.includes(t(TERMS[1].note)), r.sheet.notes.join('|'))
+  termsMatch(r)
 })
 
 test('TWD figures on 2330.TW: valuation gap "Zins für TWD nicht verfügbar", balance check works', async () => {
@@ -1759,7 +1774,7 @@ test('rating SAP.DE: company blocks in, parts include fundamentals, sec-balance,
   const r = await runAnalysis({ ...msftRating, symbols: ['SAP.DE'] }, d)
   assert.ok(loaded.includes('^GDAXI'))
   assert.ok(has(r, t('Liquiditätsgrad')))
-  assert.ok(r.sheet.facts.some((f) => f.label.startsWith(t('Vom Kurs unterstelltes Wachstum'))))
+  assert.ok(r.sheet.facts.some((f) => f.label.startsWith(t('Vom Kurs unterstelltes Wachstum des freien Cashflows im ersten Jahr, danach über zehn Jahre auslaufend'))))
   assert.ok(!r.sheet.facts.some((f) => f.label.startsWith(t('Börsenwert'))))
   const parts = await partsOf(d)
   for (const p of ['fundamentals', 'sec-balance', 'sec-valuation']) assert.ok(parts.includes(p), parts.join())
@@ -1814,7 +1829,7 @@ test('valuation ASML.AS without benchmark: beta one with note, US-reference note
   assert.ok(v.sheet.notes.includes(t('Beta eins angenommen: {reason}', { reason: t('Kein Vergleichsindex für diesen Markt') })), v.sheet.notes.join('|'))
   assert.ok(v.sheet.notes.includes(MARKET_NOTE()))
   assert.ok(!has(v, t('Beta (angepasst)')))
-  assert.ok(v.sheet.facts.some((f) => f.label.startsWith(t('Vom Kurs unterstelltes Wachstum'))))
+  assert.ok(v.sheet.facts.some((f) => f.label.startsWith(t('Vom Kurs unterstelltes Wachstum des freien Cashflows im ersten Jahr, danach über zehn Jahre auslaufend'))))
 })
 
 test('a newer annual report filed before the cut-off but missing from the facts gets a note (balance, valuation, rating)', async () => {
@@ -2184,7 +2199,7 @@ test('rating takes the portrait in short form', async () => {
   const { parts } = (await entryOf(d)).basis
   assert.deepEqual(parts.slice(-7), ['fundamentals', 'sec-balance', 'sec-valuation', 'sec-profile', 'sec-quarter', 'sec-filing', 'description'])
   const index = (label: string) => r.sheet.facts.findIndex((f) => f.label.startsWith(label))
-  const order = [index(t('Liquiditätsgrad')), index(t('Vom Kurs unterstelltes Wachstum')), index(t('Nettomarge'))]
+  const order = [index(t('Liquiditätsgrad')), index(t('Vom Kurs unterstelltes Wachstum des freien Cashflows im ersten Jahr, danach über zehn Jahre auslaufend')), index(t('Nettomarge'))]
   assert.ok(order[0] >= 0 && order[0] < order[1] && order[1] < order[2], order.join())
   assert.ok(!r.sheet.facts.some((f) => f.label.startsWith(t('Börsenwert')) || f.label.startsWith(t('Dividende je Aktie'))))
   assert.ok(secFacts(r).length <= 33)
@@ -2930,4 +2945,45 @@ test("a final report without a reason line takes no reason that argues for anoth
   const r = await runAnalysis(rating, d)
   assert.equal(r.rating?.final, 'Hold')
   assert.equal((await d.book('live').read()).entries[0].reason, 'Trend weak.')
+})
+
+test('quote check: a quote of the sheet\'s own label or note is no misquote, an invented one is, and a sheet without foreign text gets no new check', () => {
+  for (const [lang, label, text] of [
+    ['en', 'Accuracy against “price stays the same”', 'Its accuracy against "price stays the same" is just 1 % [1].'],
+    ['de', 'Genauigkeit gegenüber „Kurs bleibt gleich“', 'Die Genauigkeit gegenüber „Kurs bleibt gleich“ liegt bei 1 % [1].']
+  ] as const) {
+    const s = newSheet('rating', ['AAPL'], 0, lang)
+    addFact(s, { label, value: 1, unit: 'pct', source: 'KandleOS', date: '2026-12-18' })
+    s.reading = [{ title: 'Risks', text: 'The Company faces intense competition in all of its markets.', source: 'SEC', date: '2026-10-31' }]
+    const check = (x: string) => checkNumbers(x, s.facts, lang, [], s.notes, foreign(s), false, [], ownTexts(s))
+    assert.equal(check(text).misquoted, 0, lang)
+    assert.equal(check('The report says "the company expects strong growth next year" [1].').misquoted, 1, lang)
+    s.notes.push('Direction per the model: no clear direction')
+    assert.equal(check('The model itself states "no clear direction."').misquoted, 0, lang)
+    delete s.reading
+    assert.deepEqual(ownTexts(s), [])
+  }
+})
+
+test('quote check: one quote may not join a foreign text and an own note, and figures in a quote of an own label are checked as usual', () => {
+  for (const lang of ['en', 'de'] as const) {
+    const s = newSheet('rating', ['AAPL'], 0, lang)
+    addFact(s, { label: 'Value at Risk 95 %, 1 Tag (historisch)', value: 2.14, unit: 'pct', source: 'KandleOS', date: '2026-12-18' })
+    s.reading = [{ title: 'Risks', text: 'The Company faces litigation in several of its markets.', source: 'SEC', date: '2026-10-31' }]
+    s.notes.push('Volatilität braucht mindestens 252 Tagesrenditen; vorhanden sind 120')
+    const check = (x: string) => checkNumbers(x, s.facts, lang, [], s.notes, foreign(s), false, [], ownTexts(s))
+    const joined = check('The report says „The Company faces litigation ... vorhanden sind 120“.')
+    assert.equal(joined.misquoted, 1, `${lang} ${joined.text}`)
+    assert.equal(joined.untagged, 1, `${lang} ${joined.text}`)
+    const label = check('The sheet lists „Value at Risk 95 %, 1 Tag (historisch)“ at 2.14 % [1].')
+    assert.equal(label.misquoted, 0, `${lang} ${label.text}`)
+    assert.equal(label.untagged, 1, `${lang} ${label.text}`)
+  }
+})
+
+test('with a weighing section in draft, counter-review and final report, the book takes the final report\'s', async () => {
+  const w = (who: string, rating: string) => `${who}.\n\n## ${WEIGHING.en}\n\n${who} weighs.\n\n${line(rating as 'Hold')}`
+  const d = deps({ chat: answers(w('Draft', 'Hold'), w('Counter', 'Hold'), undefined, w('Final', 'Hold')).chat })
+  await runAnalysis(rating, d)
+  assert.equal((await d.book('live').read()).entries[0].reason, 'Final weighs.')
 })

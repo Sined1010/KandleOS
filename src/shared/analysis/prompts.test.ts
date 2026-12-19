@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { addFact, newSheet } from './facts.ts'
 import { INSIDER_SOURCE } from './methods.ts'
-import { COMPANY_READING, CORE_RISKS, counterMessages, followUpMessages, INSIDER_READING, KEY_FIGURES, LESS_DETAIL, methodGuide, reviseMessages, TRIGGERS, VERDICT_FIRST, WEIGHING, writeMessages } from './prompts.ts'
+import { COMPANY_READING, CORE_RISKS, counterMessages, followUpMessages, IMPLIED_MEANING, INSIDER_READING, KEY_FIGURES, LESS_DETAIL, methodGuide, reviseMessages, NEWS_BRIEF, SHORT_FORECAST, TERMS_RULE, TRIGGERS, VERDICT_FIRST, WEIGHING, weighInWords, writeMessages } from './prompts.ts'
 
 test('each method has its own guide', () => {
   assert.notEqual(methodGuide('technical'), methodGuide('risk'))
@@ -251,6 +251,52 @@ test('reviseMessages: one system and one user turn with sheet, draft and counter
   assert.match(system, /German/)
   for (const rule of [VERDICT_FIRST, TRIGGERS, 'KANDLEOS-RATING', 'From the company figures compute nothing']) assert.ok(system.includes(rule), rule)
   assert.match(system, /never quote the draft or the counter-review/)
+  // Runde 3: "The counter-review asked … That point is rejected" stood in the report.
+  assert.match(system, /never mention the draft, the counter-review or your own working steps/)
+  assert.ok(!system.includes('with the reason'), 'rejected points are left out, not explained')
   assert.ok(user.includes('RSI 14') && user.indexOf('DRAFT-TEXT') < user.indexOf('COUNTER-TEXT'), user)
   assert.ok(user.indexOf('RSI 14') < user.indexOf('DRAFT-TEXT'))
+})
+
+test('the rating and valuation guides name the implied growth with its meaning: free cash flow, first year, fading over ten years', () => {
+  for (const g of [methodGuide('rating'), methodGuide('valuation')]) assert.ok(g.includes(IMPLIED_MEANING), g)
+  assert.match(IMPLIED_MEANING, /free cash flow/)
+  assert.match(IMPLIED_MEANING, /first year/)
+  assert.match(IMPLIED_MEANING, /ten years/)
+  assert.ok(!methodGuide('risk').includes(IMPLIED_MEANING))
+})
+
+test('the rating guide names a technical term only with its explanation from the sheet; the risk guide is unchanged', () => {
+  assert.ok(methodGuide('rating').includes(TERMS_RULE))
+  assert.ok(!methodGuide('risk').includes(TERMS_RULE))
+  assert.match(TERMS_RULE, /explanation/)
+})
+
+test('the core-risks rule: concrete sentences as the content, amounts only word for word, nothing beyond the excerpt', () => {
+  assert.match(CORE_RISKS, /concrete sentences/)
+  assert.match(CORE_RISKS, /amount/)
+  assert.match(CORE_RISKS, /word for word/)
+  assert.match(CORE_RISKS, /nothing that is not in the excerpt/)
+  assert.ok(methodGuide('rating').includes(CORE_RISKS))
+})
+
+test('the rating guide: forecast short when its record is weak, the most relevant headlines with their direction, weighing in words; not in the counter-review', () => {
+  for (const lang of ['de', 'en'] as const) {
+    const g = methodGuide('rating', lang)
+    for (const rule of [SHORT_FORECAST, NEWS_BRIEF, weighInWords(lang)]) assert.ok(g.includes(rule), rule)
+    assert.ok(weighInWords(lang).includes(`"${WEIGHING[lang]}"`))
+  }
+  assert.match(SHORT_FORECAST, /two or three sentences/)
+  assert.match(SHORT_FORECAST, /no table/)
+  assert.match(NEWS_BRIEF, /never/)
+  // Runde 3: "only when they carry the view" shrank the news to one sentence; headlines are named again.
+  assert.doesNotMatch(NEWS_BRIEF, /only when/)
+  assert.match(NEWS_BRIEF, /word for word/)
+  assert.match(NEWS_BRIEF, /one sentence whether together they point in a direction/)
+  // Review: without headlines on the sheet (crypto) the rule must not ask for any.
+  assert.match(NEWS_BRIEF, /^When the sheet has headlines,/)
+  assert.match(weighInWords('en'), /no percentage weights/)
+  const s = newSheet('rating', ['X'], 0, 'en')
+  const counter = counterMessages(s, 'draft')[0].content
+  for (const rule of [SHORT_FORECAST, NEWS_BRIEF, weighInWords('en')]) assert.ok(!counter.includes(rule))
 })

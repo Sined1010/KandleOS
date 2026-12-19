@@ -23,6 +23,9 @@ const RATING_LINE = [
 /** How to read company figures, word for word in the rating and valuation guides and the rating's counter-review; both directions, no lean. */
 export const COMPANY_READING =
   'Reading the company figures: implied growth above the company\'s own history is the normal case, so judge it only against the market reference; a distance outside its middle half, above or below, is a point to weigh, not a verdict by itself: never alone a reason to sell, nor alone a reason to buy; negative net debt means more cash than debt.'
+/** The implied growth is never named bare: what grows, from when and for how long (round 2: "implies growth of 29.85 %" was unclear). */
+export const IMPLIED_MEANING =
+  'Name the implied growth always with its meaning: the growth of free cash flow in the first year that the price needs, fading over ten years to a long-run rate; write "ten" in words.'
 const COMPANY_NO_MATH = 'From the company figures compute nothing: no fair value, no value per share, no gap to the market cap in money or percent.'
 
 const ABOUT_READING =
@@ -34,7 +37,7 @@ const PEER_READING =
 const RATING_PLACES = 'When the sheet has places among similar companies, use them to set the business and its valuation in context; a place alone is never a reason to buy or sell.'
 const RANK = { de: 'Platz 3 von 8 [5]', en: 'rank 3 of 8 [5]' }
 const PEOPLE = { de: '8 Personen [5] haben verkauft', en: '8 people [5] sold' }
-const withExamples = (text: string, lang: 'de' | 'en'): string => text.replace('{rank}', RANK[lang]).replace('{people}', PEOPLE[lang])
+const withExamples = (text: string, lang: 'de' | 'en'): string => text.replace('{rank}', RANK[lang]).replace('{people}', PEOPLE[lang]).replace('{weighing}', WEIGHING[lang])
 
 /** How to read the SEC's insider figures (methods.ts, fillInsider); `{people}` is filled like `{rank}`. */
 export const INSIDER_READING =
@@ -51,13 +54,27 @@ export const TRIGGERS =
 export const KEY_FIGURES =
   'When the sheet has key figures (P/E, growth, free cash flow, payout, cash and debt), use them to describe the valuation and the business; compare them only with earlier years and the market reference on the sheet, and compute nothing from them.'
 export const CORE_RISKS =
-  'When the sheet has the main risks with their core sentences, name the most important ones as the excerpt states them; never judge how likely or how large a risk is, and quote word for word only in quotation marks.'
+  'When the sheet has the main risks with their core sentences or their concrete sentences, name the most important ones and what they are about as the excerpt states them (courts, laws, authorities, countries, partners); never judge how likely or how large a risk is, add nothing that is not in the excerpt (no outcome, no court, no date of your own), and quote word for word only in quotation marks. An amount or other figure from the excerpt appears only inside such a word-for-word quote.'
+/** Technical terms only with the sheet's own explanation (terms.ts), never with one from the model's knowledge. */
+export const TERMS_RULE =
+  'Name a technical term (a score or ratio such as Piotroski, Altman, Beneish, Sharpe, Sortino, Calmar, %B, value at risk) only together with its explanation from the sheet\'s notes, in everyday words, or leave the name out and say only what it shows; never explain a term from your own knowledge.'
+/** Round 2: a long forecast section with little yield; the sheet's own notes say when its record is weak. */
+export const SHORT_FORECAST =
+  'When the sheet says the bands are not calibrated or there are no settled forecasts yet, or the share of closes inside the band is below what the model claims, give the price scenarios in two or three sentences at most, with no table of your own, and say that the track record is weak; only with a good track record give them more room.'
+/** Round 3: naming headlines only when they carry the view left one sentence; reading more into them would be the model's own knowledge. */
+export const NEWS_BRIEF =
+  'When the sheet has headlines, name the most relevant ones, a few at most, word for word in quotation marks, and say in one sentence whether together they point in a direction; never say what lies behind them or what they mean for the business.'
+const WEIGH_IN_WORDS =
+  'Add a section headed "{weighing}" that says in words which part (chart, risk, forecast, company figures) carries the assessment most and why, which weakens it most, and what lowers the confidence; no percentage weights, no scenarios of your own, no computation.'
+/** The weighing rule with its heading in the report's language. */
+export const weighInWords = (lang: 'de' | 'en'): string => WEIGH_IN_WORDS.replace('{weighing}', WEIGHING[lang])
 export const LESS_DETAIL = 'Use technical values only as far as they carry the weighing, not as a list; round figures to sensible places.'
 
 /** The third step of the rating: the final report from the draft and its counter-review. */
 const REVISE = [
   'Write one final report, not a comparison of the two texts and not a reply to them.',
-  'Correct the errors the counter-review shows with the sheet; work in its justified points, as open points or a lower confidence where it is right; reject unjustified points briefly, with the reason.',
+  'Correct the errors the counter-review shows with the sheet; work in its justified points, as open points or a lower confidence where it is right; leave unjustified points out.',
+  'The reader sees only the final report: never mention the draft, the counter-review or your own working steps, and never say which points were accepted or rejected.',
   'Invent nothing: take every figure from the sheet with its id, never from the draft or the counter-review without finding it on the sheet; never quote the draft or the counter-review in quotation marks.',
   'Keep naming what is missing, and end with the rating, reason and risk lines as above.'
 ].join('\n')
@@ -102,6 +119,9 @@ const GUIDE: Record<MethodId, string> = {
     'Method: rating of one value that weighs technical analysis, risk and price scenarios together.',
     VERDICT_FIRST,
     'Say where the three parts agree and where they disagree, and which weighs more; missing parts and a weak track record lower the confidence.',
+    WEIGH_IN_WORDS,
+    SHORT_FORECAST,
+    NEWS_BRIEF,
     'When the sheet has company figures (balance-sheet check, what the price implies), weigh them as a fourth part: the business and its figures (scores and ratios against their zones), how the market values it (the implied growth against the company\'s own history and the market reference), and the risks they show.',
     'Company figures change over months, not days: they weigh more for a longer horizon than for weeks. Where the sheet lists company figures as missing, say so in the answer and what that leaves open.',
     'When the sheet has the company portrait (size, growth, margins, share count), use it to describe the business behind the figures; compare only with the company\'s own earlier years and compute no change yourself.',
@@ -110,8 +130,10 @@ const GUIDE: Record<MethodId, string> = {
     CORE_RISKS,
     KEY_FIGURES,
     LESS_DETAIL,
+    TERMS_RULE,
     TRIGGERS,
     COMPANY_READING,
+    IMPLIED_MEANING,
     COMPANY_NO_MATH,
     RATING_PLACES,
     PEER_READING,
@@ -134,6 +156,7 @@ const GUIDE: Record<MethodId, string> = {
     'Method: what the price implies, a reverse cash-flow calculation: the yearly growth of free cash flow, fading to a long-run rate, that today\'s market cap needs.',
     'Read the implied growth only against the company\'s own history (lowest, middle and highest rolling three-year revenue growth, growth over three and five years) and against the market reference on the sheet: a distance to the middle means something only next to that reference.',
     COMPANY_READING,
+    IMPLIED_MEANING,
     'Show how much it moves when the discount rate is one point lower or higher; write "one point" in words, as the sheet does.',
     'Make no assumptions of your own and compute nothing: no fair value, no value per share, no price target, no gap to the market cap in money or percent. This describes what the price assumes, not a forecast.'
   ].join('\n'),

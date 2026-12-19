@@ -206,7 +206,7 @@ if (process.argv.includes('--reference')) {
   const day = asOfDay(nowS, 'America/New_York')
   const rate = await tenYearFor(nowS, 'USD', { cache: fileCache(join(cache, 'sec')), now: () => Date.now(), version: 'dev' })
   const spy = await yahoo('SPY')
-  const L = { F: 'Piotroski F-Score', Z: 'Altman Z-Score', M: 'Beneish M-Score', I: 'Vom Kurs unterstelltes Wachstum', D: 'Abstand des unterstellten Wachstums zur Mitte (Prozentpunkte)' }
+  const L = { F: 'Piotroski F-Score', Z: 'Altman Z-Score', M: 'Beneish M-Score', I: 'Vom Kurs unterstelltes Wachstum des freien Cashflows im ersten Jahr, danach über zehn Jahre auslaufend', D: 'Abstand des unterstellten Wachstums zur Mitte (Prozentpunkte)' }
   const count = { F: 0, Z: 0, M: 0, I: 0 }
   const why = { F: new Map(), Z: new Map(), M: new Map(), I: new Map() }
   const lines = []

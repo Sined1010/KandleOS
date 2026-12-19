@@ -1189,3 +1189,17 @@ test('rating: an allowed figure counts only without a unit, except the VaR level
   // Other methods (no bareOnly) keep "5 %" free.
   assert.equal(run('Die Rendite über 5 % würde das Bild ändern.', 'de', false), 0)
 })
+
+test('quotes: all parts from one source; a quote of the sheet\'s own wording is no misquote, but its figures are checked (DE and EN)', () => {
+  const texts = ['The Company faces litigation in several of its markets.', 'Supply depends on partners in Asia and Europe.']
+  const own = ['Volatilität braucht mindestens 252 Tagesrenditen; vorhanden sind 120', 'Genauigkeit gegenüber „Kurs bleibt gleich“']
+  for (const [lang, joined, single, mine] of [
+    ['de', 'Der Bericht nennt „The Company faces litigation ... depends on partners in Asia“.', 'Der Bericht nennt „The Company faces litigation ... several of its markets“.', 'Laut Blatt sind „vorhanden sind 120“ Renditen da.'],
+    ['en', 'The report says "The Company faces litigation ... depends on partners in Asia".', 'The report says "The Company faces litigation ... several of its markets".', 'The sheet says "vorhanden sind 120" returns are there.']
+  ] as const) {
+    assert.equal(checkNumbers(joined, [], lang, [], [], texts, false, [], own).misquoted, 1, joined)
+    assert.equal(checkNumbers(single, [], lang, [], [], texts, false, [], own).misquoted, 0, single)
+    const m = checkNumbers(mine, [], lang, [], [], texts, false, [], own)
+    assert.deepEqual([m.misquoted, m.untagged], [0, 1], m.text)
+  }
+})

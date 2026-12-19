@@ -1,6 +1,7 @@
 // Risk factors of the newest annual report against the prior year, on the fact sheet: counts as facts, headings and
 // new texts as framed excerpts (foreign text, never in `notes`).
 import type { FiledRisks, SecRisks } from '../../data/sec/filing.ts'
+import type { Risk } from '../sec/filingText.ts'
 import { t } from '../i18n.ts'
 import { compareRisks, groupTitle } from '../sec/filingText.ts'
 import { isGap, type Gap } from './asof.ts'
@@ -25,7 +26,120 @@ export function firstSentences(text: string, max: number): string {
   return `${line.slice(0, cut > 0 ? cut : max).trimEnd()} [${t('gekürzt')}]`
 }
 
-export function fillFiling(s: FactSheet, r: SecRisks | Gap, o: { short?: boolean }): void {
+/**
+ * The rating's concrete sentences (stage 2-6): sentences that name courts, laws, authorities, countries or partners say
+ * what a risk is about; the first sentences of a risk text are mostly general. `repeat` lowers each further sentence of
+ * the same risk (a soft limit), `minSentences` concrete ones or the core sentences stand instead.
+ */
+export const CONCRETE = { max: 4000, headMax: 100, repeat: 0.85, minScore: 6, minSentences: 3, sentenceMax: 900 }
+// A page footer of the filing ("Apple Inc. | 2026 Form 10-K | 6") is no text.
+const FOOTER = /^[^\n|]*\|\s*\d{4}\s+Form\s+(?:10-K|20-F|40-F)\s*\|\s*\d+\s*$/gm
+// A sentence that points back ("Following an appeal of that order") needs the one before it.
+const BACK_REF = /^(?:Following|In connection with|This|That|These|Those|Such|As a result|Accordingly)\b|\b(?:that order|this finding|the decision)\b/
+// Capitalized words that name nothing in particular; kept short on purpose, no topic words.
+const PLAIN = new Set(['The', 'A', 'An', 'In', 'For', 'If', 'As', 'Any', 'These', 'This', 'Such', 'There', 'It', 'Its', 'We', 'Our', 'However', 'Additionally', 'Further', 'Although', 'While', 'Company', 'Firm', 'U.S', 'United', 'States', 'Board', 'Item', 'Part', 'Form', 'Risk', 'Factors', 'Annual', 'Report', 'Parent', 'Inc', 'Corp', 'Corporation', 'LLC', 'N.A', 'Ltd', 'Co', 'Holdings', 'Group', 'plc'])
+const POINTER = /\bNotes? \d+\b|\bpages? \d+(?: through| to|-|–)\s*\d+|\bPart [IV]+, Item \d+|\bItem \d+[A-Z]?\b/
+const SUFFIX = /^(?:inc|corp|corporation|co|ltd|llc|holdings|group|plc|the|n\.?a|ag|se|sa|nv)$/i
+
+// SENTENCE_END never ends after "U.S." (it keeps "U.S. District Court"); before a usual sentence start it does.
+const ABBREV_END = /(?<=\b(?:[A-Z]\.){2,})\s+(?=(?:The|This|These|Those|Such|In|For|If|As|A|An|Any|It|Its|We|Our|There|However|Additionally|Further|Although|While|Many|Some)\s)/
+
+const paragraphs = (body: string): string[][] =>
+  body.replace(FOOTER, '').split(/\n+/).map((p) => p.replace(/\s+/g, ' ').trim()).filter(Boolean)
+    .map((p) => p.split(new RegExp(`(?<=${SENTENCE_END.source})\\s+`)).flatMap((x) => x.split(ABBREV_END)).map((x) => x.trim()).filter(Boolean))
+
+/** The sentences of one risk text, without page footers. */
+export function riskSentences(body: string): string[] {
+  return paragraphs(body).flat()
+}
+
+const wordsOf = (x: string): Set<string> => new Set(x.toLowerCase().match(/[a-z]{3,}/g) ?? [])
+/** Nearly the same sentence: most words of the shorter one are in the other. */
+const alike = (a: Set<string>, b: Set<string>): boolean => {
+  const [small, big] = a.size <= b.size ? [a, b] : [b, a]
+  return small.size > 0 && [...small].filter((w) => big.has(w)).length >= 0.8 * small.size
+}
+
+/** The words of a firm's name that may not count as names in its own risk texts. */
+const ownWords = (name: string): string[] => name.split(/[\s,.&]+/).filter((w) => w.length >= 3 && !SUFFIX.test(w)).map((w) => w.toLowerCase())
+
+/** How concretely a sentence names things: defined terms in brackets weigh most, then names; the firm's own name counts nothing. */
+export function concreteScore(sentence: string, own: string[]): number {
+  // A pointer to another part of the report ("see Note 17", "on pages 36 through 37", "Item 7") names nothing of the risk.
+  if (POINTER.test(sentence)) return 0
+  const mine = own.map((w) => w.toLowerCase())
+  const joined = mine.join('')
+  // Whole words only ("Energy", not "Energy" inside another name), or the name written together ("JPMorganChase").
+  // Letters only, so "Coca-Cola" is the firm's name too.
+  const low = (w: string) => w.toLowerCase().replace(/[^a-z]/g, '')
+  const isOwn = (w: string) => { const l = low(w); return mine.includes(l) || (mine.length > 1 && l.length > mine[0].length && joined.startsWith(l)) }
+  // The firm itself: its name from the first word on ("Duke Energy Carolinas") or written together; "International Emergency …" at IBM is not.
+  const isFirm = (r: string[]) => { const a = low(r[0]); return a === mine[0] ? mine.length === 1 || low(r[1] ?? '') === mine[1] : isOwn(r[0]) && !mine.includes(a) }
+  let score = 3 * (sentence.match(/\((?:the )?["“][^”"]{2,40}["”]\)/g)?.length ?? 0)
+  // A run that starts with the firm's name ("JPMorgan Chase Bank") is the firm itself; elsewhere only its own words drop out
+  // ("Federal Energy Regulatory Commission" at Duke Energy keeps three). The sentence's first word scores nothing but tells where a run starts.
+  let run: string[] = []
+  let lead = false
+  const close = () => {
+    const i = run.findIndex((w) => !PLAIN.has(w))
+    if (i >= 0 && !isFirm(run.slice(i))) score += run.filter((w, k) => !(lead && k === 0) && !PLAIN.has(w) && !isOwn(w)).length
+    run = []
+  }
+  for (const [j, raw] of sentence.split(/\s+/).entries()) {
+    const w = raw.replace(/^[(“"‘]+/, '').replace(/[,;:.)”"’]+$/, '').replace(/’s$/, '')
+    if (/^[A-Z][A-Za-z.&-]*$/.test(w) && w.length > 1) { if (!run.length) lead = j === 0; run.push(w) }
+    else close()
+    if (/[,;:)]$/.test(raw)) close()
+  }
+  close()
+  if (/^(?:For example|In particular|Specifically)\b/.test(sentence)) score += 2
+  return score
+}
+
+/** The concrete sentences of a risk list (group titles already out) as one excerpt, or null when too few are concrete. */
+export function concreteExcerpt(items: Risk[], o: { own: string; isNew: Set<string>; max?: number }): string | null {
+  const max = o.max ?? CONCRETE.max
+  const own = ownWords(o.own)
+  type C = { r: number; at: number; idx: number[]; v: number }
+  const texts = items.map((x) => paragraphs(x.body))
+  const flat = texts.map((ps) => ps.flat())
+  const all: C[] = texts.flatMap((ps, r) => {
+    let at = 0
+    return ps.flatMap((sents) => sents.map((sent, i) => {
+      const c = { r, at, idx: i > 0 && BACK_REF.test(sent) ? [at - 1, at] : [at], v: sent.length > CONCRETE.sentenceMax ? 0 : concreteScore(sent, own) }
+      at++
+      return c
+    }))
+  })
+  const picked: C[] = []
+  const render = (): string => {
+    const by = new Map<number, Set<number>>()
+    for (const c of picked) for (const i of c.idx) (by.get(c.r) ?? by.set(c.r, new Set()).get(c.r)!).add(i)
+    return [...by].sort((a, b) => a[0] - b[0]).map(([r, set]) => {
+      const head = items[r].head.trim()
+      const cut = head.length > CONCRETE.headMax ? `${head.slice(0, head.lastIndexOf(' ', CONCRETE.headMax)).trimEnd()} [${t('gekürzt')}]` : head
+      return `R${r + 1}. ${cut}: ${[...set].sort((a, b) => a - b).map((i) => flat[r][i]).join(' ')}`
+    }).join(' ')
+  }
+  const fits = (c: C): boolean => { picked.push(c); if (render().length <= max) return true; picked.pop(); return false }
+  // New risks first: the best sentence of each of the first two, whatever it scores.
+  for (const r of items.flatMap((x, i) => (o.isNew.has(x.head) ? [i] : [])).slice(0, 2)) {
+    const best = all.filter((c) => c.r === r).sort((a, b) => b.v - a.v || a.at - b.at)[0]
+    if (best && !fits(best)) break
+  }
+  const count = (r: number) => picked.filter((c) => c.r === r).length
+  for (;;) {
+    // A sentence two risks share, word for word or nearly, is taken once.
+    const taken = picked.flatMap((c) => c.idx.map((i) => wordsOf(flat[c.r][i])))
+    const next = all.filter((c) => !picked.includes(c) && c.v >= CONCRETE.minScore && !taken.some((w) => alike(w, wordsOf(flat[c.r][c.at])))).map((c) => ({ c, e: c.v * CONCRETE.repeat ** count(c.r) })).sort((a, b) => b.e - a.e || a.c.r - b.c.r || a.c.at - b.c.at)[0]
+    // The first that does not fit ends the excerpt: a larger limit never drops a sentence a smaller one had.
+    if (!next || !fits(next.c)) break
+  }
+  if (picked.filter((c) => c.v >= CONCRETE.minScore).length < CONCRETE.minSentences) return null
+  return readingText(render(), max)
+}
+
+export function fillFiling(s: FactSheet, r: SecRisks | Gap, o: { short?: boolean; own?: string }): void {
   if (isGap(r)) { s.gaps.push(r); return }
   const { old } = r
   const now = { ...r.now, items: r.now.items.filter((x) => !groupTitle(x.head)) }
@@ -43,7 +157,15 @@ export function fillFiling(s: FactSheet, r: SecRisks | Gap, o: { short?: boolean
     // In words: a digit in a note would be copied without an id; "vier" is CORE_RISKS.
     s.notes.push(first.length ? t('Wichtigste Risiken: zuerst neue, dann umformulierte, dann in der Reihenfolge des Berichts; höchstens vier') : t('Wichtigste Risiken: in der Reihenfolge des Berichts; höchstens vier'))
   }
-  if (isGap(old)) { s.gaps.push(old); if (o.short) core([]); else excerpt(t('Risiken im Jahresbericht (Überschriften)'), readingText(now.items.map((x, i) => `R${i + 1}. ${x.head}`).join('; '), LONG_MAX)); return }
+  // The concrete sentences, else the core sentences as before.
+  const concrete = (isNew: Set<string>): boolean => {
+    const x = concreteExcerpt(now.items, { own: o.own ?? '', isNew })
+    if (!x) return false
+    excerpt(t('Wichtigste Risiken (konkrete Sätze)'), x)
+    s.notes.push(t('Wichtigste Risiken: Sätze mit Namen von Gerichten, Gesetzen, Behörden, Ländern und Partnern, zuerst neue Risiken'))
+    return true
+  }
+  if (isGap(old)) { s.gaps.push(old); if (o.short) { if (!concrete(new Set())) core([]) } else excerpt(t('Risiken im Jahresbericht (Überschriften)'), readingText(now.items.map((x, i) => `R${i + 1}. ${x.head}`).join('; '), LONG_MAX)); return }
   const d = compareRisks(now.items, old.items)
   fact(t('davon neu'), d.added.length, now)
   fact(t('gestrichen'), d.dropped.length, old)
@@ -53,7 +175,7 @@ export function fillFiling(s: FactSheet, r: SecRisks | Gap, o: { short?: boolean
   if (o.short) {
     const text = [...d.added.map((x) => `${t('neu')}: ${x.head}`), gone].filter(Boolean).join(' ')
     if (text) excerpt(t('Risiken im Jahresbericht: neu und gestrichen'), readingText(text, SHORT_MAX))
-    core([isNew, isReworded])
+    if (!concrete(isNew)) core([isNew, isReworded])
     return
   }
   // The dropped part is never cut; the list gives way.

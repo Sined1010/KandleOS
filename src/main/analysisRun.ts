@@ -17,6 +17,7 @@ import { figuresOf, fillPeers, PEERS, peerTable } from '../shared/analysis/peers
 import { fillAbout, fillMaster, fillProfile, nameNote } from '../shared/analysis/profile.ts'
 import { fillQuarter } from '../shared/analysis/quarter.ts'
 import { fillFiling } from '../shared/analysis/filing.ts'
+import { addTermNotes } from '../shared/analysis/terms.ts'
 import { groupTitle } from '../shared/sec/filingText.ts'
 import { atYear, isFinance, knownAt, normalize, type Fundamentals } from '../shared/sec/normalize.ts'
 import type { SecInsider } from '../shared/sec/form4.ts'
@@ -403,7 +404,7 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
   const single = (asOf: number, sheet: FactSheet, answer: ChatResult, allowed: readonly number[], rest: Partial<NewAnalysis> = {}, fetched: Fetched = NOT_FETCHED, table: string | null = null): NewAnalysis => {
     // Stray rating lines are no report text: checked, shown and stored without them.
     const raw = readRating(answer.text).text
-    const checked = checkNumbers(raw, sheet.facts, sheet.lang, allowed, sheet.notes, foreignTexts(sheet))
+    const checked = checkNumbers(raw, sheet.facts, sheet.lang, allowed, sheet.notes, foreignTexts(sheet), false, [], ownTexts(sheet))
     const notes = [...pastNote(req.asOf !== undefined || rest.replay === true), ...cutNote([answer]), ...fetched.notes, ...markNote(checked.untagged, checked.mismatched, checked.misquoted)]
     const check = { untagged: checked.untagged, mismatched: checked.mismatched, misquoted: checked.misquoted }
     const fu = fetched.followUp
@@ -542,6 +543,7 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
     const sheet = newSheet('rating', [symbol], asOf, lang)
     fillTechnical(sheet, first)
     fillRisk(sheet, first, bench, rates, ev, asOf, { twoYears: true })
+    addTermNotes(sheet)
     const ownFacts = sheet.facts.length
     // The setting of the value goes before the company blocks, which only take what still fits.
     const hasRates = fillRates(sheet, rates)
@@ -606,7 +608,7 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
     // The counter-review may quote the draft (cleaned of ids and bold, as the quote side is); the draft may never prove its own quotes.
     // Only a sheet with foreign text checks quotes at all (Festlegung 5).
     const check = (text: string, fromCounter = false) =>
-      checkNumbers(text, sheet.facts, lang, ALLOWED.rating, sheet.notes, fromCounter && foreignTexts(sheet).length > 0 ? [...foreignTexts(sheet), r1.text.replace(/\s*\[\d+(?:\s*[,-]\s*\d+)*\]/g, '').replace(/\*\*|__/g, '')] : foreignTexts(sheet), true, ALLOWED_WITH_UNIT.rating)
+      checkNumbers(text, sheet.facts, lang, ALLOWED.rating, sheet.notes, fromCounter && foreignTexts(sheet).length > 0 ? [...foreignTexts(sheet), r1.text.replace(/\s*\[\d+(?:\s*[,-]\s*\d+)*\]/g, '').replace(/\*\*|__/g, '')] : foreignTexts(sheet), true, ALLOWED_WITH_UNIT.rating, ownTexts(sheet))
     const c1 = check(r1.text)
     const c2 = r2 && check(r2.text, true)
     // The final report quotes only the sheet's foreign text, never the draft or the counter-review.
@@ -931,7 +933,7 @@ async function addCompany(s: FactSheet, first: Daily, bench: Daily | Gap, req: R
   let figuresCap: MarketCap | Gap = c.cap
   // [part, gap name, fill, load]: load fetches what fill needs, only while the sheet still has room.
   const blocks: [string, string, (x: FactSheet) => void, (() => Promise<void>)?][] = [
-    ['sec-balance', t('Bilanz-Check'), (x) => fillBalanceShort(x, f, c.cap, c.adr)],
+    ['sec-balance', t('Bilanz-Check'), (x) => { fillBalanceShort(x, f, c.cap, c.adr); addTermNotes(x) }],
     ['sec-valuation', t('Was der Kurs unterstellt'), (x) => fillImplied(x, f, c, req.asOf !== undefined, true)],
     ['sec-figures', t('Kennzahlen'), (x) => fillKeyFigures(x, f, figuresCap, first, { adr: c.adr }), async () => void (figuresCap = await capFor())],
     ['sec-profile', t('Kurzporträt'), (x) => {
@@ -939,7 +941,7 @@ async function addCompany(s: FactSheet, first: Daily, bench: Daily | Gap, req: R
       fillMaster(x, c.name, c.master, s.asOf, { replay: req.asOf !== undefined, short: true })
     }],
     ['sec-quarter', t('Quartals-Rückblick'), (x) => fillQuarter(x, f, c.q!, { short: true, reasons }), async () => void (reasons = await reasonsOf(first.symbol, c.q!, s.asOf, deps))],
-    ['sec-filing', t('Risiken im Jahresbericht'), (x) => fillFiling(x, risks!, { short: true }), async () => void (risks = await risksOf(first.symbol, s.asOf, deps))]
+    ['sec-filing', t('Risiken im Jahresbericht'), (x) => fillFiling(x, risks!, { short: true, own: c.name }), async () => void (risks = await risksOf(first.symbol, s.asOf, deps))]
   ]
   const parts: string[] = []
   let fits = true
@@ -1058,6 +1060,8 @@ const markNote = (u: number, m: number, q: number): string[] => [
 ]
 /** The sheet's foreign text a quote must stand in: the description and the report excerpts. */
 const foreignTexts = (sheet: FactSheet): string[] => [...(sheet.about ? [sheet.about.text] : []), ...(sheet.reading ?? []).map((r) => r.text)]
+/** The sheet's own wording a report may quote (labels, notes): only beside foreign text, which switches the quote check on. */
+export const ownTexts = (sheet: FactSheet): string[] => (foreignTexts(sheet).length ? [...sheet.facts.map((f) => f.label), ...sheet.notes] : [])
 /** The description and the list of compared firms (`table`) stand after the checked texts: their figures are not the model's. */
 const compose = (texts: string[], notes: string[], sheet: FactSheet, table: string | null = null): string => {
   const quote = aboutQuote(sheet)

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import type { FiledRisks } from '../../data/sec/filing.ts'
 import { setLang, t } from '../i18n.ts'
 import { newSheet, sheetBlock, sourceList } from './facts.ts'
-import { CORE_MAX, CORE_RISKS, fillFiling, firstSentences } from './filing.ts'
+import { CONCRETE, concreteExcerpt, concreteScore, CORE_MAX, CORE_RISKS, fillFiling, firstSentences, riskSentences } from './filing.ts'
 
 setLang('de')
 const risk = (head: string, body = `${head} could hurt results through supply problems and costs.`) => ({ head, body })
@@ -161,4 +161,130 @@ test('short: the core sentences of the main risks: new, then reworded, then the 
   assert.equal(core.source, 'SEC (10-K vom 2026-02-01)')
   // The sheet says how they were picked and how many at most, in words.
   assert.ok(s.notes.includes('Wichtigste Risiken: zuerst neue, dann umformulierte, dann in der Reihenfolge des Berichts; höchstens vier'), s.notes.join('|'))
+})
+
+// Stage 2-6: concrete sentences. A few real sentences of Apple's 2026 10-K, risk 21 (SEC, public record).
+const R21 = [
+  'From time to time, the Company has made changes to its business, including actions taken in response to litigation, competition, market conditions and legal and regulatory requirements.',
+  'The Company expects to make further business changes in the future.',
+  'The Company is also currently subject to a court-ordered injunction in the U.S. preventing it from imposing any commission or fee on purchases of digital goods and services completed using external links contained within third-party iOS and iPadOS applications.',
+  'Following an appeal of that order, the U.S. Court of Appeals for the Ninth Circuit (“Ninth Circuit Court”) remanded the case to the U.S. District Court for the Northern District of California (“California District Court”) for further proceedings.',
+  'The Ninth Circuit Court’s decision is currently being reviewed by the U.S. Supreme Court (“Supreme Court”), with the Supreme Court reviewing the applicable legal standard for civil contempt.'
+].join(' ')
+const plain = (head: string) => risk(head, `${head} could hurt the results of the Company. The Company may not succeed in this. Results could be lower.`)
+// Each one names other places and parties: nearly equal sentences would count as one (dedupe).
+const PLACES = ['Brussels', 'Tokyo', 'Ottawa', 'Canberra', 'Seoul', 'Delhi', 'Taipei', 'Hanoi', 'Madrid', 'Lisbon', 'Vienna', 'Oslo', 'Dublin', 'Warsaw', 'Prague', 'Athens', 'Rome', 'Berlin', 'Paris', 'Bern']
+const PARTIES = ['Samsung Electronics', 'Sony Group', 'Nokia Networks', 'Ericsson Radio', 'Philips Lighting', 'Siemens Energy', 'Bosch Mobility', 'Hitachi Rail', 'Toshiba Memory', 'Lenovo Devices', 'Xiaomi Mobile', 'Huawei Cloud', 'Intel Foundry', 'Qualcomm Modems', 'Broadcom Chips', 'Nvidia Compute', 'Micron Storage', 'Foxconn Assembly', 'Pegatron Works', 'Wistron Parts']
+const strong = (n: number) => `Under the Digital Markets Act (“DMA${n}”), the ${PLACES[n - 1]} Authority (“Authority”) and ${PARTIES[n - 1]} agreed in ${PLACES[(n + 4) % 20]} on matter number ${n}.`
+
+test('concreteScore: defined terms and names count, the firm\'s own name and plain words do not', () => {
+  const s = 'For example, the Company complies with the Digital Markets Act (“DMA”) in the European Union.'
+  assert.ok(concreteScore(s, []) > concreteScore('The Company may not succeed in its markets and results could be lower.', []))
+  assert.equal(concreteScore('The Company may not succeed in its markets and results could be lower.', []), 0)
+  const bank = 'JPMorgan Chase Bank, N.A. and JPMorganChase are subject to rules.'
+  assert.ok(concreteScore(bank, ['JPMorgan', 'Chase']) < concreteScore(bank, []))
+  assert.equal(concreteScore(bank, ['JPMorgan', 'Chase']), 0)
+})
+
+test('riskSentences: page footers never reach a sentence, and "U.S. District Court" is no sentence end', () => {
+  const body = 'New tariffs were announced on imports to the U.S. from China.\nApple Inc. | 2026 Form 10-K | 6\nThe U.S. District Court ordered remedies. Results may vary.'
+  const out = riskSentences(body)
+  assert.ok(out.every((x) => !/Form 10-K/.test(x)), out.join(' | '))
+  assert.ok(out.includes('The U.S. District Court ordered remedies.'), out.join(' | '))
+})
+
+test('concreteExcerpt: the concrete sentences of Apple\'s risk 21 come with the sentence before a back-reference', () => {
+  // At least three concrete sentences in the list, as in the real report; the third comes from another risk.
+  const items = [plain('Economic conditions'), risk('The technology industry is subject to intense media, political and regulatory scrutiny.', R21), risk('Regulation', strong(1)), plain('Currency')]
+  const x = concreteExcerpt(items, { own: 'Apple Inc.', isNew: new Set() })
+  assert.ok(x, 'an excerpt')
+  assert.match(x, /Supreme Court/)
+  assert.match(x, /commission or fee/, 'the sentence before "Following an appeal of that order"')
+  assert.match(x, /^R2\. /)
+  assert.doesNotMatch(x, /R1\. Economic/)
+})
+
+test('concreteExcerpt: a soft limit per risk – a second risk\'s single sentence comes before the fifth of the first', () => {
+  const first = risk('Regulation', [1, 2, 3, 4, 5].map(strong).join(' '))
+  const second = risk('Trade', 'New tariffs on imports from China, India, Japan, South Korea, Taiwan and Vietnam (“Tariffs”) were announced by the Office of the United States Trade Representative (“USTR”).')
+  // Room for about four sentences: the second risk's one sentence is among them, the first risk does not take all.
+  const x = concreteExcerpt([first, second, plain('Other')], { own: 'Apple', isNew: new Set(), max: 800 })!
+  assert.match(x, /R2\. Trade/, x)
+  assert.ok((x.match(/DMA\d/g) ?? []).length < 5, x)
+})
+
+test('concreteExcerpt: new risks come first, at most two of them', () => {
+  const items = [risk('Regulation', [1, 2, 3, 4].map(strong).join(' ')), plain('Alpha new'), plain('Beta new'), plain('Gamma new')]
+  const x = concreteExcerpt(items, { own: 'Apple', isNew: new Set(['Alpha new', 'Beta new', 'Gamma new']) })!
+  assert.match(x, /R2\. Alpha new/)
+  assert.match(x, /R3\. Beta new/)
+  assert.doesNotMatch(x, /R4\. Gamma new/)
+})
+
+test('concreteExcerpt: within its length, headings cut, and a larger limit never drops a sentence a smaller one had', () => {
+  const longHead = 'The technology industry, including, in some instances, the Company, is subject to intense media, political and regulatory scrutiny, which exposes the Company to increasing regulation.'
+  const items = [risk(longHead, [1, 2, 3, 4, 5, 6, 7, 8].map(strong).join(' ')), risk('Trade', [9, 10, 11, 12, 13, 14].map(strong).join(' ')), risk('Tax', [15, 16, 17, 18, 19, 20].map(strong).join(' '))]
+  const big = concreteExcerpt(items, { own: 'Apple', isNew: new Set() })!
+  assert.ok(big.length <= CONCRETE.max, String(big.length))
+  const head = /^R1\. ([^:]*):/.exec(big)?.[1] ?? ''
+  assert.ok(head.length <= CONCRETE.headMax + ' [gekürzt]'.length, head)
+  assert.match(head, /\[gekürzt\]$/)
+  const small = concreteExcerpt(items, { own: 'Apple', isNew: new Set(), max: 2000 })!
+  for (const id of small.match(/DMA\d+/g) ?? []) assert.ok(big.includes(`(“${id}”)`), id)
+})
+
+test('concreteExcerpt: too little that is concrete gives null, and the short sheet falls back to the core sentences', () => {
+  assert.equal(concreteExcerpt([plain('Alpha'), plain('Beta')], { own: 'X', isNew: new Set() }), null)
+  const s = sheet()
+  fillFiling(s, { now: newY, old: oldY }, { short: true, own: 'X Corp' })
+  assert.ok(s.reading?.some((r) => r.title === t('Wichtigste Risiken (Kernsätze)')))
+  const c = sheet()
+  const list = [plain('Economic conditions'), risk('Scrutiny', R21), risk('Regulation', strong(1))]
+  fillFiling(c, { now: filed('2026', list), old: filed('2025', list) }, { short: true, own: 'Apple Inc.' })
+  const r = c.reading?.find((x) => x.title === t('Wichtigste Risiken (konkrete Sätze)'))
+  assert.ok(r, JSON.stringify(c.reading?.map((x) => x.title)))
+  assert.match(r.text, /Supreme Court/)
+  assert.ok(c.notes.some((n) => n === t('Wichtigste Risiken: Sätze mit Namen von Gerichten, Gesetzen, Behörden, Ländern und Partnern, zuerst neue Risiken')))
+  for (const n of c.notes) assert.doesNotMatch(n, /\d/, n)
+})
+
+test('concreteExcerpt: a sentence that two risks share (word for word or nearly) is taken once', () => {
+  const same = 'The Company relies on outsourcing partners in China, India, Japan, South Korea, Taiwan and Vietnam (“Partners”) for final assembly.'
+  const near = 'The Company relies on outsourcing partners located in China, India, Japan, South Korea, Taiwan and Vietnam (“Partners”) for final assembly of products.'
+  const x = concreteExcerpt([risk('Trade', same), risk('Supply', near), risk('Regulation', [1, 2].map(strong).join(' '))], { own: 'Apple', isNew: new Set() })!
+  assert.equal((x.match(/outsourcing partners/g) ?? []).length, 1, x)
+})
+
+test('riskSentences: "U.S." ends a sentence before a usual sentence start, never before a name', () => {
+  const out = riskSentences('Partners also have facilities in the U.S. The Company relies on single-source partners. A ruling of the U.S. Supreme Court is pending.')
+  assert.deepEqual(out, ['Partners also have facilities in the U.S.', 'The Company relies on single-source partners.', 'A ruling of the U.S. Supreme Court is pending.'])
+})
+
+test('concreteScore: a sentence that only points to another part of the report counts nothing', () => {
+  for (const s of [
+    'For information concerning the company’s tax liabilities, see Note 17 Taxes and Note 24 Other Contingencies and Commitments.',
+    'Our ambitions, such as those outlined in the Management’s Discussion and Analysis on pages 36 through 37, may not be met.',
+    'Legal Proceedings" and in Note 9 in the "Notes to our Consolidated Financial Statements," which are part of this Annual Report on Form 10-K.',
+    'See Part II, Item 7 “Management’s Discussion and Analysis of Financial Condition and Results of Operations” for more information.'
+  ]) assert.equal(concreteScore(s, []), 0, s)
+})
+
+test('concreteScore: words of the firm\'s name are no names, but an authority that shares a word with it still counts', () => {
+  const duke = ['duke', 'energy']
+  // "Federal Energy Regulatory Commission" keeps Federal, Regulatory, Commission; only "Energy" is the firm's word.
+  assert.equal(concreteScore('Rates are set by the Federal Energy Regulatory Commission each year.', duke), 3)
+  assert.equal(concreteScore('Rates are set by the Federal Energy Regulatory Commission each year.', []), 4)
+  // A run that starts with the firm's name is the firm itself.
+  assert.equal(concreteScore('Results of Duke Energy Carolinas may vary each year.', duke), 0)
+  const bac = ['bank', 'america']
+  assert.equal(concreteScore('Funding comes from the Federal Reserve Bank of New York at times.', bac), 4)
+  // Written together or with "’s" it is still the firm.
+  assert.equal(concreteScore('Risks of JPMorganChase’s business and JPMorgan Chase Bank are high.', ['jpmorgan', 'chase']), 0)
+  // Review: a run that only starts with one of the firm's words is not the firm; laws and authorities stay.
+  assert.equal(concreteScore('Tariffs under the International Emergency Economic Powers Act may rise.', ['international', 'business', 'machines']), 4)
+  assert.equal(concreteScore('Rules such as the General Data Protection Regulation apply to us.', ['general', 'mills']), 3)
+  assert.equal(concreteScore('Rules such as the Energy Policy Act apply to us.', duke), 2)
+  assert.equal(concreteScore('Rules such as the Bank Secrecy Act apply to us.', bac), 2)
+  // Hyphenated, the firm's name is still the firm.
+  assert.equal(concreteScore('Demand for Coca-Cola products may fall in some years.', ['coca', 'cola']), 0)
 })
