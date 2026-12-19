@@ -79,6 +79,9 @@ test('a sentence heading ending in "risks" is a real risk, not a group title', (
   // The all-caps country is no pronoun; "us" in lower or title case still is.
   assert.ok(groupTitle('US Regulatory Risks') && !groupTitle('Our business exposes us to regulatory risks.') && !groupTitle('Our business exposes Us to risks.'))
   assert.deepEqual(compareRisks([real], []).added, [real])
+  // A heading that names the section is no risk (Microsoft, Palantir, JPMorgan 10-K).
+  for (const h of ['ITEM 1A. RISK FACTORS', 'Risk Factor Summary', 'The following discussion sets forth the material risk factors that could affect the Firm.']) assert.ok(groupTitle(h), h)
+  for (const h of ['Changes in tax law could add new risk factors to our business and lower our results.', 'Climate change is a risk factor.', 'Our risk factors may change.']) assert.ok(!groupTitle(h), h)
 })
 
 test('reworded is found', () => {

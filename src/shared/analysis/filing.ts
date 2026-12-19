@@ -30,8 +30,10 @@ export function firstSentences(text: string, max: number): string {
  * The rating's concrete sentences (stage 2-6): sentences that name courts, laws, authorities, countries or partners say
  * what a risk is about; the first sentences of a risk text are mostly general. `repeat` lowers each further sentence of
  * the same risk (a soft limit), `minSentences` concrete ones or the core sentences stand instead.
+ * The report's first `lead` risks always come with their full heading and first sentence: they carry the core business
+ * (oil price, production, competition), which names nothing concrete.
  */
-export const CONCRETE = { max: 4000, headMax: 100, repeat: 0.85, minScore: 6, minSentences: 3, sentenceMax: 900 }
+export const CONCRETE = { lead: 2, max: 4000, headMax: 100, repeat: 0.85, minScore: 6, minSentences: 3, sentenceMax: 900 }
 // A page footer of the filing ("Apple Inc. | 2026 Form 10-K | 6") is no text.
 const FOOTER = /^[^\n|]*\|\s*\d{4}\s+Form\s+(?:10-K|20-F|40-F)\s*\|\s*\d+\s*$/gm
 // A sentence that points back ("Following an appeal of that order") needs the one before it.
@@ -112,27 +114,39 @@ export function concreteExcerpt(items: Risk[], o: { own: string; isNew: Set<stri
     }))
   })
   const picked: C[] = []
+  const lead = items.slice(0, CONCRETE.lead).map((_, r) => r)
   const render = (): string => {
     const by = new Map<number, Set<number>>()
-    for (const c of picked) for (const i of c.idx) (by.get(c.r) ?? by.set(c.r, new Set()).get(c.r)!).add(i)
+    for (const c of picked) { const set = by.get(c.r) ?? by.set(c.r, new Set()).get(c.r)!; for (const i of c.idx) set.add(i) }
     return [...by].sort((a, b) => a[0] - b[0]).map(([r, set]) => {
       const head = items[r].head.trim()
-      const cut = head.length > CONCRETE.headMax ? `${head.slice(0, head.lastIndexOf(' ', CONCRETE.headMax)).trimEnd()} [${t('gekürzt')}]` : head
-      return `R${r + 1}. ${cut}: ${[...set].sort((a, b) => a - b).map((i) => flat[r][i]).join(' ')}`
+      const cut = head.length > CONCRETE.headMax && !lead.includes(r) ? `${head.slice(0, head.lastIndexOf(' ', CONCRETE.headMax)).trimEnd()} [${t('gekürzt')}]` : head
+      const text = [...set].sort((a, b) => a - b).map((i) => flat[r][i]).join(' ')
+      return `R${r + 1}. ${cut}${text ? `: ${text}` : ''}`
     }).join(' ')
   }
-  const fits = (c: C): boolean => { picked.push(c); if (render().length <= max) return true; picked.pop(); return false }
-  // New risks first: the best sentence of each of the first two, whatever it scores.
-  for (const r of items.flatMap((x, i) => (o.isNew.has(x.head) ? [i] : [])).slice(0, 2)) {
+  // The first that does not fit ends the excerpt: a larger limit never drops a sentence a smaller one had.
+  let full = false
+  const within = (c: C, room: number): boolean => { picked.push(c); const ok = render().length <= room; picked.pop(); return ok }
+  const fits = (c: C): boolean => { if (full || !within(c, max)) { full = true; return false } picked.push(c); return true }
+  // The first risks of the report with their first sentence, whatever it scores; the heading alone when the sentence is
+  // already taken or would leave less than two thirds of the room for the concrete sentences.
+  for (const r of lead) {
+    const first = all.find((c) => c.r === r && c.at === 0)
+    const taken = picked.flatMap((c) => c.idx.map((i) => wordsOf(flat[c.r][i])))
+    const ok = first && !taken.some((w) => alike(w, wordsOf(flat[r][0]))) && within(first, max / 3)
+    if (!fits(ok ? first : { r, at: -1, idx: [], v: 0 })) break
+  }
+  // Then new risks: the best sentence of each of the first two, whatever it scores.
+  for (const r of items.flatMap((x, i) => (o.isNew.has(x.head) && !lead.includes(i) ? [i] : [])).slice(0, 2)) {
     const best = all.filter((c) => c.r === r).sort((a, b) => b.v - a.v || a.at - b.at)[0]
     if (best && !fits(best)) break
   }
-  const count = (r: number) => picked.filter((c) => c.r === r).length
+  const count = (r: number) => picked.filter((c) => c.r === r && c.idx.length).length
   for (;;) {
     // A sentence two risks share, word for word or nearly, is taken once.
     const taken = picked.flatMap((c) => c.idx.map((i) => wordsOf(flat[c.r][i])))
     const next = all.filter((c) => !picked.includes(c) && c.v >= CONCRETE.minScore && !taken.some((w) => alike(w, wordsOf(flat[c.r][c.at])))).map((c) => ({ c, e: c.v * CONCRETE.repeat ** count(c.r) })).sort((a, b) => b.e - a.e || a.c.r - b.c.r || a.c.at - b.c.at)[0]
-    // The first that does not fit ends the excerpt: a larger limit never drops a sentence a smaller one had.
     if (!next || !fits(next.c)) break
   }
   if (picked.filter((c) => c.v >= CONCRETE.minScore).length < CONCRETE.minSentences) return null
@@ -151,18 +165,19 @@ export function fillFiling(s: FactSheet, r: SecRisks | Gap, o: { short?: boolean
   // The rating names the main risks with their first sentences: the headings alone often miss what the risk is about.
   const core = (first: Set<string>[]): void => {
     const rank = (head: string): number => { const i = first.findIndex((set) => set.has(head)); return i < 0 ? first.length : i }
-    const picked = now.items.map((x, i) => ({ ...x, n: i + 1 })).sort((a, b) => rank(a.head) - rank(b.head) || a.n - b.n).slice(0, CORE_RISKS)
+    // The report's first risks always: they carry the core business.
+    const picked = now.items.map((x, i) => ({ ...x, n: i + 1 })).sort((a, b) => (a.n <= CONCRETE.lead ? -1 : rank(a.head)) - (b.n <= CONCRETE.lead ? -1 : rank(b.head)) || a.n - b.n).slice(0, CORE_RISKS)
     if (!picked.length) return
     excerpt(t('Wichtigste Risiken (Kernsätze)'), readingText(picked.map((x) => `R${x.n}. ${x.head}: ${firstSentences(x.body, CORE_MAX)}`).join(' '), SHORT_MAX))
     // In words: a digit in a note would be copied without an id; "vier" is CORE_RISKS.
-    s.notes.push(first.length ? t('Wichtigste Risiken: zuerst neue, dann umformulierte, dann in der Reihenfolge des Berichts; höchstens vier') : t('Wichtigste Risiken: in der Reihenfolge des Berichts; höchstens vier'))
+    s.notes.push(first.length ? t('Wichtigste Risiken: die ersten zwei des Berichts, dann neue, dann umformulierte, dann in der Reihenfolge des Berichts; höchstens vier') : t('Wichtigste Risiken: in der Reihenfolge des Berichts; höchstens vier'))
   }
   // The concrete sentences, else the core sentences as before.
   const concrete = (isNew: Set<string>): boolean => {
     const x = concreteExcerpt(now.items, { own: o.own ?? '', isNew })
     if (!x) return false
     excerpt(t('Wichtigste Risiken (konkrete Sätze)'), x)
-    s.notes.push(t('Wichtigste Risiken: Sätze mit Namen von Gerichten, Gesetzen, Behörden, Ländern und Partnern, zuerst neue Risiken'))
+    s.notes.push(t('Wichtigste Risiken: die ersten zwei des Berichts mit voller Überschrift und erstem Satz, dann neue Risiken, dann Sätze mit Namen von Gerichten, Gesetzen, Behörden, Ländern und Partnern'))
     return true
   }
   if (isGap(old)) { s.gaps.push(old); if (o.short) { if (!concrete(new Set())) core([]) } else excerpt(t('Risiken im Jahresbericht (Überschriften)'), readingText(now.items.map((x, i) => `R${i + 1}. ${x.head}`).join('; '), LONG_MAX)); return }

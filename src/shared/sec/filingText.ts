@@ -125,9 +125,12 @@ const plain = (s: string) => s.toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replac
 const grams = (s: string) => { const w = plain(s).split(' '); return new Set(w.map((x, i) => x + ' ' + (w[i + 1] ?? ''))) }
 const dice = (a: string, b: string) => { const A = grams(a), B = grams(b); let n = 0; for (const x of A) if (B.has(x)) n++; return (2 * n) / (A.size + B.size) }
 // A "...risks" ending is a group title only as a short noun phrase; sentences ending so are real risks.
+// A heading that names the section itself ("ITEM 1A. RISK FACTORS", "Risk Factor Summary", an intro) is no risk either.
+const SENTENCE_WORD = /\b(we|our|may|could|can|exposes?|subjects?|presents?|is|are)\b/i
 export const groupTitle = (head: string): boolean => {
   const h = head.trim()
-  return /^risks? (related|relating) to\b/i.test(h) || (/\brisks\.?$/i.test(h) && h.split(/\s+/).length <= 8 && !/\b(we|our|may|could|can|exposes?|subjects?|presents?|is|are)\b/i.test(h) && !/\b(us|Us)\b/.test(h))
+  const short = (n: number) => h.split(/\s+/).length <= n && !SENTENCE_WORD.test(h)
+  return /^risks? (related|relating) to\b/i.test(h) || (/\brisk factors?\b/i.test(h) && (short(6) || /^the following\b/i.test(h))) || (/\brisks\.?$/i.test(h) && short(8) && !/\b(us|Us)\b/.test(h))
 }
 
 export function compareRisks(now: Risk[], old: Risk[]): RiskDiff {

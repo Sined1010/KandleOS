@@ -2746,8 +2746,8 @@ test('rating takes the risk changes in short form', async () => {
   assert.deepEqual(r.sheet.reading!.map((x) => x.title), [REASONS, t('Risiken im Jahresbericht: neu und gestrichen'), t('Wichtigste Risiken (Kernsätze)')])
   const heads = r.sheet.reading![1].text
   assert.ok(heads.includes('Tariffs may raise our costs') && heads.includes('Key staff may leave us') && !heads.includes('import duties'), heads)
-  // The new risk leads, with its text.
-  assert.match(r.sheet.reading![2].text, /^R\d+\. Tariffs may raise our costs: .*import duties/)
+  // The report's first two lead (here the second is the new one), with their text.
+  assert.match(r.sheet.reading![2].text, /^R1\. We face intense competition: .* R2\. Tariffs may raise our costs: .*import duties/)
   assert.ok(has(r, FILING) && has(r, t('davon neu')))
   assert.match(writeMessages(r.sheet)[0].content, /mention new risks only as named in the excerpt/)
   assert.ok(checkSaved(JSON.parse(JSON.stringify(r))))
