@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { ALLOWED, checkNumbers, parseNumber } from './numberCheck.ts'
+import { ALLOWED, ALLOWED_WITH_UNIT, checkNumbers, parseNumber } from './numberCheck.ts'
 import { addFact, newSheet, type Fact } from './facts.ts'
 import { METRICS } from './peers.ts'
 import { EN } from '../i18n-en.ts'
@@ -1158,4 +1158,34 @@ test('a whole count may cite its id further on in the clause, also past a date',
     ['Es waren 7 Millionen gegenüber dem Bericht des Vorjahres [2].', 'de']
   ] as const)
     assert.equal(n(text, lang), 1, text)
+})
+
+test('rating: an allowed figure counts only without a unit, except the VaR levels', () => {
+  const sheet = [...facts, fact(25, 2.14)]
+  const run = (text: string, lang: 'de' | 'en', bareOnly = true) =>
+    checkNumbers(text, sheet, lang, ALLOWED.rating, [], [], bareOnly, ALLOWED_WITH_UNIT.rating).untagged
+  const cases: [string, 'de' | 'en', number][] = [
+    ['Die Rendite über 5 % würde das Bild ändern.', 'de', 1],
+    ['A yield above 5% would change the view.', 'en', 1],
+    ['Ein Kurs unter 200 USD', 'de', 1],
+    ['a price below 200 USD', 'en', 1],
+    ['Der RSI 30 und der 200-Tage-Schnitt', 'de', 0],
+    ['RSI 30 and the 200-day average', 'en', 0],
+    ['Value at Risk (95 %) liegt bei 2,14 % [25]', 'de', 0],
+    ['value at risk (95%) is 2.14% [25]', 'en', 0],
+    // A unit before the figure, a written unit after it, or a multiple: still a threshold of its own.
+    ['a close below $200 would change the view', 'en', 1],
+    ['ein Schluss unter USD 200', 'de', 1],
+    ['buybacks of $5 billion', 'en', 1],
+    ['Rückkäufe von 5 Mrd. USD', 'de', 1],
+    ['ein Anstieg um 5 Prozentpunkte', 'de', 1],
+    ['ein KGV über 30 wäre hoch', 'de', 1],
+    ['a P/E above 30 would be high', 'en', 1],
+    ['at 30x earnings', 'en', 1],
+    ['the 20-day and 50-day averages and RSI 70', 'en', 0],
+    ['der RSI über 70 und der 50-Tage-Schnitt', 'de', 0]
+  ]
+  for (const [text, lang, want] of cases) assert.deepEqual([text, run(text, lang)], [text, want])
+  // Other methods (no bareOnly) keep "5 %" free.
+  assert.equal(run('Die Rendite über 5 % würde das Bild ändern.', 'de', false), 0)
 })

@@ -40,7 +40,7 @@ test('openai uses max_completion_tokens, local servers max_tokens', () => {
 
 test('local servers wait longer than cloud providers', () => {
   assert.equal(chatHttp(req('openai'), 'K').init.timeoutMs, 300_000)
-  assert.equal(chatHttp(req('lmstudio'), null).init.timeoutMs, 900_000)
+  assert.equal(chatHttp(req('lmstudio'), null).init.timeoutMs, 1_800_000)
 })
 
 test('lmstudio url drops a trailing /v1', () => {

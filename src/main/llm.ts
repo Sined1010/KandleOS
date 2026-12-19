@@ -36,7 +36,7 @@ const turns = (m: ChatMessage[]): ChatMessage[] => m.filter((x) => x.role !== 's
 
 /** The request for a provider: address, headers and body. */
 export function chatHttp(req: ChatRequest, key: string | null): { url: string; init: HttpInit } {
-  const timeoutMs = LOCAL(req.provider) ? 900_000 : 300_000
+  const timeoutMs = LOCAL(req.provider) ? 1_800_000 : 300_000
   const json = { 'content-type': 'application/json' }
   if (req.provider === 'anthropic') {
     // API version 2026-10-21 refuses temperature, top_p and top_k: none are sent.

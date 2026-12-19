@@ -13,6 +13,7 @@ export const STEP: Record<Step, string> = {
   fetch: msg('Daten nachholen …'),
   write: msg('Modell schreibt …'),
   counter: msg('Gegenprüfung …'),
+  revise: msg('Überarbeitung …'),
   check: msg('Zahlen prüfen …')
 }
 export const PART: Record<CoverageRow['part'], string> = { candles: msg('Kurse'), benchmark: msg('Vergleichsindex'), events: msg('Insider und Meldungen'), riskFree: msg('Zinsen'), forecast: msg('Prognosemodell'), company: msg('Firmendaten (SEC)'), peers: msg('Ähnliche Firmen'), description: msg('Firmenbeschreibung') }

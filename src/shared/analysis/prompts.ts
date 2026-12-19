@@ -43,6 +43,25 @@ export const INSIDER_READING =
 const RATES_READING =
   'When the sheet has the interest-rate situation (yields, their change, inflation, policy rate) and the index\'s market state, describe them as the setting of the value; never forecast rates, never derive a price from them, and never compute spreads or differences between rates yourself – use only the changes the sheet gives.'
 
+// The rating's report (draft and final report, not the counter-review): what a reader needs first and what would change it.
+export const VERDICT_FIRST =
+  'Begin with one short paragraph that states the assessment as the expected direction of the price, in everyday words, and the main reason for it; no advice to buy, hold or sell, and no rating word (Buy, Overweight, Hold, Underweight, Sell).'
+export const TRIGGERS =
+  'Add a short section on what would change the assessment, in both directions: only with values and marks from the sheet, each with its id, or as an event without a figure; never a threshold of your own, no value per share, no price target.'
+export const KEY_FIGURES =
+  'When the sheet has key figures (P/E, growth, free cash flow, payout, cash and debt), use them to describe the valuation and the business; compare them only with earlier years and the market reference on the sheet, and compute nothing from them.'
+export const CORE_RISKS =
+  'When the sheet has the main risks with their core sentences, name the most important ones as the excerpt states them; never judge how likely or how large a risk is, and quote word for word only in quotation marks.'
+export const LESS_DETAIL = 'Use technical values only as far as they carry the weighing, not as a list; round figures to sensible places.'
+
+/** The third step of the rating: the final report from the draft and its counter-review. */
+const REVISE = [
+  'Write one final report, not a comparison of the two texts and not a reply to them.',
+  'Correct the errors the counter-review shows with the sheet; work in its justified points, as open points or a lower confidence where it is right; reject unjustified points briefly, with the reason.',
+  'Invent nothing: take every figure from the sheet with its id, never from the draft or the counter-review without finding it on the sheet; never quote the draft or the counter-review in quotation marks.',
+  'Keep naming what is missing, and end with the rating, reason and risk lines as above.'
+].join('\n')
+
 const GUIDE: Record<MethodId, string> = {
   technical: [
     'Method: technical analysis of one value from a year of daily bars.',
@@ -81,12 +100,17 @@ const GUIDE: Record<MethodId, string> = {
   ].join('\n'),
   rating: [
     'Method: rating of one value that weighs technical analysis, risk and price scenarios together.',
+    VERDICT_FIRST,
     'Say where the three parts agree and where they disagree, and which weighs more; missing parts and a weak track record lower the confidence.',
     'When the sheet has company figures (balance-sheet check, what the price implies), weigh them as a fourth part: the business and its figures (scores and ratios against their zones), how the market values it (the implied growth against the company\'s own history and the market reference), and the risks they show.',
     'Company figures change over months, not days: they weigh more for a longer horizon than for weeks. Where the sheet lists company figures as missing, say so in the answer and what that leaves open.',
     'When the sheet has the company portrait (size, growth, margins, share count), use it to describe the business behind the figures; compare only with the company\'s own earlier years and compute no change yourself.',
     'When the sheet has the quarterly review, use it for the latest direction of the business; compare only with the same quarter one year earlier, never with estimates.',
     'When the sheet has the risk-factor changes, mention new risks only as named in the excerpt.',
+    CORE_RISKS,
+    KEY_FIGURES,
+    LESS_DETAIL,
+    TRIGGERS,
     COMPANY_READING,
     COMPANY_NO_MATH,
     RATING_PLACES,
@@ -195,6 +219,23 @@ export function counterMessages(sheet: FactSheet, draft: string, company = hasCo
     { role: 'system', content: rules },
     // One user turn: strict local chat templates reject two user messages in a row.
     { role: 'user', content: sheetBlock(sheet) + '\n\nDraft to review:\n\n' + draft }
+  ]
+}
+
+/** The rating's third step: the final report from the draft and its counter-review, on the same sheet and rules. */
+export function reviseMessages(sheet: FactSheet, draft: string, counter: string, places = hasPlaces(sheet)): ChatMessage[] {
+  const rules = [
+    `You write the final report in ${language(sheet)} for ${sheet.symbols.join(', ')}, using only the fact sheet in the next message; a draft and its counter-review follow after the sheet in the same message.`,
+    ...houseRules(sheet),
+    '',
+    methodGuide('rating', sheet.lang, places, hasInsider(sheet)),
+    '',
+    REVISE
+  ].join('\n')
+  return [
+    { role: 'system', content: rules },
+    // One user turn: strict local chat templates reject two user messages in a row.
+    { role: 'user', content: sheetBlock(sheet) + '\n\nDraft:\n\n' + draft + '\n\nCounter-review:\n\n' + counter }
   ]
 }
 

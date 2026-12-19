@@ -57,6 +57,8 @@ export default function AdvancedTabs({ symbol, shown, toReport, running, test, o
   // A live watchlist run, or one after the replay time, must not stay shown in replay.
   const a = (folderShown && runsInView([folderShown], replayTime).listed[0]) ?? shown
   const html = useMemo(() => (a ? renderMarkdown(a.report) : ''), [a])
+  // A rating with a final report keeps its draft and counter-review apart (stage 2-5).
+  const kept = useMemo(() => (a?.draftReport !== undefined && a.counterReport !== undefined ? { draft: renderMarkdown(a.draftReport), counter: renderMarkdown(a.counterReport) } : null), [a])
   const r = a?.rating
   // Only runs with the simple part (current rating version) had the lines asked for.
   const lines = !!r && a?.ratingVersion === BOOK_VERSION
@@ -85,7 +87,12 @@ export default function AdvancedTabs({ symbol, shown, toReport, running, test, o
                 {/* In v1 the rating was relative to the market. */}
                 {a.ratingVersion !== BOOK_VERSION && <span className="font-normal text-muted"> · {t('v1 (gegen den Markt)')}</span>}
               </p>
-              {r.draft && (
+              {r.draft && r.counter !== undefined && (
+                <p className="text-[11px] text-muted">
+                  {t('Entwurf: {draft} · Gegenprüfung: {counter} · Endbericht: {final}', { draft: RATING_LABEL[r.draft](), counter: r.counter ? RATING_LABEL[r.counter]() : '–', final: RATING_LABEL[r.final]() })}
+                </p>
+              )}
+              {r.draft && r.counter === undefined && (
                 <p className="text-[11px] text-muted">
                   {/* A failed counter (or one without a line) gave no rating of its own. */}
                   {a.counter?.failed ? t('erster Bericht: {draft} · Gegenprüfung ohne Bewertung', { draft: RATING_LABEL[r.draft]() }) : t('erster Bericht: {draft} · nach Gegenprüfung: {final}', { draft: RATING_LABEL[r.draft](), final: RATING_LABEL[r.final]() })}
@@ -96,6 +103,7 @@ export default function AdvancedTabs({ symbol, shown, toReport, running, test, o
           <Line label={t('Wichtigster Grund')} text={r?.reason} missing={lines} />
           <Line label={t('Größtes Risiko')} text={r?.risk} missing={lines} />
           <p className={`text-[11px] ${a.check.untagged || a.check.mismatched || a.check.misquoted ? 'text-amber-300' : 'text-muted'}`}>{marks(a.check)}</p>
+          {a.draftCheck && <p className="text-[11px] text-muted">{`${t('Entwurf')}: ${marks(a.draftCheck)}`}</p>}
           {a.counter && (
             <p className={`text-[11px] ${a.counter.failed || a.counter.untagged || a.counter.mismatched ? 'text-amber-300' : 'text-muted'}`}>
               {/* A counter without a rating line failed, but its text is in the report with its marks. */}
@@ -113,6 +121,16 @@ export default function AdvancedTabs({ symbol, shown, toReport, running, test, o
             </ul>
           )}
           <div className="md select-text" dangerouslySetInnerHTML={{ __html: html }} />
+          {kept &&
+            ([
+              [t('Entwurf'), kept.draft],
+              [t('Gegenprüfung'), kept.counter]
+            ] as const).map(([label, part]) => (
+              <details key={label} className="text-[11px]">
+                <summary className="cursor-pointer select-none text-muted hover:text-white">{label}</summary>
+                <div className="md mt-1 select-text border-l border-line pl-2" dangerouslySetInnerHTML={{ __html: part }} />
+              </details>
+            ))}
           <p className="text-[11px] text-muted">{t('KI-Einschätzung · {model} über {provider}', { model: a.model, provider: t(providerById(a.provider).label) })}</p>
         </div>
       )}

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import type { FiledRisks } from '../../data/sec/filing.ts'
 import { setLang, t } from '../i18n.ts'
 import { newSheet, sheetBlock, sourceList } from './facts.ts'
-import { fillFiling } from './filing.ts'
+import { CORE_MAX, CORE_RISKS, fillFiling, firstSentences } from './filing.ts'
 
 setLang('de')
 const risk = (head: string, body = `${head} could hurt results through supply problems and costs.`) => ({ head, body })
@@ -50,7 +50,7 @@ test('long text is cut to the budget', () => {
 test('short: only new and dropped, within 2 500 characters', () => {
   const s = sheet()
   fillFiling(s, { now: newY, old: oldY }, { short: true })
-  assert.equal(s.reading?.length, 1)
+  assert.equal(s.reading?.length, 2)
   assert.equal(s.reading![0].title, 'Risiken im Jahresbericht: neu und gestrichen')
   assert.match(s.reading![0].text, /Quantum computing threat/)
   assert.match(s.reading![0].text, /Pandemic effects/)
@@ -71,7 +71,9 @@ test('prior year a gap: list without comparison, gap named', () => {
   assert.doesNotMatch(s.reading![0].text, /\(neu\)/)
   const k = sheet()
   fillFiling(k, { now: newY, old: gap }, { short: true })
-  assert.equal(k.reading, undefined)
+  // Without the year before only the core sentences, in report order.
+  assert.deepEqual(k.reading?.map((r) => r.title), ['Wichtigste Risiken (Kernsätze)'])
+  assert.match(k.reading![0].text, /^R1\. Supply chain disruption: Supply chain disruption body text\. R2\. Cybersecurity attacks: .* R4\. Regulation of data: Regulation of data body text\.$/)
   assert.equal(k.facts.length, 1)
   assert.equal(k.gaps.length, 1)
 })
@@ -117,4 +119,46 @@ test('group titles are not counted or numbered', () => {
   assert.equal(val(s, 'Risiken im Jahresbericht'), 5)
   assert.doesNotMatch(s.reading![0].text, /Risks Related/)
   assert.match(s.reading![0].text, /^R1\. Supply chain disruption; R2\. /)
+})
+
+const CUT = ` [${t('gekürzt')}]`
+
+test('firstSentences: whole sentences up to the limit, else whole words; marked when cut', () => {
+  assert.equal(firstSentences('  Short   text.\nDone. ', 100), 'Short text. Done.')
+  const long = 'The first sentence is here. The second one follows on. ' + 'More words come along here. '.repeat(20)
+  const cut = firstSentences(long, 120)
+  assert.ok(cut.endsWith('.' + CUT), cut)
+  assert.ok(cut.length <= 120 + CUT.length)
+  assert.ok(long.startsWith(cut.slice(0, -CUT.length)))
+  const words = firstSentences('alpha '.repeat(100), 50)
+  assert.match(words, new RegExp(`^(alpha )+alpha${CUT.replace(/[[\]]/g, '\\$&')}$`))
+  // "U.S." ends no sentence: the cut falls back to whole words.
+  const us = firstSentences('We sell in the U.S. and in many other countries around the world, which brings currency risk and more', 40)
+  assert.ok(!us.startsWith('We sell in the U.S.' + CUT), us)
+  assert.ok(us.length <= 40 + CUT.length)
+})
+
+test('short: the core sentences of the main risks: new, then reworded, then the rest in report order, never a group title', () => {
+  // Bodies differ, so only the headings decide what is new or reworded.
+  const body = (h: string) => `${h} starts the text. ${`More about ${h.toLowerCase()} follows here. `.repeat(12)}`
+  const now = filed('2026', [
+    risk('Risks Related to Our Business', 'x'),
+    ...['Supply chain disruption', 'Currency swings'].map((h) => risk(h, body(h))),
+    // Last year's text under a new heading: reworded.
+    risk('Cybersecurity attacks on our systems', oldY.items[1].body),
+    ...['Regulation of data', 'Key staff leaving', 'Quantum computing threat'].map((h) => risk(h, body(h)))
+  ])
+  const s = sheet()
+  fillFiling(s, { now, old: oldY }, { short: true })
+  const core = s.reading?.find((r) => r.title === 'Wichtigste Risiken (Kernsätze)')
+  assert.ok(core, JSON.stringify(s.reading))
+  const items = core.text.split(/ (?=R\d+\. )/)
+  assert.equal(items.length, CORE_RISKS)
+  assert.deepEqual(items.map((x) => x.match(/^R(\d+)\. ([^:]+):/)?.slice(1).join(' ')), ['6 Quantum computing threat', '3 Cybersecurity attacks on our systems', '1 Supply chain disruption', '2 Currency swings'])
+  for (const x of items) assert.ok(x.length - x.indexOf(': ') - 2 <= CORE_MAX + CUT.length, x)
+  assert.doesNotMatch(core.text, /Risks Related/)
+  assert.match(items[0], /: Quantum computing threat starts the text\. /)
+  assert.equal(core.source, 'SEC (10-K vom 2026-02-01)')
+  // The sheet says how they were picked and how many at most, in words.
+  assert.ok(s.notes.includes('Wichtigste Risiken: zuerst neue, dann umformulierte, dann in der Reihenfolge des Berichts; höchstens vier'), s.notes.join('|'))
 })

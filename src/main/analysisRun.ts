@@ -8,8 +8,9 @@ import type { SummaryRow } from '../shared/archive.ts'
 import { asOfDay, isGap, type Daily, type Gap } from '../shared/analysis/asof.ts'
 import { BOOK_VERSION, giveUpAt, horizonsOf, settleBook, type BookData, type BookEntry, type BookKind } from '../shared/analysis/book.ts'
 import { fillBalance, fillBalanceShort } from '../shared/analysis/balance.ts'
+import { fillKeyFigures } from '../shared/analysis/keyFigures.ts'
 import { benchmarkFor, commonBenchmark, GERMAN, secEligible, type MethodId } from '../shared/analysis/coverage.ts'
-import { aboutQuote, addFact, addIfFits, contextBudget, estimateTokens, newSheet, sourceList, type FactSheet } from '../shared/analysis/facts.ts'
+import { aboutQuote, addFact, addIfFits, contextBudget, estimateTokens, fitsContext, newSheet, sourceList, type FactSheet } from '../shared/analysis/facts.ts'
 import { fillValuation, weeklyBeta } from '../shared/analysis/implied.ts'
 import { isAdr, type MarketCap } from '../shared/analysis/marketCap.ts'
 import { figuresOf, fillPeers, PEERS, peerTable } from '../shared/analysis/peers.ts'
@@ -25,11 +26,11 @@ import type { Candidate } from '../data/sec/peers.ts'
 import type { SecRisks } from '../data/sec/filing.ts'
 import { acceptLesson, fillLessons, lessonHorizon, lessonMessages, LESSONS_PER_RUN, visibleLessons } from '../shared/analysis/lessons.ts'
 import { compareSheet, dedupeNotes, fillRisk, fillTechnical, riskSheet, technicalSheet, withInsider, type Events } from '../shared/analysis/methods.ts'
-import { ALLOWED, checkNumbers } from '../shared/analysis/numberCheck.ts'
+import { ALLOWED, ALLOWED_WITH_UNIT, checkNumbers } from '../shared/analysis/numberCheck.ts'
 import { fillMarket, fillRates } from '../shared/analysis/rates.ts'
 import { rateCurrency, type Rates } from '../shared/analysis/rateCurrency.ts'
 import { FETCH_REASONS, FOLLOW_UP, SECTION_TOOL, TOOLS } from '../shared/analysis/tools.ts'
-import { counterMessages, WEIGHING, writeMessages } from '../shared/analysis/prompts.ts'
+import { counterMessages, reviseMessages, WEIGHING, writeMessages } from '../shared/analysis/prompts.ts'
 import { directionOf } from '../shared/analysis/simple.ts'
 import { HORIZON_LABEL, readRating, type RatingResult } from '../shared/analysis/rating.ts'
 import { WATCH_MAX, WATCH_MIN, watchlistSheet } from '../shared/analysis/watchlist.ts'
@@ -44,7 +45,7 @@ import { capOf, findPeers, tooOld } from './peerRun.ts'
 import type { ChatMessage, ChatRequest, ChatResult, ToolRequest, ToolStep } from './llm.ts'
 import type { ToolsAnswer } from './toolModels.ts'
 
-export type Step = 'data' | 'compute' | 'fetch' | 'write' | 'counter' | 'check' | 'lessons' | 'settle'
+export type Step = 'data' | 'compute' | 'fetch' | 'write' | 'counter' | 'revise' | 'check' | 'lessons' | 'settle'
 
 /** The cut-off is now unless `asOf` is set (replay, only with the replay book); a thesis review keeps its source's. */
 export interface RunRequest {
@@ -153,6 +154,12 @@ export interface NewAnalysis {
   bookEntry?: boolean
   sourceId?: string
   counter?: { untagged: number; mismatched: number; failed?: string }
+  /** Rating with a final report (stage 2-5): the checked draft and counter-review, kept apart, and the draft's count. */
+  draftReport?: string
+  counterReport?: string
+  draftCheck?: { untagged: number; mismatched: number; misquoted: number }
+  /** The final report goes against the direction of both draft and counter-review. */
+  turned?: true
   followUp?: FollowUpResult
   folderId?: string
   /** A run with a past cut-off (replay): its text may know later events. */
@@ -162,12 +169,14 @@ export interface NewAnalysis {
 export const METHODS: MethodId[] = ['technical', 'risk', 'compare', 'watchlist', 'scenarios', 'rating', 'thesis', 'balance', 'valuation', 'profile', 'peers', 'quarter', 'filing']
 
 const isRating = (v: unknown): v is Rating => RATINGS.includes(v as Rating)
+const isCount = (c: unknown): boolean =>
+  !!c && typeof c === 'object' && (['untagged', 'mismatched', 'misquoted'] as const).every((k) => Number.isInteger((c as Record<string, unknown>)[k]) && ((c as Record<string, number>)[k] >= 0))
 const textOrNone = (v: unknown) => v == null || typeof v === 'string'
 
 /** A saved rating the panel can show: known ratings and horizon, the sentences text or absent (older files lack the risk). */
 function checkRating(r: RatingResult | undefined): boolean {
   if (r === undefined) return true
-  return !!r && typeof r === 'object' && isRating(r.final) && (r.draft == null || isRating(r.draft)) && (r.horizon == null || Object.hasOwn(HORIZON_LABEL, r.horizon)) && textOrNone(r.reason) && textOrNone(r.risk)
+  return !!r && typeof r === 'object' && isRating(r.final) && (r.draft == null || isRating(r.draft)) && (r.counter == null || isRating(r.counter)) && (r.horizon == null || Object.hasOwn(HORIZON_LABEL, r.horizon)) && textOrNone(r.reason) && textOrNone(r.risk)
 }
 
 /** The saved company description: absent, or as fillAbout writes it. Anything else could leave its frame on the sheet a model reads. */
@@ -204,6 +213,11 @@ export function checkSaved(v: unknown): NewAnalysis | null {
     Number.isFinite(a.check.mismatched) &&
     (a.check.misquoted === undefined || Number.isFinite(a.check.misquoted)) &&
     checkRating(a.rating) &&
+    // Stage 2-5 (rating with a final report); absent in older files.
+    (a.draftReport === undefined || typeof a.draftReport === 'string') &&
+    (a.counterReport === undefined || typeof a.counterReport === 'string') &&
+    (a.draftCheck === undefined || isCount(a.draftCheck)) &&
+    (a.turned === undefined || a.turned === true) &&
     !!sh &&
     typeof sh === 'object' &&
     METHODS.includes(sh.method) &&
@@ -527,14 +541,17 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
     const ev = eventsOf(first)
     const sheet = newSheet('rating', [symbol], asOf, lang)
     fillTechnical(sheet, first)
-    fillRisk(sheet, first, bench, rates, ev, asOf)
+    fillRisk(sheet, first, bench, rates, ev, asOf, { twoYears: true })
     const ownFacts = sheet.facts.length
     // The setting of the value goes before the company blocks, which only take what still fits.
     const hasRates = fillRates(sheet, rates)
     fillMarket(sheet, bench)
     const setting = sheet.facts.length - ownFacts
     const forecast = await addScenarios(sheet, first, req, deps)
-    const company = await addCompany(sheet, first, bench, req, deps)
+    // The server is asked its context once: for the company blocks and for the revision.
+    let context: Promise<number | null> | undefined
+    const contextLength: RunDeps['contextLength'] = (...a) => (context ??= deps.contextLength(...a).catch(() => null))
+    const company = await addCompany(sheet, first, bench, req, { ...deps, contextLength })
     // Rates, the index and lessons alone are no basis for a rating: it needs price or company facts.
     if (sheet.facts.length === setting) throw new Error(sheet.gaps.map((g) => `${g.what}: ${g.reason}`).join('; '))
     // Before the lessons: they must not steer the choice of tools.
@@ -564,29 +581,63 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
     }
     const r2 = a2 && readRating(a2.text)
 
+    // The final report: only after a counter-review with its line, and only when all of it fits the model (never cut).
+    let a3: ChatResult | null = null
+    let reviseNote: string | undefined
+    if (a2 && r2?.line) {
+      const messages = reviseMessages(sheet, a1.text, a2.text)
+      const local = req.provider === 'ollama' || req.provider === 'lmstudio'
+      const loaded = local ? await contextLength(req.provider, req.model, req.serverUrl) : null
+      if (!fitsContext(req.provider, loaded, req.localContext ?? LOCAL_CONTEXT.standard, messages)) reviseNote = t('Überarbeitung übersprungen: passt nicht zum Kontext des Modells')
+      else {
+        step('revise')
+        try {
+          a3 = await ask(messages)
+        } catch (e) {
+          reviseNote = t('Überarbeitung fehlgeschlagen: {reason}', { reason: (e instanceof Error && e.message) || t('unbekannt') })
+        }
+      }
+    }
+    const r3raw = a3 && readRating(a3.text)
+    if (a3 && !r3raw?.line) reviseNote = t('Überarbeitung fehlgeschlagen: {reason}', { reason: t('keine gültige Bewertungszeile') })
+    const r3 = r3raw?.line ? r3raw : null
+
     step('check')
     // The counter-review may quote the draft (cleaned of ids and bold, as the quote side is); the draft may never prove its own quotes.
     // Only a sheet with foreign text checks quotes at all (Festlegung 5).
     const check = (text: string, fromCounter = false) =>
-      checkNumbers(text, sheet.facts, lang, ALLOWED.rating, sheet.notes, fromCounter && foreignTexts(sheet).length > 0 ? [...foreignTexts(sheet), r1.text.replace(/\s*\[\d+(?:\s*[,-]\s*\d+)*\]/g, '').replace(/\*\*|__/g, '')] : foreignTexts(sheet))
+      checkNumbers(text, sheet.facts, lang, ALLOWED.rating, sheet.notes, fromCounter && foreignTexts(sheet).length > 0 ? [...foreignTexts(sheet), r1.text.replace(/\s*\[\d+(?:\s*[,-]\s*\d+)*\]/g, '').replace(/\*\*|__/g, '')] : foreignTexts(sheet), true, ALLOWED_WITH_UNIT.rating)
     const c1 = check(r1.text)
     const c2 = r2 && check(r2.text, true)
-    const final = r2?.line ?? r1.line
+    // The final report quotes only the sheet's foreign text, never the draft or the counter-review.
+    const c3 = r3 && check(r3.text)
+    const final = r3?.line ?? r2?.line ?? r1.line
     // A counter answer without a rating line is no second rating: the simple part must say so.
     const noLine = r2 && !r2.line && r1.line ? t('Gegenprüfung ohne gültige Bewertungszeile – Bewertung aus dem ersten Bericht') : undefined
+    const dir = (x: { rating: Rating } | null | undefined) => x && directionOf(x.rating)
+    const turned = !!r3 && dir(r3.line) !== dir(r1.line) && dir(r3.line) !== dir(r2?.line)
+    // The report shows the final text alone, or the draft with the counter-review: its marks are the ones counted.
+    const shown = c3 ? [c3] : [c1, ...(c2 ? [c2] : [])]
     const notes = [
       ...pastNote(req.asOf !== undefined),
-      ...cutNote(a2 ? [a1, a2] : [a1]),
+      ...cutNote(r3 ? [a3!] : a2 ? [a1, a2] : [a1]),
       ...fetched.notes,
-      ...markNote(c1.untagged + (c2?.untagged ?? 0), c1.mismatched + (c2?.mismatched ?? 0), c1.misquoted + (c2?.misquoted ?? 0)),
+      ...markNote(sum(shown, 'untagged'), sum(shown, 'mismatched'), sum(shown, 'misquoted')),
       ...(failed ? [t('Gegenprüfung fehlgeschlagen: {reason}', { reason: failed })] : []),
       ...(noLine ? [noLine] : []),
+      ...(reviseNote ? [reviseNote] : []),
+      ...(turned ? [t('Endbericht weicht in der Richtung von Entwurf und Gegenprüfung ab')] : []),
       ...(final ? [] : [t('Keine gültige Bewertung erkannt – kein Eintrag im Entscheidungs-Buch')]),
       ...(company.note ? [company.note] : [])
     ]
     let bookEntry = false
     // Cut before the check, so a mark is never cut in half; the marks may add a little (book.ts allows 440).
-    const reasonCheck = final && check((final.reason ?? weighing(r2?.text ?? '', lang) ?? weighing(r1.text, lang) ?? '').slice(0, 400))
+    // After a revision, an earlier text gives the reason only when it argues for the final direction.
+    const sameWay = (l: { rating: Rating } | null | undefined) => !!final && !!l && directionOf(l.rating) === directionOf(final.rating)
+    const fallback = r3
+      ? (weighing(r3.text, lang) ?? (sameWay(r2?.line) ? weighing(r2!.text, lang) : null) ?? (sameWay(r1.line) ? (r1.line!.reason ?? weighing(r1.text, lang)) : null))
+      : (weighing(r2?.text ?? '', lang) ?? weighing(r1.text, lang))
+    const reasonCheck = final && check((final.reason ?? fallback ?? '').slice(0, 400))
     const reason = reasonCheck && reasonCheck.text.slice(0, 440)
     // The draft's risk only fits a counter-review that kept its direction.
     const riskText = final && (final.risk ?? (r1.line && directionOf(r1.line.rating) === directionOf(final.rating) ? r1.line.risk : null))
@@ -630,20 +681,27 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
       bookEntry = await book.add(entry).catch(() => false)
       if (!bookEntry) notes.push(t('Kein Eintrag im Entscheidungs-Buch (Speichern fehlgeschlagen)'))
     }
-    return done(asOf, sheet, a1, {
-      report: compose(c2 ? [c1.text, `## ${t('Gegenprüfung')}`, c2.text] : [c1.text], notes, sheet, company.table),
+    // The main text: the final report, else the draft (its counter-review is counted in `counter`).
+    const main = c3 ?? c1
+    return done(asOf, sheet, r3 ? a3! : a1, {
+      report: compose(c3 ? [c3.text] : c2 ? [c1.text, `## ${t('Gegenprüfung')}`, c2.text] : [c1.text], notes, sheet, company.table),
       // The reason and risk lines are not in the report text, so their marks are counted here.
       check: {
-        untagged: c1.untagged + (lineReason?.untagged ?? 0) + (riskCheck?.untagged ?? 0),
-        mismatched: c1.mismatched + (lineReason?.mismatched ?? 0) + (riskCheck?.mismatched ?? 0),
-        misquoted: c1.misquoted + (lineReason?.misquoted ?? 0) + (riskCheck?.misquoted ?? 0)
+        untagged: main.untagged + (lineReason?.untagged ?? 0) + (riskCheck?.untagged ?? 0),
+        mismatched: main.mismatched + (lineReason?.mismatched ?? 0) + (riskCheck?.mismatched ?? 0),
+        misquoted: main.misquoted + (lineReason?.misquoted ?? 0) + (riskCheck?.misquoted ?? 0)
       },
       tokens: {
-        in: a1.tokensIn + (a2?.tokensIn ?? 0) + lessonTokens.in + (fu?.tokens.in ?? 0),
-        out: a1.tokensOut + (a2?.tokensOut ?? 0) + lessonTokens.out + (fu?.tokens.out ?? 0)
+        in: a1.tokensIn + (a2?.tokensIn ?? 0) + (a3?.tokensIn ?? 0) + lessonTokens.in + (fu?.tokens.in ?? 0),
+        out: a1.tokensOut + (a2?.tokensOut ?? 0) + (a3?.tokensOut ?? 0) + lessonTokens.out + (fu?.tokens.out ?? 0)
       },
       raw: r1.text,
-      ...(final && { rating: { final: final.rating, draft: r1.line?.rating ?? null, horizon: final.horizon, reason: (lineReason && reason) || null, risk: riskLine }, ratingVersion: BOOK_VERSION }),
+      ...(c3 && c2 && { draftReport: c1.text, counterReport: c2.text, draftCheck: { untagged: c1.untagged, mismatched: c1.mismatched, misquoted: c1.misquoted } }),
+      ...(turned && { turned: true as const }),
+      ...(final && {
+        rating: { final: final.rating, draft: r1.line?.rating ?? null, ...(r3 && { counter: r2?.line?.rating ?? null }), horizon: final.horizon, reason: (lineReason && reason) || null, risk: riskLine },
+        ratingVersion: BOOK_VERSION
+      }),
       book: kind,
       bookEntry,
       counter: { untagged: c2?.untagged ?? 0, mismatched: c2?.mismatched ?? 0, ...((failed ?? noLine) && { failed: failed ?? noLine }) },
@@ -858,19 +916,24 @@ async function addCompany(s: FactSheet, first: Daily, bench: Daily | Gap, req: R
   const local = req.provider === 'ollama' || req.provider === 'lmstudio'
   const loaded = local ? await deps.contextLength(req.provider, req.model, req.serverUrl).catch(() => null) : null
   const context = loaded ?? req.localContext ?? LOCAL_CONTEXT.standard
-  // Both prompts are measured: write and counter-review each send the whole sheet; the draft is in the reserve.
+  // All three prompts are measured: write, counter-review and revision each send the whole sheet; draft and counter-review are in the reserve.
   // Both with the rules they get once the blocks and the description are in.
   const full: FactSheet = { ...s, about: { text: '', source: '', date: '' } }
-  const guide = Math.max(...[writeMessages(full, true), counterMessages(full, '', true, true)].map((m) => estimateTokens(m[0].content)))
+  const guide = Math.max(...[writeMessages(full, true), counterMessages(full, '', true, true), reviseMessages(full, '', '', true)].map((m) => estimateTokens(m[0].content)))
   const budget = deps.tokenBudget ?? contextBudget(req.provider, loaded, context, guide)
   // KandleOS never raises the context itself (memory, speed): the user is told where to.
   const reason = local ? t('gekürzt, damit es zum Modell passt – in LM Studio/Ollama beim Laden eine größere Kontextlänge wählen') : t('gekürzt, damit es zum Modell passt')
   let reasons: string[] | Gap | undefined
   let risks: SecRisks | Gap | undefined
+  // companyBlock leaves a finance firm without a market cap; its P/E and its places need one (asked once).
+  let financeCap: Promise<MarketCap | Gap> | undefined
+  const capFor = (): Promise<MarketCap | Gap> => (isFinance(f.sic) ? (financeCap ??= capOf(first, f, c.adr, s.asOf, deps)) : Promise.resolve(c.cap))
+  let figuresCap: MarketCap | Gap = c.cap
   // [part, gap name, fill, load]: load fetches what fill needs, only while the sheet still has room.
   const blocks: [string, string, (x: FactSheet) => void, (() => Promise<void>)?][] = [
     ['sec-balance', t('Bilanz-Check'), (x) => fillBalanceShort(x, f, c.cap, c.adr)],
     ['sec-valuation', t('Was der Kurs unterstellt'), (x) => fillImplied(x, f, c, req.asOf !== undefined, true)],
+    ['sec-figures', t('Kennzahlen'), (x) => fillKeyFigures(x, f, figuresCap, first, { adr: c.adr }), async () => void (figuresCap = await capFor())],
     ['sec-profile', t('Kurzporträt'), (x) => {
       fillProfile(x, f, { adr: c.adr, splitSince: false, short: true })
       fillMaster(x, c.name, c.master, s.asOf, { replay: req.asOf !== undefined, short: true })
@@ -888,7 +951,8 @@ async function addCompany(s: FactSheet, first: Daily, bench: Daily | Gap, req: R
       fits = addIfFits(s, budget, fill, what, reason)
     }
     else s.gaps.push({ what, reason })
-    if (s.facts.length > before) parts.push(part)
+    // The key figures belong to the fundamentals part of the book: no part of their own.
+    if (s.facts.length > before && part !== 'sec-figures') parts.push(part)
   }
   const similar = t('Ähnliche Firmen')
   let table: string | null = null
@@ -901,8 +965,7 @@ async function addCompany(s: FactSheet, first: Daily, bench: Daily | Gap, req: R
     })
     if (isGap(set)) s.gaps.push(set)
     else {
-      // The block above leaves a finance firm without a market cap; its places need one.
-      const cap = isFinance(f.sic) ? await capOf(first, f, c.adr, s.asOf, deps) : c.cap
+      const cap = await capFor()
       const before = s.facts.length
       fits = addIfFits(s, budget, (x) => fillPeers(x, f, figuresOf(f, cap, first), first, set, { adr: c.adr, replay: req.asOf !== undefined, short: true }), similar, reason)
       if (s.facts.length > before) {
@@ -987,6 +1050,7 @@ function weighing(text: string, lang: 'de' | 'en'): string | null {
 }
 
 const pastNote = (replay: boolean): string[] => (replay ? [t('Das Modell kann spätere Ereignisse kennen.')] : [])
+const sum = (checks: { untagged: number; mismatched: number; misquoted: number }[], k: 'untagged' | 'mismatched' | 'misquoted'): number => checks.reduce((n, c) => n + c[k], 0)
 const cutNote = (answers: ChatResult[]): string[] => (answers.some((a) => a.stop === 'length') ? [t('Bericht abgeschnitten (Längengrenze des Modells)')] : [])
 const markNote = (u: number, m: number, q: number): string[] => [
   ...(u || m ? [t('Markiert: {u} Zahlen ohne Kennung [?], {m} Zahlen, die nicht zum Faktenblatt passen [n≠].', { u, m })] : []),

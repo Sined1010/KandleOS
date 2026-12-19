@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { getLang, setLang, t } from '../i18n.ts'
-import { addFact, addIfFits, contextBudget, estimateTokens, newSheet, readingText, sheetBlock, sourceList } from './facts.ts'
+import { addFact, addIfFits, contextBudget, estimateTokens, fitsContext, newSheet, readingText, sheetBlock, sourceList } from './facts.ts'
 
 const base = { source: 'Binance', date: '2026-12-10' }
 
@@ -68,12 +68,25 @@ test('estimateTokens counts 3.5 characters per token, rounded up', () => {
 })
 
 test('contextBudget: the loaded length wins, else the setting; cloud models have a fixed length', () => {
-  assert.equal(contextBudget('lmstudio', 32000, 16000, 1000), 24000)
-  assert.equal(contextBudget('lmstudio', null, 16000, 1000), 8000)
+  // The reserve: draft and counter-review (3 000 each) for the revision, and its answer (4 000).
+  assert.equal(contextBudget('lmstudio', 32000, 16000, 1000), 21000)
+  assert.equal(contextBudget('lmstudio', null, 16000, 1000), 5000)
   assert.equal(contextBudget('ollama', null, 4000, 1000), 0)
-  assert.equal(contextBudget('anthropic', null, 16000, 1000), 32000)
+  assert.equal(contextBudget('anthropic', null, 16000, 1000), 29000)
   // A cloud model never asks the server, whatever came back.
-  assert.equal(contextBudget('openai', 8192, 16000, 1000), 32000)
+  assert.equal(contextBudget('openai', 8192, 16000, 1000), 29000)
+})
+
+test('fitsContext: all messages and the answer within the loaded length, else the setting; cloud models a fixed length', () => {
+  const of = (tokens: number) => [{ role: 'user' as const, content: 'x'.repeat(tokens * 3.5) }]
+  assert.equal(fitsContext('lmstudio', 32000, 16000, of(28000)), true)
+  assert.equal(fitsContext('lmstudio', 32000, 16000, of(28001)), false)
+  assert.equal(fitsContext('ollama', null, 16000, of(12000)), true)
+  assert.equal(fitsContext('ollama', null, 16000, of(12001)), false)
+  // Both messages count.
+  assert.equal(fitsContext('lmstudio', null, 16000, [...of(6000), ...of(6001)]), false)
+  assert.equal(fitsContext('anthropic', 8192, 4000, of(36000)), true)
+  assert.equal(fitsContext('anthropic', null, 4000, of(36001)), false)
 })
 
 test('addIfFits keeps a block that fits and leaves a gap for one that does not', () => {

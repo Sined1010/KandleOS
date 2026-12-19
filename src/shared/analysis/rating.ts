@@ -13,6 +13,8 @@ export interface RatingLine {
 export interface RatingResult {
   final: Rating
   draft: Rating | null
+  /** The counter-review's rating, when a final report followed it (stage 2-5); absent before. */
+  counter?: Rating | null
   horizon: Horizon | null
   reason: string | null
   risk: string | null

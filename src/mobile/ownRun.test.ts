@@ -148,19 +148,23 @@ test('a failure before any model call adds no token sentence; keepScreenOn error
 
 const DRAFT = 'Draft without figures.\n\nKANDLEOS-RATING: Hold; HORIZON: MEDIUM\nKANDLEOS-REASON: Trend weak.'
 const COUNTER = 'The case against.\n\nKANDLEOS-RATING: Underweight; HORIZON: SHORT\nKANDLEOS-REASON: The risks weigh more.'
+const FINAL = 'Final report.\n\nKANDLEOS-RATING: Underweight; HORIZON: SHORT\nKANDLEOS-REASON: The risks weigh more.'
 
 test('a rating on the phone is listed, waits in the outbox and adds its entry to the own live lines', async () => {
   const { o, steps, screen } = opts()
-  answers = [ok(DRAFT, 10, 20), ok(COUNTER, 30, 40)]
+  // Draft, counter-review and the final report, as on the PC.
+  answers = [ok(DRAFT, 10, 20), ok(COUNTER, 30, 40), ok(FINAL, 5, 6)]
   const a = await runOwn({ ...req, method: 'rating', followUp: false }, o, deps(o))
-  assert.equal(calls.length, 2)
+  assert.equal(calls.length, 3)
   assert.ok(calls.every((u) => u.startsWith('https://api.anthropic.com/')))
   assert.equal(a.rating?.final, 'Underweight')
+  assert.equal(a.rating?.counter, 'Underweight')
+  assert.equal(a.draftReport, 'Draft without figures.')
   assert.equal(a.bookEntry, true)
   assert.equal(a.appVersion, '0.0.0-test')
   assert.ok(!steps.includes('settle') && !steps.includes('lessons'))
   assert.ok(a.sheet.gaps.some((g) => /Nur mit dem PC möglich|Only possible with the PC/.test(g.reason)))
-  assert.deepEqual(o.used, { in: 40, out: 60 })
+  assert.deepEqual(o.used, { in: 45, out: 66 })
   assert.deepEqual(screen, [true, false])
   assert.deepEqual((await ownList(o.store, 'ETHUSDT')).map((x) => x.id), [a.id])
   const pending = await o.store.pending()

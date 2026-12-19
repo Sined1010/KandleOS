@@ -428,3 +428,29 @@ test("Finnhub's empty list is unknown when the SEC finds no insider filings of t
 test('a coin never gets insider facts', () => {
   assert.equal(insiderSheet(german(() => withInsider(noEvents, ins())), 'ETHUSDT').facts.length, 0)
 })
+
+test('fillRisk: two-year values only for the rating, named by their start when shorter, none when the year is not full', () => {
+  const labels = (n: number, twoYears: boolean) => {
+    const s = newSheet('rating', ['ETHUSDT'], asOf, 'en')
+    fillRisk(s, daily('ETHUSDT', wave(n)), daily('BTCUSDT', wave(n, 2)), noRate, noEvents, asOf, { twoYears })
+    return s.facts.map((f) => f.label)
+  }
+  setLang('en')
+  const full = labels(800, true)
+  for (const l of ['Largest drawdown in two years', 'Beta to BTCUSDT, two years', 'Correlation to BTCUSDT, two years']) assert.ok(full.includes(l), l)
+  assert.ok(full.includes('Largest drawdown in the year') && full.includes('Beta to BTCUSDT'))
+  assert.ok(!labels(800, false).some((l) => /two years|since/.test(l)))
+  const short = labels(500, true)
+  assert.ok(!short.some((l) => /two years/.test(l)))
+  assert.equal(short.filter((l) => /^(Largest drawdown|Beta to BTCUSDT|Correlation to BTCUSDT) since \d{4}-\d\d-\d\d$/.test(l)).length, 3)
+  // Under a year of prices the longer window would be the same: no second set.
+  assert.deepEqual(labels(300, true), labels(300, false))
+})
+
+test('fillRisk: a two-year value that cannot be computed is a gap, never left out', () => {
+  setLang('en')
+  const s = newSheet('rating', ['ETHUSDT'], asOf, 'en')
+  // An index that never moves: no beta, over one year or two.
+  fillRisk(s, daily('ETHUSDT', wave(800)), daily('BTCUSDT', Array.from({ length: 800 }, () => 100)), noRate, noEvents, asOf, { twoYears: true })
+  assert.ok(s.gaps.some((g) => g.what === 'Beta to BTCUSDT, two years'), JSON.stringify(s.gaps))
+})

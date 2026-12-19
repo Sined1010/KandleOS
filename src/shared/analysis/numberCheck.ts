@@ -28,6 +28,9 @@ export const ALLOWED: Record<MethodId, readonly number[]> = {
   filing: []
 }
 
+/** With bareOnly, the allowed figures that may still carry a unit: the VaR levels ("95 %") name the measure, they are no value. */
+export const ALLOWED_WITH_UNIT: Partial<Record<MethodId, readonly number[]>> = { rating: [95, 99] }
+
 /** A figure as written in the report's language: German 1.234,56, English 1,234.56; both minus signs. */
 export function parseNumber(token: string, lang: 'de' | 'en'): { value: number; decimals: number } | null {
   const neg = /^[-−]/.test(token)
@@ -156,12 +159,21 @@ const WRITTEN_UNIT = /^(?:Mrd|Mio|Milliarden?|Millionen?|(?:m|b|tr)illions?|bn|t
 const LATE_UNIT = /^(?:[kmb]|mn|mln|(?:B|Tr)illionen|Billiarden?|Hundert|hundred|Dutzend|dozen|Prozent|percent|bps?|Dollars?|Cents?|Euros?|Yen|pounds?|pence|Pfund|Franken|francs?|USD[CT]?|EUR|GBP|CHF|JPY|times|mal|fach|Zähler|Indexpunkten?)(?!\p{L})/iu
 // A currency before a figure, also of a range ("$8", "USD rund 8", "USD 5 bis 8"), but not "laut SEC 8 Personen".
 const CURRENCY_BEFORE = new RegExp(String.raw`(?:\p{Sc}|\b(?!SEC\b)(?:[A-Z]{3}|USD[CT]|FDUSD|GBp|US-Dollar|Dollar|Euro|Yen))(?:${GAP}|[*_:(]|(?:rund|etwa|knapp|about|around|nearly|roughly)(?!\p{L})|[\d.,]+${GAP}?(?:-|bis|to)(?!\p{L}))*$`, 'u')
+// A valuation multiple named right before a figure ("KGV über 30", "a P/E above 30"): the figure is that multiple.
+const MULTIPLE_BEFORE = /(?:KGV|KUV|KBV|P\/[EBS]|EV\/\p{L}+|Kurs-Gewinn-Verhältnis|price[- ]to[- ](?:earnings|sales|book)|multiples?|Multiples?|Vielfache[ns]?)[^\d.;:!?\n\[\]]{0,24}$/iu
+// A currency right before a figure; only real ones: CURRENCY_BEFORE takes any three capitals, and "RSI 30" is no price.
+const MONEY_BEFORE = /(?:\p{Sc}|\b(?:USD|EUR|GBP|CHF|JPY|US-Dollar|Dollar|Euro|Yen))\s?(?:(?:rund|etwa|knapp|about|around|nearly|roughly)\s)?$/u
 // A unit among the words between a figure and its late id.
 const hasUnit = (words: string): boolean =>
   !!UNIT.exec(words.replace(/^[\s*_]+/, ''))?.[0] || /[\p{Sc}%×‰]/u.test(words) || words.split(/[^\p{L}]+/u).some((w) => WRITTEN_UNIT.test(w) || LATE_UNIT.test(w))
 // The SEC's insider form, unless "4,2", "4-5 %" or "4 - 5 %" follows; what else makes the 4 a figure is checked with its unit.
 const FORM4 = new RegExp(String.raw`\bForm(?:ular)?${GAP}+4(?![.,:/-]?\d|\p{L}|${GAP}*-${GAP}*[\d.,]+${GAP}?(?:%|Prozent|percent|pct))[*_]{0,2}${GAP}*`, 'gu')
 const NUMBER = /[-−]?\d[\d.,]*\d|[-−]?\d/g
+/** A unit or currency on either side of a figure, or a multiple named before it ("$200", "5 Mrd.", "KGV über 30"). */
+const unitLike = (unit: string, before: string, after: string): boolean => {
+  const next = after.slice(unit.length).replace(/^[\s*_]+/, '')
+  return !!unit || MONEY_BEFORE.test(before) || WRITTEN_UNIT.test(next) || LATE_UNIT.test(next) || MULTIPLE_BEFORE.test(before)
+}
 
 /** The ids of a tag: "4, 6" and a short range "9-10" (a long one, "1-29", cites only its ends). */
 const idsOf = (tag: string): number[] =>
@@ -195,7 +207,10 @@ export function checkNumbers(
   lang: 'de' | 'en',
   allowed: readonly number[] = [],
   headlines: readonly string[] = [],
-  texts: readonly string[] = []
+  texts: readonly string[] = [],
+  // The rating's own thresholds ("über 5 %") must come from the sheet: an allowed figure counts only without a unit.
+  bareOnly = false,
+  withUnit: readonly number[] = []
 ): { text: string; untagged: number; mismatched: number; misquoted: number } {
   // Rules read `seen`; the marks go into the report itself.
   const seen = readable(report, lang)
@@ -306,7 +321,8 @@ export function checkNumbers(
     const before = seen.slice(Math.max(0, start - 40), start)
     const after = seen.slice(end)
     // Digits that belong to a name: SMA50, Q3, 8-K, 10-Q.
-    if (/[A-Za-zÄÖÜäöüß]$/.test(before) || /^-?[A-Za-zÄÖÜäöüß]/.test(after)) continue
+    // With bareOnly a multiple ("30x") is a figure, not a name.
+    if (/[A-Za-zÄÖÜäöüß]$/.test(before) || (/^-?[A-Za-zÄÖÜäöüß]/.test(after) && !(bareOnly && /^[x×](?![\p{L}\d])/u.test(after)))) continue
     // A numeric ticker with its exchange: 7203.T, 0700.HK, 600519.SS.
     if (/^\.[A-Z]{1,2}\b/.test(after)) continue
     if (PERIOD[lang].test(after)) continue
@@ -364,7 +380,7 @@ export function checkNumbers(
       continue
     }
     if (plain && totals.includes(parsed.value) && TOTAL_BEFORE.test(before) && TOTAL_AFTER.test(after)) continue
-    if (allowed.includes(parsed.value) && plain && !SCORE_NAME.test(before)) continue
+    if (allowed.includes(parsed.value) && plain && !SCORE_NAME.test(before) && (!bareOnly || !unitLike(unit, before, after) || withUnit.includes(parsed.value))) continue
     // A year on its own ("2050 USD" is a price).
     if ((!unit || YEAR_BEFORE.test(before)) && plain && token.length === 4 && parsed.value >= 1990 && parsed.value <= 2100) continue
     // A late id counts only for a figure with a unit or decimals, and only when its value fits: otherwise the figure

@@ -14,7 +14,7 @@ import type { Candidate } from '../data/sec/peers.ts'
 import { secRisks, type SecRisks } from '../data/sec/filing.ts'
 import type { Risk } from '../shared/sec/filingText.ts'
 import { SYMBOL_RE, symbolFolder } from '../shared/types.ts'
-import { checkRunRequest, checkSaved, companyBlock, FOLDER_ID_RE, inGroups, runAnalysis, settleDue, type NewAnalysis, type RunDeps, type RunRequest, type Step } from './analysisRun.ts'
+import { checkImported, checkRunRequest, checkSaved, companyBlock, FOLDER_ID_RE, inGroups, runAnalysis, settleDue, type NewAnalysis, type RunDeps, type RunRequest, type Step } from './analysisRun.ts'
 import { estimateTokens, newSheet } from '../shared/analysis/facts.ts'
 import type { Daily } from '../shared/analysis/asof.ts'
 import { BOOK_VERSION, type BookEntry, type BookKind } from '../shared/analysis/book.ts'
@@ -184,12 +184,13 @@ test('technical fetches no index, crypto risk asks no events, stock risk does', 
 const rating = { ...req, method: 'rating' }
 const line = (r: string, h = 'MEDIUM') => `KANDLEOS-RATING: ${r}; HORIZON: ${h}`
 // Answers by role: the counter-review, the lesson and the report each have their own system prompt.
-function answers(write: string, counter: string | Error, lesson: string | Error = 'The trend held, the risk was overrated.') {
+/** `revise`: the final report; by default the revision fails, which leaves the draft with the counter-review appended. */
+function answers(write: string, counter: string | Error, lesson: string | Error = 'The trend held, the risk was overrated.', revise: string | Error = new Error('no revision')) {
   const asked: ChatRequest[] = []
   const chat = async (r: ChatRequest): Promise<ChatResult> => {
     asked.push(r)
     const sys = r.messages[0].content
-    const a = sys.startsWith('You write a counter-review') ? counter : sys.startsWith('Write 2 to 4 sentences') ? lesson : write
+    const a = sys.startsWith('You write a counter-review') ? counter : sys.startsWith('Write 2 to 4 sentences') ? lesson : sys.startsWith('You write the final report') ? revise : write
     if (a instanceof Error) throw a
     return { text: a, stop: 'end', tokensIn: 1, tokensOut: 2 }
   }
@@ -243,7 +244,7 @@ test("rating makes one book entry with the counter's rating", async () => {
   const a = answers(DRAFT, COUNTER)
   const d = deps({ chat: a.chat })
   const r = await runAnalysis(rating, d)
-  assert.deepEqual(d.steps, ['data', 'settle', 'lessons', 'compute', 'fetch', 'write', 'counter', 'check'])
+  assert.deepEqual(d.steps, ['data', 'settle', 'lessons', 'compute', 'fetch', 'write', 'counter', 'revise', 'check'])
   // Without a reason line the book takes the weighing; the saved rating (the simple part) shows no reason.
   assert.deepEqual(r.rating, { final: 'Underweight', draft: 'Hold', horizon: 'SHORT', reason: null, risk: null })
   // The counter sees the draft's rating line; raw keeps the text without it.
@@ -369,10 +370,10 @@ test('a due entry is settled and gets a lesson before the sheet', async () => {
   assert.ok(a.asked.every((x) => x.maxTokens === 16000))
   // Lesson, report and counter-review: 1 in, 2 out each.
   assert.deepEqual(r.tokens, { in: 3, out: 6 })
-  // Nothing is due any more: a second run asks no lesson.
+  // Nothing is due any more: a second run asks no lesson (draft, counter-review, revision).
   const before = a.asked.length
   await runAnalysis(rating, d)
-  assert.equal(a.asked.length - before, 2)
+  assert.equal(a.asked.length - before, 3)
 })
 
 const RISK = 'KANDLEOS-RISK: Ein Rückschlag ist möglich.'
@@ -1052,8 +1053,8 @@ test('a replay rating reads live lessons up to the cut-off and writes none', asy
   const text = r.sheet.notes.join('\n')
   assert.match(text, /Lesson 2026-08-01_1/)
   assert.doesNotMatch(text, /Lesson 2026-11-20_2/)
-  // Only the report and the counter-review were asked: no lesson call.
-  assert.equal(a.asked.length, 2)
+  // Only the report, the counter-review and the revision were asked: no lesson call.
+  assert.equal(a.asked.length, 3)
   assert.deepEqual((await live.read('ETHUSDT')).lessons, before)
 })
 
@@ -1118,9 +1119,9 @@ test('writesBook false neither settles nor asks for lessons, but shows existing 
   calls.length = 0
   const r = await runAnalysis(rating, d2)
   assert.deepEqual(calls, [])
-  assert.deepEqual(d.steps, ['data', 'compute', 'fetch', 'write', 'counter', 'check'])
-  // Report and counter-review only: no lesson call.
-  assert.equal(a.asked.length, 2)
+  assert.deepEqual(d.steps, ['data', 'compute', 'fetch', 'write', 'counter', 'revise', 'check'])
+  // Report, counter-review and revision only: no lesson call.
+  assert.equal(a.asked.length, 3)
   assert.ok(r.sheet.notes.some((n) => n.includes('Seen lesson.')))
 })
 
@@ -1327,6 +1328,7 @@ const entryOf = async (d: ReturnType<typeof deps>, kind: BookKind = 'live') => (
 const SHORT_GAP = t('gekürzt, damit es zum Modell passt')
 const BALANCE = t('Bilanz-Check')
 const VALUATION = t('Was der Kurs unterstellt')
+const FIGURES = t('Kennzahlen')
 const PROFILE = t('Kurzporträt')
 const QUARTER = t('Quartals-Rückblick')
 const FILING = t('Risiken im Jahresbericht')
@@ -1390,7 +1392,8 @@ test('companyData: false only in the test book, and then no company data', async
   assert.throws(() => checkRunRequest({ ...msftRating, book: 'live', companyData: false }), /Ungültige Anfrage|Invalid analysis request/)
   assert.throws(() => checkRunRequest({ ...msftRating, book: 'test', companyData: true }), /Ungültige Anfrage|Invalid analysis request/)
   let asked = 0
-  const d = usDeps({ company: async () => (asked++, msft()), contextLength: async () => (asked++, 64000) })
+  // The context length is asked for the revision only.
+  const d = usDeps({ company: async () => (asked++, msft()), contextLength: async () => 64000 })
   const r = await runAnalysis({ ...msftRating, book: 'test', companyData: false }, d)
   assert.equal(asked, 0)
   assert.equal(secFacts(r).length, 0)
@@ -1398,7 +1401,7 @@ test('companyData: false only in the test book, and then no company data', async
 })
 
 test('a small budget drops from the end: the description, the similar companies, the risks, the quarterly review, the portrait, what the price implies; one gap each', async () => {
-  const order = [BALANCE, VALUATION, PROFILE, QUARTER, FILING, PEERS, ABOUT]
+  const order = [BALANCE, VALUATION, FIGURES, PROFILE, QUARTER, FILING, PEERS, ABOUT]
   let risks = 0
   const cutOf = (r: NewAnalysis) => r.sheet.gaps.filter((g) => g.reason.startsWith(SHORT_GAP)).map((g) => g.what)
   let asked = 0
@@ -1434,7 +1437,7 @@ test('a local model loaded with 8 000 tokens cuts with a hint on the context len
   const r = await runAnalysis({ ...msftRating, serverUrl: 'http://localhost:1234' }, small)
   assert.deepEqual(seen, [['lmstudio', 'qwen/qwen3-30b-a3b', 'http://localhost:1234']])
   const cut = r.sheet.gaps.filter((g) => g.reason.startsWith(SHORT_GAP))
-  assert.deepEqual(cut.map((g) => g.what), [BALANCE, VALUATION, PROFILE, QUARTER, FILING, PEERS, ABOUT])
+  assert.deepEqual(cut.map((g) => g.what), [BALANCE, VALUATION, FIGURES, PROFILE, QUARTER, FILING, PEERS, ABOUT])
   assert.ok(cut.every((g) => g.reason.includes('LM Studio/Ollama')), cut[0]?.reason)
   assert.ok(!(await entryOf(small)).basis.parts.includes('fundamentals'))
   const big = await runAnalysis(msftRating, usDeps())
@@ -1443,7 +1446,7 @@ test('a local model loaded with 8 000 tokens cuts with a hint on the context len
   const unknown = await runAnalysis({ ...msftRating, localContext: 64000 }, usDeps({ contextLength: async () => null }))
   assert.ok(!unknown.sheet.gaps.some((g) => g.reason.startsWith(SHORT_GAP)))
   const failing = await runAnalysis({ ...msftRating, localContext: 4000 }, usDeps({ contextLength: async () => { throw new Error('down') } }))
-  assert.equal(failing.sheet.gaps.filter((g) => g.reason.startsWith(SHORT_GAP)).length, 7)
+  assert.equal(failing.sheet.gaps.filter((g) => g.reason.startsWith(SHORT_GAP)).length, 8)
 })
 
 test('the room for the sheet counts the rules about places, which the prompt gets only with them', async () => {
@@ -1463,7 +1466,7 @@ test('the room for the sheet counts the rules about places, which the prompt get
 test('a cloud model gets the cut gap without the local hint', async () => {
   const r = await runAnalysis({ ...msftRating, provider: 'anthropic', model: 'claude-sonnet-5' }, usDeps({ tokenBudget: 0 }))
   const cut = r.sheet.gaps.filter((g) => g.reason.startsWith(SHORT_GAP))
-  assert.deepEqual(cut.map((g) => g.what), [BALANCE, VALUATION, PROFILE, QUARTER, FILING, PEERS, ABOUT])
+  assert.deepEqual(cut.map((g) => g.what), [BALANCE, VALUATION, FIGURES, PROFILE, QUARTER, FILING, PEERS, ABOUT])
   assert.ok(cut.every((g) => g.reason === SHORT_GAP))
 })
 
@@ -1474,7 +1477,7 @@ test('checkRunRequest takes a local context length of 4 000 to 262 144 only', ()
 
 test('a coin rating is as before: no company data asked, the same parts', async () => {
   let asked = 0
-  const d = deps({ chat: answers(DRAFT, COUNTER).chat, company: async () => (asked++, msft()), contextLength: async () => (asked++, 64000) })
+  const d = deps({ chat: answers(DRAFT, COUNTER).chat, company: async () => (asked++, msft()), contextLength: async () => 64000 })
   const r = await runAnalysis({ ...rating, symbols: ['BTCUSDT'] }, d)
   assert.equal(asked, 0)
   assert.equal(secFacts(r).length, 0)
@@ -2497,7 +2500,7 @@ test('no digit in the new notes and gaps; the counter-review reads the insiders 
       const gaps = r.sheet.gaps.filter((g) => !old.has(g.what + g.reason))
       assert.deepEqual([notes.length, gaps.length], [3, 3], lang)
       for (const x of [...notes, ...gaps.flatMap((g) => [g.what, g.reason])]) assert.doesNotMatch(x, /\d/)
-      assert.deepEqual(asked.map((m) => m.messages[0].content.includes(INSIDER_READING.replace('{people}', lang === 'de' ? '8 Personen [5] haben verkauft' : '8 people [5] sold'))), [true, true])
+      assert.deepEqual(asked.map((m) => m.messages[0].content.includes(INSIDER_READING.replace('{people}', lang === 'de' ? '8 Personen [5] haben verkauft' : '8 people [5] sold'))), [true, true, true])
     }
   } finally {
     setLang(before)
@@ -2724,10 +2727,12 @@ test('rating takes the risk changes in short form', async () => {
   const r = await runAnalysis(msftRating, d)
   assert.deepEqual((await entryOf(d)).basis.parts.slice(-4), ['sec-quarter', 'sec-filing', 'sec-peers', 'description'])
   assert.deepEqual(asked, [['MSFT', '0001193125-26-400000', NOW / 1000], ['MSFT', NOW / 1000]])
-  // Short: the quarter's reasons and the new and dropped headings, no risk text; at most two excerpts from the blocks.
-  assert.deepEqual(r.sheet.reading!.map((x) => x.title), [REASONS, t('Risiken im Jahresbericht: neu und gestrichen')])
+  // Short: the quarter's reasons, the new and dropped headings, and the main risks with their first sentences.
+  assert.deepEqual(r.sheet.reading!.map((x) => x.title), [REASONS, t('Risiken im Jahresbericht: neu und gestrichen'), t('Wichtigste Risiken (Kernsätze)')])
   const heads = r.sheet.reading![1].text
   assert.ok(heads.includes('Tariffs may raise our costs') && heads.includes('Key staff may leave us') && !heads.includes('import duties'), heads)
+  // The new risk leads, with its text.
+  assert.match(r.sheet.reading![2].text, /^R\d+\. Tariffs may raise our costs: .*import duties/)
   assert.ok(has(r, FILING) && has(r, t('davon neu')))
   assert.match(writeMessages(r.sheet)[0].content, /mention new risks only as named in the excerpt/)
   assert.ok(checkSaved(JSON.parse(JSON.stringify(r))))
@@ -2806,4 +2811,123 @@ test('a misquote is counted and named in the summary', async () => {
   assert.deepEqual(r.check, { untagged: 0, mismatched: 0, misquoted: 1 })
   assert.ok(r.report.includes('„Key staff may never leave us“ [z≠]') && !r.report.includes('costs“ [z≠]'), r.report)
   assert.ok(r.report.includes(`> ${MISQUOTED(1)}`), r.report)
+})
+
+const FINAL = `Final report.\n\n${line('Hold', 'LONG')}\nKANDLEOS-REASON: Gut.\nKANDLEOS-RISK: Ein Einbruch.`
+const isRevise = (x: ChatRequest) => x.messages[0].content.startsWith('You write the final report')
+
+test('revision: the final report replaces draft and counter-review, which are kept apart', async () => {
+  const a = answers(DRAFT, COUNTER, undefined, FINAL)
+  const d = deps({ chat: a.chat })
+  const r = await runAnalysis(rating, d)
+  assert.deepEqual(d.steps, ['data', 'settle', 'lessons', 'compute', 'fetch', 'write', 'counter', 'revise', 'check'])
+  assert.match(r.report, /^Final report\./)
+  assert.doesNotMatch(r.report, /## (Gegenprüfung|Counter-review)|Draft without figures|The case against/)
+  assert.equal(r.draftReport, 'Draft without figures.')
+  assert.match(r.counterReport ?? '', /^The case against\./)
+  assert.deepEqual(r.rating, { final: 'Hold', draft: 'Hold', counter: 'Underweight', horizon: 'LONG', reason: 'Gut.', risk: 'Ein Einbruch.' })
+  assert.equal(r.turned, undefined)
+  // The revision sees sheet, draft and counter-review in one user turn.
+  const ask = a.asked.find(isRevise)!
+  assert.equal(ask.messages.length, 2)
+  assert.ok(ask.messages[1].content.includes('Draft without figures.') && ask.messages[1].content.includes('The case against.'))
+  // Draft, counter-review, revision: 1 in, 2 out each.
+  assert.deepEqual(r.tokens, { in: 3, out: 6 })
+  const e = (await d.book('live').read()).entries[0]
+  assert.deepEqual([e.rating, e.draft, e.horizon, e.reason], ['Hold', 'Hold', 'LONG', 'Gut.'])
+})
+
+test('revision without a rating line: the draft with the counter-review, its rating, and a note', async () => {
+  const r = await runAnalysis(rating, deps({ chat: answers(DRAFT, COUNTER, undefined, 'Final report without a line.').chat }))
+  assert.match(r.report, /^Draft without figures\.\n\n## (Gegenprüfung|Counter-review)\n\nThe case against\./)
+  assert.match(r.report, /(Überarbeitung fehlgeschlagen|Revision failed)/)
+  assert.equal(r.rating?.final, 'Underweight')
+  assert.equal(r.draftReport, undefined)
+  const thrown = await runAnalysis(rating, deps({ chat: answers(DRAFT, COUNTER).chat }))
+  assert.match(thrown.report, /(Überarbeitung fehlgeschlagen|Revision failed): no revision/)
+  assert.equal(thrown.rating?.final, 'Underweight')
+})
+
+test('a failed counter-review asks no revision', async () => {
+  const a = answers(DRAFT, new Error('HTTP 500'), undefined, FINAL)
+  const d = deps({ chat: a.chat })
+  const r = await runAnalysis(rating, d)
+  assert.ok(!d.steps.includes('revise'))
+  assert.ok(!a.asked.some(isRevise))
+  assert.equal(r.rating?.final, 'Hold')
+})
+
+test('a revision that does not fit a small local context is skipped with a note, never cut', async () => {
+  const long = `${'Langer Entwurf ohne Zahlen. '.repeat(2200)}\n${line('Hold')}`
+  const a = answers(long, COUNTER, undefined, FINAL)
+  const d = deps({ chat: a.chat, contextLength: async () => null })
+  const r = await runAnalysis({ ...rating, localContext: 16000 }, d)
+  assert.ok(!a.asked.some(isRevise))
+  assert.ok(!d.steps.includes('revise'))
+  assert.match(r.report, /(Überarbeitung übersprungen|Revision skipped)/)
+  assert.equal(r.rating?.final, 'Underweight')
+  // With room it runs.
+  const big = answers(long, COUNTER, undefined, FINAL)
+  await runAnalysis({ ...rating, localContext: 64000 }, deps({ chat: big.chat, contextLength: async () => null }))
+  assert.ok(big.asked.some(isRevise))
+})
+
+test('a final report against both draft and counter-review is marked as turned', async () => {
+  const hold = `Draft.\n${line('Hold')}`
+  const r = await runAnalysis(rating, deps({ chat: answers(hold, `Counter.\n${line('Hold')}`, undefined, `Final.\n${line('Buy')}`).chat }))
+  assert.equal(r.turned, true)
+  assert.match(r.report, /(Endbericht weicht in der Richtung von Entwurf und Gegenprüfung ab|direction)/)
+  const same = await runAnalysis(rating, deps({ chat: answers(hold, `Counter.\n${line('Buy')}`, undefined, `Final.\n${line('Overweight')}`).chat }))
+  assert.equal(same.turned, undefined)
+})
+
+test('the check counts the final report; the draft keeps its own count', async () => {
+  const r = await runAnalysis(rating, deps({ chat: answers(`There were 777 reasons.\n${line('Hold')}`, COUNTER, undefined, FINAL).chat }))
+  assert.equal(r.check.untagged, 0)
+  assert.deepEqual(r.draftCheck, { untagged: 1, mismatched: 0, misquoted: 0 })
+  assert.match(r.draftReport ?? '', /777 \[\?\]/)
+  assert.doesNotMatch(r.report, /777/)
+})
+
+test('a saved rating with a final report passes; broken new fields are refused, old files without them still pass', async () => {
+  const fresh = JSON.parse(JSON.stringify(await runAnalysis(rating, deps({ chat: answers(DRAFT, COUNTER, undefined, FINAL).chat })))) as NewAnalysis
+  assert.ok(fresh.draftReport && fresh.counterReport && fresh.rating?.counter)
+  assert.ok(checkSaved(fresh) && checkImported(fresh))
+  // Before stage 2-5: no draft, no counter rating.
+  const old = JSON.parse(JSON.stringify(await runAnalysis(rating, deps({ chat: answers(DRAFT, COUNTER).chat })))) as NewAnalysis
+  assert.equal(old.draftReport, undefined)
+  assert.ok(checkSaved(old) && checkImported(old))
+  const bad: [string, Record<string, unknown>][] = [
+    ['draftReport', { draftReport: 5 }],
+    ['counterReport', { counterReport: { text: 'x' } }],
+    ['draftCheck', { draftCheck: { untagged: -1, mismatched: 0, misquoted: 0 } }],
+    ['draftCheck', { draftCheck: { untagged: 1.5, mismatched: 0, misquoted: 0 } }],
+    ['draftCheck', { draftCheck: { untagged: 0, mismatched: 0 } }],
+    ['turned', { turned: 'yes' }],
+    ['rating.counter', { rating: { ...fresh.rating, counter: 'Moon' } }]
+  ]
+  for (const [what, over] of bad) assert.equal(checkSaved({ ...fresh, ...over }), null, what)
+  assert.ok(checkSaved({ ...fresh, rating: { ...fresh.rating, counter: null } }))
+})
+
+test('a revision cut at the length limit without its line: the note speaks of the shown texts only', async () => {
+  const chat = (draftStop: ChatResult['stop']) => async (r: ChatRequest): Promise<ChatResult> => {
+    const sys = r.messages[0].content
+    const [text, stop]: [string, ChatResult['stop']] = sys.startsWith('You write a counter-review') ? [COUNTER, 'end'] : sys.startsWith('You write the final report') ? ['Final report cut', 'length'] : [DRAFT, draftStop]
+    return { text, stop, tokensIn: 1, tokensOut: 2 }
+  }
+  const CUT = /Bericht abgeschnitten|Report cut off/
+  const r = await runAnalysis(rating, deps({ chat: chat('end') }))
+  assert.match(r.report, /Draft without figures/)
+  assert.doesNotMatch(r.report, CUT)
+  assert.equal(r.stop, 'end')
+  assert.match((await runAnalysis(rating, deps({ chat: chat('length') }))).report, CUT)
+})
+
+test("a final report without a reason line takes no reason that argues for another direction", async () => {
+  // Draft Hold with its reason, counter Underweight with its weighing, final Hold without a reason line.
+  const d = deps({ chat: answers(DRAFT, COUNTER, undefined, `Final report.\n\n${line('Hold')}`).chat })
+  const r = await runAnalysis(rating, d)
+  assert.equal(r.rating?.final, 'Hold')
+  assert.equal((await d.book('live').read()).entries[0].reason, 'Trend weak.')
 })

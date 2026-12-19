@@ -121,13 +121,21 @@ export const estimateTokens = (text: string): number => Math.ceil(text.length / 
 
 /** Cloud models have far more; at this size nothing of a rating is cut for them. */
 const CLOUD_CONTEXT = 40000
-/** 3 000 for the draft in the counter-review + 4 000 for the answer: a local model's question and answer share its context. */
-const REPLY_RESERVE = 7000
+/** 3 000 each for the draft and the counter-review in the revision + 4 000 for the answer: a local model's question and answer share its context. */
+const REPLY_RESERVE = 10000
+const ANSWER_RESERVE = 4000
+
+const contextOf = (provider: ProviderId, loaded: number | null, setting: number): number =>
+  provider === 'ollama' || provider === 'lmstudio' ? (loaded ?? setting) : CLOUD_CONTEXT
 
 /** Tokens left for the fact sheet: the loaded length of a local model (else the setting), minus guide and reserve. */
 export function contextBudget(provider: ProviderId, loaded: number | null, setting: number, guideTokens: number): number {
-  const local = provider === 'ollama' || provider === 'lmstudio'
-  return Math.max(0, (local ? (loaded ?? setting) : CLOUD_CONTEXT) - guideTokens - REPLY_RESERVE)
+  return Math.max(0, contextOf(provider, loaded, setting) - guideTokens - REPLY_RESERVE)
+}
+
+/** Whether these messages and an answer fit the model's context; what does not is never sent (a server may cut it silently). */
+export function fitsContext(provider: ProviderId, loaded: number | null, setting: number, messages: { content: string }[]): boolean {
+  return messages.reduce((n, m) => n + estimateTokens(m.content), 0) + ANSWER_RESERVE <= contextOf(provider, loaded, setting)
 }
 
 /**

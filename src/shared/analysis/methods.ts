@@ -50,19 +50,20 @@ export function withInsider(ev: Events, sec: SecInsider | Gap | null): Events {
 const dayOf = (d: Daily, time: number): string => wall(time, d.timeZone ?? 'UTC').date
 
 /**
- * The candles of the last year by the calendar, as the 1-year return counts it: from the last close on or before the
- * same day a year earlier (a fixed count of sessions falls short where an exchange trades more days, as Xetra).
+ * The candles of the last years by the calendar, as the 1-year return counts it: from the last close on or before the
+ * same day that many years earlier (a fixed count of sessions falls short where an exchange trades more days, as Xetra).
  * `full`: the prices reach back that far.
  */
-export function lastYear(d: Daily): { candles: Candle[]; full: boolean } {
+export function lastYears(d: Daily, years: number): { candles: Candle[]; full: boolean } {
   const c = d.candles
   if (!c.length) return { candles: [], full: false }
   const [y, m, day] = dayOf(d, c[c.length - 1].time).split('-').map(Number)
-  const lastDay = new Date(Date.UTC(y - 1, m, 0)).getUTCDate()
-  const start = new Date(Date.UTC(y - 1, m - 1, Math.min(day, lastDay))).toISOString().slice(0, 10)
+  const lastDay = new Date(Date.UTC(y - years, m, 0)).getUTCDate()
+  const start = new Date(Date.UTC(y - years, m - 1, Math.min(day, lastDay))).toISOString().slice(0, 10)
   const base = c.findLastIndex((x) => dayOf(d, x.time) <= start)
   return { candles: c.slice(Math.max(base, 0)), full: base >= 0 }
 }
+export const lastYear = (d: Daily): { candles: Candle[]; full: boolean } => lastYears(d, 1)
 export const yearSeries = (d: Daily): PriceSeries => toPriceSeries({ ...d, candles: lastYear(d).candles })
 const lastOf = (values: number[]): number => values[values.length - 1]
 
@@ -221,7 +222,7 @@ function fillInsider(s: FactSheet, i: SecInsider, date: string): void {
   if (i.foreign) s.notes.push(t('Bei Auslandsfirmen melden oft nicht alle Insider an die SEC.'))
 }
 
-export function fillRisk(s: FactSheet, d: Daily, bench: Daily | Gap, rates: Rates | Gap, ev: Events, asOf: number): void {
+export function fillRisk(s: FactSheet, d: Daily, bench: Daily | Gap, rates: Rates | Gap, ev: Events, asOf: number, o: { twoYears?: boolean } = {}): void {
   const rf = shortRate(rates)
   const series = yearSeries(d)
   const rate = isGap(rf) ? 0 : rf.pct
@@ -274,6 +275,8 @@ export function fillRisk(s: FactSheet, d: Daily, bench: Daily | Gap, rates: Rate
       s.notes.push(...notesOf(rel.notes))
     }
   }
+  // Only on a full year: a shorter history would give the same window twice.
+  if (o.twoYears && full) fillTwoYears(s, d, bench, rate)
 
   const day = asOfDay(asOf, d.timeZone)
   const since = (days: number) => asOfDay(asOf - days * 86400, d.timeZone)
@@ -293,6 +296,32 @@ export function fillRisk(s: FactSheet, d: Daily, bench: Daily | Gap, rates: Rate
   if (!isCrypto(d.symbol) && !ev.news.length && !ev.missing?.includes('news')) s.notes.push(t('Keine Schlagzeilen in den 30 Tagen vor dem Stichtag'))
   s.gaps.push(...ev.gaps)
   adjustNote(s, d)
+}
+
+/** Drawdown, beta and correlation over two years (the rating's longer view); a shorter history is named by its start. */
+function fillTwoYears(s: FactSheet, d: Daily, bench: Daily | Gap, rate: number): void {
+  const two = lastYears(d, 2)
+  const series = toPriceSeries({ ...d, candles: two.candles })
+  const r = riskOf(series, rate)
+  const what = two.full ? t('Größter Rückgang in zwei Jahren') : t('Größter Rückgang seit {date}', { date: dayOf(d, two.candles[0].time) })
+  if ('error' in r) { s.gaps.push({ what, reason: reasonOf(r.error) }); return }
+  const at = { source: d.source, date: r.to }
+  const start = { date: r.from }
+  const dd = r.max_drawdown
+  if (dd) {
+    addFact(s, { label: two.full ? t('Größter Rückgang in zwei Jahren') : t('Größter Rückgang seit {date}', start), value: dd.depth_pct, unit: 'pct', ...at })
+    s.notes.push(
+      dd.recovered
+        ? t('Größter Rückgang im längeren Fenster vom Hoch am {peak} bis zum Tief am {trough}, wieder erreicht am {back}', { peak: dd.peak, trough: dd.trough, back: dd.recovered })
+        : t('Größter Rückgang im längeren Fenster vom Hoch am {peak} bis zum Tief am {trough}, bis zum Stichtag nicht wieder erreicht', { peak: dd.peak, trough: dd.trough })
+    )
+  }
+  if (isGap(bench)) return
+  const rel = relativeOf(series, toPriceSeries({ ...bench, candles: lastYears(bench, 2).candles }), rate)
+  const b = { bench: bench.symbol, ...start }
+  if ('error' in rel) { s.gaps.push({ what: two.full ? t('Beta zu {bench}, zwei Jahre', b) : t('Beta zu {bench} seit {date}', b), reason: reasonOf(rel.error) }); return }
+  addFact(s, { label: two.full ? t('Beta zu {bench}, zwei Jahre', b) : t('Beta zu {bench} seit {date}', b), value: rel.beta, unit: 'ratio', ...at })
+  addFact(s, { label: two.full ? t('Korrelation zu {bench}, zwei Jahre', b) : t('Korrelation zu {bench} seit {date}', b), value: rel.correlation, unit: 'ratio', ...at })
 }
 
 export const WINDOWS: [string, () => string][] = [

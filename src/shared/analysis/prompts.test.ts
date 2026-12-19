@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { addFact, newSheet } from './facts.ts'
 import { INSIDER_SOURCE } from './methods.ts'
-import { COMPANY_READING, counterMessages, followUpMessages, INSIDER_READING, methodGuide, WEIGHING, writeMessages } from './prompts.ts'
+import { COMPANY_READING, CORE_RISKS, counterMessages, followUpMessages, INSIDER_READING, KEY_FIGURES, LESS_DETAIL, methodGuide, reviseMessages, TRIGGERS, VERDICT_FIRST, WEIGHING, writeMessages } from './prompts.ts'
 
 test('each method has its own guide', () => {
   assert.notEqual(methodGuide('technical'), methodGuide('risk'))
@@ -227,4 +227,30 @@ test('the risks guide: in order, no judging of a risk, quotes word for word, ris
   assert.match(g, /Quote only word for word and in English; translate outside the quotation marks\./)
   assert.match(g, /Name a risk by its number \(R3\) when you refer to it\./)
   assert.match(methodGuide('rating'), /When the sheet has the risk-factor changes, mention new risks only as named in the excerpt\./)
+})
+
+test('the rating guide: verdict first, what would change it, key figures, core risks, less detail; the counter-review keeps its own rules', () => {
+  const s = newSheet('rating', ['AAPL'], 0, 'en')
+  const write = writeMessages(s)[0].content
+  for (const rule of [VERDICT_FIRST, TRIGGERS, KEY_FIGURES, CORE_RISKS, LESS_DETAIL]) assert.ok(write.includes(rule), rule)
+  const counter = counterMessages(s, 'draft')[0].content
+  for (const rule of [VERDICT_FIRST, TRIGGERS]) assert.ok(!counter.includes(rule), rule)
+  for (const m of ['technical', 'risk', 'compare', 'scenarios', 'thesis'] as const)
+    for (const rule of [VERDICT_FIRST, TRIGGERS, KEY_FIGURES, CORE_RISKS, LESS_DETAIL]) assert.ok(!methodGuide(m).includes(rule), `${m}: ${rule}`)
+  assert.match(TRIGGERS, /no price target/)
+  assert.match(VERDICT_FIRST, /no rating word/)
+})
+
+test('reviseMessages: one system and one user turn with sheet, draft and counter-review; the rating rules and the revision rules', () => {
+  const s = newSheet('rating', ['AAPL'], 0, 'de')
+  addFact(s, { label: 'RSI 14', value: 63.2, unit: 'ratio', digits: 1, source: 'Binance', date: '2026-12-10' })
+  const m = reviseMessages(s, 'DRAFT-TEXT', 'COUNTER-TEXT')
+  assert.deepEqual(m.map((x) => x.role), ['system', 'user'])
+  const [system, user] = m.map((x) => x.content)
+  assert.match(system, /final report/)
+  assert.match(system, /German/)
+  for (const rule of [VERDICT_FIRST, TRIGGERS, 'KANDLEOS-RATING', 'From the company figures compute nothing']) assert.ok(system.includes(rule), rule)
+  assert.match(system, /never quote the draft or the counter-review/)
+  assert.ok(user.includes('RSI 14') && user.indexOf('DRAFT-TEXT') < user.indexOf('COUNTER-TEXT'), user)
+  assert.ok(user.indexOf('RSI 14') < user.indexOf('DRAFT-TEXT'))
 })

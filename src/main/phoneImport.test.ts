@@ -256,3 +256,14 @@ test('importBatch and merge take a rating with the part sec-peers', async () => 
   await other.merge(text, 'test')
   assert.deepEqual((await other.read()).entries, [e])
 })
+
+test('checkPhoneRun takes a rating with a final report and refuses a broken counter rating', () => {
+  const rated = (rating: Record<string, unknown>, over: Record<string, unknown> = {}) =>
+    run('2026-01-01_9', { method: 'rating', sheet: { method: 'rating', lang: 'de', notes: [], facts: [], gaps: [] }, rating, ...over })
+  const ok = { final: 'Hold', draft: 'Buy', counter: 'Underweight', horizon: 'MEDIUM', reason: null, risk: null }
+  const parts = { draftReport: 'd', counterReport: 'c', draftCheck: { untagged: 0, mismatched: 0, misquoted: 0 }, turned: true }
+  assert.ok(checkPhoneRun(rated(ok, parts)))
+  assert.ok(checkPhoneRun(rated({ ...ok, counter: undefined })))
+  assert.equal(checkPhoneRun(rated({ ...ok, counter: 'Moon' }, parts)), null)
+  assert.equal(checkPhoneRun(rated(ok, { ...parts, draftCheck: { untagged: -1, mismatched: 0, misquoted: 0 } })), null)
+})
