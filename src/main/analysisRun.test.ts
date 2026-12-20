@@ -2593,10 +2593,12 @@ test('rating takes the quarter in short form', async () => {
   const r = await runAnalysis(msftRating, d)
   assert.deepEqual((await entryOf(d)).basis.parts.slice(-5), ['sec-profile', 'sec-quarter', 'sec-filing', 'sec-peers', 'description'])
   const quarter = r.sheet.facts.filter((f) => f.source === quarterSource('10-Q', '2026-10-28'))
-  // Short: changes only, no amount of a single quarter; at most five facts.
-  assert.ok(quarter.length >= 1 && quarter.length <= 5, JSON.stringify(quarter))
+  // Short: revenue and earnings per share with both quarters, margins and cash flow as changes; at most nine facts.
+  assert.ok(quarter.length >= 1 && quarter.length <= 9, JSON.stringify(quarter))
   assert.ok(has(r, QUARTER_REVENUE))
-  assert.ok(!has(r, `${t('{label} (Mrd. {currency})', { label: t('Umsatz'), currency: 'USD' })}, ${t('letztes Quartal')}`))
+  const revenue = t('{label} (Mrd. {currency})', { label: t('Umsatz'), currency: 'USD' })
+  assert.ok(has(r, `${revenue}, ${t('letztes Quartal')}`) && has(r, `${revenue}, ${t('Vorjahresquartal')}`))
+  assert.ok(!r.sheet.facts.some((f) => f.label.startsWith(t('Freier Cashflow')) && f.label.endsWith(t('letztes Quartal'))))
   // Between the portrait and the places.
   const at = r.sheet.facts.findIndex((f) => f.label === QUARTER_REVENUE)
   assert.ok(r.sheet.facts.findIndex((f) => f.label.startsWith(t('Nettomarge'))) < at && at < r.sheet.facts.findIndex((f) => f.total), String(at))

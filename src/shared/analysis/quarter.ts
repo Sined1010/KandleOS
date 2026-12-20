@@ -1,5 +1,6 @@
 // Quarterly review (Quartals-Rückblick): the newest quarter against the same quarter a year earlier, from the SEC figures
-// of `quarterOf`. Long for the single method, short (at most five facts) for the rating.
+// of `quarterOf`. Long for the single method, short (at most nine facts) for the rating:
+// revenue and earnings per share keep both quarters there, so the base of a change stays visible.
 import { t } from '../i18n.ts'
 import { isFinance, type Fundamentals } from '../sec/normalize.ts'
 import type { QConcept, QValue, Quarter } from '../sec/quarter.ts'
@@ -77,14 +78,14 @@ export function fillQuarter(s: FactSheet, f: Fundamentals, q: Quarter | Gap, o: 
 
   const L = { gross: t('Rohmarge'), operating: t('Operative Marge'), net: t('Nettomarge'), fcf: t('Freier Cashflow'), cfo: names(['cfo']) }
   const full = short ? 0 : 2
-  show(t('Umsatz'), one('revenue'), 'money', full)
+  show(t('Umsatz'), one('revenue'), 'money', 2)
   if (finance) gap([...(short ? [] : [L.gross]), L.operating, ...(short ? [] : [L.fcf])].join(', '), t('nicht sinnvoll bei Finanzfirmen'))
   else {
     if (!short) show(L.gross, ofRevenue(q.values.grossProfit ? ['grossProfit'] : ['revenue', 'costOfRevenue']), 'margin', 2)
     show(L.operating, ofRevenue(['operatingIncome']), 'margin', short ? 1 : 2)
   }
   if (!short || finance) show(L.net, ofRevenue(['netIncome']), 'margin', short ? 1 : 2)
-  show(names(['epsDiluted']), one('epsDiluted'), 'eps', full)
+  show(names(['epsDiluted']), one('epsDiluted'), 'eps', 2)
   if (!short || finance) show(L.cfo, one('cfo'), 'flow', full)
   if (!finance) show(L.fcf, minus('cfo', 'capex'), 'flow', full)
 

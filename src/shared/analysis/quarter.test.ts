@@ -30,6 +30,9 @@ const fact = (s: FactSheet, label: string): Fact => {
 const CHANGE = (l: string) => `${l}, Veränderung gegenüber dem Vorjahresquartal`
 const BN = (l: string) => `${l}, Veränderung gegenüber dem Vorjahresquartal (Mrd. USD)`
 const PP = (l: string) => `${l}, Veränderung gegenüber dem Vorjahresquartal (Prozentpunkte)`
+const EPS = 'Gewinn je Aktie (verwässert)'
+const REV_LAST = 'Umsatz (Mrd. USD), letztes Quartal'
+const REV_PRIOR = 'Umsatz (Mrd. USD), Vorjahresquartal'
 const gapOf = (s: FactSheet, what: string) => s.gaps.filter((g) => g.what === what)
 
 test('long: apple Q4', () => {
@@ -50,11 +53,21 @@ test('long: apple Q4', () => {
   assert.ok(s.facts.every((x) => !/\d/.test(x.label)), s.facts.map((x) => x.label).join('|'))
 })
 
-test('short: at most five facts', () => {
+test('short: revenue and earnings per share with both quarters, at most nine facts', () => {
   const s = sheetOf('aapl', '2026-01-15', true)
-  assert.deepEqual(s.facts.map((x) => x.label), [CHANGE('Umsatz'), 'Operative Marge, letztes Quartal', PP('Operative Marge'), BN('Freier Cashflow')])
+  assert.deepEqual(s.facts.map((x) => x.label), [REV_LAST, REV_PRIOR, CHANGE('Umsatz'), 'Operative Marge, letztes Quartal', PP('Operative Marge'), BN('Freier Cashflow')])
+  // Q4: earnings per share stays one gap, no amounts.
+  assert.deepEqual(gapOf(s, EPS), [{ what: EPS, reason: 'im Bericht nur für das Geschäftsjahr gemeldet' }])
+  // The same values as the long review.
+  const long = sheetOf('aapl', '2026-01-15')
+  for (const l of [REV_LAST, REV_PRIOR]) assert.equal(fact(s, l).value, fact(long, l).value)
+  // An ordinary quarter: earnings per share with both amounts, the same as the long review.
+  const pep = sheetOf('pep', '2026-12-18', true)
+  const pepLong = sheetOf('pep', '2026-12-18')
+  for (const l of [`${EPS}, letztes Quartal`, `${EPS}, Vorjahresquartal`, CHANGE(EPS)]) assert.equal(fact(pep, l).value, fact(pepLong, l).value)
+  assert.ok(pep.facts.length <= 9)
   const bank = sheetOf('jpm', '2026-12-18', true)
-  assert.ok(bank.facts.length <= 5)
+  assert.ok(bank.facts.length <= 9)
 })
 
 test('qualcomm: loss now, profit before; margins stay', () => {
@@ -100,8 +113,10 @@ test('a bank with revenue: net margin shown, short keeps net margin and cash flo
   const s = sheetOf('jpm', '2026-12-18', false, rev)
   assert.ok(fact(s, 'Nettomarge, letztes Quartal').value > 0)
   const short = sheetOf('jpm', '2026-12-18', true, rev)
-  assert.deepEqual(short.facts.map((x) => x.label), [CHANGE('Umsatz'), 'Nettomarge, letztes Quartal', PP('Nettomarge'), CHANGE('Gewinn je Aktie (verwässert)'), BN('Cashflow aus dem laufenden Geschäft')])
-  assert.ok(short.facts.length <= 5)
+  assert.deepEqual(short.facts.map((x) => x.label), [REV_LAST, REV_PRIOR, CHANGE('Umsatz'), 'Nettomarge, letztes Quartal', PP('Nettomarge'), `${EPS}, letztes Quartal`, `${EPS}, Vorjahresquartal`, CHANGE(EPS), BN('Cashflow aus dem laufenden Geschäft')])
+  assert.equal(fact(short, REV_LAST).value, 100)
+  assert.equal(fact(short, REV_PRIOR).value, 90)
+  assert.equal(fact(short, `${EPS}, letztes Quartal`).value, fact(s, `${EPS}, letztes Quartal`).value)
 })
 
 test('amazon: free cash flow change is a difference in billions, revenue stays percent', () => {
