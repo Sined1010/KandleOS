@@ -29,6 +29,35 @@ test('rounding is fine, a wrong value is marked', () => {
   assert.match(r.text, /\[3≠\]/)
 })
 
+// The model sees only the shown text: 29,845 is shown as "29,85 %", and 29,9 rounds that text (run 20.12., [81≠]).
+test('rounding the shown figure is fine, though the stored value rounds the other way', () => {
+  for (const lang of ['de', 'en'] as const) {
+    setLang(lang)
+    const s = newSheet('rating', ['AAPL'], 0, lang)
+    const implied = addFact(s, { label: 'Wachstum', value: 29.845045619408637, unit: 'pct', source: 's', date: '2026-12-18' })!
+    const price = addFact(s, { label: 'Kurs', value: 1234.565, unit: 'price', currency: 'USD', source: 's', date: '2026-12-18' })!
+    setLang('en')
+    const [ok, near, wrong, big] = lang === 'de'
+      ? ['Wachstum von 29,9 % [1].', 'Wachstum von 29,8 % [1].', 'Wachstum von 30,0 % [1].', 'Kurs 1.234,6 USD [2].']
+      : ['growth of 29.9% [1].', 'growth of 29.8% [1].', 'growth of 30.0% [1].', 'price 1,234.6 USD [2].']
+    assert.equal(implied.text.replace(',', '.'), '29.85 %', lang)
+    for (const text of [ok, near, big]) assert.equal(checkNumbers(text, [implied, price], lang).mismatched, 0, text)
+    assert.equal(checkNumbers(wrong, [implied, price], lang).mismatched, 1, wrong)
+  }
+  // A loss: the rounding holds without a sign or with a minus, a plus stays wrong.
+  const loss = { ...fact(1, -29.845045), text: '-29,85 %' }
+  for (const text of ['Rückgang um 29,9 % [1].', 'Veränderung -29,9 % [1].']) assert.equal(checkNumbers(text, [loss], 'de').mismatched, 0, text)
+  assert.equal(checkNumbers('Veränderung +29,9 % [1].', [loss], 'de').mismatched, 1)
+  // More decimals than shown is no rounding of the text: 62,4 shown as "62 %" is not "62,0 %".
+  const whole = { ...fact(1, 62.4), text: '62 %' }
+  assert.equal(checkNumbers('Wahrscheinlichkeit 62 % [1].', [whole], 'de').mismatched, 0)
+  assert.equal(checkNumbers('Wahrscheinlichkeit 62,0 % [1].', [whole], 'de').mismatched, 1)
+  // A text that does not read back as the value (space as thousands separator, other language) is ignored.
+  const spaced = { ...fact(1, 97123.45, 'price'), text: '97 123,45 USD' }
+  assert.equal(checkNumbers('Kurs 97 USD [1].', [spaced], 'de').mismatched, 1)
+  assert.equal(checkNumbers('growth of 2985% [1].', [{ ...fact(1, 29.845), text: '29,85 %' }], 'en').mismatched, 1)
+})
+
 test('an unsigned figure may drop the minus, an opposite sign is marked', () => {
   const down = [fact(2, -4.2)]
   assert.equal(checkNumbers('Rückgang um 4,2 % [2].', down, 'de').mismatched, 0)

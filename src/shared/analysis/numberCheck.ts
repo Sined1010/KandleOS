@@ -349,7 +349,13 @@ export function checkNumbers(
       // "fell by 4,2 %" for −4,2 is fine; a sign written out must match ("+4,2 %" for −4,2 is not).
       const signed = /^[-−]/.test(token) || before.endsWith('+')
       const wrongSign = signed && !fact.signless && fact.value !== 0 && parsed.value !== 0 && Math.sign(fact.value) !== (before.endsWith('+') ? 1 : Math.sign(parsed.value))
-      return !wrongSign && Math.abs(Math.abs(parsed.value) - Math.abs(fact.value)) <= tol
+      // The model sees only the shown text: 29,9 rounds "29,85 %" right, though the value 29,845 would give 29,8.
+      // Only a text that is the value rounded counts ("97 123,45" read as 97, or another language's figure, never does),
+      // and only for a figure with fewer decimals: "62,0 %" for "62 %" (62,4) claims a precision the text does not give.
+      const read = parseNumber(/^[-−]?\d(?:[\d.,]*\d)?/.exec(fact.text)?.[0] ?? '', lang)
+      const shown = read && parsed.decimals < read.decimals && Math.abs(read.value - fact.value) <= 0.5 * 10 ** -read.decimals + 1e-9 ? read.value : undefined
+      const near = (v: number | undefined) => v !== undefined && Math.abs(Math.abs(parsed.value) - Math.abs(v)) <= tol
+      return !wrongSign && (near(fact.value) || near(shown))
     }
     if (tag) {
       tagged.push([end + unit.length, end + unit.length + tag[0].length])
