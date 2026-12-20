@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { setLang } from '../i18n.ts'
+import { setLang, t } from '../i18n.ts'
 import { HORIZON_LABEL, RATING_LABEL, readRating } from './rating.ts'
 
 test('reads the last valid line', () => {
@@ -40,6 +40,7 @@ test('labels follow the language at call time', () => {
   setLang('de')
   assert.equal(RATING_LABEL.Buy(), 'Kaufen')
   assert.equal(HORIZON_LABEL.SHORT(), 'Wochen')
+  assert.equal(t('Blick über {horizon}', { horizon: HORIZON_LABEL.LONG() }), 'Blick über länger als drei Monate')
 })
 
 test('horizon survives bold, trailing dot and backticks', () => {

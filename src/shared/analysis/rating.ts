@@ -30,7 +30,7 @@ export const RATING_LABEL: Record<Rating, () => string> = {
 export const HORIZON_LABEL: Record<Horizon, () => string> = {
   SHORT: () => t('Wochen'),
   MEDIUM: () => t('ein bis drei Monate'),
-  LONG: () => t('länger')
+  LONG: () => t('länger als drei Monate')
 }
 
 const HORIZONS: Horizon[] = ['SHORT', 'MEDIUM', 'LONG']

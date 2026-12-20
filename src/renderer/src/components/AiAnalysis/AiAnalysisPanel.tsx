@@ -240,7 +240,7 @@ export default function AiAnalysisPanel({ symbol, open, replayTime, onClose }: {
                 </p>
                 <p className="mt-1 text-lg font-semibold leading-tight text-white">{headline}</p>
                 <p className="mt-0.5 text-slate-300">
-                  {[rating.horizon && t('Blick auf {horizon}', { horizon: HORIZON_LABEL[rating.horizon]() }), shown.replay ? t('Stand im Replay: {date}', { date: dateTime(shown.asOf * 1000, 'medium') }) : t('Stand {date}', { date: dateTime(shown.asOf * 1000, 'medium') })].filter(Boolean).join(' · ')}
+                  {[rating.horizon && t('Blick über {horizon}', { horizon: HORIZON_LABEL[rating.horizon]() }), shown.replay ? t('Stand im Replay: {date}', { date: dateTime(shown.asOf * 1000, 'medium') }) : t('Stand {date}', { date: dateTime(shown.asOf * 1000, 'medium') })].filter(Boolean).join(' · ')}
                 </p>
               </div>
               <Row label={t('Wichtigster Grund')} text={plainSentence(rating.reason)} />
