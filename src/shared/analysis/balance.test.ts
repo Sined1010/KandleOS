@@ -5,7 +5,7 @@ import { STOCKS } from '../sec/concepts.ts'
 import { normalize, type Concept, type Fundamentals, type SecValue } from '../sec/normalize.ts'
 import { altman, beneish, fillBalance, fillBalanceShort, netDebtOf, piotroski, type Score } from './balance.ts'
 import { ALLOWED, checkNumbers } from './numberCheck.ts'
-import { limitList, newSheet } from './facts.ts'
+import { limitList, limitNote, newSheet } from './facts.ts'
 import type { MarketCap } from './marketCap.ts'
 
 setLang('de')
@@ -577,6 +577,25 @@ test('a substitute note names the part it replaces (short-term debt from the cur
   assert.ok(limitList(s)?.includes('- ' + note), String(limitList(s)))
   s.notes.length = 0
   assert.equal(limitList(s), null)
+})
+
+test('the same limit for several figures is printed once, naming them; the sheet keeps one note each', () => {
+  const s = sheet()
+  const rest = 'kurzfristige Schulden ersatzweise: nur kurzfristiger Teil langer Schulden'
+  for (const n of ['Nettoschulden zu EBITDA', 'Unternehmenswert zu Umsatz', 'Finanzschulden'].map((l) => `${l}: ${rest}`)) limitNote(s, n)
+  limitNote(s, 'Umsatz: ersatzweise: nur Warenumsatz')
+  limitNote(s, 'Bei einzelnen Firmen steht für das operative Ergebnis ersatzweise ein anderer Wert.')
+  assert.equal(s.notes.length, 5)
+  assert.equal(limitList(s), [
+    '### Grenzen der Zahlen',
+    '',
+    '- Kurzfristige Schulden ersatzweise: nur kurzfristiger Teil langer Schulden (betrifft: Nettoschulden zu EBITDA, Unternehmenswert zu Umsatz, Finanzschulden)',
+    '- Umsatz: ersatzweise: nur Warenumsatz',
+    '- Bei einzelnen Firmen steht für das operative Ergebnis ersatzweise ein anderer Wert.'
+  ].join('\n'))
+  // A figure dropped from the sheet leaves the line.
+  s.notes.splice(s.notes.indexOf(`Finanzschulden: ${rest}`), 1)
+  assert.ok(limitList(s)?.includes('(betrifft: Nettoschulden zu EBITDA, Unternehmenswert zu Umsatz)'), String(limitList(s)))
 })
 
 test("Z′ zones 1.23 / 2.90 and its label", () => {

@@ -1685,6 +1685,7 @@ export const EN: Record<string, string> = {
   'Fehlt': 'Missing',
   'Quellen': 'Sources',
   'Grenzen der Zahlen': 'Limits of the figures',
+  '{limit} (betrifft: {labels})': '{limit} (applies to: {labels})',
   '52-Wochen-Hoch': '52-week high',
   '52-Wochen-Tief': '52-week low',
   '8-K-Meldungen, 30 Tage vor dem Stichtag': '8-K filings, 30 days before the cut-off date',

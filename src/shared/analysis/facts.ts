@@ -120,10 +120,20 @@ export function aboutQuote(s: FactSheet): string | null {
   return `> **${t('Firmenbeschreibung (Yahoo Finance, Stand {date}, auf Englisch)', { date: s.about.date })}**\n>\n> ${plainMarkdown(s.about.text)}`
 }
 
-/** The limits of the figures still on the sheet (a dropped block takes its notes along), each once; null without any. */
+/** The limits of the figures still on the sheet (a dropped block takes its notes along), each once; null without any.
+ *  The same limit after "{label}: " for several figures becomes one line naming them (AAPL showed three near-equal lines). */
 export function limitList(sheet: FactSheet): string | null {
   const limits = [...new Set(sheet.limits ?? [])].filter((n) => sheet.notes.includes(n))
-  return limits.length ? [`### ${t('Grenzen der Zahlen')}`, '', ...limits.map((n) => '- ' + n)].join('\n') : null
+  const byRest = new Map<string, string[]>()
+  for (const n of limits) {
+    const cut = n.indexOf(': ')
+    const key = cut < 0 ? '\u0000' + n : n.slice(cut + 2) // a note without a label never joins a group
+    byRest.set(key, [...(byRest.get(key) ?? []), n])
+  }
+  const lines = [...byRest].map(([rest, notes]) =>
+    notes.length < 2 ? notes[0] : t('{limit} (betrifft: {labels})', { limit: rest[0].toUpperCase() + rest.slice(1), labels: notes.map((n) => n.slice(0, n.indexOf(': '))).join(', ') })
+  )
+  return lines.length ? [`### ${t('Grenzen der Zahlen')}`, '', ...lines.map((n) => '- ' + n)].join('\n') : null
 }
 
 /** The list of sources under a report, made by code (never by the model). */
