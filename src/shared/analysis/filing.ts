@@ -30,7 +30,7 @@ export function firstSentences(text: string, max: number): string {
  * The rating's concrete sentences (stage 2-6): sentences that name courts, laws, authorities, countries or partners say
  * what a risk is about; the first sentences of a risk text are mostly general. `repeat` lowers each further sentence of
  * the same risk (a soft limit), `minSentences` concrete ones or the core sentences stand instead.
- * The report's first `lead` risks always come with their full heading and first sentence: they carry the core business
+ * The report's first `lead` risks always come with their full heading, and their first sentence where there is room: they carry the core business
  * (oil price, production, competition), which names nothing concrete.
  */
 export const CONCRETE = { lead: 2, max: 4000, headMax: 100, repeat: 0.85, minScore: 6, minSentences: 3, sentenceMax: 900 }
@@ -168,7 +168,11 @@ export function fillFiling(s: FactSheet, r: SecRisks | Gap, o: { short?: boolean
     // The report's first risks always: they carry the core business.
     const picked = now.items.map((x, i) => ({ ...x, n: i + 1 })).sort((a, b) => (a.n <= CONCRETE.lead ? -1 : rank(a.head)) - (b.n <= CONCRETE.lead ? -1 : rank(b.head)) || a.n - b.n).slice(0, CORE_RISKS)
     if (!picked.length) return
-    excerpt(t('Wichtigste Risiken (Kernsätze)'), readingText(picked.map((x) => `R${x.n}. ${x.head}: ${firstSentences(x.body, CORE_MAX)}`).join(' '), SHORT_MAX))
+    // The texts share the room the headings leave, so long first headings never cut off a later risk's text.
+    const heads = picked.map((x) => `R${x.n}. ${readingText(x.head, Number.MAX_SAFE_INTEGER)}`)
+    const text = Math.min(CORE_MAX, Math.floor((SHORT_MAX - heads.join(' ').length) / picked.length) - `:  [${t('gekürzt')}]`.length)
+    // Below a few words the heading stands alone.
+    excerpt(t('Wichtigste Risiken (Kernsätze)'), readingText(picked.map((x, i) => (text >= 40 ? `${heads[i]}: ${firstSentences(x.body, text)}` : heads[i])).join(' '), SHORT_MAX))
     // In words: a digit in a note would be copied without an id; "vier" is CORE_RISKS.
     s.notes.push(first.length ? t('Wichtigste Risiken: die ersten zwei des Berichts, dann neue, dann umformulierte, dann in der Reihenfolge des Berichts; höchstens vier') : t('Wichtigste Risiken: in der Reihenfolge des Berichts; höchstens vier'))
   }
@@ -177,7 +181,7 @@ export function fillFiling(s: FactSheet, r: SecRisks | Gap, o: { short?: boolean
     const x = concreteExcerpt(now.items, { own: o.own ?? '', isNew })
     if (!x) return false
     excerpt(t('Wichtigste Risiken (konkrete Sätze)'), x)
-    s.notes.push(t('Wichtigste Risiken: die ersten zwei des Berichts mit voller Überschrift und erstem Satz, dann neue Risiken, dann Sätze mit Namen von Gerichten, Gesetzen, Behörden, Ländern und Partnern'))
+    s.notes.push(t('Wichtigste Risiken: die ersten zwei des Berichts mit voller Überschrift, ihr erster Satz nur wenn Platz ist, dann neue Risiken, dann Sätze mit Namen von Gerichten, Gesetzen, Behörden, Ländern und Partnern'))
     return true
   }
   if (isGap(old)) { s.gaps.push(old); if (o.short) { if (!concrete(new Set())) core([]) } else excerpt(t('Risiken im Jahresbericht (Überschriften)'), readingText(now.items.map((x, i) => `R${i + 1}. ${x.head}`).join('; '), LONG_MAX)); return }

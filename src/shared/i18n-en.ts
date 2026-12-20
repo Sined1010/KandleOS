@@ -2117,7 +2117,7 @@ export const EN: Record<string, string> = {
   'Value at Risk: Tagesverlust, der in der Vergangenheit nur an wenigen schlechten Tagen überschritten wurde.': 'Value at risk: a one-day loss that in the past was exceeded only on a few bad days.',
   'Expected Shortfall: durchschnittlicher Tagesverlust an diesen schlechtesten Tagen.': 'Expected shortfall: the average one-day loss on those worst days.',
   'Wichtigste Risiken (konkrete Sätze)': 'Main risks (concrete sentences)',
-  'Wichtigste Risiken: die ersten zwei des Berichts mit voller Überschrift und erstem Satz, dann neue Risiken, dann Sätze mit Namen von Gerichten, Gesetzen, Behörden, Ländern und Partnern': 'Main risks: the first two of the report with their full heading and first sentence, then new risks, then sentences that name courts, laws, authorities, countries and partners',
+  'Wichtigste Risiken: die ersten zwei des Berichts mit voller Überschrift, ihr erster Satz nur wenn Platz ist, dann neue Risiken, dann Sätze mit Namen von Gerichten, Gesetzen, Behörden, Ländern und Partnern': 'Main risks: the first two of the report with their full heading, their first sentence only where there is room, then new risks, then sentences that name courts, laws, authorities, countries and partners',
   'Unterstelltes Wachstum bei einem um einen Punkt niedrigeren Abzinsungssatz': 'Implied growth at a discount rate one point lower',
   'Unterstelltes Wachstum bei einem um einen Punkt höheren Abzinsungssatz': 'Implied growth at a discount rate one point higher',
   'Abzinsungssatz': 'Discount rate',

@@ -163,6 +163,20 @@ test('short: the core sentences of the main risks: the first two, then new, then
   assert.ok(s.notes.includes('Wichtigste Risiken: die ersten zwei des Berichts, dann neue, dann umformulierte, dann in der Reihenfolge des Berichts; höchstens vier'), s.notes.join('|'))
 })
 
+test('short: long headings of the first two never cut off the text of a new risk in the core sentences', () => {
+  const body = (h: string) => `${h} starts the text. ${`More about ${h.toLowerCase()} follows here. `.repeat(12)}`
+  const long = (w: string) => `${w} ${'and the risks that come with it '.repeat(25)}`.trim()
+  const list = [long('Oil prices'), long('Production')].map((h) => risk(h, body(h)))
+  const now = filed('2026', [...list, risk('Quantum computing threat', body('Quantum computing threat')), risk('Currency swings', body('Currency swings'))])
+  const s = sheet()
+  fillFiling(s, { now, old: filed('2025', [...list, risk('Currency swings', body('Currency swings'))]) }, { short: true })
+  const core = s.reading?.find((r) => r.title === 'Wichtigste Risiken (Kernsätze)')?.text ?? ''
+  // Cut only by firstSentences after a whole sentence, never by the outer limit in the middle of a word.
+  assert.match(core, /\. \[gekürzt\]$/, core)
+  assert.match(core, /R3\. Quantum computing threat: Quantum computing threat starts the text\./, core)
+  assert.match(core, /R4\. Currency swings: Currency swings starts the text\./, core)
+})
+
 // Stage 2-6: concrete sentences. A few real sentences of Apple's 2026 10-K, risk 21 (SEC, public record).
 const R21 = [
   'From time to time, the Company has made changes to its business, including actions taken in response to litigation, competition, market conditions and legal and regulatory requirements.',
@@ -247,7 +261,7 @@ test('concreteExcerpt: too little that is concrete gives null, and the short she
   const r = c.reading?.find((x) => x.title === t('Wichtigste Risiken (konkrete Sätze)'))
   assert.ok(r, JSON.stringify(c.reading?.map((x) => x.title)))
   assert.match(r.text, /Supreme Court/)
-  assert.ok(c.notes.some((n) => n === t('Wichtigste Risiken: die ersten zwei des Berichts mit voller Überschrift und erstem Satz, dann neue Risiken, dann Sätze mit Namen von Gerichten, Gesetzen, Behörden, Ländern und Partnern')))
+  assert.ok(c.notes.some((n) => n === t('Wichtigste Risiken: die ersten zwei des Berichts mit voller Überschrift, ihr erster Satz nur wenn Platz ist, dann neue Risiken, dann Sätze mit Namen von Gerichten, Gesetzen, Behörden, Ländern und Partnern')))
   for (const n of c.notes) assert.doesNotMatch(n, /\d/, n)
 })
 
@@ -278,6 +292,20 @@ test('concreteExcerpt: long first risks never crowd out the concrete sentences, 
     for (const id of before) assert.ok(ids.includes(id), `${max}: ${id}`)
     before = ids
   }
+})
+
+test('concreteExcerpt: a new risk that does not fit ends the excerpt, so no concrete sentence slips in behind it', () => {
+  // The new risk's one long sentence: where it does not fit, the concrete sentences after it must not take its place,
+  // or a slightly larger limit (where it fits) would drop them again.
+  const long = `Alpha new ${'touches many parts of the business '.repeat(20)}today.`
+  const items = [plain('Markets'), plain('Trade'), risk('Alpha new', long), ...[1, 2, 3, 4, 5].map((n) => risk(`Law ${n}`, strong(n)))]
+  let before: string[] = []
+  for (let max = 600; max <= 4000; max += 10) {
+    const ids: string[] = concreteExcerpt(items, { own: 'Apple', isNew: new Set(['Alpha new']), max })?.match(/DMA\d/g) ?? []
+    for (const id of before) assert.ok(ids.includes(id), `${max}: ${id} gone (${ids.join(',')})`)
+    before = ids
+  }
+  assert.ok(before.length >= CONCRETE.minSentences, before.join(','))
 })
 
 test('riskSentences: "U.S." ends a sentence before a usual sentence start, never before a name', () => {
