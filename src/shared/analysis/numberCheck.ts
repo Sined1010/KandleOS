@@ -84,6 +84,9 @@ const PERIOD_LIST = new RegExp(
 )
 // The id a few words later in the same clause ("2,77 % darunter [3]"): no other figure, bracket, table border or clause end.
 const LATE_TAG = /^([^\d[\]().,;:!?|\n]{1,40}?)(\[\d+(?:\s*[,-]\s*\d+)*\])/
+// One period between a figure and its late id ("fiel um 1,26 % über 5 Handelstage [7]") is skipped, so its digits do not
+// block the id and its words do not count; the id must still fit the figure's value and must not cite the period itself.
+const LATE_PERIOD = new RegExp(String.raw`(?<![\d.,])(\d{1,3})[\s-]*(?:${PERIOD_WORDS})\b`, 'i')
 // The same for a whole count, up to 8 words (checked where it is used).
 const LATE_COUNT = /^([^\d[\]().,;:!?|\n]{1,80}?)(\[\d+(?:\s*[,-]\s*\d+)*\])/
 const wordCount = (s: string): number => s.trim().split(/\s+/).length
@@ -400,10 +403,14 @@ export function checkNumbers(
     // A written unit or a currency before it makes it no count ("8 Mio. USD [14]", "$8 per share [14]").
     const isCount = (f: Fact | undefined) => f?.unit === 'count' && f.total === undefined && f.value === parsed.value
     const bare = (between: string) => !/^[-−]/.test(token) && !before.endsWith('+') && !CURRENCY_BEFORE.test(before) && !hasUnit(between)
-    const lateTag = LATE_TAG.exec(after.slice(unit.length))
+    const rest = after.slice(unit.length)
+    const period = LATE_PERIOD.exec(rest.split('[')[0])
+    const lateTag = LATE_TAG.exec(period ? rest.replace(LATE_PERIOD, '') : rest)
     if (lateTag && wordCount(lateTag[1]) <= 3) {
       const cited = citedBy(lateTag[2])
-      if ((unit || !plain ? cited.some(fits) : bare(lateTag[1]) && cited.some(isCount)) && cited.every(Boolean)) continue
+      // "5 % über 5 Handelstage [2]" with the horizon 5 at [2]: the id cites the period, the figure has none.
+      const citesPeriod = !!period && cited.some((f) => f?.value === Number(period[1]))
+      if (!citesPeriod && (unit || !plain ? cited.some(fits) : bare(lateTag[1]) && cited.some(isCount)) && cited.every(Boolean)) continue
     }
     // An exact count may cite its id further on, also past a date: "7 are new relative to the prior-year filing [2]".
     const farTag = !unit && plain ? LATE_COUNT.exec(after.replace(/\d{4}-\d{2}-\d{2}\b/, 'date')) : null

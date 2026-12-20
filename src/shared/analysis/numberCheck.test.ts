@@ -311,6 +311,35 @@ test('a late id does not cover a wrong value, another figure, a new clause or a 
   assert.equal(checkNumbers('Er liegt 2,77 % darunter [99].', late, 'de').untagged, 1)
 })
 
+test('a period between the figure and its late id does not block it (SMA direction over 5 trading days)', () => {
+  const sheet = [fact(7, -1.26), fact(10, -1.06)]
+  for (const [text, lang] of [
+    ['Der SMA 50 fiel um −1,26 % über 5 Handelstage [7].', 'de'],
+    ['Der SMA 50 fiel um −1,26 % in den letzten 5 Handelstagen [7], der SMA 200 um −1,06 % binnen 5 Tagen [10].', 'de'],
+    ['The SMA 50 fell −1.26 % over 5 trading days [7].', 'en'],
+    ['The SMA 50 fell −1.26 % over the past 5 trading days [7] and the SMA 200 −1.06 % in 5 days [10].', 'en'],
+    ['The SMA 50 moved −1.26 % over 5-day [7].', 'en']
+  ] as const) assert.deepEqual([checkNumbers(text, sheet, lang).untagged, checkNumbers(text, sheet, lang).mismatched], [0, 0], text)
+  // Still marked: a wrong value, another figure, a long gap, an id the sheet lacks.
+  for (const [text, lang] of [
+    ['Der SMA 50 fiel um −3 % über 5 Handelstage [7].', 'de'],
+    ['Der SMA 50 fiel um −1,26 % auf 40 USD über 5 Handelstage [7].', 'de'],
+    ['Der SMA 50 fiel um −1,26 % und damit klar und deutlich über 5 Handelstage [7].', 'de'],
+    ['The SMA 50 fell −1.26 % over 5 trading days [99].', 'en'],
+    ['The SMA 50 fell −1.26 %, as the sheet shows over 5 trading days [7].', 'en'],
+    // Several periods in a row do not stretch the gap.
+    ['Der Kurs stieg −1,26 % 5 Tage 10 Tage 20 Tage 50 Tage [7].', 'de'],
+    ['The price rose −1.26 % 5 days 10 days 20 days 50 days [7].', 'en']
+  ] as const) assert.ok(checkNumbers(text, sheet, lang).untagged >= 1, text)
+  // Found by review: the id cites the period itself (the forecast horizon 5), so the figure before it has no source.
+  const horizon = [fact(2, 5, 'count'), fact(9, 20, 'count')]
+  for (const [text, lang] of [
+    ['Der Kurs kann um bis zu 5 % über 5 Handelstage [2] fallen.', 'de'],
+    ['The price may move up to 5 % over the 5 trading days [2] horizon.', 'en'],
+    ['Der Kurs fiel um 20 % in 20 Tagen [9].', 'de']
+  ] as const) assert.equal(checkNumbers(text, horizon, lang).untagged, 1, text)
+})
+
 test('the RSI scale and a list of periods are no figures, other ranges and lists still are', () => {
   const sheet = [fact(8, 42.8, 'ratio')]
   assert.equal(checkNumbers('Der RSI 14 misst auf einer Skala von 0 bis 100. Er liegt bei 42,8 [8].', sheet, 'de').untagged, 0)
