@@ -128,6 +128,8 @@ export function fillTechnical(s: FactSheet, d: Daily): void {
   const price = (label: string, value: number) => addFact(s, { label, value, unit: 'price', currency: d.currency, ...at })
   const pct = (label: string, value: number) => addFact(s, { label, value, unit: 'pct', ...at })
   price(t('Schlusskurs'), close)
+  // Models guess the day's and the averages' direction when the sheet does not say it (PFE, SAP.DE on 20.12.).
+  pct(t('Veränderung zum Vortag'), (close / closes[closes.length - 2] - 1) * 100)
 
   const averages: Record<number, number[]> = {}
   for (const p of [20, 50, 200]) {
@@ -138,6 +140,11 @@ export function fillTechnical(s: FactSheet, d: Daily): void {
     averages[p] = sma(closes, p)
     price(`SMA ${p}`, lastOf(averages[p]))
     pct(t('Abstand Kurs zu SMA {p}', { p: String(p) }), (close / lastOf(averages[p]) - 1) * 100)
+    if (p === 20) continue
+    const move = t('SMA {p}, Veränderung über 5 Handelstage', { p: String(p) })
+    const before = averages[p][averages[p].length - 6]
+    if (Number.isFinite(before)) pct(move, (lastOf(averages[p]) / before - 1) * 100)
+    else s.gaps.push({ what: move, reason: tooFew(closes.length) })
   }
   if (averages[200]) {
     const diff = closes.map((_, i) => averages[50][i] - averages[200][i])

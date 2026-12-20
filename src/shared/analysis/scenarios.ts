@@ -85,8 +85,10 @@ export function fillScenarios(
   if (check) {
     addFact(s, { label: t('Rückblick-Tests'), value: check.runs, unit: 'count', ...at })
     addFact(s, { label: t('Anteil echter Schlusskurse im Band bei Rückblick-Tests'), value: check.inside80 * 100, unit: 'pct', digits: 0, ...at })
-    const skill = check.naiveError > 0 ? 1 - check.error / check.naiveError : 0
-    addFact(s, { label: t('Genauigkeit gegenüber „Kurs bleibt gleich“'), value: skill * 100, unit: 'pct', digits: 0, ...at })
+    const accuracy = t('Genauigkeit gegenüber „Kurs bleibt gleich“')
+    // One decimal: −0.49 % rounded to "−0 %" hid that the model was slightly worse than "unchanged".
+    if (check.naiveError > 0) addFact(s, { label: accuracy, value: (1 - check.error / check.naiveError) * 100, unit: 'pct', digits: 1, ...at })
+    else s.gaps.push({ what: accuracy, reason: t('Kurs in den Rückblick-Tests unverändert') })
   } else s.gaps.push({ what: t('Rückblick-Tests'), reason: t('Zu wenig Kursgeschichte für Rückblick-Tests') })
 
   if (opts.record) {

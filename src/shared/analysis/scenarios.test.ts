@@ -82,6 +82,18 @@ test('scenario facts at 5, 20 and the end', () =>
     assert.ok(!/NaN|Infinity/.test(sheetBlock(s)))
   }))
 
+test('accuracy against "unchanged" keeps one decimal, and a flat history gives a gap instead of 0 %', () => inLang('en', () => {
+  const { s } = run(daily(600), 0.001)
+  const skill = s.facts.find((x) => x.label === t('Genauigkeit gegenüber „Kurs bleibt gleich“'))
+  // One decimal of the value itself: −0.49 % reads −0.5 %, no longer −0 %.
+  assert.ok(skill && skill.text === `${skill.value!.toFixed(1)} %`, String(skill?.text))
+  const flat: Daily = { ...daily(600), candles: daily(600).candles.map((c) => ({ ...c, open: 100, high: 100, low: 100, close: 100 })) }
+  const r = run(flat, 0)
+  assert.ok(!r.s.facts.some((x) => x.label === t('Genauigkeit gegenüber „Kurs bleibt gleich“')))
+  assert.ok(r.s.gaps.some((g) => g.what === t('Genauigkeit gegenüber „Kurs bleibt gleich“')))
+  assert.ok(!/NaN|Infinity/.test(sheetBlock(r.s)))
+}))
+
 test('backtest series end at the close before their cutoff', () => {
   const plan = scenarioPlan(daily(600), asOfAfter(600))
   assert.ok(!isGap(plan))

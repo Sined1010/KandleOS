@@ -5,6 +5,7 @@ import { riskOf } from '../compute/risk.ts'
 import type { Rates } from './rateCurrency.ts'
 import type { Daily, Gap } from './asof.ts'
 import { newSheet, sheetBlock } from './facts.ts'
+import { sma } from '../../renderer/src/lib/indicators.ts'
 import { compareSheet, dedupeNotes, fillRisk, fillTechnical, INSIDER_SOURCE, lastYear, noInsiderFilings, noteOf, riskSheet, technicalSheet, toPriceSeries, withInsider, yearSeries, type Events } from './methods.ts'
 import type { SecInsider } from '../sec/form4.ts'
 import type { InsiderDeal } from '../events.ts'
@@ -48,6 +49,35 @@ test('technical on 80 bars gives a SMA 200 gap and no NaN', () => {
   assert.ok(s.gaps.some((g) => g.what.includes('200')))
   assert.ok(s.facts.every((f) => Number.isFinite(f.value)))
   assert.ok(finite(sheetBlock(s)))
+})
+
+test('technical gives the day change and the 5-day direction of SMA 50 and 200; too few bars give a gap, never 0', () => {
+  const closes = Array.from({ length: 300 }, (_, i) => 200 - i * 0.3)
+  const s = newSheet('technical', ['PFE'], asOf, 'en')
+  fillTechnical(s, daily('PFE', closes))
+  const fact = (label: string) => s.facts.find((f) => f.label === label)
+  const day = fact(t('Veränderung zum Vortag'))
+  assert.ok(day && Math.abs(day.value! - (closes[299] / closes[298] - 1) * 100) < 1e-9 && day.unit === 'pct')
+  for (const p of [50, 200]) {
+    const move = fact(t('SMA {p}, Veränderung über 5 Handelstage', { p: String(p) }))
+    const a = sma(closes, p)
+    assert.ok(move && move.value! < 0, String(p))
+    assert.ok(Math.abs(move.value! - (a[299] / a[294] - 1) * 100) < 1e-9, String(p))
+  }
+  // The day change right after the close, each direction right after its distance.
+  const labels = s.facts.map((f) => f.label)
+  assert.equal(labels.indexOf(t('Veränderung zum Vortag')), labels.indexOf(t('Schlusskurs')) + 1)
+  for (const p of ['50', '200']) assert.equal(labels.indexOf(t('SMA {p}, Veränderung über 5 Handelstage', { p })), labels.indexOf(t('Abstand Kurs zu SMA {p}', { p })) + 1)
+  // The SMA 200 of five bars before needs 205 bars.
+  const enough = newSheet('technical', ['PFE'], asOf, 'en')
+  fillTechnical(enough, daily('PFE', closes.slice(0, 205)))
+  assert.ok(enough.facts.some((f) => f.label === t('SMA {p}, Veränderung über 5 Handelstage', { p: '200' })))
+  const short = newSheet('technical', ['PFE'], asOf, 'en')
+  fillTechnical(short, daily('PFE', closes.slice(0, 204)))
+  assert.ok(short.facts.some((f) => f.label === 'SMA 200'))
+  assert.ok(!short.facts.some((f) => f.label === t('SMA {p}, Veränderung über 5 Handelstage', { p: '200' })))
+  assert.ok(short.gaps.some((g) => g.what === t('SMA {p}, Veränderung über 5 Handelstage', { p: '200' })))
+  assert.ok(finite(sheetBlock(short)))
 })
 
 test('technical on 300 bars has an RSI between 0 and 100', () => {
