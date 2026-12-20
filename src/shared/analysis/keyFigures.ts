@@ -52,7 +52,7 @@ export function fillKeyFigures(s: FactSheet, f: Fundamentals, cap: MarketCap | G
       // shares x EPS / profit is the P/E over price ÷ EPS (AAPL 0.99, JPM 0.93).
       const eps = x('epsDiluted')?.value
       const ni = x('netIncome')?.value
-      if (!isGap(cap) && !cap.approx && cap.factor === 1 && !cap.fx && priceUnit(d.currency).div === 1 && eps && ni && Math.abs((cap.shares * eps) / ni - 1) <= 0.1)
+      if (!cap.approx && cap.factor === 1 && !cap.fx && priceUnit(d.currency).div === 1 && eps && ni && Math.abs((cap.shares * eps) / ni - 1) <= 0.1)
         limitNote(s, `${pe}: ${t('Börsenwert mit der neuesten Aktienzahl zum Jahresgewinn; kann etwas von Kurs geteilt durch Gewinn je Aktie abweichen, der mit der durchschnittlichen verwässerten Aktienzahl des Jahres rechnet')}`)
     } else gap(pe, fig.pe === 'negative' ? t('negativer Gewinn') : t('nicht gemeldet'))
     if (!finance) {

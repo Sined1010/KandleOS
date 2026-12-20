@@ -152,6 +152,9 @@ test('fillKeyFigures: the P/E names its share count under the report, without di
     value(s2, 'Kurs-Gewinn-Verhältnis (letztes Geschäftsjahr)')
     assert.ok(!s2.notes.some((n) => n.includes('neuesten Aktienzahl')), why)
   }
+  // the 10 % edge: share count × EPS 5 % off the profit keeps the line, 15 % off drops it, either way
+  for (const [shares, line] of [[10.5e9, true], [9.5e9, true], [11.5e9, false], [8.5e9, false]] as const)
+    assert.equal(sheet(firm(TAGS), { ...cap, shares }).notes.some((n) => n.includes('neuesten Aktienzahl')), line, String(shares))
   setLang('en')
   assert.match(String(limitList(sheet(firm(TAGS)))), /^- Price-earnings ratio \(last fiscal year\): market cap with the newest share count/m)
 })

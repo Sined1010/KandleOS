@@ -476,6 +476,11 @@ test('share count (IFRS): a cover count that includes the firm\'s own shares is 
   assert.deepEqual(shares(run(5742239696, { NumberOfSharesOutstanding: { shares: day(5582534) } })), [5742239696, 'exact', undefined])
   // Review: own shares tagged as a negative amount count too
   assert.deepEqual(shares(run(1228504232, { NumberOfSharesIssued: { shares: day(1229000000) }, TreasuryShares: { EUR: day(-6948000000) } }))[0], 1175000000)
+  // own shares of zero: the issued count is the count in circulation, the cover stays
+  assert.deepEqual(shares(run(1228504232, { NumberOfSharesIssued: { shares: day(1229000000) }, TreasuryShares: { EUR: day(0) } })), [1228504232, 'exact', undefined])
+  // a count in circulation down to 0.8 of the cover is taken, below it is no count of the same shares
+  assert.equal(shares(run(1000000000, { NumberOfSharesOutstanding: { shares: day(800000000) } }))[0], 800000000)
+  assert.deepEqual(shares(run(1000000000, { NumberOfSharesOutstanding: { shares: day(790000000) } })), [1000000000, 'exact', undefined])
 })
 
 test('share count (IFRS): the own-shares reason only where it decided, and without an average the cover stays', () => {
