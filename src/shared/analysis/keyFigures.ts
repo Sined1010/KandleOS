@@ -5,7 +5,7 @@ import { atYear, isFinance, type Concept, type Fundamentals, type SecValue } fro
 import { isGap, type Daily, type Gap } from './asof.ts'
 import { names, netDebtOf } from './balance.ts'
 import { addFact, limitNote, type FactSheet, type Unit } from './facts.ts'
-import type { MarketCap } from './marketCap.ts'
+import { priceUnit, type MarketCap } from './marketCap.ts'
 import { figuresOf, METRICS } from './peers.ts'
 import { billionDigits, tellNotes } from './profile.ts'
 
@@ -44,8 +44,17 @@ export function fillKeyFigures(s: FactSheet, f: Fundamentals, cap: MarketCap | G
   const capOk = !isGap(cap) && cap.currency === f.currency
   if (!capOk) gap([pe, ...(finance ? [] : [evSales, fcfYield])].join(', '), isGap(cap) ? cap.reason : t('Börsenwert in anderer Währung als die Berichte'))
   else {
-    if (typeof fig.pe === 'number') put(pe, fig.pe, 'ratio', ['netIncome'], { onCap: true })
-    else gap(pe, fig.pe === 'negative' ? t('negativer Gewinn') : t('nicht gemeldet'))
+    if (typeof fig.pe === 'number') {
+      put(pe, fig.pe, 'ratio', ['netIncome'], { onCap: true })
+      // Rounds 3/3b: readers divided the price by the EPS on the sheet and found another P/E. Not said where it is untrue
+      // (average shares as the substitute count) or where price ÷ EPS is far off for another reason: a split or a large issue
+      // after the report, a profit with outside shareholders' part, a price in another currency or in pence.
+      // shares x EPS / profit is the P/E over price ÷ EPS (AAPL 0.99, JPM 0.93).
+      const eps = x('epsDiluted')?.value
+      const ni = x('netIncome')?.value
+      if (!isGap(cap) && !cap.approx && cap.factor === 1 && !cap.fx && priceUnit(d.currency).div === 1 && eps && ni && Math.abs((cap.shares * eps) / ni - 1) <= 0.1)
+        limitNote(s, `${pe}: ${t('Börsenwert mit der neuesten Aktienzahl zum Jahresgewinn; kann etwas von Kurs geteilt durch Gewinn je Aktie abweichen, der mit der durchschnittlichen verwässerten Aktienzahl des Jahres rechnet')}`)
+    } else gap(pe, fig.pe === 'negative' ? t('negativer Gewinn') : t('nicht gemeldet'))
     if (!finance) {
       if (typeof fig.evSales === 'number') put(evSales, fig.evSales, 'ratio', ['revenue', 'longTermDebt', 'shortTermDebt', 'cash', 'securities'], { onCap: true })
       else gap(evSales, fig.evSales === 'negative' ? t('negativer Wert') : t('Schulden oder Bargeld nicht gemeldet'))

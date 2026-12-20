@@ -7,6 +7,7 @@ import { setLang } from '../i18n.ts'
 import { isGap } from '../analysis/asof.ts'
 import type { SecCompany } from '../../data/sec/company.ts'
 import { atYear, CONCEPT_TAGS, isFinance, knownAt, normalize, readFacts, type Fundamentals } from './normalize.ts'
+import { conceptTags } from './concepts.ts'
 
 const load = (n: string): SecCompany => JSON.parse(readFileSync(join(import.meta.dirname, 'testdata', `${n}.json`), 'utf8'))
 const at = (day: string) => Date.parse(`${day}T12:00:00Z`) / 1000
@@ -445,6 +446,58 @@ test('share count: a fresh cover count more than 5x off both the same-year avera
   assert.deepEqual(shares(run(99000000, 716.4, 500000000)), [716.4, 'substitute', SUB])
   // a real jump: far from the previous count but near the average, stays
   assert.deepEqual(shares(run(2600000000, 2400000000, 500000000)), [2600000000, 'exact', undefined])
+})
+
+test('share count (IFRS): a cover count that includes the firm\'s own shares is not used as the shares in circulation', () => {
+  setLang('de')
+  const day = (val: number, filed = '2026-02-26') => [bs('2025-12-31', val, filed, '20-F')]
+  // Only the tags the SEC download keeps (company.ts drops the rest; the probe showed the gap).
+  const kept = (tags: Record<string, Record<string, unknown[]>>) => Object.fromEntries(Object.entries(tags).filter(([k]) => conceptTags('ifrs-full').has(k)))
+  const run = (cover: number, ifrs: Record<string, Record<string, unknown[]>>) => ok(normalize(tx({
+    dei: { EntityCommonStockSharesOutstanding: { shares: day(cover) } },
+    'ifrs-full': kept({ Assets: { EUR: day(100) }, AdjustedWeightedAverageShares: { shares: [{ ...yr('2025-12-31', 1175000000, '2026-02-26'), form: '20-F' }] }, ...ifrs })
+  }), at('2026-06-01')))
+  const shares = (f: Fundamentals) => [f.latest.shares?.value, f.latest.shares?.mark, f.latest.shares?.meaning]
+  // Real figures of the 20-Fs for 2025. SAP: the cover is the issued count (rounded to millions there) and SAP holds own shares.
+  assert.deepEqual(shares(run(1228504232, { NumberOfSharesIssued: { shares: day(1229000000) }, TreasuryShares: { EUR: day(6948000000) } })),
+    [1175000000, 'substitute', 'gewichteter Durchschnitt, das Deckblatt zählt eigene Aktien mit'])
+  // Nokia: the same report names fewer shares in circulation than the cover; that count on the same day is exact
+  const nok = run(5742239696, { NumberOfSharesOutstanding: { shares: day(5582534000) }, TreasuryShares: { EUR: day(352000000) } })
+  assert.deepEqual([...shares(nok), nok.latest.shares?.tag, nok.latest.shares?.end], [5582534000, 'exact', undefined, 'NumberOfSharesOutstanding', '2025-12-31'])
+  // ING: shares in circulation above the cover; Novartis: the same count – the cover stays
+  assert.deepEqual(shares(run(2902437688, { NumberOfSharesIssued: { shares: day(3021543000) }, NumberOfSharesOutstanding: { shares: day(3021543000) }, TreasuryShares: { EUR: day(2404000000) } })), [2902437688, 'exact', undefined])
+  assert.deepEqual(shares(run(1908151679, { NumberOfSharesOutstanding: { shares: day(1908152000) }, TreasuryShares: { USD: day(50000000) } })), [1908151679, 'exact', undefined])
+  // the issued count without own shares held, or from another report, proves nothing
+  assert.deepEqual(shares(run(1228504232, { NumberOfSharesIssued: { shares: day(1229000000) } })), [1228504232, 'exact', undefined])
+  assert.deepEqual(shares(run(1228504232, { NumberOfSharesIssued: { shares: day(1229000000, '2026-04-01') }, TreasuryShares: { EUR: day(6948000000) } })), [1228504232, 'exact', undefined])
+  // Review: a cover equal to the issued count is right when the same report has as many shares in circulation (few own shares)
+  assert.deepEqual(shares(run(1000000000, { NumberOfSharesIssued: { shares: day(1000400000) }, NumberOfSharesOutstanding: { shares: day(1000000000) }, TreasuryShares: { EUR: day(10000000) } })), [1000000000, 'exact', undefined])
+  // Review: a count in circulation tagged in thousands is no count; the cover stays
+  assert.deepEqual(shares(run(5742239696, { NumberOfSharesOutstanding: { shares: day(5582534) } })), [5742239696, 'exact', undefined])
+  // Review: own shares tagged as a negative amount count too
+  assert.deepEqual(shares(run(1228504232, { NumberOfSharesIssued: { shares: day(1229000000) }, TreasuryShares: { EUR: day(-6948000000) } }))[0], 1175000000)
+})
+
+test('share count (IFRS): the own-shares reason only where it decided, and without an average the cover stays', () => {
+  setLang('de')
+  const day = (val: number, filed = '2026-02-26') => [bs('2025-12-31', val, filed, '20-F')]
+  const own = { NumberOfSharesIssued: { shares: day(1228000000) }, TreasuryShares: { EUR: day(6948000000) } }
+  const run = (cover: Record<string, unknown>, avg: boolean, assets = day(100)) => ok(normalize(tx({
+    dei: { EntityCommonStockSharesOutstanding: { shares: [cover] } },
+    'ifrs-full': { Assets: { EUR: assets }, ...(avg ? { AdjustedWeightedAverageShares: { shares: [{ ...yr('2025-12-31', 1175000000, '2026-02-26'), form: '20-F' }] } } : {}), ...own }
+  }), at('2026-06-01'))).latest.shares
+  // the cover of the same report as the own shares, but an amended annual report came later: the cover is dropped for its age,
+  // with the old reason, not the own shares
+  const old = run(bs('2025-12-31', 1228000000, '2026-02-26', '20-F'), true, [...day(100), ...day(100, '2026-04-01')])
+  assert.deepEqual([old?.value, old?.meaning], [1175000000, 'gewichteter Durchschnitt statt Stand am Stichtag'])
+  // no average to take instead: the cover as before, never a gap
+  assert.equal(run(bs('2025-12-31', 1228504232, '2026-02-26', '20-F'), false)?.value, 1228504232)
+  // review: an average in millions is no count to take instead (a previous cover keeps the slip check from deciding)
+  const millions = ok(normalize(tx({
+    dei: { EntityCommonStockSharesOutstanding: { shares: [bs('2024-12-31', 1228504232, '2025-02-26', '20-F'), bs('2025-12-31', 1228504232, '2026-02-26', '20-F')] } },
+    'ifrs-full': { Assets: { EUR: day(100) }, AdjustedWeightedAverageShares: { shares: [{ ...yr('2025-12-31', 1175, '2026-02-26'), form: '20-F' }] }, ...own }
+  }), at('2026-06-01'))).latest.shares
+  assert.deepEqual([millions?.value, millions?.mark], [1228504232, 'exact'])
 })
 
 // One line per tag the bench (plan 2-1, task 4) added or re-marked; values from the real filings (XEL, LLY, EOG, ED, VZ, D, XOM).

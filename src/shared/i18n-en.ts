@@ -2023,6 +2023,7 @@ export const EN: Record<string, string> = {
   'alle Forderungen, nicht nur aus Lieferungen': 'all receivables, not only trade receivables',
   'nur verteilter Aufwand': 'allocated expense only',
   'gewichteter Durchschnitt statt Stand am Stichtag': 'weighted average instead of the count on the cut-off date',
+  'gewichteter Durchschnitt, das Deckblatt zählt eigene Aktien mit': 'weighted average, the cover page also counts the firm\'s own shares',
   'Bilanzsumme minus Eigenkapital, Anteile Dritter als Schulden': 'total assets minus equity, minority interests counted as liabilities',
   'Gewinn vor Steuern plus Finanzierungskosten': 'pretax income plus finance costs',
   'nur Stammaktionäre': 'common shareholders only',
@@ -2198,6 +2199,8 @@ export const EN: Record<string, string> = {
   'nicht gemeldet: {names}': 'not reported: {names}',
   'ohne kurzfristigen Teil': 'without the current part',
   'ob der kurzfristige Teil enthalten ist, ist unklar': 'unclear whether the current part is included',
+  'Börsenwert mit der neuesten Aktienzahl zum Jahresgewinn; kann etwas von Kurs geteilt durch Gewinn je Aktie abweichen, der mit der durchschnittlichen verwässerten Aktienzahl des Jahres rechnet':
+    'market cap with the newest share count to the annual profit; can differ slightly from price divided by earnings per share, which uses the average diluted share count of the year',
   'unterschiedliche Angaben in den beiden Jahren: {names}': 'different figures in the two years: {names}',
   'gekürzt': 'shortened',
   'gekürzt, damit es zum Modell passt': 'cut to fit the model',

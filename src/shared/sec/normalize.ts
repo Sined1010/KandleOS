@@ -3,7 +3,7 @@
 import { asOfDay, type Gap } from '../analysis/asof.ts'
 import type { SecCompany } from '../../data/sec/company.ts'
 import { msg, t } from '../i18n.ts'
-import { CONCEPT_TAGS, CONCEPTS_BY, conceptTags, CONTRACT_REVENUE, DEBT_TAGS_BY, INTEREST_TAGS_BY, LENDER_REVENUE, MARKET_REVENUE, STOCKS, TOTAL_DEBT_TAGS_BY, type Concept, type Taxonomy } from './concepts.ts'
+import { CONCEPT_TAGS, CONCEPTS_BY, conceptTags, CONTRACT_REVENUE, DEBT_TAGS_BY, IFRS_OWN_SHARES, INTEREST_TAGS_BY, LENDER_REVENUE, MARKET_REVENUE, STOCKS, TOTAL_DEBT_TAGS_BY, type Concept, type Taxonomy } from './concepts.ts'
 
 export { CONCEPT_TAGS, type Concept, type Taxonomy }
 export type Mark = 'exact' | 'substitute' | 'composed'
@@ -306,10 +306,27 @@ export function normalize(c: SecCompany, asOf: number): Fundamentals | Gap {
   const far = (a: number, b: number): boolean => b > 0 && (a / b < 0.2 || a / b > 5)
   // A digit slip (Alibaba) is off from both average and previous count; splits stay within 5x, MCD's average is in millions.
   const slip = !!cover && !!diluted && far(cover.sv.value, diluted.value) && (!previous || far(cover.sv.value, previous.sv.value))
-  if (cover && cover.sv.filed >= annualFiled && !slip) latest.shares = cover.sv
+  // An IFRS cover may count the firm's own shares: SAP states the issued count, Nokia more than the same report has in circulation.
+  // shortcut: a firm that tags neither (BAT) keeps its cover; add a rule when another tag shows it.
+  const sameReport = (tag: string, unit: (u: string) => boolean): Fact[] =>
+    cover && tx === 'ifrs-full' ? factsOf(all[tx], tag).filter((o) => !o.start && o.end === cover.sv.end && o.accn === cover.sv.accn && unit(o.unit)) : []
+  const isShares = (u: string): boolean => u === 'shares'
+  const sameCount = (v: number): boolean => Math.abs(v / cover!.sv.value - 1) <= 0.001 // SAP states its issued count in millions
+  const fresh = !!cover && cover.sv.filed >= annualFiled && !slip
+  const counts = sameReport(IFRS_OWN_SHARES.inCirculation, isShares)
+  // Nokia holds a few percent; far below the cover is another scale (thousands), not a count.
+  const inCirculation = counts.find((o) => o.val < cover!.sv.value && o.val >= cover!.sv.value * 0.8 && !sameCount(o.val))
+  // The amount says nothing about how many own shares: as many in circulation as on the cover means the cover is right.
+  // The average taken instead must be a count near the cover, not one in another scale (MCD tags millions).
+  const withOwn = fresh && !!diluted && diluted.value <= cover!.sv.value && diluted.value >= cover!.sv.value * 0.8 && !counts.some((o) => sameCount(o.val)) && sameReport(IFRS_OWN_SHARES.held, (u) => !isShares(u)).some((o) => o.val !== 0) &&
+    sameReport(IFRS_OWN_SHARES.issued, isShares).some((o) => sameCount(o.val))
+  // shortcut: without an average to take instead the cover stays as before (a few percent high); mark it when a firm shows it.
+  if (fresh && (inCirculation || !withOwn || !diluted))
+    latest.shares = inCirculation ? { ...cover!.sv, value: inCirculation.val, tag: IFRS_OWN_SHARES.inCirculation } : cover!.sv
   else if (diluted) {
     const { prior: _p, yoy: _y, ...rest } = diluted
-    latest.shares = { ...rest, mark: 'substitute', meaning: msg('gewichteter Durchschnitt statt Stand am Stichtag') }
+    const meaning = withOwn ? msg('gewichteter Durchschnitt, das Deckblatt zählt eigene Aktien mit') : msg('gewichteter Durchschnitt statt Stand am Stichtag')
+    latest.shares = { ...rest, mark: 'substitute', meaning }
   } else notReported.shares = [newestEnd]
 
   return {

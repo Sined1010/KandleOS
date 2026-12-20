@@ -44,9 +44,9 @@ const TAGS = {
 const cap: MarketCap = { value: 500e9, shares: 10e9, factor: 1, date: '2027-05-28', currency: 'USD' }
 const d: Daily = { symbol: 'X', candles: [], currency: 'USD', source: 'Yahoo' }
 
-function sheet(f: Fundamentals, c: MarketCap | Gap = cap, adr = false): FactSheet {
+function sheet(f: Fundamentals, c: MarketCap | Gap = cap, adr = false, daily = d): FactSheet {
   const s = newSheet('rating', ['X'], at('2027-06-01'), 'de')
-  fillKeyFigures(s, f, c, d, { adr })
+  fillKeyFigures(s, f, c, daily, { adr })
   return s
 }
 const value = (s: FactSheet, label: string): number => {
@@ -122,8 +122,38 @@ test('fillKeyFigures: a substitute or unclear SEC value is named in a note', () 
   assert.ok(s.notes.some((n) => n.startsWith('Ausschüttung an Aktionäre') && n.includes('nur Stammaktien')), s.notes.join('|'))
   // The way of the debt caveat the model left out (round 3b): both notes are printed under the report.
   for (const head of ['Finanzschulden', 'Ausschüttung an Aktionäre']) assert.ok(limitList(s)?.includes('- ' + head), String(limitList(s)))
-  // Exact tags need no note.
-  assert.deepEqual(sheet(firm(TAGS)).notes, [])
+  // Exact tags need no note but the P/E's way of counting.
+  assert.deepEqual(sheet(firm(TAGS)).notes.filter((n) => !n.startsWith('Kurs-Gewinn-Verhältnis (letztes Geschäftsjahr): Börsenwert mit')), [])
+})
+
+test('fillKeyFigures: the P/E names its share count under the report, without digits; no P/E, no line', () => {
+  // Rounds 3/3b: readers divided the price by the EPS (average diluted shares) and found another P/E (AAPL 37.6 for 37.14).
+  const s = sheet(firm(TAGS))
+  value(s, 'Kurs-Gewinn-Verhältnis (letztes Geschäftsjahr)')
+  const line = limitList(s)?.split('\n').find((l) => l.startsWith('- Kurs-Gewinn-Verhältnis (letztes Geschäftsjahr): '))
+  assert.ok(line?.includes('neuesten Aktienzahl') && line.includes('Gewinn je Aktie'), String(limitList(s)))
+  assert.doesNotMatch(line!, /\d/)
+  const loss = sheet(firm({ ...TAGS, NetIncomeLoss: bn(-1, 15) }))
+  assert.equal(gapOf(loss, 'Kurs-Gewinn-Verhältnis')?.reason, 'negativer Gewinn')
+  assert.equal(limitList(loss), null)
+  // Review: where the sentence would be wrong or price ÷ EPS is off for another reason, there is no line.
+  const { EarningsPerShareDiluted: _e, ...noEps } = TAGS
+  for (const [why, s2] of [
+    ['average shares as the substitute count', sheet(firm(TAGS), { ...cap, approx: true })],
+    ['split after the share count', sheet(firm(TAGS), { ...cap, factor: 2 })],
+    ['price in another currency', sheet(firm(TAGS), { ...cap, fx: { rate: 1.1, date: '2027-05-28', from: 'EUR' } })],
+    ['no EPS on the sheet', sheet(firm(noEps))],
+    // review: a split or a large issue between the annual report and a later cover count leaves factor 1
+    ['share count far from the EPS\'s (split or issue after the report)', sheet(firm(TAGS), { ...cap, shares: 2.5e9 })],
+    ['profit with outside shareholders\' part, EPS without', sheet(firm({ ...TAGS, NetIncomeLoss: bn(30, 15) }))],
+    // only the price's minor unit matters here (the test firm reports in USD)
+    ['price in a hundredth of the currency', sheet(firm(TAGS), cap, false, { ...d, currency: 'GBp' })]
+  ] as const) {
+    value(s2, 'Kurs-Gewinn-Verhältnis (letztes Geschäftsjahr)')
+    assert.ok(!s2.notes.some((n) => n.includes('neuesten Aktienzahl')), why)
+  }
+  setLang('en')
+  assert.match(String(limitList(sheet(firm(TAGS)))), /^- Price-earnings ratio \(last fiscal year\): market cap with the newest share count/m)
 })
 
 test('fillKeyFigures: what cannot be computed is a gap, never left out', () => {

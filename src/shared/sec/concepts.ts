@@ -325,9 +325,12 @@ export const INTEREST_TAGS_BY: Record<Taxonomy, readonly string[]> = { 'us-gaap'
 // IFRS Borrowings is the total by definition; only us-gaap LongTermDebt needs the check against a total.
 export const TOTAL_DEBT_TAGS_BY: Record<Taxonomy, readonly string[]> = { 'us-gaap': GAAP_TOTAL_DEBT, 'ifrs-full': [] }
 
+/** Read beside the IFRS cover count only, to see whether it includes the firm's own shares (normalize). */
+export const IFRS_OWN_SHARES = { issued: 'NumberOfSharesIssued', inCirculation: 'NumberOfSharesOutstanding', held: 'TreasuryShares' } as const
+
 const tagsOf = (tx: Taxonomy): ReadonlySet<string> => new Set([
   ...Object.values(CONCEPTS_BY[tx]).flatMap((d) => [...d.tags.map((x) => x.tag), ...(d.composed ?? []).flatMap((r) => [...r.plus, ...(r.minus ?? [])])]),
-  ...DEBT_TAGS_BY[tx], ...INTEREST_TAGS_BY[tx], ...TOTAL_DEBT_TAGS_BY[tx], ...(tx === 'us-gaap' ? LENDER_REVENUE.tags.map((x) => x.tag) : [])
+  ...DEBT_TAGS_BY[tx], ...INTEREST_TAGS_BY[tx], ...TOTAL_DEBT_TAGS_BY[tx], ...(tx === 'us-gaap' ? LENDER_REVENUE.tags.map((x) => x.tag) : Object.values(IFRS_OWN_SHARES))
 ])
 const TAGS: Record<Taxonomy, ReadonlySet<string>> = { 'us-gaap': tagsOf('us-gaap'), 'ifrs-full': tagsOf('ifrs-full') }
 /** Every tag the normalizer reads in one taxonomy, so the SEC download can drop the rest. */
