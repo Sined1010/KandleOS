@@ -5,7 +5,7 @@ import { locale, msg, t } from '../i18n.ts'
 import { atYear, back, isFinance, type Concept, type Fundamentals, type SecValue } from '../sec/normalize.ts'
 import { asOfDay } from './asof.ts'
 import { names } from './balance.ts'
-import { addFact, type FactSheet, type Unit } from './facts.ts'
+import { addFact, limitNote, type FactSheet, type Unit } from './facts.ts'
 import { cagr } from './implied.ts'
 
 // In words: a figure in a label would be copied without an id.
@@ -38,7 +38,8 @@ export function tellNotes(s: FactSheet, label: string, rows: { when: string; par
   }
   for (const { p, alone, when } of seen.values()) {
     const at = { label: when.length === rows.length ? label : `${label} (${when.join(', ')})`, meaning: t(p.x.meaning ?? p.x.tag) }
-    s.notes.push(p.x.mark === 'composed' ? t('{label}: zusammengesetzt: {meaning}', at) : alone ? t('{label}: ersatzweise: {meaning}', at) : t('{label}: {part} ersatzweise: {meaning}', { ...at, part: names([p.c]) }))
+    if (p.x.mark === 'composed') s.notes.push(t('{label}: zusammengesetzt: {meaning}', at))
+    else limitNote(s, alone ? t('{label}: ersatzweise: {meaning}', at) : t('{label}: {part} ersatzweise: {meaning}', { ...at, part: names([p.c]) }))
   }
 }
 

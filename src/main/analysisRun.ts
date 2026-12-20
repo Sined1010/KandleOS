@@ -10,7 +10,7 @@ import { BOOK_VERSION, giveUpAt, horizonsOf, settleBook, type BookData, type Boo
 import { fillBalance, fillBalanceShort } from '../shared/analysis/balance.ts'
 import { fillKeyFigures } from '../shared/analysis/keyFigures.ts'
 import { benchmarkFor, commonBenchmark, GERMAN, secEligible, type MethodId } from '../shared/analysis/coverage.ts'
-import { aboutQuote, addFact, addIfFits, contextBudget, estimateTokens, fitsContext, newSheet, sourceList, type FactSheet } from '../shared/analysis/facts.ts'
+import { aboutQuote, addFact, addIfFits, contextBudget, estimateTokens, fitsContext, limitList, limitNote, newSheet, sourceList, type FactSheet } from '../shared/analysis/facts.ts'
 import { fillValuation, weeklyBeta } from '../shared/analysis/implied.ts'
 import { isAdr, type MarketCap } from '../shared/analysis/marketCap.ts'
 import { figuresOf, fillPeers, PEERS, peerTable } from '../shared/analysis/peers.ts'
@@ -228,6 +228,7 @@ export function checkSaved(v: unknown): NewAnalysis | null {
     Number.isFinite(a.asOf) &&
     Array.isArray(sh.notes) &&
     sh.notes.every((n) => typeof n === 'string') &&
+    (sh.limits === undefined || (Array.isArray(sh.limits) && sh.limits.every((n) => typeof n === 'string'))) &&
     checkAbout(sh.about) &&
     checkReading(sh.reading) &&
     Array.isArray(sh.facts) &&
@@ -873,7 +874,7 @@ export async function companyBlock(
   }
   // The valuation says it itself, also in the rating.
   if (!isGap(cap) && cap.approx && f.latest.shares?.meaning && req.method !== 'valuation' && req.method !== 'rating')
-    s.notes.push(t('{label}: ersatzweise: {meaning}', { label: t('Börsenwert'), meaning: t(f.latest.shares.meaning) }))
+    limitNote(s, t('{label}: ersatzweise: {meaning}', { label: t('Börsenwert'), meaning: t(f.latest.shares.meaning) }))
   // The rate is a fact only on a sheet of its own; the rating and the similar companies name the conversion in words.
   if (!isGap(cap) && cap.fx) {
     if (req.method !== 'rating' && req.method !== 'peers')
@@ -1065,5 +1066,6 @@ export const ownTexts = (sheet: FactSheet): string[] => (foreignTexts(sheet).len
 /** The description and the list of compared firms (`table`) stand after the checked texts: their figures are not the model's. */
 const compose = (texts: string[], notes: string[], sheet: FactSheet, table: string | null = null): string => {
   const quote = aboutQuote(sheet)
-  return [...texts, ...(quote ? [quote] : []), ...(table ? [table] : []), ...notes.map((n) => `> ${n}`), sourceList(sheet)].join('\n\n')
+  const limits = limitList(sheet)
+  return [...texts, ...(quote ? [quote] : []), ...(table ? [table] : []), ...(limits ? [limits] : []), ...notes.map((n) => `> ${n}`), sourceList(sheet)].join('\n\n')
 }

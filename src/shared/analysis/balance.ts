@@ -3,7 +3,7 @@
 // Altman (1968) Z, Altman (1983) Z' (as given in Altman 2000) and Altman (1995) Z''; Beneish (1999) "The Detection of Earnings Manipulation".
 // A year is paired with its predecessor only through atYear (by year end), never by array position.
 import { isGap, type Gap } from './asof.ts'
-import { addFact, type Fact, type FactSheet, type Unit } from './facts.ts'
+import { addFact, limitNote, type Fact, type FactSheet, type Unit } from './facts.ts'
 import type { MarketCap } from './marketCap.ts'
 import { msg, t } from '../i18n.ts'
 import { atYear, back, isFinance, type Concept, type Fundamentals } from '../sec/normalize.ts'
@@ -278,7 +278,7 @@ export function fillBalance(s: FactSheet, f: Fundamentals, cap: MarketCap | Gap,
     // The part is named: "net debt: substitute: only the current part" was read as if long-term debt lacked its non-current part.
     for (const m of subs) {
       const [part, meaning] = m.split('\u0000')
-      s.notes.push(t('{label}: {part} ersatzweise: {meaning}', { label, part: t(NAMES[part as Concept]), meaning: t(meaning) }))
+      limitNote(s, t('{label}: {part} ersatzweise: {meaning}', { label, part: t(NAMES[part as Concept]), meaning: t(meaning) }))
     }
     for (const m of comps) s.notes.push(t('{label}: zusammengesetzt: {meaning}', { label, meaning: t(m) }))
     return fact
@@ -352,7 +352,7 @@ export function fillBalance(s: FactSheet, f: Fundamentals, cap: MarketCap | Gap,
     const ebitda = r.get('operatingIncome', y) + r.get('da', y)
     return ebitda > 0 ? net / ebitda : t('EBITDA nicht positiv')
   })
-  if (nd && zero) s.notes.push(zero)
+  if (nd && zero) limitNote(s, zero)
   if (nd && nd.value < 0) s.notes.push(t('Negative Nettoschulden: mehr Kasse als Finanzschulden.'))
   // All liabilities, not only debt: the label says so, so a model does not read it against debt-to-equity levels.
   ratio(t('Verbindlichkeiten zu Eigenkapital'), 'ratio', (r) => {

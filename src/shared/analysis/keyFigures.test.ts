@@ -4,7 +4,7 @@ import type { SecCompany } from '../../data/sec/company.ts'
 import { setLang } from '../i18n.ts'
 import { normalize, type Fundamentals } from '../sec/normalize.ts'
 import { isGap, type Daily, type Gap } from './asof.ts'
-import { newSheet, type FactSheet } from './facts.ts'
+import { limitList, newSheet, type FactSheet } from './facts.ts'
 import { fillKeyFigures } from './keyFigures.ts'
 import type { MarketCap } from './marketCap.ts'
 
@@ -120,6 +120,8 @@ test('fillKeyFigures: a substitute or unclear SEC value is named in a note', () 
   value(s, 'Finanzschulden (Mrd. USD), letztes Geschäftsjahr')
   assert.ok(s.notes.some((n) => n.startsWith('Finanzschulden') && n.includes('kurzfristige Teil')), s.notes.join('|'))
   assert.ok(s.notes.some((n) => n.startsWith('Ausschüttung an Aktionäre') && n.includes('nur Stammaktien')), s.notes.join('|'))
+  // The way of the debt caveat the model left out (round 3b): both notes are printed under the report.
+  for (const head of ['Finanzschulden', 'Ausschüttung an Aktionäre']) assert.ok(limitList(s)?.includes('- ' + head), String(limitList(s)))
   // Exact tags need no note.
   assert.deepEqual(sheet(firm(TAGS)).notes, [])
 })

@@ -5,7 +5,7 @@ import { msg, t } from '../i18n.ts'
 import { atYear, isFinance, type Concept, type Fundamentals, type SecValue } from '../sec/normalize.ts'
 import { asOfDay, isGap, type Daily, type Gap } from './asof.ts'
 import { names, netDebtOf, zeroDebt } from './balance.ts'
-import { addFact, plainMarkdown, type FactSheet } from './facts.ts'
+import { addFact, limitNote, plainMarkdown, type FactSheet } from './facts.ts'
 import { priceUnit, type MarketCap } from './marketCap.ts'
 import { lastYear } from './methods.ts'
 import { plainText } from './profile.ts'
@@ -143,9 +143,9 @@ export function fillPeers(s: FactSheet, f: Fundamentals, own: Figures, d: Daily,
     s.notes.push(t('Die Geschäftsjahre der Firmen enden an verschiedenen Tagen; einzelne Zahlen können bis zu einem Jahr auseinanderliegen.'))
     if (move && d.currency && set.peers.some((p) => p.currency && p.figures.momentum !== null && priceUnit(p.currency).cur !== priceUnit(d.currency).cur)) s.notes.push(t('Kursveränderungen in der jeweiligen Börsenwährung, ohne Umrechnung'))
     const zero = ev && zeroDebt(f, y)
-    if (zero) s.notes.push(t('Unternehmenswert: {names} nicht ausgewiesen, als null gerechnet', { names: names([zero]) }))
+    if (zero) limitNote(s, t('Unternehmenswert: {names} nicht ausgewiesen, als null gerechnet', { names: names([zero]) }))
     if (set.level) s.notes.push(t('Auswahl: {level}', { level: t(LEVELS[set.level]) }))
-    if (shown.includes('margin') && set.peers.some((p) => p.substitute)) s.notes.push(t('Bei einzelnen Firmen steht für das operative Ergebnis ersatzweise ein anderer Wert.'))
+    if (shown.includes('margin') && set.peers.some((p) => p.substitute)) limitNote(s, t('Bei einzelnen Firmen steht für das operative Ergebnis ersatzweise ein anderer Wert.'))
   }
   if (o.replay) s.notes.push(t('Auswahl und Branchen nach heutigem Stand; seitdem verschwundene Firmen fehlen im Vergleich.'))
   if (set.edited && !o.short) s.notes.push(t('Vergleichsliste von Hand geändert'))

@@ -36,6 +36,14 @@ export interface FactSheet {
   about?: { text: string; source: string; date: string }
   /** Framed foreign text from SEC reports (at most 5 excerpts); same rule as `about`. */
   reading?: { title: string; text: string; source: string; date: string }[]
+  /** The notes that limit a figure (a substitute, a part unclear or counted as zero), also printed under the report by code. */
+  limits?: string[]
+}
+
+/** Rounds 3/3b: the model left the debt caveat out of its report, so code prints such notes itself. */
+export function limitNote(s: FactSheet, note: string): void {
+  s.notes.push(note)
+  ;(s.limits ??= []).push(note)
 }
 
 export const newSheet = (method: MethodId, symbols: string[], asOf: number, lang: 'de' | 'en'): FactSheet => ({
@@ -110,6 +118,12 @@ export const plainMarkdown = (text: string): string =>
 export function aboutQuote(s: FactSheet): string | null {
   if (!s.about) return null
   return `> **${t('Firmenbeschreibung (Yahoo Finance, Stand {date}, auf Englisch)', { date: s.about.date })}**\n>\n> ${plainMarkdown(s.about.text)}`
+}
+
+/** The limits of the figures still on the sheet (a dropped block takes its notes along), each once; null without any. */
+export function limitList(sheet: FactSheet): string | null {
+  const limits = [...new Set(sheet.limits ?? [])].filter((n) => sheet.notes.includes(n))
+  return limits.length ? [`### ${t('Grenzen der Zahlen')}`, '', ...limits.map((n) => '- ' + n)].join('\n') : null
 }
 
 /** The list of sources under a report, made by code (never by the model). */

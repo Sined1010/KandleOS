@@ -5,7 +5,7 @@ import { STOCKS } from '../sec/concepts.ts'
 import { normalize, type Concept, type Fundamentals, type SecValue } from '../sec/normalize.ts'
 import { altman, beneish, fillBalance, fillBalanceShort, netDebtOf, piotroski, type Score } from './balance.ts'
 import { ALLOWED, checkNumbers } from './numberCheck.ts'
-import { newSheet } from './facts.ts'
+import { limitList, newSheet } from './facts.ts'
 import type { MarketCap } from './marketCap.ts'
 
 setLang('de')
@@ -465,6 +465,7 @@ test('net debt: a missing long- or short-term debt figure counts as 0 only with 
   fillBalance(noStd, fund(ratios), cap(1000))
   assert.ok(noStd.facts.some((x) => x.label === nd))
   assert.deepEqual(zero(noStd), [`${nd}: im Bericht vom 2025-02-10 keine kurzfristigen Schulden ausgewiesen, als null gerechnet`])
+  assert.ok(limitList(noStd)?.includes(zero(noStd)[0]), String(limitList(noStd)))
   const { longTermDebt: _l, ...noLtdRows } = ratios
   const noLtd = sheet()
   fillBalance(noLtd, fund({ ...noLtdRows, shortTermDebt: [20, 20] }), cap(1000))
@@ -570,7 +571,12 @@ test('a substitute note names the part it replaces (short-term debt from the cur
   const s = sheet()
   const cur = { tag: 'LongTermDebtCurrent', mark: 'substitute', meaning: 'nur kurzfristiger Teil langer Schulden' } as const
   fillBalance(s, fund({ ...ratios, shortTermDebt: [50, 50, cur] }), cap(1000))
-  assert.ok(s.notes.includes('Nettoschulden zu EBITDA: kurzfristige Schulden ersatzweise: nur kurzfristiger Teil langer Schulden'), s.notes.join('|'))
+  const note = 'Nettoschulden zu EBITDA: kurzfristige Schulden ersatzweise: nur kurzfristiger Teil langer Schulden'
+  assert.ok(s.notes.includes(note), s.notes.join('|'))
+  // Printed under the report by code (the model left it out in round 3b); a note taken off the sheet is not printed.
+  assert.ok(limitList(s)?.includes('- ' + note), String(limitList(s)))
+  s.notes.length = 0
+  assert.equal(limitList(s), null)
 })
 
 test("Z′ zones 1.23 / 2.90 and its label", () => {

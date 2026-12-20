@@ -3,7 +3,7 @@
 // a price per share, never a percent gap to the market cap. Beta: Blume (1971) adjustment, 2/3 raw + 1/3.
 import { asOfDay, isGap, type Daily, type Gap } from './asof.ts'
 import { secHome } from './coverage.ts'
-import { addFact, type FactSheet, type Unit } from './facts.ts'
+import { addFact, limitNote, type FactSheet, type Unit } from './facts.ts'
 import type { MarketCap } from './marketCap.ts'
 import { IMPLIED_REFERENCE } from './reference.ts'
 import { relativeOf, LEAST, type PriceSeries } from '../compute/risk.ts'
@@ -140,13 +140,13 @@ export function fillValuation(
     put(t('Beta (roh, Wochenrenditen)'), real.raw, 'ratio', real.date, real.source)
     if (real.clamped) s.notes.push(t('Das Beta wurde auf die feste Spanne begrenzt.'))
   }
-  if (cap.approx && f.latest.shares?.meaning) s.notes.push(t('{label}: ersatzweise: {meaning}', { label: t('Börsenwert'), meaning: t(f.latest.shares.meaning) }))
+  if (cap.approx && f.latest.shares?.meaning) limitNote(s, t('{label}: ersatzweise: {meaning}', { label: t('Börsenwert'), meaning: t(f.latest.shares.meaning) }))
   // Free cash flow has two parts, so its note names the one that was replaced.
   const subs = new Set(years.flatMap(([r, c, x]) => [['revenue', r], ['cfo', c], ['capex', x]] as const).filter(([, v]) => v?.mark === 'substitute').map(([c, v]) => `${c}\u0000${v?.meaning ?? v?.tag}`))
   for (const m of subs) {
     const [c, raw] = m.split('\u0000')
     const meaning = t(raw)
-    s.notes.push(c === 'revenue' ? t('{label}: ersatzweise: {meaning}', { label: t('Umsatz'), meaning }) : t('{label}: {part} ersatzweise: {meaning}', { label: t('Freier Cashflow'), part: names([c as Concept]), meaning }))
+    limitNote(s, c === 'revenue' ? t('{label}: ersatzweise: {meaning}', { label: t('Umsatz'), meaning }) : t('{label}: {part} ersatzweise: {meaning}', { label: t('Freier Cashflow'), part: names([c as Concept]), meaning }))
   }
 
   const hist = historyRange(f)

@@ -2328,7 +2328,14 @@ test('peers with an average share count for the market cap says so', async () =>
     return c
   }
   const r = await runAnalysis(peersReq, deps({ ...peerDeps(5, noCover), daily: async (s) => stock(s) }))
-  assert.ok(r.sheet.notes.includes(t('{label}: ersatzweise: {meaning}', { label: t('Börsenwert'), meaning: t('gewichteter Durchschnitt statt Stand am Stichtag') })))
+  const note = t('{label}: ersatzweise: {meaning}', { label: t('Börsenwert'), meaning: t('gewichteter Durchschnitt statt Stand am Stichtag') })
+  assert.ok(r.sheet.notes.includes(note))
+  // The model may leave such a limit out (round 3b), so code prints it under the report, once, before the sources.
+  const limits = r.report.indexOf(`### ${t('Grenzen der Zahlen')}`)
+  assert.ok(limits > 0 && limits < r.report.indexOf(`### ${t('Quellen')}`), r.report)
+  assert.equal(r.report.split('- ' + note).length, 2, r.report)
+  assert.ok(checkSaved(r))
+  assert.equal(checkSaved({ ...r, sheet: { ...r.sheet, limits: [5] } }), null)
 })
 
 test('peers converted from another currency names it in words, never with the rate', async () => {

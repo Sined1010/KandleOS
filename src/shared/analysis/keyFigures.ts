@@ -4,7 +4,7 @@ import { t } from '../i18n.ts'
 import { atYear, isFinance, type Concept, type Fundamentals, type SecValue } from '../sec/normalize.ts'
 import { isGap, type Daily, type Gap } from './asof.ts'
 import { names, netDebtOf } from './balance.ts'
-import { addFact, type FactSheet, type Unit } from './facts.ts'
+import { addFact, limitNote, type FactSheet, type Unit } from './facts.ts'
 import type { MarketCap } from './marketCap.ts'
 import { figuresOf, METRICS } from './peers.ts'
 import { billionDigits, tellNotes } from './profile.ts'
@@ -110,7 +110,7 @@ export function fillKeyFigures(s: FactSheet, f: Fundamentals, cap: MarketCap | G
     put(money(payLabel), paid, 'ratio', ['dividendsPaid', 'buybacks'], { billions: true, named: payLabel })
     // A firm that pays no dividend often reports no such line: the sum is then only what it did report, and says so.
     const missing: Concept[] = div ? (buy ? [] : ['buybacks']) : ['dividendsPaid']
-    if (missing.length) s.notes.push(t('{label}: nicht gemeldet und nicht mitgezählt: {names}', { label: payLabel, names: names(missing) }))
+    if (missing.length) limitNote(s, t('{label}: nicht gemeldet und nicht mitgezählt: {names}', { label: payLabel, names: names(missing) }))
     if (fcf !== null && fcf > 0) put(ratio, (paid / fcf) * 100, 'pct', ['dividendsPaid', 'buybacks', 'cfo', 'capex'], { named: payLabel })
     else if (!finance) gap(ratio, fcf === null ? noFcf : t('freier Cashflow nicht positiv'))
   }
@@ -130,7 +130,7 @@ export function fillKeyFigures(s: FactSheet, f: Fundamentals, cap: MarketCap | G
       else {
         put(money(debtLabel), net + liquid, 'ratio', ['longTermDebt', 'shortTermDebt'], { billions: true, named: debtLabel })
         // As the balance-sheet check: a LongTermDebt total may hold the current part, which may then count twice.
-        if (ltd?.tag === 'LongTermDebt' && ltd.includesCurrent === undefined) s.notes.push(`${debtLabel}: ${t('ob der kurzfristige Teil enthalten ist, ist unklar')}`)
+        if (ltd?.tag === 'LongTermDebt' && ltd.includesCurrent === undefined) limitNote(s, `${debtLabel}: ${t('ob der kurzfristige Teil enthalten ist, ist unklar')}`)
       }
     }
   }
