@@ -2,6 +2,7 @@
 // figure must be that fact's value as rounded; up to 3 words later in the same clause, the id counts only when it fits (a whole figure: when it cites a count of that value). Untagged figures get " [?]", wrong ones "[n≠]"; nothing is deleted.
 // Periods (SMA 200, 20 Tage), dates, years, list numbers, names with digits (8-K, Q3, Form 4, Szenario 2, a firm's "Phillips 66") and quoted text do not count.
 // A long quote on a sheet with foreign text must stand in it word for word, else it gets " [z≠]".
+// A falling return written without a sign needs a direction word in its sentence ("fell 7,39 %"), else it is wrong.
 import type { Fact } from './facts.ts'
 import { normQuote } from '../sec/filingText.ts'
 import type { MethodId } from './coverage.ts'
@@ -86,7 +87,13 @@ const PERIOD_LIST = new RegExp(
 const LATE_TAG = /^([^\d[\]().,;:!?|\n]{1,40}?)(\[\d+(?:\s*[,-]\s*\d+)*\])/
 // One period between a figure and its late id ("fiel um 1,26 % über 5 Handelstage [7]") is skipped, so its digits do not
 // block the id and its words do not count; the id must still fit the figure's value and must not cite the period itself.
-const LATE_PERIOD = new RegExp(String.raw`(?<![\d.,])(\d{1,3})[\s-]*(?:${PERIOD_WORDS})\b`, 'i')
+// Also with the count in words ("over five trading days", "in drei Monaten"); NUMBER_WORDS gives its value for citesPeriod.
+const NUMBER_WORDS: Record<string, number> = {
+  one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, twenty: 20,
+  ein: 1, eine: 1, einem: 1, einen: 1, einer: 1, zwei: 2, drei: 3, vier: 4, fünf: 5, sechs: 6, sieben: 7, acht: 8, neun: 9, zehn: 10, elf: 11, zwölf: 12, zwanzig: 20
+}
+const LATE_PERIOD = new RegExp(String.raw`(?<![\d.,])(\d{1,3}|(?<!\p{L})(?:${Object.keys(NUMBER_WORDS).join('|')}))[\s-]*(?:${PERIOD_WORDS})\b`, 'iu')
+const periodValue = (count: string): number => NUMBER_WORDS[count.toLowerCase()] ?? Number(count)
 // The same for a whole count, up to 8 words (checked where it is used).
 const LATE_COUNT = /^([^\d[\]().,;:!?|\n]{1,80}?)(\[\d+(?:\s*[,-]\s*\d+)*\])/
 const wordCount = (s: string): number => s.trim().split(/\s+/).length
@@ -172,6 +179,22 @@ const hasUnit = (words: string): boolean =>
 // The SEC's insider form, unless "4,2", "4-5 %" or "4 - 5 %" follows; what else makes the 4 a figure is checked with its unit.
 const FORM4 = new RegExp(String.raw`\bForm(?:ular)?${GAP}+4(?![.,:/-]?\d|\p{L}|${GAP}*-${GAP}*[\d.,]+${GAP}?(?:%|Prozent|percent|pct))[*_]{0,2}${GAP}*`, 'gu')
 const NUMBER = /[-−]?\d[\d.,]*\d|[-−]?\d/g
+// Words that say a figure is a loss ("fell 7,39 %", "7,39 % lower", "im Minus"), for a return written without a sign.
+// Also inside a compound (Kursverlust, drawdown) and after the id (German verbs end the sentence: "gab 7,39 % [3] nach").
+// shortcut: one word anywhere in the sentence counts, also when it belongs to another figure, and a table or list with the
+// direction only in its header ("| Verlust 3M |") is marked; narrow or widen it when a report shows one.
+const DOWN = new RegExp(
+  String.raw`(?<!\p{L})(?:${[
+    'fell', 'falls?', 'fallen', 'falling', 'drop\\p{L}*', '\\p{L}*down\\p{L}*', 'pullback\\p{L}*', 'pull(?:ed|s)?\\s+back', 'shed', 'lag(?:s|ged|ging)', 'gave\\s+(?:up|back)', 'in the red', 'correct(?:ed|ing|ion)', 'lower\\p{L}*', 'lost', 'loss\\p{L}*', 'los(?:e|es|ing)', 'declin\\p{L}*', 'decreas\\p{L}*',
+    'below', 'minus', 'negativ\\p{L}*', 'slip\\p{L}*', 'slid\\p{L}*', 'shr[aiu]nk\\p{L}*', 'weak\\p{L}*', 'under', 'underperform\\p{L}*', 'retreat\\p{L}*',
+    'slump\\p{L}*', 'sank', 'sunk', 'sinks?', 'sinking', 'plung\\p{L}*', 'tumbl\\p{L}*', 'dip(?:s|ped)?',
+    'fiel(?:en)?', 'gefallen', 'fällt', 'sanken', 'gesunken', 'sinkt', 'verl(?:or|oren|iert|ieren)', '\\p{L}*verlust\\p{L}*', '\\p{L}*rückgang\\p{L}*', 'rutsch\\p{L}*', 'verbillig\\p{L}*', 'korrigier\\p{L}*', 'gab(?:en)?(?=.*(?<!\\p{L})(?:nach|ab)(?!\\p{L}))', 'brach(?:en)?(?=.*(?<!\\p{L})ein(?!\\p{L}))', 'rückläufig\\p{L}*',
+    'zurück\\p{L}*', 'niedriger\\p{L}*', 'unterhalb', 'darunter', 'schwäch\\p{L}*', 'abwärts', 'nachgegeben', 'nachgab', 'büßt\\p{L}*', 'eingebüßt', 'abschlag\\p{L}*', 'bergab', 'eingebrochen'
+  ].join('|')})(?!\p{L})`,
+  'iu'
+)
+// A sentence's end for DOWN: not the dot of a date, an ordinal or an abbreviation (3. Dezember, 10.12., ca., vs., Co.); a year's dot ends one; a semicolon joins.
+const SENTENCE_END = /[!?\n]|(?<!(?<!\d)\d{1,2}|\b(?:ca|rd|vs|approx|bzw|etc|Co|Inc|Corp|Ltd|Nr|inkl|exkl|vgl|z\.B|u\.a))\.(?=\s+[\p{Lu}"„“*])/u
 /** A unit or currency on either side of a figure, or a multiple named before it ("$200", "5 Mrd.", "KGV über 30"). */
 const unitLike = (unit: string, before: string, after: string): boolean => {
   const next = after.slice(unit.length).replace(/^[\s*_]+/, '')
@@ -346,7 +369,7 @@ export function checkNumbers(
     // Untagged, only a usual period or one of the sheet's labels counts as a period: "(RSI) 85" is a value.
     if (!tag && INDICATOR.test(before) && ((plain && periods.has(parsed.value)) || group)) continue
     // With two ids the figure must fit one of them.
-    const fits = (fact: Fact | undefined): boolean => {
+    const fits = (fact: Fact | undefined, direction = true): boolean => {
       if (!fact) return false
       const tol = Math.max(0.5 * 10 ** -parsed.decimals, 0.0005 * Math.abs(fact.value)) + 1e-9
       // "fell by 4,2 %" for −4,2 is fine; a sign written out must match ("+4,2 %" for −4,2 is not).
@@ -358,7 +381,11 @@ export function checkNumbers(
       const read = parseNumber(/^[-−]?\d(?:[\d.,]*\d)?/.exec(fact.text)?.[0] ?? '', lang)
       const shown = read && parsed.decimals < read.decimals && Math.abs(read.value - fact.value) <= 0.5 * 10 ** -read.decimals + 1e-9 ? read.value : undefined
       const near = (v: number | undefined) => v !== undefined && Math.abs(Math.abs(parsed.value) - Math.abs(v)) <= tol
-      return !wrongSign && (near(fact.value) || near(shown))
+      // A falling return without a sign reads as a gain unless its sentence says otherwise.
+      // A minus set apart ("– 7,39 %") is a sign too.
+      const undirected = direction && !!fact.needsDirection && fact.value < 0 && parsed.value !== 0 && !signed && !/[-−]\s$/.test(before) &&
+        !DOWN.test(seen.slice(0, start).split(SENTENCE_END).at(-1)! + after.split(SENTENCE_END)[0])
+      return !wrongSign && !undirected && (near(fact.value) || near(shown))
     }
     if (tag) {
       tagged.push([end + unit.length, end + unit.length + tag[0].length])
@@ -367,7 +394,7 @@ export function checkNumbers(
       const named = INDICATOR.test(before) || (!unit && AVERAGE_LIST.test(before) && cited.every(Boolean))
       if (plain && named && cited.some((f) => f?.label.split(/\D+/).includes(token))) continue
       // Every id must exist: a fitting one does not excuse an unknown one ([1, 99]).
-      if (!cited.some(fits) || cited.some((f) => !f)) {
+      if (!cited.some((f) => fits(f)) || cited.some((f) => !f)) {
         mismatched++
         edits.push([end + unit.length + tag[0].indexOf(']'), 0, '≠'])
       } else if (plain && cited.some((f) => isScore(f) && fits(f))) {
@@ -384,7 +411,7 @@ export function checkNumbers(
     if (scoreOf && SCORE_TOTALS.includes(Number(scoreOf[1])) && (scoreOf[3] === undefined || citedBy(scoreOf[3]).some(isScore))) {
       const ids = scoreOf[2] ?? scoreOf[3]
       const cited = ids ? citedBy(ids) : []
-      if (cited.some(fits) && cited.every(Boolean)) {
+      if (cited.some((f) => fits(f)) && cited.every(Boolean)) {
         // A wrong total stays checked on its own (it gets its mark).
         if (totals.includes(Number(scoreOf[1]))) skipTotal(end, scoreOf)
       } else {
@@ -409,8 +436,14 @@ export function checkNumbers(
     if (lateTag && wordCount(lateTag[1]) <= 3) {
       const cited = citedBy(lateTag[2])
       // "5 % über 5 Handelstage [2]" with the horizon 5 at [2]: the id cites the period, the figure has none.
-      const citesPeriod = !!period && cited.some((f) => f?.value === Number(period[1]))
-      if (!citesPeriod && (unit || !plain ? cited.some(fits) : bare(lateTag[1]) && cited.some(isCount)) && cited.every(Boolean)) continue
+      const citesPeriod = !!period && cited.some((f) => f?.value === periodValue(period[1]))
+      if (!citesPeriod && (unit || !plain ? cited.some((f) => fits(f)) : bare(lateTag[1]) && cited.some(isCount)) && cited.every(Boolean)) continue
+      // The value is right but a falling return reads as a gain: wrong like a wrong sign, not untagged.
+      if (!citesPeriod && (unit || !plain) && cited.every(Boolean) && cited.some((f) => fits(f, false))) {
+        mismatched++
+        edits.push([seen.indexOf(lateTag[2], end + unit.length) + lateTag[2].length - 1, 0, '≠'])
+        continue
+      }
     }
     // An exact count may cite its id further on, also past a date: "7 are new relative to the prior-year filing [2]".
     const farTag = !unit && plain ? LATE_COUNT.exec(after.replace(/\d{4}-\d{2}-\d{2}\b/, 'date')) : null

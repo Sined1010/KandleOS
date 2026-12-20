@@ -31,6 +31,9 @@ test('watchlist sheet: equal weights and shares', () => {
   const shares = facts(s, /share of portfolio risk|Anteil am Depot-Risiko/)
   assert.equal(shares.length, 4)
   assert.ok(Math.abs(shares.reduce((a, f) => a + f.value, 0) - 100) < 0.1)
+  const returns = facts(s, /^Portfolio: return |^Depot: Rendite /)
+  assert.ok(returns.length >= 2)
+  assert.deepEqual(s.facts.filter((f) => f.needsDirection), returns)
 })
 
 test('watchlist sheet: top five pairs only', () => {

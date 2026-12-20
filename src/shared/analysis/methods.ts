@@ -357,7 +357,7 @@ export function compareSheet(items: (Daily | Gap)[], bench: Daily | Gap, asOf: n
     const at = { source: d.source, date: r.to }
     for (const [key, label] of WINDOWS) {
       const w = r.windows.find((x) => x.window === key)
-      const f = addFact(s, { label: t('{symbol}: Rendite {window}', { symbol: d.symbol, window: label() }), value: w?.return_pct, unit: 'pct', ...at })
+      const f = addFact(s, { label: t('{symbol}: Rendite {window}', { symbol: d.symbol, window: label() }), value: w?.return_pct, unit: 'pct', needsDirection: true, ...at })
       if (f) returns.set(`${d.symbol} ${key}`, f.value)
     }
     // A young listing has less than a year: its figures are named by their start and stay out of the rankings.

@@ -160,6 +160,9 @@ test('compare of two values has returns and their correlation', () => {
   assert.ok(s.facts.some((f) => f.label.includes('ETHUSDT')))
   assert.ok(s.facts.some((f) => f.label.includes('ETHUSDT') && f.label.includes('SOLUSDT')))
   assert.ok(finite(sheetBlock(s)))
+  const returns = s.facts.filter((f) => /: return /.test(f.label))
+  assert.ok(returns.length >= 2)
+  assert.deepEqual(s.facts.filter((f) => f.needsDirection), returns)
 })
 
 test('VaR and expected shortfall are losses whose sign the check ignores', () => {

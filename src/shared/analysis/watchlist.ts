@@ -44,7 +44,7 @@ export function watchlistSheet(items: (Daily | Gap)[], bench: Daily | Gap, asOf:
   else {
     const r = p.risk
     for (const [key, label] of WINDOWS)
-      addFact(s, { label: t('Depot: Rendite {window}', { window: label() }), value: r.windows.find((w) => w.window === key)?.return_pct, unit: 'pct', ...at })
+      addFact(s, { label: t('Depot: Rendite {window}', { window: label() }), value: r.windows.find((w) => w.window === key)?.return_pct, unit: 'pct', needsDirection: true, ...at })
     addFact(s, { label: t('Depot: Volatilität (aufs Jahr gerechnet)'), value: r.volatility_pct, unit: 'pct', ...at })
     addFact(s, { label: t('Depot: größter Rückgang'), value: r.max_drawdown?.depth_pct ?? 0, unit: 'pct', ...at })
     addFact(s, { label: t('Depot: VaR 95 %, 1 Tag'), value: r.var_95_1d_pct, unit: 'pct', signless: true, ...at })

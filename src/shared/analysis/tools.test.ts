@@ -65,6 +65,9 @@ test('fillPeer adds returns, volatility and correlation', () => {
   assert.deepEqual(ids, s.facts.map((f) => f.id))
   assert.ok(s.facts.some((f) => f.label.includes('AAPL') && f.label.includes('MSFT')))
   assert.ok(!s.facts.some((f) => /NaN|Infinity/.test(f.text)))
+  // Only the returns need a direction when written without a sign.
+  assert.deepEqual(s.facts.map((f) => !!f.needsDirection), s.facts.map((f) => f.label.includes('Rendite')))
+  assert.equal(s.facts.filter((f) => f.needsDirection).length, 3)
 })
 
 test('fillPeer rolls back on a short series', () => {
@@ -88,6 +91,7 @@ test('fillReturn uses the last trading day on or before', () => {
   assert.match(s.facts[0].label, /2026-11-11/)
   assert.equal(s.facts[0].date, '2026-11-11')
   assert.equal(s.facts[0].source, 'Alpaca')
+  assert.equal(s.facts[0].needsDirection, true)
   assert.ok(Math.abs(s.facts[0].value - (112 / 104 - 1) * 100) < 1e-9)
 })
 

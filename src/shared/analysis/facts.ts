@@ -19,6 +19,8 @@ export interface Fact {
   date: string
   /** A loss stored as a positive size (VaR 3,1 %): written with or without a minus, both are right. */
   signless?: boolean
+  /** A return: written without a sign, a loss needs a direction word in its sentence ("fell 7,39 %"), else it reads as a gain. */
+  needsDirection?: boolean
   /** A place: how many were compared, the value itself included. */
   total?: number
 }
@@ -67,7 +69,7 @@ function show(value: number, unit: Unit, digits: number, currency?: string): str
 /** Adds a fact; a missing or non-finite value becomes a gap instead, so no NaN or Infinity reaches a report. */
 export function addFact(
   sheet: FactSheet,
-  f: { label: string; value: number | null | undefined; unit: Unit; source: string; date: string; digits?: number; currency?: string; signless?: boolean; total?: number; /** with `total`: where the place lies, in words */ part?: string }
+  f: { label: string; value: number | null | undefined; unit: Unit; source: string; date: string; digits?: number; currency?: string; signless?: boolean; needsDirection?: boolean; total?: number; /** with `total`: where the place lies, in words */ part?: string }
 ): Fact | null {
   if (typeof f.value !== 'number' || !Number.isFinite(f.value)) {
     sheet.gaps.push({ what: f.label, reason: t('nicht berechenbar') })
@@ -83,6 +85,7 @@ export function addFact(
     source: f.source,
     date: f.date,
     ...(f.signless && { signless: true }),
+    ...(f.needsDirection && { needsDirection: true }),
     ...(f.total !== undefined && { total: f.total })
   }
   sheet.facts.push(fact)

@@ -58,6 +58,6 @@ export function fillMarket(s: FactSheet, bench: Daily | Gap): void {
   const at = { source: bench.source, date: r.to }
   const full = lastYear(bench).full
   const since = { symbol: bench.symbol, date: r.from }
-  if (full) addFact(s, { label: t('{symbol}: Rendite {window}', { symbol: bench.symbol, window: t('1 Jahr') }), value: r.windows.find((w) => w.window === '1 year')?.return_pct, unit: 'pct', ...at })
+  if (full) addFact(s, { label: t('{symbol}: Rendite {window}', { symbol: bench.symbol, window: t('1 Jahr') }), value: r.windows.find((w) => w.window === '1 year')?.return_pct, unit: 'pct', needsDirection: true, ...at })
   addFact(s, { label: full ? t('{symbol}: Volatilität 1 Jahr', since) : t('{symbol}: Volatilität seit {date}', since), value: r.volatility_pct, unit: 'pct', ...at })
 }

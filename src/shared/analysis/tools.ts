@@ -103,7 +103,7 @@ export function fillPeer(s: FactSheet, base: Daily, peer: Daily): number[] {
     if ('error' in r || 'error' in corr) throw new Error('no figures')
     const at = { source: peer.source, date: r.to }
     for (const [key, label] of WINDOWS)
-      if (key !== '6 months') addFact(s, { label: t('{symbol}: Rendite {window}', { symbol: peer.symbol, window: label() }), value: r.windows.find((w) => w.window === key)?.return_pct, unit: 'pct', ...at })
+      if (key !== '6 months') addFact(s, { label: t('{symbol}: Rendite {window}', { symbol: peer.symbol, window: label() }), value: r.windows.find((w) => w.window === key)?.return_pct, unit: 'pct', needsDirection: true, ...at })
     const since = { symbol: peer.symbol, date: r.from }
     const vol = addFact(s, { label: lastYear(peer).full ? t('{symbol}: Volatilität 1 Jahr', since) : t('{symbol}: Volatilität seit {date}', since), value: r.volatility_pct, unit: 'pct', ...at })
     const cor = addFact(s, { label: t('Korrelation der Tagesrenditen {a} / {b}', { a: base.symbol, b: peer.symbol }), value: corr.matrix[0][1], unit: 'ratio', source: peer.source, date: corr.to ?? r.to })
@@ -123,7 +123,7 @@ export function fillReturn(s: FactSheet, d: Daily, from: string, to: string): nu
   const onOrBefore = (limit: string) => days.filter((x) => x.day <= limit).at(-1)
   const [a, b] = [onOrBefore(from), onOrBefore(to)]
   if (!a || !b || a.day === b.day) return []
-  const f = addFact(s, { label: t('{symbol}: Rendite {from} bis {to}', { symbol: d.symbol, from: a.day, to: b.day }), value: (b.close / a.close - 1) * 100, unit: 'pct', source: d.source, date: b.day })
+  const f = addFact(s, { label: t('{symbol}: Rendite {from} bis {to}', { symbol: d.symbol, from: a.day, to: b.day }), value: (b.close / a.close - 1) * 100, unit: 'pct', needsDirection: true, source: d.source, date: b.day })
   return f ? [f.id] : []
 }
 

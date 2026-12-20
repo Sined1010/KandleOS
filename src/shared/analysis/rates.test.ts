@@ -119,8 +119,9 @@ const daily = (symbol: string, n: number): Daily => ({
 test('fillMarket adds return and volatility of the index', () => {
   const s = sheet()
   fillMarket(s, daily('SPY', 400))
-  assert.ok(fact(s, 'SPY: Rendite 1 Jahr'))
+  assert.equal(fact(s, 'SPY: Rendite 1 Jahr')?.needsDirection, true)
   assert.ok(fact(s, 'SPY: Volatilität 1 Jahr'))
+  assert.equal(fact(s, 'SPY: Volatilität 1 Jahr')?.needsDirection, undefined)
   const young = sheet()
   fillMarket(young, daily('SPY', 100))
   assert.equal(fact(young, 'SPY: Rendite 1 Jahr'), undefined)

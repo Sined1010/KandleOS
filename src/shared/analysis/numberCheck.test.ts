@@ -66,6 +66,60 @@ test('an unsigned figure may drop the minus, an opposite sign is marked', () => 
   assert.equal(checkNumbers('Rendite −12,34 % [3].', facts, 'de').mismatched, 1)
 })
 
+// Qwen run 20.12.: "after 7.39 % over three months [130]" for Merck's −7,39 % read as a gain and passed.
+test('a falling return written without a sign needs a direction word in its sentence (DE and EN)', () => {
+  const ret = (id: number, value: number): Fact => ({ ...fact(id, value), needsDirection: true })
+  const sheet = [ret(129, -1.28), ret(130, -7.39), ret(131, 35.09), fact(27, -17.18)]
+  for (const [text, lang] of [
+    ['Merck fell 7.39 % over three months [130].', 'en'],
+    ['Merck returned −7.39 % over three months [130].', 'en'],
+    ['Merck is 7.39 % lower over three months [130].', 'en'],
+    ['Merck lost 7.39 % [130] and 1.28 % over one month [129].', 'en'],
+    ['Merck returned 35.09 % [131].', 'en'],
+    // Not a return: a drawdown is a loss by its name.
+    ['The largest drawdown was 17.18 % [27].', 'en'],
+    ['Merck verlor 7,39 % in drei Monaten [130].', 'de'],
+    ['Merck liegt mit 7,39 % im Minus [130].', 'de'],
+    ['Die Rendite von Merck betrug −7,39 % [130].', 'de'],
+    ['Merck fiel um 7,39 % [130] und um 1,28 % in einem Monat [129].', 'de'],
+    // Found by review: a minus with a space, an abbreviation's dot, the direction after the id, compounds, more verbs.
+    ['Merck: – 7,39 % [130].', 'de'],
+    ['Merck returned - 7.39 % [130].', 'en'],
+    ['Merck fiel bis zum 3. Dezember um 7,39 % [130].', 'de'],
+    ['Merck fiel seit dem 10.12. um 7,39 % [130].', 'de'],
+    ['Merck verlor ca. 7,39 % [130].', 'de'],
+    ['Merck fell approx. 7.39 % [130].', 'en'],
+    ['Merck fell vs. peers by 7.39 % [130].', 'en'],
+    ['Merck fiel; 7,39 % [130] in drei Monaten.', 'de'],
+    ['Merck: 7,39 % [130] im Minus.', 'de'],
+    ['Merck is 7.39 % [130] lower over three months.', 'en'],
+    ['Merck gab 7,39 % [130] nach.', 'de'],
+    ['Merck mit einem Kursverlust von 7,39 % [130].', 'de'],
+    ['Merck mit einem Kursrückgang von 7,39 % [130].', 'de'],
+    ['Merck rutschte um 7,39 % [130] ab.', 'de'],
+    ['Merck shed 7.39 % [130].', 'en'],
+    ['Merck lagged with 7.39 % [130].', 'en'],
+    ['Merck had a 7.39 % [130] drawdown.', 'en'],
+    ['Merck had a 7.39 % [130] pullback.', 'en'],
+    ['Merck ended 7.39 % [130] in the red.', 'en']
+  ] as const) assert.equal(checkNumbers(text, sheet, lang).mismatched, 0, text)
+  const run = checkNumbers('Set against Merck & Co., whose one-year return is 35.09 % [131] after 7.39 % over three months [130] and 1.28 % over one month [129].', sheet, 'en')
+  assert.equal(run.mismatched, 2)
+  assert.match(run.text, /\[130≠\].*\[129≠\]/)
+  for (const [text, lang] of [
+    ['Merck returned 7.39 % over three months [130].', 'en'],
+    // A direction word of the sentence before does not count.
+    ['Apple fell. Merck returned 7.39 % [130].', 'en'],
+    ['Merck legte 7,39 % in drei Monaten zu [130].', 'de'],
+    // "Unternehmen" is no "unter".
+    ['Das Unternehmen Merck kam auf 7,39 % [130].', 'de'],
+    // "gave"/"gab" alone and a year's dot (sentence end) are no direction.
+    ['Merck gave investors 7.39 % [130].', 'en'],
+    ['Bei Merck gab es 7,39 % [130].', 'de'],
+    ['Revenue fell in 2025. Merck returned 7.39 % [130].', 'en']
+  ] as const) assert.equal(checkNumbers(text, sheet, lang).mismatched, 1, text)
+})
+
 test('the value right after an indicator name is checked, only its period is not', () => {
   assert.equal(checkNumbers('Der RSI 85 [5] ist hoch.', facts, 'de').mismatched, 1)
   assert.equal(checkNumbers('MACD 7,77 [5].', facts, 'de').mismatched, 1)
@@ -318,7 +372,13 @@ test('a period between the figure and its late id does not block it (SMA directi
     ['Der SMA 50 fiel um −1,26 % in den letzten 5 Handelstagen [7], der SMA 200 um −1,06 % binnen 5 Tagen [10].', 'de'],
     ['The SMA 50 fell −1.26 % over 5 trading days [7].', 'en'],
     ['The SMA 50 fell −1.26 % over the past 5 trading days [7] and the SMA 200 −1.06 % in 5 days [10].', 'en'],
-    ['The SMA 50 moved −1.26 % over 5-day [7].', 'en']
+    ['The SMA 50 moved −1.26 % over 5-day [7].', 'en'],
+    // A period in words (Qwen run 20.12.: "0.46 % [?] over five trading days [7]").
+    ['The SMA 50 slipped 1.26 % over five trading days [7].', 'en'],
+    ['The 2-year rate is 1.06 points higher over twelve months [10].', 'en'],
+    ['Der SMA 50 fiel um 1,26 % über fünf Handelstage [7].', 'de'],
+    ['Der Zins stieg um 1,06 Punkte in drei Monaten [10].', 'de'],
+    ['Der SMA 200 sank um 1,06 % binnen einem Jahr [10].', 'de']
   ] as const) assert.deepEqual([checkNumbers(text, sheet, lang).untagged, checkNumbers(text, sheet, lang).mismatched], [0, 0], text)
   // Still marked: a wrong value, another figure, a long gap, an id the sheet lacks.
   for (const [text, lang] of [
@@ -336,7 +396,10 @@ test('a period between the figure and its late id does not block it (SMA directi
   for (const [text, lang] of [
     ['Der Kurs kann um bis zu 5 % über 5 Handelstage [2] fallen.', 'de'],
     ['The price may move up to 5 % over the 5 trading days [2] horizon.', 'en'],
-    ['Der Kurs fiel um 20 % in 20 Tagen [9].', 'de']
+    ['Der Kurs fiel um 20 % in 20 Tagen [9].', 'de'],
+    ['The price may move up to 5 % over the five trading days [2] horizon.', 'en'],
+    ['Der Kurs kann um bis zu 5 % über fünf Handelstage [2] fallen.', 'de'],
+    ['Der Kurs fiel um 20 % in zwanzig Tagen [9].', 'de']
   ] as const) assert.equal(checkNumbers(text, horizon, lang).untagged, 1, text)
 })
 
