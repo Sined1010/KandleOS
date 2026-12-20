@@ -67,3 +67,18 @@ test('startLine: model, cost and duration of the method', () => {
   assert.equal(startLine('anthropic', 'claude-sonnet-5', [run(1, { in: 1e6, out: 0 }, 'claude-sonnet-5', 30)], 'risk'), 'Modell: claude-sonnet-5 über Claude (Anthropic) · etwa 2,00 $ je Analyse · dauert etwa 30 s')
   assert.equal(startLine('anthropic', 'claude-sonnet-5', [], 'risk'), 'Modell: claude-sonnet-5 über Claude (Anthropic) · Kosten nicht bekannt (noch kein Lauf)')
 })
+
+test('rating: runs without a final report (before stage 2-5, two calls) do not count', () => {
+  const rating = (createdAt: number, tokens: { in: number; out: number }, durationSec: number, full: boolean): NewAnalysis =>
+    ({ ...run(createdAt, tokens, 'claude-sonnet-5', durationSec), method: 'rating', ...(full && { draftReport: 'Draft.' }) }) as NewAnalysis
+  // sonnet-5: in 2, out 10. Old two-call runs cost 1 $, the newer three-call run 3 $.
+  const old = [1, 2, 3, 4].map((i) => rating(i, { in: 5e5, out: 0 }, 60, false))
+  const past = [...old, rating(5, { in: 1.5e6, out: 0 }, 180, true)]
+  setLang('de')
+  assert.equal(costText('anthropic', 'claude-sonnet-5', past, 'rating'), 'etwa 3,00 $ je Analyse')
+  assert.equal(durationText('anthropic', 'claude-sonnet-5', past, 'rating'), 'dauert etwa 3 min')
+  assert.equal(costText('anthropic', 'claude-sonnet-5', old, 'rating'), 'Kosten nicht bekannt (noch kein Lauf)')
+  // A local model at 16k never writes the final report: its runs still give the duration.
+  const local = old.map((a) => ({ ...a, provider: 'lmstudio', model: 'qwen' }) as NewAnalysis)
+  assert.equal(durationText('lmstudio', 'qwen', local, 'rating'), 'dauert etwa 60 s')
+})

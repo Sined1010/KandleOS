@@ -45,5 +45,8 @@ const recent = (provider: ProviderId, model: string, past: NewAnalysis[], method
   past
     .filter((a) => a.method === method && a.provider === provider && a.model === model)
     .filter((a) => Number.isFinite(a.tokens?.in) && Number.isFinite(a.tokens?.out))
+    // A paid rating without a final report is a run before stage 2-5 (two calls, not three) or one whose last step failed.
+    // Local models keep them: at the standard 16k they always skip the final report, and their duration is still right.
+    .filter((a) => a.method !== 'rating' || a.draftReport !== undefined || a.provider === 'ollama' || a.provider === 'lmstudio')
     .sort((a, b) => b.createdAt - a.createdAt)
     .slice(0, 5)
