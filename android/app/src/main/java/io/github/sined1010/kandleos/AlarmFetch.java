@@ -49,7 +49,7 @@ public final class AlarmFetch {
                 List<AlarmCheck.Bar> out = new ArrayList<>();
                 for (int i = 0; ts != null && i < ts.length(); i++) {
                     if (hi.isNull(i) || lo.isNull(i)) continue;
-                    out.add(new AlarmCheck.Bar(barStart(ts.getLong(i)), hi.getDouble(i), lo.getDouble(i)));
+                    out.add(new AlarmCheck.Bar(barTime(ts.getLong(i), fromSec), hi.getDouble(i), lo.getDouble(i)));
                 }
                 return out;
             }
@@ -75,11 +75,14 @@ public final class AlarmFetch {
     }
 
     /**
-     * Start of the 5-minute bar a time falls in. Yahoo ends its bars with an extra point stamped "now": taken as a bar
-     * of its own, the next check would start there and skip the rest of the running bar (the app: candles.ts snapLast).
+     * Start of the 5-minute bar a Yahoo point falls in. Yahoo ends its bars with an extra point stamped "now": taken as
+     * a bar of its own, the next check would start there and skip the rest of the running bar (the app: candles.ts
+     * snapLast). The bar {@code from} lies in counts from there (an alarm set in the middle of it): asked from the
+     * middle, Yahoo sends only its part from the next full minute on, so no price from before is in it.
      */
-    static long barStart(long sec) {
-        return sec - sec % 300;
+    static long barTime(long sec, long from) {
+        long start = sec - sec % 300;
+        return start < from && from < start + 300 ? from : start;
     }
 
     /**
