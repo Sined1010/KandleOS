@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import type { Http, HttpInit } from '../data/http.ts'
 import { fromB64url, openEnvelope, sealEnvelope, toB64url, type Envelope, type PairingCode } from '../shared/link.ts'
-import { createLinkClient, type Pairing } from './linkClient.ts'
+import { createLinkClient, watchReach, type Pairing } from './linkClient.ts'
 
 const devKey = new Uint8Array(32).fill(3)
 const paired: Pairing = { pcId: 'pc', pcName: 'Desktop', addrs: ['10.0.0.1', '10.0.0.2'], port: 47321, deviceId: 'dev', key: toB64url(devKey), lastCtr: 0 }
@@ -182,4 +182,17 @@ test('the address list stays at 8 at most, the one that just answered first', as
   const { c, stored } = client(fakePc(['10.0.0.9']).http, many)
   await c.learn(['10.0.0.9'])
   assert.deepEqual(stored()!.addrs, ['10.0.0.9', ...many.addrs.slice(0, 7)])
+})
+
+test('watchReach: every answer tells the PC is there, a short call without one that it is gone; a slow forecast says nothing', async () => {
+  const seen: boolean[] = []
+  let fail = ''
+  const call = watchReach(async () => { if (fail) throw new Error(fail) }, (there) => seen.push(there))
+  await call('model.ready')
+  fail = 'offline'
+  await assert.rejects(call('model.ready'), /offline/)
+  await assert.rejects(call('forecast', {}, 120_000), /offline/)
+  fail = 'no-model' // the PC answered, with a refusal
+  await assert.rejects(call('model.ready'), /no-model/)
+  assert.deepEqual(seen, [true, false])
 })

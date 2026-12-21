@@ -151,7 +151,13 @@ function start(): Promise<void> {
         .catch(() => req.socket.destroy())
     })
   })
+  let v4 = false
   s.on('error', (err: NodeJS.ErrnoException) => {
+    // A kernel started without IPv6 (ipv6.disable=1) knows no '::'.
+    if (err.code === 'EAFNOSUPPORT' && !v4) {
+      v4 = true
+      return void s.listen(LINK_PORT, '0.0.0.0')
+    }
     error = err.code === 'EADDRINUSE' ? t('Port {port} ist belegt', { port: String(LINK_PORT) }) : err.message
     server = null
     // Started hidden at login, nobody would see it in the settings.
@@ -174,7 +180,7 @@ function start(): Promise<void> {
   server = s
   return new Promise((resolve) => {
     s.once('listening', resolve)
-    s.once('error', () => resolve())
+    s.on('error', () => server === null && resolve())
   })
 }
 

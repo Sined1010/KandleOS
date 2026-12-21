@@ -6,6 +6,7 @@ import Layer from './Layer'
 import { pairWith, unpair, usePcStatus } from './link'
 import { KandleNative } from './native'
 import { ask } from './MessageBox'
+import { qrReader } from './qrReader'
 
 const button = 'rounded-lg px-4 py-3 text-sm text-white ring-1 ring-line active:bg-line disabled:opacity-40'
 
@@ -15,7 +16,7 @@ const message = (e: unknown) =>
     : (e as Error).message
 
 // Android's WebView has a built-in barcode reader (from the phone's own system services, nothing we ship); it reads a
-// code off a screen far better than jsQR. Without it (phones without Google services) jsQR does the work.
+// code off a screen far better than jsQR. Without a working one (phones without Google services) jsQR does the work.
 type Detector = { detect(src: CanvasImageSource): Promise<{ rawValue: string }[]> }
 const Barcode = (window as unknown as { BarcodeDetector?: new (o: { formats: string[] }) => Detector }).BarcodeDetector
 const SIDE = 800
@@ -25,6 +26,8 @@ function readWithJsQR(v: HTMLVideoElement, canvas: HTMLCanvasElement): string | 
   const s = Math.min(v.videoWidth, v.videoHeight)
   canvas.width = canvas.height = SIDE
   const g = canvas.getContext('2d', { willReadFrequently: true })!
+  // jsQR gives up on camera noise (made-up frames: 0 of 18 read as they are, all of them slightly blurred).
+  g.filter = 'blur(1px)'
   g.drawImage(v, (v.videoWidth - s) / 2, (v.videoHeight - s) / 2, s, s, 0, 0, SIDE, SIDE)
   return jsQR(g.getImageData(0, 0, SIDE, SIDE).data, SIDE, SIDE)?.data ?? null
 }
@@ -75,14 +78,16 @@ function PairPage({ onDone }: { onDone(): void }) {
         if (closed || !v) return s.getTracks().forEach((tr) => tr.stop())
         v.srcObject = s
         void v.play()
+        const read = qrReader(
+          detector && (async () => (await detector.detect(v)).map((r) => r.rawValue)),
+          () => readWithJsQR(v, canvas)
+        )
         timer = window.setInterval(async () => {
           if (found || reading || !v.videoWidth) return
           reading = true
           try {
-            const text = detector
-              ? (await detector.detect(v)).find((r) => r.rawValue.startsWith('kandleos:'))?.rawValue
-              : readWithJsQR(v, canvas)
-            if (text?.startsWith('kandleos:') && !found) {
+            const text = await read()
+            if (text && !found) {
               found = true
               // After a failed try (PC not reachable on mobile data) the camera looks again after a short pause, so the
               // error stays readable; a success leaves the page.

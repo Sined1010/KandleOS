@@ -33,6 +33,22 @@ const deadline = <T>(p: Promise<T>, ms: number): Promise<T> =>
   })
 const url =(addr: string, port: number) => `http://${addr.includes(':') ? `[${addr}]` : addr}:${port}/k`
 
+type Call = (op: string, args?: unknown, timeoutMs?: number) => Promise<unknown>
+/**
+ * Calls also tell whether the PC is there, so a PC that fell asleep since the last hello does not read as "model
+ * missing" or "not set up". A call with its own time limit (a forecast) may just be slow: no answer to it says nothing.
+ */
+export const watchReach = (call: Call, seen: (there: boolean) => void): Call => async (op, args, timeoutMs) => {
+  try {
+    const res = await call(op, args, timeoutMs)
+    seen(true)
+    return res
+  } catch (e) {
+    if (timeoutMs === undefined && (e as Error).message === 'offline') seen(false)
+    throw e
+  }
+}
+
 export function createLinkClient(deps: LinkDeps) {
   /** Sends one sealed message to the first address that answers with a reply to exactly this message. */
   async function send(addrs: string[], port: number, key: Uint8Array<ArrayBuffer>, device: string, ctr: number, body: Record<string, unknown>, timeoutMs = TIMEOUT_MS) {

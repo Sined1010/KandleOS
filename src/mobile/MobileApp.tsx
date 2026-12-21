@@ -116,7 +116,7 @@ export default function MobileApp() {
   const toggleDraw = () => (drawing ? endDrawing() : (setDrawing(true), setSheet('low')))
   useQuoteFeed()
   useBack('draw', drawing, endDrawing)
-  useBack('settings', settings, () => setSettings(false))
+  useBack('settings', settings, () => (setSettings(false), setSettingsFocus(undefined)))
   useBack('about', about, () => setAbout(false))
   useBack('fullscreen', full, () => setFull(false))
   useEffect(() => setFullscreen(full), [full])
