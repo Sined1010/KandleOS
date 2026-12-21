@@ -229,6 +229,36 @@ test('capTabs keeps the first three tabs and saves a dropped tab with drawings a
   assert.equal(out.charts.find((c) => c.name === 'Tab vom PC')?.drawings.length, 1)
 })
 
+test('first merge: pairing again keeps drawings made on the phone since, a retry does not double them', () => {
+  const h = (id: string) => ({ id, type: 'hline' as const, price: 1 })
+  const ids = (s: SyncSlice) => s.charts.map((c) => c.drawings.map((d) => d.id))
+  const phone = (...d: string[]) => slice({ drawings: { 't1:BTCUSDT': d.map(h) } })
+  const merge = (pc: SyncSlice, ph: SyncSlice) => firstMerge(pc, ph, 'Tab vom Handy', ' (Handy)')
+  const one = merge(slice(), phone('a')).slice
+  const two = merge(one, phone('b', 'c'))
+  assert.deepEqual(ids(two.slice), [['a'], ['b', 'c']])
+  assert.equal(new Set(two.slice.charts.map((c) => c.id)).size, 2)
+  assert.equal(two.savedTabs, 1)
+  assert.deepEqual(ids(merge(two.slice, phone('b', 'c')).slice), [['a'], ['b', 'c']])
+})
+
+test('first merge: a saved chart changed on the phone is kept beside the PC version', () => {
+  const chart = (price: number) => ({ id: 'c1', name: 'Idee', symbol: 'BTCUSDT', timeframe: '1h' as const, indicators, savedAt: 1, drawings: [{ id: 'x', type: 'hline' as const, price }] })
+  const none = { drawings: {} }
+  const pc = slice({ ...none, charts: [chart(1)] })
+  const phone = slice({ ...none, charts: [chart(2)] })
+  const once = firstMerge(pc, phone, 'Tab vom Handy', ' (Handy)').slice
+  const seen = (s: SyncSlice) => s.charts.map((c) => [c.name, (c.drawings[0] as { price: number }).price])
+  assert.deepEqual(seen(once), [['Idee', 1], ['Idee (Handy)', 2]])
+  assert.deepEqual(seen(firstMerge(once, phone, 'Tab vom Handy', ' (Handy)').slice), seen(once))
+})
+
+test('capTabs keeps the drawings of a closed tab although an older chart of that tab exists', () => {
+  const tabs = ['a', 'b', 'c', 'd'].map((id) => ({ id, symbol: 'BTCUSDT', timeframe: '1h' as const, range: null }))
+  const cap = (id: string, charts: SyncSlice['charts']) => capTabs(slice({ tabs, charts, drawings: { 'd:BTCUSDT': [{ id, type: 'hline', price: 1 }] } }), 3, 'x').charts
+  assert.deepEqual(cap('new', cap('old', [])).map((c) => c.drawings[0].id), ['old', 'new'])
+})
+
 // ── applyUnits: put the merge result onto the store as it is now (it may have changed meanwhile) ──
 
 test('sliceOf rebuilds the slice from its units, keeping per-device bits', () => {
@@ -251,6 +281,18 @@ test('a drawing made while the sync was underway survives the sync result', () =
   const now = slice({ drawings: { 't1:BTCUSDT': [...sent.drawings['t1:BTCUSDT'], { id: 'C', type: 'hline', price: 8 }] } })
   const ids = applyUnits(now, sentUnits, remote).drawings['t1:BTCUSDT'].map((d) => d.id)
   assert.deepEqual(ids.sort(), ['B', 'C', 'd1', 'd2'])
+})
+
+test('something changed on both sides while the sync was underway keeps the later change made here', () => {
+  const at = (symbol: string) => slice({ tabs: [{ id: 't1', symbol, timeframe: '1h', range: null }], drawings: {} })
+  const symbolOf = (now: SyncSlice, remote: SyncSlice) => applyUnits(now, unitsOf(at('BTCUSDT')), unitsOf(remote)).tabs[0].symbol
+  assert.equal(symbolOf(at('SOLUSDT'), at('ETHUSDT')), 'SOLUSDT')
+  assert.equal(symbolOf(at('BTCUSDT'), at('ETHUSDT')), 'ETHUSDT')
+  // An alarm armed again on the other side meanwhile stays armed: the hit noted here belongs to the old round.
+  const alarm = { id: 'a1', symbol: 'BTCUSDT', op: 'above' as const, price: 120, createdAt: 1 }
+  const out = applyUnits(slice({ alarms: [{ ...alarm, triggeredAt: 5, triggeredPrice: 120 }] }), unitsOf(slice({ alarms: [alarm] })), unitsOf(slice({ alarms: [{ ...alarm, createdAt: 9 }] })))
+  assert.equal(out.alarms[0].triggeredAt, undefined)
+  assert.equal(out.alarms[0].createdAt, 9)
 })
 
 test('a folder deleted on the other side goes, with its symbols', () => {

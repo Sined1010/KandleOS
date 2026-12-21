@@ -217,6 +217,22 @@ const chartFromTab = (s: SyncSlice, tab: ChartTab, drawings: Drawing[], name: st
   savedAt: Date.now()
 })
 
+/**
+ * Adds a chart under its id, or under a numbered one when that id holds other drawings (same tab, paired again).
+ * False when a chart with this id already has every drawing, as after a retried first sync.
+ */
+function addChart(charts: SavedChart[], c: SavedChart): boolean {
+  let id = c.id
+  for (let n = 2; ; n++) {
+    const have = charts.find((p) => p.id === id)?.drawings.map(stable)
+    if (!have) break
+    if (c.drawings.every((d) => have.includes(stable(d)))) return false
+    id = `${c.id}-${n}`
+  }
+  charts.push({ ...c, id })
+  return true
+}
+
 /** Drawings of a tab, over all symbols it showed (keys "<tabId>:<symbol>"). */
 const drawingsOf = (s: SyncSlice, tabId: string) => Object.entries(s.drawings).filter(([k]) => k.startsWith(`${tabId}:`))
 
@@ -239,17 +255,14 @@ export function firstMerge(pc: SyncSlice, phone: SyncSlice, tabLabel: string, cl
   }
   const charts = [...pc.charts]
   for (const c of phone.charts) {
-    if (charts.some((p) => p.id === c.id)) continue
     const taken = charts.some((p) => p.symbol === c.symbol && norm(p.name) === norm(c.name))
-    charts.push(taken ? { ...c, name: c.name + clash } : c)
+    addChart(charts, taken ? { ...c, name: c.name + clash } : c)
   }
   let savedTabs = 0
   for (const tab of phone.tabs) {
     for (const [key, list] of drawingsOf(phone, tab.id)) {
       const c = chartFromTab(phone, { ...tab, symbol: key.slice(tab.id.length + 1) }, list, tabLabel)
-      if (!list.length || charts.some((p) => p.id === c.id)) continue
-      charts.push(c)
-      savedTabs++
+      if (list.length && addChart(charts, c)) savedTabs++
     }
   }
   return {
@@ -275,7 +288,7 @@ export function capTabs(s: SyncSlice, max: number, label: string): SyncSlice {
   for (const tab of s.tabs.slice(max))
     for (const [key, list] of drawingsOf(s, tab.id)) {
       const c = chartFromTab(s, { ...tab, symbol: key.slice(tab.id.length + 1) }, list, label)
-      if (list.length && !charts.some((p) => p.id === c.id)) charts.push(c)
+      if (list.length) addChart(charts, c)
       delete drawings[key]
     }
   return { ...s, tabs: s.tabs.slice(0, max), drawings, charts }
@@ -355,13 +368,17 @@ export function sliceOf(u: Units, keep: SyncSlice): SyncSlice {
 
 /**
  * Puts a sync result onto the store as it is now: only what changed between the units sent (`from`) and the result
- * (`to`) is applied, so anything done locally meanwhile stays (and goes along with the next sync).
+ * (`to`) is applied, so anything done locally meanwhile stays (and goes along with the next sync), also where the
+ * other side changed the same unit: the change here is the later one. Alarms go by their rounds, as in the merge.
  */
 export function applyUnits(current: SyncSlice, from: Units, to: Units): SyncSlice {
   const u = unitsOf(current)
   for (const k of new Set([...Object.keys(from), ...Object.keys(to)])) {
     if (from[k] === to[k]) continue
-    if (to[k] === undefined) delete u[k]
+    const mine = u[k]
+    if (mine !== undefined && mine !== from[k]) {
+      if (to[k] !== undefined && k.startsWith('alarm:')) u[k] = mergeAlarm(to[k], mine, to[k])
+    } else if (to[k] === undefined) delete u[k]
     else u[k] = to[k]
   }
   return sliceOf(normalize(u, [to, from]), current)
