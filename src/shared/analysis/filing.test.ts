@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import type { FiledRisks } from '../../data/sec/filing.ts'
 import { setLang, t } from '../i18n.ts'
 import { newSheet, sheetBlock, sourceList } from './facts.ts'
+import { COMPANY_READING, counterMessages } from './prompts.ts'
 import { CONCRETE, concreteExcerpt, concreteScore, CORE_MAX, CORE_RISKS, fillFiling, firstSentences, riskSentences } from './filing.ts'
 
 setLang('de')
@@ -55,10 +56,28 @@ test('short: only new and dropped, within 2 500 characters', () => {
   assert.match(s.reading![0].text, /Quantum computing threat/)
   assert.match(s.reading![0].text, /Pandemic effects/)
   assert.doesNotMatch(s.reading![0].text, /Currency swings/)
+  assert.deepEqual(s.facts, [], 'the rating gets no counts of risks')
   const many = filed('2026', [...heads, ...Array.from({ length: 100 }, (_, i) => `Entirely different peril ${'abc'.repeat(i % 7)} ${'q'.repeat(i)}`)].map((h) => risk(h, h)))
   const s2 = sheet()
   fillFiling(s2, { now: many, old: oldY }, { short: true })
   assert.ok(s2.reading![0].text.length <= 2500)
+})
+
+test('short: nothing new and nothing dropped is said in words, since the rating has no counts', () => {
+  const same = filed('2026', [...heads, 'Pandemic effects'].map((h) => risk(h)))
+  const s = sheet()
+  fillFiling(s, { now: same, old: oldY }, { short: true })
+  assert.ok(s.notes.includes(t('Gegen das Vorjahr: keine neuen und keine gestrichenen Risiken')), s.notes.join(' | '))
+  assert.ok(!s.reading?.some((r) => r.title === t('Risiken im Jahresbericht: neu und gestrichen')))
+  const changed = sheet()
+  fillFiling(changed, { now: newY, old: oldY }, { short: true })
+  assert.ok(!changed.notes.includes(t('Gegen das Vorjahr: keine neuen und keine gestrichenen Risiken')))
+})
+
+test('short risks alone are no company figures: the counter-review gets no company reading rule from them', () => {
+  const s = sheet()
+  fillFiling(s, { now: newY, old: oldY }, { short: true })
+  assert.ok(!counterMessages(s, 'draft')[0].content.includes(COMPANY_READING))
 })
 
 test('prior year a gap: list without comparison, gap named', () => {
@@ -74,7 +93,8 @@ test('prior year a gap: list without comparison, gap named', () => {
   // Without the year before only the core sentences, in report order.
   assert.deepEqual(k.reading?.map((r) => r.title), ['Wichtigste Risiken (Kernsätze)'])
   assert.match(k.reading![0].text, /^R1\. Supply chain disruption: Supply chain disruption body text\. R2\. Cybersecurity attacks: .* R4\. Regulation of data: Regulation of data body text\.$/)
-  assert.equal(k.facts.length, 1)
+  // The rating gets no counts of risks (20.12.: "27 risks, 0 new, 0 dropped" was filler).
+  assert.deepEqual(k.facts, [])
   assert.equal(k.gaps.length, 1)
 })
 

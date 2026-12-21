@@ -273,6 +273,51 @@ test('a close outside the Bollinger band is said on the sheet', () => {
   assert.ok(s.notes.some((n) => /unteren Bollinger|lower Bollinger/.test(n)))
 })
 
+test('marks below and above the close come in the order the price reaches them (PLTR: SMA 50 before SMA 20)', () => {
+  // Rising, then a fall: the close lies under SMA 20 and SMA 50, which is the higher one.
+  const closes = [...Array.from({ length: 380 }, (_, i) => 100 + i * 0.5), ...Array.from({ length: 25 }, (_, i) => 290 - i * 2)]
+  const prev = getLang()
+  setLang('de')
+  let s
+  try {
+    s = technicalSheet(daily('PLTR', closes), asOf, 'de')
+  } finally {
+    setLang(prev)
+  }
+  const val = (l: string) => s.facts.find((f) => f.label === l)!.value!
+  const close = val('Schlusskurs')
+  assert.ok(val('SMA 50') > val('SMA 20') && val('SMA 20') > close, 'the series has the PLTR situation')
+  const above = s.notes.find((n) => n.startsWith('Marken über dem Kurs'))!
+  const below = s.notes.find((n) => n.startsWith('Marken unter dem Kurs'))!
+  const order = (n: string) => n.split(': ')[1].split('; ')
+  for (const l of order(above)) assert.ok(val(l) > close, l)
+  for (const l of order(below)) assert.ok(val(l) <= close, l)
+  const values = order(above).map(val)
+  assert.deepEqual(values, [...values].sort((a, b) => a - b))
+  assert.ok(order(above).indexOf('SMA 20') < order(above).indexOf('SMA 50'))
+  assert.equal(order(above).at(-1), '52-Wochen-Hoch')
+  assert.equal(order(below).at(-1), '52-Wochen-Tief')
+  // The bands move every day and lie close to the price (PLTR: 0.7 %): no trigger mark (user, 20.12.).
+  assert.doesNotMatch(above + below, /Bollinger/)
+})
+
+test('marks: a mark on the close counts as below; a missing SMA 200 is left out; English sheet in English', () => {
+  const s = technicalSheet(daily('X', wave(80)), asOf, 'en')
+  const all = s.notes.filter((n) => /^Marks (below|above) the close, nearest first: /.test(n)).join(' ')
+  assert.doesNotMatch(all, /SMA 200|NaN/)
+  assert.match(all, /SMA 20\b/)
+  const prev = getLang()
+  setLang('de')
+  let flat
+  try {
+    flat = technicalSheet(daily('Y', Array.from({ length: 60 }, () => 50)), asOf, 'de')
+  } finally {
+    setLang(prev)
+  }
+  const below = flat.notes.find((n) => n.startsWith('Marken unter dem Kurs'))!
+  assert.match(below, /SMA 20\b/) // SMA 20 equals the close
+})
+
 test('every note the copied compute part can write is translated or dropped', async () => {
   const { readFileSync } = await import('node:fs')
   const source = readFileSync(new URL('../compute/risk.ts', import.meta.url), 'utf8')

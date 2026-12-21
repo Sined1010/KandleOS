@@ -48,11 +48,11 @@ const RATES_READING =
 
 // The rating's report (draft and final report, not the counter-review): what a reader needs first and what would change it.
 export const VERDICT_FIRST =
-  'Begin with one short paragraph that states the assessment as the expected direction of the price, in everyday words, and the main reason for it; no advice to buy, hold or sell, and no rating word (Buy, Overweight, Hold, Underweight, Sell).'
+  'Begin with one short paragraph that states the assessment as the expected direction of the price, in everyday words, the main reason for it with the one figure from the sheet that carries it most (with its id), and the strongest point against it; no advice to buy, hold or sell, and no rating word (Buy, Overweight, Hold, Underweight, Sell).'
 export const TRIGGERS =
-  'Add a short section on what would change the assessment, in both directions: only with values and marks from the sheet, each with its id, or as an event without a figure; never a threshold of your own, no value per share, no price target.'
+  'Add a short section on what would change the assessment: exactly one trigger per direction, each a mark from the sheet with its id together with one observable confirmation (a second value from the sheet with its id, or an event without a figure). Take the nearest mark in that direction from the sheet\'s notes on marks below and above the close, and keep their order whenever you name several marks. When the notes name no mark in a direction, the trigger is an event without a figure. Say whether the price already lies beyond a mark or still has to cross it. Never a threshold of your own, no value per share, no price target.'
 export const KEY_FIGURES =
-  'When the sheet has key figures (P/E, growth, free cash flow, payout, cash and debt), use them to describe the valuation and the business; compare them only with earlier years and the market reference on the sheet, and compute nothing from them.'
+  'When the sheet has key figures (P/E, growth, free cash flow, payout, cash and debt), use them to describe the valuation and the business, only where they carry the assessment; compare them only with earlier years and the market reference on the sheet, and compute nothing from them.'
 export const CORE_RISKS =
   'When the sheet has the main risks with their core sentences or their concrete sentences, name the most important ones and what they are about as the excerpt states them (courts, laws, authorities, countries, partners); never judge how likely or how large a risk is, add nothing that is not in the excerpt (no outcome, no court, no date of your own), and quote word for word only in quotation marks. An amount or other figure from the excerpt appears only inside such a word-for-word quote.'
 /** Technical terms only with the sheet's own explanation (terms.ts), never with one from the model's knowledge. */
@@ -68,7 +68,8 @@ const WEIGH_IN_WORDS =
   'Add a section headed "{weighing}" that says in words which part (chart, risk, forecast, company figures) carries the assessment most and why, which weakens it most, and what lowers the confidence; no percentage weights, no scenarios of your own, no computation.'
 /** The weighing rule with its heading in the report's language. */
 export const weighInWords = (lang: 'de' | 'en'): string => WEIGH_IN_WORDS.replace('{weighing}', WEIGHING[lang])
-export const LESS_DETAIL = 'Use technical values only as far as they carry the weighing, not as a list; round figures to sensible places.'
+export const LESS_DETAIL =
+  'Name a technical value, risk ratio or score only when it carries the assessment; leave the others out, also from lists; round figures to sensible places.'
 
 /** The third step of the rating: the final report from the draft and its counter-review. */
 const REVISE = [
@@ -122,7 +123,7 @@ const GUIDE: Record<MethodId, string> = {
     WEIGH_IN_WORDS,
     SHORT_FORECAST,
     NEWS_BRIEF,
-    'When the sheet has company figures (balance-sheet check, what the price implies), weigh them as a fourth part: the business and its figures (scores and ratios against their zones), how the market values it (the implied growth against the company\'s own history and the market reference), and the risks they show.',
+    'When the sheet has company figures (balance-sheet check, what the price implies), weigh them as a fourth part: the business and its figures (scores and ratios against their zones, only where they carry the assessment), how the market values it (the implied growth against the company\'s own history and the market reference), and the risks they show.',
     'Company figures change over months, not days: they weigh more for a longer horizon than for weeks. Where the sheet lists company figures as missing, say so in the answer and what that leaves open.',
     'When the sheet has the company portrait (size, growth, margins, share count), use it to describe the business behind the figures; compare only with the company\'s own earlier years and compute no change yourself.',
     'When the sheet has the quarterly review, use it for the latest direction of the business; compare only with the same quarter one year earlier, never with estimates.',

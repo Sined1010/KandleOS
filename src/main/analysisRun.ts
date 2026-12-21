@@ -948,6 +948,8 @@ async function addCompany(s: FactSheet, first: Daily, bench: Daily | Gap, req: R
   let fits = true
   for (const [part, what, fill, load] of blocks) {
     const before = s.facts.length
+    // The risks bring only excerpts in the rating, no facts.
+    const readBefore = s.reading?.length ?? 0
     // A block that did not fit ends the order: a later one never comes in before it.
     if (fits) {
       await load?.()
@@ -955,7 +957,7 @@ async function addCompany(s: FactSheet, first: Daily, bench: Daily | Gap, req: R
     }
     else s.gaps.push({ what, reason })
     // The key figures belong to the fundamentals part of the book: no part of their own.
-    if (s.facts.length > before && part !== 'sec-figures') parts.push(part)
+    if ((s.facts.length > before || (s.reading?.length ?? 0) > readBefore) && part !== 'sec-figures') parts.push(part)
   }
   const similar = t('Ähnliche Firmen')
   let table: string | null = null

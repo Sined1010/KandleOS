@@ -159,7 +159,8 @@ export function fillFiling(s: FactSheet, r: SecRisks | Gap, o: { short?: boolean
   const now = { ...r.now, items: r.now.items.filter((x) => !groupTitle(x.head)) }
   const what = t('Risiken im Jahresbericht')
   const src = (f: FiledRisks): string => t('SEC ({form} vom {filed})', { form: f.form, filed: f.filed })
-  const fact = (label: string, value: number, f: FiledRisks): void => void addFact(s, { label, value, unit: 'count', source: src(f), date: f.filed })
+  // The rating (short) gets no counts: "27 risks, 0 new, 0 dropped" was filler in its reports (20.12.).
+  const fact = (label: string, value: number, f: FiledRisks): void => void (o.short || addFact(s, { label, value, unit: 'count', source: src(f), date: f.filed }))
   const excerpt = (title: string, text: string): void => void (s.reading ??= []).push({ title, text, source: src(now), date: now.filed })
   fact(what, now.items.length, now)
   // The rating names the main risks with their first sentences: the headings alone often miss what the risk is about.
@@ -194,6 +195,8 @@ export function fillFiling(s: FactSheet, r: SecRisks | Gap, o: { short?: boolean
   if (o.short) {
     const text = [...d.added.map((x) => `${t('neu')}: ${x.head}`), gone].filter(Boolean).join(' ')
     if (text) excerpt(t('Risiken im Jahresbericht: neu und gestrichen'), readingText(text, SHORT_MAX))
+    // Without counts the sheet says it in words; else the selection note's "then new risks" reads as if some were new.
+    else s.notes.push(t('Gegen das Vorjahr: keine neuen und keine gestrichenen Risiken'))
     if (!concrete(isNew)) core([isNew, isReworded])
     return
   }

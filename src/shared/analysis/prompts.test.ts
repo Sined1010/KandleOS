@@ -239,6 +239,20 @@ test('the rating guide: verdict first, what would change it, key figures, core r
     for (const rule of [VERDICT_FIRST, TRIGGERS, KEY_FIGURES, CORE_RISKS, LESS_DETAIL]) assert.ok(!methodGuide(m).includes(rule), `${m}: ${rule}`)
   assert.match(TRIGGERS, /no price target/)
   assert.match(VERDICT_FIRST, /no rating word/)
+  // Testtag/Astra 20.12.: the key figure belongs in the opening; one linked trigger per direction, in the sheet's order.
+  assert.match(VERDICT_FIRST, /one figure from the sheet that carries it most \(with its id\)/)
+  assert.match(VERDICT_FIRST, /strongest point against it/)
+  assert.match(TRIGGERS, /exactly one trigger per direction/)
+  assert.match(TRIGGERS, /observable confirmation/)
+  // The code picks the mark (user, 20.12.: Bollinger out of the notes instead of a choice by the model); a side without a mark needs a way out.
+  assert.match(TRIGGERS, /Take the nearest mark in that direction/)
+  assert.match(TRIGGERS, /When the notes name no mark in a direction, the trigger is an event without a figure/)
+  assert.match(LESS_DETAIL, /risk ratio/)
+  assert.match(KEY_FIGURES, /only where they carry the assessment/)
+  assert.match(TRIGGERS, /keep their order/)
+  assert.match(TRIGGERS, /already lies beyond a mark or still has to cross it/)
+  assert.match(LESS_DETAIL, /leave the others out/)
+  assert.match(methodGuide('rating'), /against their zones, only where they carry the assessment/)
 })
 
 test('reviseMessages: one system and one user turn with sheet, draft and counter-review; the rating rules and the revision rules', () => {

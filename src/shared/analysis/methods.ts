@@ -189,6 +189,19 @@ export function fillTechnical(s: FactSheet, d: Daily): void {
   price(full ? t('52-Wochen-Tief') : t('Tief seit {date}', since), lo.low)
   pct(full ? t('Abstand Kurs zum 52-Wochen-Tief') : t('Abstand Kurs zum Tief seit {date}', since), (close / lo.low - 1) * 100)
   s.notes.push(t('Hoch am {high}, Tief am {low}', { high: dayOf(d, hi.time), low: dayOf(d, lo.time) }))
+  // Models name the marks in the wrong order (PLTR 20.12.: SMA 20 before the higher SMA 50 on the way down); a mark on the close breaks first when it falls.
+  // No Bollinger bands: they move every day and lie close to the price (PLTR: 0.7 %), no mark for a trigger.
+  const marks: [string, number][] = [
+    ...[20, 50, 200].filter((p) => averages[p]).map((p): [string, number] => [`SMA ${p}`, lastOf(averages[p])]),
+    [full ? t('52-Wochen-Hoch') : t('Hoch seit {date}', since), hi.high],
+    [full ? t('52-Wochen-Tief') : t('Tief seit {date}', since), lo.low]
+  ]
+  // A semicolon: a label may have a comma of its own.
+  const names = (side: [string, number][]): string => side.map(([label]) => label).join('; ')
+  const below = marks.filter(([, v]) => v <= close).sort((x, y) => y[1] - x[1])
+  const above = marks.filter(([, v]) => v > close).sort((x, y) => x[1] - y[1])
+  if (below.length) s.notes.push(t('Marken unter dem Kurs, nächste zuerst: {order}', { order: names(below) }))
+  if (above.length) s.notes.push(t('Marken über dem Kurs, nächste zuerst: {order}', { order: names(above) }))
 
   const volumes = c.slice(-20).map((x) => x.volume)
   const meanVolume = volumes.reduce((a, v) => a + v, 0) / volumes.length

@@ -1434,7 +1434,8 @@ test('a small budget drops from the end: the description, the similar companies,
     assert.equal(!!r.sheet.about, !cut.includes(ABOUT))
     assert.equal(has(r, t('Umsatzwachstum pro Jahr, 3 Jahre')), !cut.includes(PROFILE))
     assert.equal(has(r, QUARTER_REVENUE), !cut.includes(QUARTER))
-    assert.equal(has(r, FILING), !cut.includes(FILING))
+    // The rating's risks are excerpts only, no counts.
+    assert.equal(!!r.sheet.reading?.some((x) => x.title === t('Risiken im Jahresbericht: neu und gestrichen')), !cut.includes(FILING))
     assert.equal(r.sheet.facts.some((f) => f.total !== undefined), !cut.includes(PEERS))
     // The explanation of a score comes and goes with its block (terms.ts).
     termsMatch(r)
@@ -2757,9 +2758,19 @@ test('rating takes the risk changes in short form', async () => {
   assert.ok(heads.includes('Tariffs may raise our costs') && heads.includes('Key staff may leave us') && !heads.includes('import duties'), heads)
   // The report's first two lead (here the second is the new one), with their text.
   assert.match(r.sheet.reading![2].text, /^R1\. We face intense competition: .* R2\. Tariffs may raise our costs: .*import duties/)
-  assert.ok(has(r, FILING) && has(r, t('davon neu')))
+  // No counts of risks in the rating (20.12.): only the excerpts carry the part.
+  assert.ok([FILING, t('davon neu'), t('gestrichen'), t('umformuliert')].every((l) => !has(r, l)), JSON.stringify(r.sheet.facts.map((f) => f.label)))
   assert.match(writeMessages(r.sheet)[0].content, /mention new risks only as named in the excerpt/)
   assert.ok(checkSaved(JSON.parse(JSON.stringify(r))))
+})
+
+test('rating: risks without the year before still count as the part sec-filing, with excerpts and no facts', async () => {
+  const noOld = { now: RISKS.now, old: { what: FILING, reason: 'Vergleich mit dem Vorjahr nicht möglich' } }
+  const d = usDeps({ ...peerDeps(6, portrait), description: async () => ABOUT_TEXT, risks: async () => noOld, reasons: async () => SENTENCES })
+  const r = await runAnalysis(msftRating, d)
+  assert.ok((await entryOf(d)).basis.parts.includes('sec-filing'))
+  assert.ok(r.sheet.reading!.some((x) => x.title === t('Wichtigste Risiken (Kernsätze)') || x.title === t('Wichtigste Risiken (konkrete Sätze)')))
+  assert.ok(!has(r, FILING))
 })
 
 test('quarter: reasons from the quarter\'s report', async () => {
