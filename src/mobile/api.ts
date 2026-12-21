@@ -398,6 +398,8 @@ export async function createMobileApi(): Promise<Api> {
       firewall: notHere,
       addFirewall: notHere,
       otherFirewalls: notHere,
+      linuxFirewall: notHere,
+      copyFirewall: notHere,
       onRequest: noop
     }
   }

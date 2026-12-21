@@ -40,3 +40,25 @@ test('qrReader: a built-in reader that never answers does not hold up the fallba
   assert.equal(await read(), CODE)
   assert.equal(asked, 1)
 })
+
+test('qrReader: once the built-in reader did not answer in time, the next frames do not wait for it again', async () => {
+  const read = qrReader(() => new Promise<string[]>(() => {}), () => null, () => 0, 100)
+  await read()
+  const t0 = performance.now()
+  await read()
+  assert.ok(performance.now() - t0 < 60)
+})
+
+test('qrReader: a slow built-in reader still delivers its code, but not one from long ago', async () => {
+  let t = 0
+  const read = qrReader(() => new Promise((ok) => setTimeout(() => ok(['kandleos:slow']), 60)), () => null, () => t, 20)
+  assert.equal(await read(), null)
+  await new Promise((ok) => setTimeout(ok, 70))
+  assert.equal(await read(), 'kandleos:slow')
+  // Paused meanwhile ("scan again" comes much later): the old answer is not the code in front of the camera now.
+  const later = qrReader(() => new Promise((ok) => setTimeout(() => ok(['kandleos:old']), 60)), () => null, () => t, 20)
+  await later()
+  await new Promise((ok) => setTimeout(ok, 70))
+  t = 5000
+  assert.equal(await later(), null)
+})

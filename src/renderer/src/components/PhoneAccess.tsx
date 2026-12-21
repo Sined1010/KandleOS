@@ -91,7 +91,8 @@ export default function PhoneAccess() {
       {status.error && <p className="mb-2 text-xs text-down">{status.error}</p>}
 
       <button type="button" className={button} onClick={() => setWizard(true)}>
-        {paired ? t('Weiteres Handy koppeln') : t('Jetzt koppeln')}
+        {/* One name for a first, a further and a returning phone: the phone app tells the user to press exactly this. */}
+        {t('Jetzt koppeln')}
       </button>
 
       {status.enabled && (

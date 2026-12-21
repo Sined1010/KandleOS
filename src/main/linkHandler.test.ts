@@ -221,3 +221,18 @@ test('analysis.job does not use up its counter either', async () => {
   const hello = await handleRequest(await seal(9, 'hello'), job.state, ctx(700))
   assert.ok(hello.reply)
 })
+
+test('a phone that knocks with a wrong, used or expired code is reported; paired phones and unknown ids are not', async () => {
+  const wrong = await sealEnvelope(new Uint8Array(32).fill(9), 'pair', { ctr: 1, op: 'pair', name: 'P' }, 'req')
+  assert.equal((await handleRequest(wrong, base(), ctx())).badCode, true)
+  const right = await sealEnvelope(pairKey, 'pair', { ctr: 1, op: 'pair', name: 'P' }, 'req')
+  assert.equal((await handleRequest(right, base(), ctx(2000))).badCode, true)
+  assert.equal((await handleRequest(right, { ...base(), pairing: null }, ctx())).badCode, true)
+  const ok = await handleRequest(right, base(), ctx())
+  assert.ok(ok.reply && !ok.badCode)
+  const stranger = await sealEnvelope(pairKey, 'nobody', { ctr: 1, op: 'hello' }, 'req')
+  assert.ok(!(await handleRequest(stranger, base(), ctx())).badCode)
+  const device = ok.state.devices[0]
+  const hello = await sealEnvelope(fromB64url(device.key)!, device.id, { ctr: 2, op: 'hello' }, 'req')
+  assert.ok(!(await handleRequest(hello, ok.state, ctx())).badCode)
+})

@@ -8,12 +8,29 @@ const SILENT_MS = 5000
 export function qrReader(builtIn: (() => Promise<string[]>) | null, fallback: () => string | null, now: () => number = Date.now, answerMs = 1000): () => Promise<string | null> {
   const start = now()
   let asked: Promise<string[] | null> | null = null
+  let late = false
+  // The code of an answer that came after its frame was given up on, and when.
+  let kept: { code: string; at: number } | null = null
   const ours = (texts: (string | null)[]) => texts.find((x) => x?.startsWith('kandleos:')) ?? null
   return async () => {
+    const slow = kept
+    kept = null
+    // Only a fresh one: after "scan again" it could be the old code.
+    if (slow && now() - slow.at < answerMs) return slow.code
     if (builtIn) {
       // null: failed. Not dropped for good, as it also fails on a frame that is not ready yet.
-      asked ??= builtIn().catch(() => null).finally(() => (asked = null))
-      const texts = await Promise.race([asked, new Promise<null>((ok) => setTimeout(() => ok(null), answerMs))])
+      asked ??= builtIn()
+        .catch(() => null)
+        .then((texts) => {
+          const code = late && texts && ours(texts)
+          if (code) kept = { code, at: now() }
+          asked = null
+          late = false
+          return texts
+        })
+      // Waited for once; while that answer is still out, the frames go to the fallback at once.
+      const texts = late ? null : await Promise.race([asked, new Promise<null>((ok) => setTimeout(() => ok(null), answerMs))])
+      late = !!asked
       const found = texts && ours(texts)
       if (found || (texts && now() - start < SILENT_MS)) return found
     }

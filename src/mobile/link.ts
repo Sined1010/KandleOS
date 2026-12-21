@@ -101,18 +101,13 @@ export async function hello(): Promise<void> {
   }
 }
 
-/** Scanned or pasted code: a new pairing, or for the PC already paired just its new addresses. */
-export async function pairWith(code: PairingCode): Promise<void> {
-  const p = await load()
-  // The known PC's new addresses: anyone can make a code with this PC's id, so one is kept only once it answers sealed
-  // with the device key, and then in front of the old ones, never instead. None answering is no error: hello() reports.
-  if (p?.pcId === code.pc) await client.learn(code.addrs.slice(0, 8)).catch(() => {})
-  else {
-    pairingGen++
-    const { keys } = await client.pair(code, deviceName())
-    await applyKeys(keys)
-  }
+/** Scanned or pasted code (linkClient.ts scan); false when the user did not want to change to another PC. */
+export async function pairWith(code: PairingCode, other: (newPc: string, oldPc: string) => Promise<boolean>): Promise<boolean> {
+  const done = await client.scan(code, deviceName(), { other, begin: () => void pairingGen++ })
+  if (done === 'cancelled') return false
+  if (done !== 'learned') await applyKeys(done.keys)
   await hello()
+  return true
 }
 
 /** Ends the pairing on this phone: the stock keys came from the PC, so they go too; the start window asks again. */

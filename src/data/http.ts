@@ -28,12 +28,13 @@ const NO_NET = /unable to resolve host|no address associated|failed to connect|n
 /**
  * A request that got no answer, named as fetch names it (TypeError, a timeout TimeoutError): stocks.ts counts those as
  * the source failing. Android's own wording ("Unable to resolve host …") means nothing to the user; `code` is the Java
- * exception's class, which Capacitor sends along. The message is never empty, or stocks.ts would drop the error.
+ * exception's class, which Capacitor sends along. The message is never empty, or stocks.ts would drop the error. Both
+ * as they came stay in `cause`, for the pairing page.
  */
 export function netError(msg: string, code?: string): Error {
   const timeout = code === 'SocketTimeoutException' || /timeout|timed out/i.test(msg)
   const offline = code === 'UnknownHostException' || (!timeout && NO_NET.test(msg))
-  const err = new Error(offline ? t('Keine Internetverbindung') : timeout || !msg ? t('Keine Antwort vom Server') : msg)
+  const err = new Error(offline ? t('Keine Internetverbindung') : timeout || !msg ? t('Keine Antwort vom Server') : msg, { cause: [code, msg].filter(Boolean).join(': ') })
   // Android reads a 4xx without a body as FileNotFoundException: the server did answer, so no source failure.
   if (code !== 'FileNotFoundException') err.name = timeout ? 'TimeoutError' : 'TypeError'
   return err

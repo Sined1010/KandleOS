@@ -4,6 +4,7 @@ import type { NewAnalysis, RunRequest, Step } from '../main/analysisRun'
 import type { PeerPreview } from '../shared/analysis/peerList'
 import type { Gap } from '../shared/analysis/asof'
 import type { BackupSummary } from '../main/backup'
+import type { LinuxFirewall } from '../main/firewall'
 import type { BookKind, BookView } from '../shared/analysis/book'
 import type { CoverageRow, MethodId } from '../shared/analysis/coverage'
 import type { LinkStatus } from '../main/link'
@@ -149,6 +150,9 @@ const api = {
     addFirewall: (): Promise<boolean> => ipcRenderer.invoke('link:add-firewall'),
     /** Security suites running here that may block the phone (Portmaster, Kaspersky …), for the pairing help. */
     otherFirewalls: (): Promise<string[]> => ipcRenderer.invoke('link:other-firewalls'),
+    /** Linux: the active firewall and the command that opens the port (null elsewhere); main copies the command. */
+    linuxFirewall: (): Promise<LinuxFirewall | null> => ipcRenderer.invoke('link:linux-firewall'),
+    copyFirewall: (): Promise<void> => ipcRenderer.invoke('link:copy-firewall'),
     /** Requests from a paired phone that the window answers (sync); returns the unsubscribe function. */
     onRequest: (handler: (op: string, args: unknown, device: string) => unknown): (() => void) =>
       listen<{ id: number; op: string; args: unknown; device: string }>('link:request', async (m) => {

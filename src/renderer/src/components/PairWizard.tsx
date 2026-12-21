@@ -2,8 +2,10 @@ import qrcode from 'qrcode-generator'
 import { X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import type { LinuxFirewall } from '../../../main/firewall'
 import type { LinkStatus } from '../../../main/link'
 import { t } from '../../../shared/i18n'
+import { backAgain, gotThrough } from '../../../shared/link'
 import { ipcError } from '../lib/format'
 
 /** QR as SVG: generated from our own pairing code, never from outside input. Low error correction keeps it less dense
@@ -22,7 +24,7 @@ const secondary = 'rounded-lg px-3 py-1.5 text-sm text-muted ring-1 ring-line ho
 type Step =
   | { kind: 'start' }
   | { kind: 'firewall'; failed: boolean }
-  | { kind: 'qr'; code: string; known: string[]; since: number }
+  | { kind: 'qr'; code: string; known: LinkStatus['devices']; since: number }
   | { kind: 'done'; name: string }
   | { kind: 'error'; message: string }
 
@@ -33,8 +35,10 @@ type Step =
 export default function PairWizard({ onClose, onStatus }: { onClose: () => void; onStatus: (s: LinkStatus) => void }) {
   const [step, setStep] = useState<Step>({ kind: 'start' })
   const [now, setNow] = useState(Date.now())
-  const [until, setUntil] = useState<number | null>(null)
+  const [link, setLink] = useState<LinkStatus | null>(null)
   const [others, setOthers] = useState<string[] | null>(null)
+  const [linux, setLinux] = useState<LinuxFirewall | null>(null)
+  const [commandCopied, setCommandCopied] = useState(false)
   // The code last copied: a new code shows "Copy code" again.
   const [copied, setCopied] = useState<string | null>(null)
   const firstButton = useRef<HTMLButtonElement>(null)
@@ -47,8 +51,8 @@ export default function PairWizard({ onClose, onStatus }: { onClose: () => void;
     shown.current = code
     const s = await window.api.link.status()
     onStatus(s)
-    setUntil(s.pairingUntil)
-    setStep({ kind: 'qr', code, known: s.devices.map((d) => d.id), since: Date.now() })
+    setLink(s)
+    setStep({ kind: 'qr', code, known: s.devices, since: Date.now() })
   }
 
   // Step 1, by itself: switch on; on Windows without our rule, ask first, since the admin prompt is coming.
@@ -73,8 +77,8 @@ export default function PairWizard({ onClose, onStatus }: { onClose: () => void;
       setNow(Date.now())
       void window.api.link.status().then((s) => {
         onStatus(s)
-        setUntil(s.pairingUntil)
-        const added = s.devices.find((d) => !step.known.includes(d.id))
+        setLink(s)
+        const added = s.devices.find((d) => !step.known.some((k) => k.id === d.id))
         if (added) setStep({ kind: 'done', name: added.name })
       })
     }, 1000)
@@ -84,7 +88,9 @@ export default function PairWizard({ onClose, onStatus }: { onClose: () => void;
   // Help only when the phone has not shown up for a while; then name the security suite that may be in the way.
   const helpDue = step.kind === 'qr' && now - step.since > HELP_AFTER_MS
   useEffect(() => {
-    if (helpDue && others === null) void window.api.link.otherFirewalls().then(setOthers, () => setOthers([]))
+    if (!helpDue || others !== null) return
+    void window.api.link.otherFirewalls().then(setOthers, () => setOthers([]))
+    void window.api.link.linuxFirewall().then(setLinux, () => {})
   }, [helpDue, others])
 
   // Esc closes the wizard only, not the settings underneath.
@@ -99,7 +105,10 @@ export default function PairWizard({ onClose, onStatus }: { onClose: () => void;
   }, [onClose])
   useEffect(() => firstButton.current?.focus(), [step.kind])
 
-  const left = until ? Math.max(0, Math.round((until - now) / 1000)) : 0
+  const left = link?.pairingUntil ? Math.max(0, Math.round((link.pairingUntil - now) / 1000)) : 0
+  const knock = link?.knock
+  const contact = step.kind === 'qr' && !!link && gotThrough(link.devices, step.since)
+  const back = step.kind === 'qr' && link ? backAgain(step.known, link.devices, step.since) : null
 
   // Into <body>: the settings dialog has backdrop-blur, which would pin "fixed" to its scrolled content, out of view.
   return createPortal(
@@ -152,7 +161,17 @@ export default function PairWizard({ onClose, onStatus }: { onClose: () => void;
             <p className="mb-1 text-center leading-relaxed text-slate-200">
               {t('Scanne den Code in der KandleOS-App am Handy: Menü ⋮ → Mit PC koppeln.')}
             </p>
-            {left > 0 ? (
+            {back && (
+              <p className="mt-2 text-center text-slate-200" role="status">
+                <span className="text-up">✓</span> {t('„{name}“ ist wieder verbunden.', { name: back })}
+              </p>
+            )}
+            {knock && (
+              <p className="mt-2 text-center leading-relaxed text-down" role="alert">
+                {t('{ip} hat sich gemeldet, aber der Code passte nicht. Zeig einen neuen Code an und scanne ihn noch einmal.', { ip: knock })}
+              </p>
+            )}
+            {left > 0 && !knock ? (
               <>
                 <p className="text-center text-xs text-muted">{t('Gültig noch {s} s.', { s: String(left) })}</p>
                 <p className="mt-2 text-center text-xs text-muted">
@@ -175,15 +194,31 @@ export default function PairWizard({ onClose, onStatus }: { onClose: () => void;
                 </button>
               </div>
             )}
-            {helpDue && (
+            {/* A phone whose code did not match got through: neither the Wi-Fi nor a firewall is the problem. */}
+            {helpDue && !knock && !back && (
               <div className="mt-4 rounded-lg bg-bg p-3 text-xs leading-relaxed text-muted">
                 <p className="mb-1 font-semibold text-slate-200">{t('Klappt nicht?')}</p>
+                {!contact && <p className="mb-1">{t('Bisher hat sich kein Gerät bei diesem PC ({addrs}) gemeldet.', { addrs: link?.addrs.join(', ') ?? '' })}</p>}
                 <ul className="list-disc space-y-1 pl-4">
                   <li>{t('Ist das Handy im selben WLAN wie dieser PC?')}</li>
                   <li>{t('Ist die KandleOS-App auf dem Handy auf dem neuesten Stand?')}</li>
-                  {others?.map((name) => (
+                  {!contact && others?.map((name) => (
                     <li key={name}>{t('Auf diesem PC läuft {name}. Erlaube dort KandleOS eingehende Verbindungen im Heimnetz.', { name })}</li>
                   ))}
+                  {!contact && linux && !linux.command && <li>{t('Läuft hier eine Firewall, muss TCP {port} frei sein.', { port: String(link?.port) })}</li>}
+                  {!contact && linux?.command && (
+                    <li>
+                      {t('Auf diesem PC ist die Firewall {name} an. Zum Freigeben im Terminal eingeben:', { name: linux.name! })}
+                      <code className="my-1 block break-words rounded bg-panel p-2 text-slate-200">{linux.command}</code>
+                      <button
+                        type="button"
+                        className="text-accent underline-offset-2 hover:underline"
+                        onClick={() => void window.api.link.copyFirewall().then(() => setCommandCopied(true), () => {})}
+                      >
+                        {commandCopied ? t('Befehl kopiert ✓') : t('Befehl kopieren')}
+                      </button>
+                    </li>
+                  )}
                 </ul>
               </div>
             )}

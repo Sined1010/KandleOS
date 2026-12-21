@@ -1,19 +1,53 @@
 import jsQR from 'jsqr'
 import { useEffect, useRef, useState } from 'react'
-import { t } from '../shared/i18n'
+import { msg, t } from '../shared/i18n'
 import { decodePairing } from '../shared/link'
 import Layer from './Layer'
 import { pairWith, unpair, usePcStatus } from './link'
 import { KandleNative } from './native'
 import { ask } from './MessageBox'
+import { Offline, type Miss } from './linkClient'
 import { qrReader } from './qrReader'
 
 const button = 'rounded-lg px-4 py-3 text-sm text-white ring-1 ring-line active:bg-line disabled:opacity-40'
 
-const message = (e: unknown) =>
-  (e as Error).message === 'offline'
-    ? t('PC nicht erreichbar, oder der Code ist abgelaufen oder schon benutzt. Ist das Handy im selben WLAN oder im VPN? Blockt eine Firewall am PC (z. B. Portmaster) die Verbindung?')
-    : (e as Error).message
+const WHY: Record<Miss['why'], string> = {
+  silent: msg('keine Antwort'),
+  unreachable: msg('keine Verbindung'),
+  code: msg('Code nicht angenommen')
+}
+/** How long the camera may find nothing before the page says so. */
+const BLIND_MS = 10_000
+
+/** Why pairing failed: per address what happened, with Android's own words below, so a screenshot is enough to help. */
+function Failed({ misses }: { misses: Miss[] }) {
+  const wrongCode = misses.some((m) => m.why === 'code')
+  return (
+    <>
+      <p className="font-semibold text-down">{wrongCode ? t('PC gefunden, aber der Code gilt nicht mehr.') : t('Der PC antwortet nicht')}</p>
+      <ul className="my-2 divide-y divide-line text-xs">
+        {misses.map((m) => (
+          <li key={m.addr} className="py-1.5">
+            <div className="flex justify-between gap-2">
+              <span className="break-all text-slate-200">{m.addr}</span>
+              <span className="shrink-0 text-muted">{t(WHY[m.why])}</span>
+            </div>
+            {m.raw && <p className="break-all text-[11px] text-muted">{m.raw}</p>}
+          </li>
+        ))}
+      </ul>
+      {wrongCode ? (
+        <p className="text-xs leading-relaxed">{t('Am PC einen neuen Code anzeigen und noch einmal scannen.')}</p>
+      ) : (
+        <ul className="list-disc space-y-1 pl-4 text-xs leading-relaxed">
+          <li>{t('Sind Handy und PC im selben WLAN? Ein Gast-WLAN trennt Geräte voneinander.')}</li>
+          <li>{t('Ein VPN am Handy oder PC kurz ausschalten.')}</li>
+          <li>{t('Blockt eine Firewall am PC? Hilfe dazu steht dort unter dem Code.')}</li>
+        </ul>
+      )}
+    </>
+  )
+}
 
 // Android's WebView has a built-in barcode reader (from the phone's own system services, nothing we ship); it reads a
 // code off a screen far better than jsQR. Without a working one (phones without Google services) jsQR does the work.
@@ -37,23 +71,30 @@ function PairPage({ onDone }: { onDone(): void }) {
   const video = useRef<HTMLVideoElement>(null)
   const [pasted, setPasted] = useState('')
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
+  const [error, setError] = useState<string | Miss[] | null>(null)
+  // The camera found nothing for a while: say so, or a page that never reacts is all the user sees.
+  const [blind, setBlind] = useState(false)
+  const paused = useRef(false)
   const [camera, setCamera] = useState(true)
   // Android's WebView shows a grey placeholder until the first frame; the view stays hidden (space kept) until then.
   const [live, setLive] = useState(false)
 
   const tryCode = async (text: string, pasted = false) => {
     const code = decodePairing(text.trim())
+    // Whatever went wrong stays on the page: the camera, still on the code, rests until "scan again".
+    paused.current = true
     if (!code) return setError(t('Das ist kein KandleOS-Kopplungscode.'))
     setBusy(true)
-    setError('')
+    setError(null)
     try {
-      await pairWith(code)
+      await pairWith(code, (pc, old) =>
+        ask(t('Dieser Code gehört zu einem anderen PC („{pc}“). Das Handy ist danach nicht mehr mit „{old}“ gekoppelt.', { pc, old }), t('Neu koppeln'))
+      )
       // The pasted code holds the pairing secret: it should not stay on the clipboard.
       if (pasted) void KandleNative.clearClipboard().catch(() => {})
       onDone()
     } catch (e) {
-      setError(message(e))
+      setError(e instanceof Offline ? e.misses : (e as Error).message)
       setBusy(false)
     }
   }
@@ -64,7 +105,7 @@ function PairPage({ onDone }: { onDone(): void }) {
     let stream: MediaStream | null = null
     let closed = false
     let timer = 0
-    let found = false
+    let since = 0
     let reading = false
     const canvas = document.createElement('canvas')
     const detector = Barcode ? new Barcode({ formats: ['qr_code'] }) : null
@@ -83,16 +124,18 @@ function PairPage({ onDone }: { onDone(): void }) {
           () => readWithJsQR(v, canvas)
         )
         timer = window.setInterval(async () => {
-          if (found || reading || !v.videoWidth) return
+          if (paused.current) {
+            since = 0
+            return setBlind(false)
+          }
+          // Counted without a picture and with a failing reader too: either way the user sees nothing happen.
+          since ||= Date.now()
+          setBlind(Date.now() - since > BLIND_MS)
+          if (reading || !v.videoWidth) return
           reading = true
           try {
             const text = await read()
-            if (text && !found) {
-              found = true
-              // After a failed try (PC not reachable on mobile data) the camera looks again after a short pause, so the
-              // error stays readable; a success leaves the page.
-              void tryRef.current(text).finally(() => setTimeout(() => (found = false), 3000))
-            }
+            if (text && !paused.current && !closed) void tryRef.current(text)
           } catch {
             // a frame that could not be read; the next one comes in 200 ms
           } finally {
@@ -119,6 +162,7 @@ function PairPage({ onDone }: { onDone(): void }) {
             <div className="pointer-events-none absolute inset-[12%] rounded-lg border-2 border-white/70" />
           </div>
           <p className="mb-3 text-xs text-muted">{t('Den ganzen Code mit etwas Rand in den Rahmen halten, nicht zu nah.')}</p>
+          {blind && <p className="mb-3 text-slate-200">{t('Kamera erkennt den Code nicht? Am PC „Code kopieren“ und hier einfügen.')}</p>}
         </>
       ) : (
         <p className="mb-3 text-muted">
@@ -136,7 +180,23 @@ function PairPage({ onDone }: { onDone(): void }) {
       <button type="button" disabled={busy || !pasted.trim()} onClick={() => tryCode(pasted, true)} className={button}>
         {busy ? t('Kopple …') : t('Code einfügen und koppeln')}
       </button>
-      {error && <p className="mt-3 text-down">{error}</p>}
+      {error && (
+        <div className="mt-3" role="alert">
+          {typeof error === 'string' ? <p className="text-down">{error}</p> : <Failed misses={error} />}
+          {camera && (
+            <button
+              type="button"
+              className={`mt-3 ${button}`}
+              onClick={() => {
+                setError(null)
+                paused.current = false
+              }}
+            >
+              {t('Nochmal scannen')}
+            </button>
+          )}
+        </div>
+      )}
     </Layer>
   )
 }
@@ -162,7 +222,8 @@ export default function PcLink() {
           </button>
         </>
       ) : (
-        <div className="flex items-center gap-2 text-xs">
+        <>
+          <div className="flex items-center gap-2 text-xs">
           <span className={`h-2 w-2 rounded-full ${state === 'online' ? 'bg-up' : 'bg-muted'}`} />
           <span className="text-slate-200">{pcName}</span>
           <span className="text-muted">
@@ -181,7 +242,18 @@ export default function PcLink() {
           >
             {t('Entkoppeln')}
           </button>
-        </div>
+          </div>
+          {state === 'offline' && (
+            <>
+              <p className="my-2 text-xs leading-relaxed text-muted">
+                {t('PC ist an? Dann hat er vielleicht eine neue Adresse: am PC „Jetzt koppeln“ öffnen und den Code neu scannen. Zeichnungen und Alarme bleiben.')}
+              </p>
+              <button type="button" onClick={() => setPairing(true)} className={button}>
+                {t('Code neu scannen')}
+              </button>
+            </>
+          )}
+        </>
       )}
       {pairing && <PairPage onDone={() => setPairing(false)} />}
     </section>

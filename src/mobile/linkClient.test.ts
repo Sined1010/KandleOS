@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import type { Http, HttpInit } from '../data/http.ts'
+import { netError, type Http, type HttpInit } from '../data/http.ts'
 import { fromB64url, openEnvelope, sealEnvelope, toB64url, type Envelope, type PairingCode } from '../shared/link.ts'
-import { createLinkClient, watchReach, type Pairing } from './linkClient.ts'
+import { createLinkClient, Offline, watchReach, type Pairing } from './linkClient.ts'
 
 const devKey = new Uint8Array(32).fill(3)
 const paired: Pairing = { pcId: 'pc', pcName: 'Desktop', addrs: ['10.0.0.1', '10.0.0.2'], port: 47321, deviceId: 'dev', key: toB64url(devKey), lastCtr: 0 }
@@ -195,4 +195,84 @@ test('watchReach: every answer tells the PC is there, a short call without one t
   fail = 'no-model' // the PC answered, with a refusal
   await assert.rejects(call('model.ready'), /no-model/)
   assert.deepEqual(seen, [true, false])
+})
+
+test('without an answer the error says per address what happened, with Android\'s own words', async () => {
+  const fails: Record<string, () => Promise<unknown>> = {
+    '10.0.0.1': async () => { throw netError('failed to connect to /10.0.0.1 (port 47321) after 4000ms', 'SocketTimeoutException') },
+    '10.0.0.2': async () => { throw netError('Failed to connect to /10.0.0.2:47321', 'ConnectException') },
+    // The PC closes the connection without a word when the code is wrong or used up.
+    '10.0.0.3': async () => { throw netError('unexpected end of stream on com.android.okhttp.Address@1', 'IOException') },
+    '10.0.0.4': async () => ({ hello: 'router' })
+  }
+  const http: Http = async (url) => {
+    const out = await fails[new URL(url).hostname]()
+    return { status: 200, ok: true, json: async () => out, text: async () => '', setCookies: [] }
+  }
+  const { c } = client(http, { ...paired, addrs: Object.keys(fails) })
+  const e = await c.call('hello').then(() => null, (x) => x)
+  assert.ok(e instanceof Offline)
+  assert.equal(e.message, 'offline')
+  assert.deepEqual(e.misses.map((m) => [m.addr, m.why]), [['10.0.0.1', 'silent'], ['10.0.0.2', 'unreachable'], ['10.0.0.3', 'code'], ['10.0.0.4', 'code']])
+  assert.match(e.misses[1].raw, /^ConnectException: Failed to connect/)
+})
+
+const pairKey = new Uint8Array(32).fill(9)
+const codeOf = (pc: string, addr: string): PairingCode => ({ v: 1, pc, name: 'Laptop', addrs: [addr], port: 47321, key: toB64url(pairKey), exp: 0 })
+/** A PC that takes the pairing code; sealed with the old device key it answers `old`. */
+const pcWith = (pcId: string, old: Record<string, unknown>) => async (env: Envelope) => {
+  if (env.d === 'pair') {
+    const o = await openEnvelope(pairKey, env, 0, 'req')
+    return o.ok && sealEnvelope(pairKey, 'pair', { ctr: o.body.ctr, deviceId: 'dev-new', deviceKey: toB64url(devKey), pcId, pcName: 'Laptop', keys: { finnhub: 'fh' } }, 'res')
+  }
+  const o = await openEnvelope(devKey, env, 0, 'req')
+  return o.ok && sealEnvelope(devKey, 'dev', { ctr: o.body.ctr, ...old }, 'res')
+}
+const ask = (yes: boolean) => {
+  const asked: string[][] = []
+  let begun = 0
+  return { asked, begun: () => begun, o: { other: async (a: string, b: string) => (asked.push([a, b]), yes), begin: () => void begun++ } }
+}
+
+test('scan: the code of the paired PC only brings its new address, the pairing stays', async () => {
+  const pc = fakePc(['10.0.0.9'], pcWith('pc', { res: { pcNow: 1 } }))
+  const { c, stored } = client(pc.http)
+  const a = ask(false)
+  assert.equal(await c.scan(codeOf('pc', '10.0.0.9'), 'Pixel', a.o), 'learned')
+  assert.equal(stored()!.deviceId, 'dev')
+  assert.equal(stored()!.addrs[0], '10.0.0.9')
+  assert.deepEqual([a.asked, a.begun()], [[], 0])
+})
+
+test('scan: the paired PC not answering is an error with its addresses, not a silent success', async () => {
+  const { c, stored } = client(fakePc([]).http)
+  await assert.rejects(c.scan(codeOf('pc', '10.0.0.9'), 'Pixel', ask(true).o), (e) => e instanceof Offline && e.misses[0].addr === '10.0.0.9')
+  assert.equal(stored()!.deviceId, 'dev')
+})
+
+test('scan: a PC that removed this phone pairs it anew with the same code', async () => {
+  const pc = fakePc(['10.0.0.9'], pcWith('pc', { error: 'removed' }))
+  const { c, stored, removed } = client(pc.http)
+  assert.deepEqual(await c.scan(codeOf('pc', '10.0.0.9'), 'Pixel', ask(false).o), { keys: { finnhub: 'fh' } })
+  assert.equal(removed(), 1)
+  assert.equal(stored()!.deviceId, 'dev-new')
+})
+
+test('scan: another PC only after a yes; a no asks nobody and changes nothing', async () => {
+  const pc = fakePc(['10.0.0.9'], pcWith('pc2', {}))
+  const { c, stored } = client(pc.http)
+  const no = ask(false)
+  assert.equal(await c.scan(codeOf('pc2', '10.0.0.9'), 'Pixel', no.o), 'cancelled')
+  assert.deepEqual([no.asked, no.begun(), pc.calls.length], [[['Laptop', 'Desktop']], 0, 0])
+  assert.deepEqual(stored(), paired)
+  const yes = ask(true)
+  await c.scan(codeOf('pc2', '10.0.0.9'), 'Pixel', yes.o)
+  assert.equal(yes.begun(), 1)
+  assert.equal(stored()!.pcId, 'pc2')
+})
+
+test('an answer that is no JSON (empty, a web page) is something that answered, not "no connection"', async () => {
+  const http: Http = async () => ({ status: 200, ok: true, json: async () => JSON.parse('<html>'), text: async () => '<html>', setCookies: [] })
+  const e = await client(http).c.call('hello').then(() => null, (x) => x)
+  assert.deepEqual((e as Offline).misses.map((m) => m.why), ['code', 'code'])
 })

@@ -29,7 +29,7 @@ import { createRemoteOps } from './remoteOps'
 import { quietConsole } from './quietConsole'
 import { alpacaHasKeys, setAlpacaKeys, useAlpacaKeyStore } from '../data/alpaca'
 import { alpacaKeysFromDisk, finnhubKey, saveAlpacaKeysToDisk, saveFinnhubKey } from './keys'
-import { addFirewallRule, hasFirewallRule, otherFirewalls } from './firewall'
+import { linuxFirewall, addFirewallRule, hasFirewallRule, otherFirewalls } from './firewall'
 import { cancelPairing, configureLink, isCurrentPairing, linkStatus, removeDevice, resumeLink, setLinkEnabled, setVpnHost, startPairing } from './link'
 import { decodePairing } from '../shared/link'
 import { hiddenStart, keepRunning, notify, setAutostart, showWindow, syncTray } from './tray'
@@ -184,6 +184,12 @@ ipcMain.handle('link:set-vpn-host', (_e, host) => setVpnHost(host))
 ipcMain.handle('link:firewall', () => hasFirewallRule())
 ipcMain.handle('link:add-firewall', () => addFirewallRule())
 ipcMain.handle('link:other-firewalls', () => otherFirewalls())
+ipcMain.handle('link:linux-firewall', () => linuxFirewall())
+// Built here once more, never taken from the window: the user pastes it into a terminal.
+ipcMain.handle('link:copy-firewall', async () => {
+  const command = (await linuxFirewall())?.command
+  if (command) await clipboard.writeText(command)
+})
 ipcMain.handle('link:set-autostart', async (_e, on) => {
   await setAutostart(on)
   return linkStatus()
