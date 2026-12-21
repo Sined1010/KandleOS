@@ -19,7 +19,7 @@ import { Moon, SlidersHorizontal, Sparkles, Sunrise, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { barZone, futureTimes, wall } from '../../../shared/calendar'
-import { fillGap, mergeTick, pageDue } from '../../../shared/candles'
+import { fillGap, mergeTick, openFrom, pageDue } from '../../../shared/candles'
 import { flowAsset, flowsPerBar } from '../../../shared/chain'
 import { candleDates } from '../../../shared/eventChart'
 import { HISTORY_LIMIT, mayLoadOlder, OLDER_RETRY_MS, prependOlder } from '../../../shared/history'
@@ -727,12 +727,12 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
     let seen: number | undefined
     let gapFrom: number | undefined
     // Stocks: bars built from quotes have no volume, and those of an outage without sleep are missing. So a page follows
-    // every 5 minutes while new bars come, from 20 minutes before the last page's end (Alpaca completes bars that late).
+    // every 5 minutes while bars come or can still grow, from the first bar that was not whole in the last one.
     let pageEnd: number | undefined
     let askedAt = Date.now()
     const paged = (page: Candle[]) => {
       pageEnd = page.at(-1)?.time
-      if (!isCrypto(symbol) && pageEnd !== undefined) seen = pageEnd - 20 * 60
+      if (!isCrypto(symbol) && pageEnd !== undefined) seen = openFrom(pageEnd, seconds)
     }
     const lastTime = () => dataRef.current[dataRef.current.length - 1]?.time
     const refill = (): void => {
@@ -771,7 +771,7 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
     const wake = setInterval(() => {
       if (Date.now() - tickAt > 90_000) refill()
       else if (isCrypto(symbol)) seen = lastTime()
-      else if (pageDue(lastTime(), pageEnd, Date.now() - askedAt)) {
+      else if (pageDue(lastTime(), pageEnd, askedAt, Date.now(), seconds)) {
         askedAt = Date.now()
         refill()
       }

@@ -242,6 +242,16 @@ test('first merge: pairing again keeps drawings made on the phone since, a retry
   assert.deepEqual(ids(merge(two.slice, phone('b', 'c')).slice), [['a'], ['b', 'c']])
 })
 
+test('first merge: a phone tab whose drawings the PC tab has too is not saved as a copy', () => {
+  const h = (id: string) => ({ id, type: 'hline' as const, price: 1 })
+  const s = (...d: string[]) => slice({ drawings: { 't1:BTCUSDT': d.map(h) } })
+  const merge = (pc: SyncSlice, ph: SyncSlice) => firstMerge(pc, ph, 'Tab vom Handy', ' (Handy)').slice.charts.map((c) => c.drawings.map((d) => d.id))
+  assert.deepEqual(merge(s('a', 'b'), s('a')), [])
+  assert.deepEqual(merge(s('a', 'b'), s('a', 'c')), [['a', 'c']])
+  // The PC closed that tab: its leftover drawings show nowhere, so the copy is needed.
+  assert.deepEqual(merge({ ...s('a'), tabs: [] }, s('a')), [['a']])
+})
+
 test('first merge: a saved chart changed on the phone is kept beside the PC version', () => {
   const chart = (price: number) => ({ id: 'c1', name: 'Idee', symbol: 'BTCUSDT', timeframe: '1h' as const, indicators, savedAt: 1, drawings: [{ id: 'x', type: 'hline' as const, price }] })
   const none = { drawings: {} }

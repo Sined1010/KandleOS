@@ -260,7 +260,11 @@ export function firstMerge(pc: SyncSlice, phone: SyncSlice, tabLabel: string, cl
   }
   let savedTabs = 0
   for (const tab of phone.tabs) {
+    // Synced before, tabs carry the same id on both sides: what the PC's tab shows too needs no copy.
+    const pcTab = pc.tabs.some((p) => p.id === tab.id)
     for (const [key, list] of drawingsOf(phone, tab.id)) {
+      const have = pcTab ? pc.drawings[key]?.map(stable) : undefined
+      if (have && list.every((d) => have.includes(stable(d)))) continue
       const c = chartFromTab(phone, { ...tab, symbol: key.slice(tab.id.length + 1) }, list, tabLabel)
       if (list.length && addChart(charts, c)) savedTabs++
     }
