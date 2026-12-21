@@ -1313,7 +1313,7 @@ test('rating: an allowed figure counts only without a unit, except the VaR level
 
 test('quotes: all parts from one source; a quote of the sheet\'s own wording is no misquote, but its figures are checked (DE and EN)', () => {
   const texts = ['The Company faces litigation in several of its markets.', 'Supply depends on partners in Asia and Europe.']
-  const own = ['Volatilität braucht mindestens 252 Tagesrenditen; vorhanden sind 120', 'Genauigkeit gegenüber „Kurs bleibt gleich“']
+  const own = ['Volatilität braucht mindestens 252 Tagesrenditen; vorhanden sind 120', 'Prognosefehler in Rückblick-Tests, größer als bei „Kurs bleibt gleich“ um']
   for (const [lang, joined, single, mine] of [
     ['de', 'Der Bericht nennt „The Company faces litigation ... depends on partners in Asia“.', 'Der Bericht nennt „The Company faces litigation ... several of its markets“.', 'Laut Blatt sind „vorhanden sind 120“ Renditen da.'],
     ['en', 'The report says "The Company faces litigation ... depends on partners in Asia".', 'The report says "The Company faces litigation ... several of its markets".', 'The sheet says "vorhanden sind 120" returns are there.']

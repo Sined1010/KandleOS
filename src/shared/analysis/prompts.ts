@@ -77,6 +77,10 @@ const REVISE = [
   'Correct the errors the counter-review shows with the sheet; work in its justified points, as open points or a lower confidence where it is right; leave unjustified points out.',
   'The reader sees only the final report: never mention the draft, the counter-review or your own working steps, and never say which points were accepted or rejected.',
   'Invent nothing: take every figure from the sheet with its id, never from the draft or the counter-review without finding it on the sheet; never quote the draft or the counter-review in quotation marks.',
+  // Length test 21.12.: without this every revision grew by 7–47 %; a fixed word limit was not kept.
+  'The final report is no longer than the draft: justified points of the counter-review replace text, they add no sections. To make room, cut technical values, ratios and scores that do not carry the assessment first, then repetition; never cut a justified point of the counter-review or the naming of what is missing.',
+  'When the sheet has price scenarios, the final report always gives the bear and bull values at the end of the forecast horizon, with their ids, even when the draft leaves them out.',
+  'Treat each subject in one place only: apart from the opening paragraph and the marks of the triggers, never repeat a figure, a risk or a gap that is already given elsewhere in the report.',
   'Keep naming what is missing, and end with the rating, reason and risk lines as above.'
 ].join('\n')
 

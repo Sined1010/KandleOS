@@ -15,6 +15,7 @@ const daily = (n: number): Daily => ({
   currency: 'USDT',
   source: 'Binance'
 })
+const ERROR_LABEL = /^Forecast error in backtests/
 const asOfAfter = (n: number) => START + n * 86400
 // Quantile k of a step: base * (1 + (k - 10) * spread + drift), rising with k.
 const fake = (base: number, steps: number, drift = 0, spread = 0.01): number[][] =>
@@ -78,19 +79,25 @@ test('scenario facts at 5, 20 and the end', () =>
     const runs = by('Rückblick-Tests')
     assert.ok(runs && runs.unit === 'count' && runs.value === plan.cutoffs.length)
     assert.ok(by('Anteil echter Schlusskurse im Band bei Rückblick-Tests'))
-    assert.ok(by('Genauigkeit gegenüber „Kurs bleibt gleich“'))
+    assert.ok(s.facts.some((x) => ERROR_LABEL.test(x.label)))
     assert.ok(!/NaN|Infinity/.test(sheetBlock(s)))
   }))
 
-test('accuracy against "unchanged" keeps one decimal, and a flat history gives a gap instead of 0 %', () => inLang('en', () => {
-  const { s } = run(daily(600), 0.001)
-  const skill = s.facts.find((x) => x.label === t('Genauigkeit gegenüber „Kurs bleibt gleich“'))
-  // One decimal of the value itself: −0.49 % reads −0.5 %, no longer −0 %.
-  assert.ok(skill && skill.text === `${skill.value!.toFixed(1)} %`, String(skill?.text))
+// Qwen, 21.12.: "Accuracy against “price stays the same”: 17.4 %" was read as a poor hit rate; it meant a 17.4 % smaller error.
+test('the error against "unchanged" says smaller or larger in its label and has no sign, with one decimal; a flat history gives a gap', () => inLang('en', () => {
+  const error = (drift: number) => run(daily(600), drift).s.facts.filter((x) => ERROR_LABEL.test(x.label))
+  // The closes rise steadily: a model that rises with them is nearer than "unchanged", one that falls is further off.
+  for (const [drift, word] of [[0.0005, 'smaller'], [-0.001, 'larger']] as const) {
+    const [f, ...more] = error(drift)
+    assert.ok(f && !more.length, `${drift}: ${f?.label}`)
+    assert.equal(f.label, `Forecast error in backtests, ${word} than with “price stays the same” by`)
+    // One decimal of the value itself: 0.49 % reads 0.5 %, not 0 %.
+    assert.ok(f.value! > 0 && f.text === `${f.value!.toFixed(1)} %`, String(f.text))
+  }
   const flat: Daily = { ...daily(600), candles: daily(600).candles.map((c) => ({ ...c, open: 100, high: 100, low: 100, close: 100 })) }
   const r = run(flat, 0)
-  assert.ok(!r.s.facts.some((x) => x.label === t('Genauigkeit gegenüber „Kurs bleibt gleich“')))
-  assert.ok(r.s.gaps.some((g) => g.what === t('Genauigkeit gegenüber „Kurs bleibt gleich“')))
+  assert.ok(!r.s.facts.some((x) => ERROR_LABEL.test(x.label)))
+  assert.ok(r.s.gaps.some((g) => g.what === t('Prognosefehler gegenüber „Kurs bleibt gleich“')))
   assert.ok(!/NaN|Infinity/.test(sheetBlock(r.s)))
 }))
 

@@ -267,6 +267,13 @@ test('reviseMessages: one system and one user turn with sheet, draft and counter
   assert.match(system, /never quote the draft or the counter-review/)
   // Runde 3: "The counter-review asked … That point is rejected" stood in the report.
   assert.match(system, /never mention the draft, the counter-review or your own working steps/)
+  // Length test 21.12.: every revision made the report longer; the rule belongs to this step only.
+  assert.match(system, /no longer than the draft/)
+  assert.match(system, /cut technical values, ratios and scores that do not carry the assessment first/)
+  assert.match(system, /never cut a justified point of the counter-review or the naming of what is missing/)
+  // Claude, 21.12.: the shortened JPM and CAT reports lost the only figures on how far the price may go within the horizon.
+  assert.match(system, /always gives the bear and bull values at the end of the forecast horizon/)
+  for (const other of [writeMessages(s), counterMessages(s, 'draft')]) assert.doesNotMatch(other[0].content, /no longer than the draft/)
   assert.ok(!system.includes('with the reason'), 'rejected points are left out, not explained')
   assert.ok(user.includes('RSI 14') && user.indexOf('DRAFT-TEXT') < user.indexOf('COUNTER-TEXT'), user)
   assert.ok(user.indexOf('RSI 14') < user.indexOf('DRAFT-TEXT'))

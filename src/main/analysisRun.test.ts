@@ -2969,8 +2969,8 @@ test("a final report without a reason line takes no reason that argues for anoth
 
 test('quote check: a quote of the sheet\'s own label or note is no misquote, an invented one is, and a sheet without foreign text gets no new check', () => {
   for (const [lang, label, text] of [
-    ['en', 'Accuracy against “price stays the same”', 'Its accuracy against "price stays the same" is just 1 % [1].'],
-    ['de', 'Genauigkeit gegenüber „Kurs bleibt gleich“', 'Die Genauigkeit gegenüber „Kurs bleibt gleich“ liegt bei 1 % [1].']
+    ['en', 'Forecast error in backtests, larger than with “price stays the same” by', 'Its error is larger than with "price stays the same" by just 1 % [1].'],
+    ['de', 'Prognosefehler in Rückblick-Tests, größer als bei „Kurs bleibt gleich“ um', 'Der Prognosefehler ist nur um 1 % [1] größer als bei „Kurs bleibt gleich“.']
   ] as const) {
     const s = newSheet('rating', ['AAPL'], 0, lang)
     addFact(s, { label, value: 1, unit: 'pct', source: 'KandleOS', date: '2026-12-18' })
