@@ -60,7 +60,10 @@ if (!app.commandLine.hasSwitch('user-data-dir')) app.setPath('userData', join(ap
 const storeFile = (): string => join(app.getPath('userData'), 'kandleos-store.json')
 let writeQueue = Promise.resolve()
 
-ipcMain.on('app:language', (_e, lang) => setLang(lang))
+ipcMain.on('app:language', (_e, lang) => {
+  setLang(lang)
+  syncTray()
+})
 // Also kept for the phone link, which hands the source choice to a paired phone.
 let source: { stockSource: string | null; yahooExtra: boolean } = { stockSource: null, yahooExtra: false }
 ipcMain.on('app:stock-source', (_e, s, yahooExtra) => {

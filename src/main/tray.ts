@@ -47,10 +47,13 @@ async function quit(): Promise<void> {
   app.quit()
 }
 
-/** Tray icon while phone access is on (call after every switch). */
+/** Tray icon while phone access is on (call after every switch, and when the window reports its language). */
 export function syncTray(): void {
-  if (linkEnabled() && !tray && !noTray) {
-    tray = new Tray(icon)
+  if (linkEnabled() && !noTray) {
+    if (!tray) {
+      tray = new Tray(icon)
+      tray.on('click', showWindow)
+    }
     tray.setContextMenu(
       Menu.buildFromTemplate([
         { label: t('Öffnen'), click: showWindow },
@@ -66,8 +69,7 @@ export function syncTray(): void {
         { label: t('Beenden'), click: () => void quit() }
       ])
     )
-    tray.on('click', showWindow)
-  } else if (!linkEnabled() && tray) {
+  } else if (tray) {
     tray.destroy()
     tray = null
   }

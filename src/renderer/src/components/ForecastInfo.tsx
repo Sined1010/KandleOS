@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom'
 import { forecastCandles, probabilityAbove, Q, trend, type BacktestResult } from '../../../shared/forecast'
 import { locale, msg, t } from '../../../shared/i18n'
 import { ask } from '../../../mobile/MessageBox'
+import { useBack } from '../../../mobile/useBack'
 import { formatPrice } from '../lib/format'
 import { IS_MOBILE } from '../lib/platform'
 import { useStore, type ForecastView } from '../store/useStore'
@@ -370,6 +371,7 @@ const HELP: [string, [string, string][]][] = [
 
 /** Explains every term and setting of the forecast. Portalled: the settings popover's backdrop blur would trap a fixed overlay. */
 function ForecastHelp({ onClose }: { onClose: () => void }) {
+  useBack('forecast-help', true, onClose)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
     window.addEventListener('keydown', onKey)
@@ -407,7 +409,8 @@ function ForecastHelp({ onClose }: { onClose: () => void }) {
         ))}
       </div>
     </div>,
-    document.body
+    // In fullscreen only the chart's box shows.
+    document.fullscreenElement ?? document.body
   )
 }
 
