@@ -134,3 +134,7 @@ export function fillGap(current: Candle[], fetched: Candle[], since: number, tic
   // Cut at the page's first bar, not at `since`: a gap longer than one page starts later, the bar before it stays.
   return [...current.filter((c) => c.time < page[0].time), ...page.slice(0, -1), last, ...current.filter((c) => c.time > end.time)]
 }
+
+/** Whether an open stock chart asks for the newest page again: 5 minutes after the last try, if bars came since its end. */
+export const pageDue = (last: number | undefined, pageEnd: number | undefined, sinceMs: number): boolean =>
+  sinceMs >= 300_000 && last !== undefined && pageEnd !== undefined && last > pageEnd

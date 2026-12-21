@@ -6,7 +6,7 @@ import { knotsFor } from '../renderer/src/lib/lineAlarms'
 import { alarmBody, alarmTitle } from '../renderer/src/services/alarmWatch'
 import { fetchCandles } from '../renderer/src/services/marketData'
 import { storeStopped, useQuotes, useStore } from '../renderer/src/store/useStore'
-import { notificationId, planAlarm } from './alarmPlan'
+import { barLag, notificationId, planAlarm } from './alarmPlan'
 import { KandleNative, type NativeAlarm } from './native'
 
 const armed = () => useStore.getState().alarms.filter(isArmed)
@@ -23,12 +23,17 @@ async function collectNative(): Promise<void> {
 }
 
 let alpacaKeys = false
+const plan = (a: Alarm) => {
+  const s = useStore.getState()
+  return planAlarm(a, { stockSource: s.stockSource, yahooExtra: s.yahooExtra, alpacaKeys })
+}
 const watch = createAlarmWatch({
   alarms: () => useStore.getState().alarms,
   update: (fn) => useStore.setState((s) => ({ alarms: fn(s.alarms) })),
-  checkable: (a) => {
-    const s = useStore.getState()
-    return !('skip' in planAlarm(a, { stockSource: s.stockSource, yahooExtra: s.yahooExtra, alpacaKeys }))
+  checkable: (a) => !('skip' in plan(a)),
+  lag: (a) => {
+    const p = plan(a)
+    return 'skip' in p ? 0 : barLag(p.source)
   },
   loadBars: (symbol, from) => fetchCandles(symbol, '5m', useStore.getState().finnhubKey, false, undefined, from),
   notify: notifyAlarm,
@@ -45,7 +50,7 @@ async function syncNative(): Promise<void> {
   alpacaKeys = await window.api.alpacaHasKeys()
   const now = Math.floor(Date.now() / 1000)
   const alarms: NativeAlarm[] = armed().flatMap((a) => {
-    const p = planAlarm(a, { stockSource: s.stockSource, yahooExtra: s.yahooExtra, alpacaKeys })
+    const p = plan(a)
     if ('skip' in p) return []
     // createdAt: the round; arming again changes it, so a pass that read the old round books nothing (AlarmStore.record).
     const base = { id: a.id, symbol: a.symbol, title: alarmTitle(a), op: a.op, price: a.price, createdAt: a.createdAt, checkedUntil: a.checkedUntil ?? a.createdAt, ...p }
@@ -102,7 +107,7 @@ export function startAlarmWatch(): () => void {
   const off = useQuotes.subscribe((q) => {
     for (const sym of new Set(armed().map((a) => a.symbol))) {
       const quote = q.quotes[sym]
-      if (quote) void watch.onPrice(sym, quote.price, alarmClock(quote.time))
+      if (quote) void watch.onPrice(sym, quote.price, alarmClock(quote))
     }
   })
   void refresh()

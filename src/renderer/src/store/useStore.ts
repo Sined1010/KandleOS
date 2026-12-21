@@ -429,7 +429,7 @@ function stepDrawing(dir: Dir): 'done' | 'empty' | 'gone' {
   const key = historyKey(s)
   const practice = replayOf(s)
   const q = useQuotes.getState().quotes[s.symbol]
-  const now = alarmClock(q?.time)
+  const now = alarmClock(q)
   const r = practice
     ? // Practice drawings carry no alarms: their steps run on the practice list alone.
       runStep({ drawings: { [key]: practice.drawings }, alarms: [], history: s.history }, key, dir, 0, () => null)
@@ -637,7 +637,7 @@ export const useStore = create<State>()(
           if (!('drawings' in next) || !old || !lineMoved(old, d) || !s.alarms.some((a) => a.line?.key === key && a.line.drawing === d.id))
             return recorded(s, next)
           const q = useQuotes.getState().quotes[s.symbol]
-          const now = alarmClock(q?.time)
+          const now = alarmClock(q)
           // A line the edit took away (a ray turned to the left) takes its alarm with it.
           const alarms = s.alarms
             .filter((a) => a.line?.key !== key || a.line.drawing !== d.id || lineParts(d).includes(a.line.part))

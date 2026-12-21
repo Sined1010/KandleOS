@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { planAlarm } from './alarmPlan.ts'
+import { barLag, planAlarm } from './alarmPlan.ts'
 import type { Alarm } from '../shared/alarms.ts'
 
 const a = (symbol: string): Alarm => ({ id: 'x', symbol, op: 'above', price: 1, createdAt: 0 })
@@ -26,4 +26,10 @@ test('Alpaca writes share classes with a dot', () => {
 test('stocks switched off: a stock alarm cannot be checked', () => {
   assert.deepEqual(planAlarm(a('AAPL'), { stockSource: 'none', yahooExtra: false, alpacaKeys: false }), { skip: 'source' })
   assert.deepEqual(planAlarm(a('AAPL'), { stockSource: 'yahoo', yahooExtra: false, alpacaKeys: false }), { source: 'yahoo', providerSymbol: 'AAPL' })
+})
+
+test('only Alpaca bars are looked at again: the free plan sends all exchanges 15 minutes late', () => {
+  assert.equal(barLag('alpaca'), 1200)
+  assert.equal(barLag('yahoo'), 0)
+  assert.equal(barLag('binance'), 0)
 })

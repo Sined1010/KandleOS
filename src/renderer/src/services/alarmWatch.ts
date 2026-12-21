@@ -2,7 +2,7 @@
 // notification. The rule is lib/alarmCore.ts, shared with the phone; alarms sync between both (shared/sync.ts).
 import { alarmClock, isArmed, type Alarm } from '../../../shared/alarms'
 import { t } from '../../../shared/i18n'
-import { planAlarm } from '../../../mobile/alarmPlan'
+import { barLag, planAlarm } from '../../../mobile/alarmPlan'
 import { createAlarmWatch, type AlarmNote } from '../lib/alarmCore'
 import { formatPrice } from '../lib/format'
 import { knotsFor, lineLabel } from '../lib/lineAlarms'
@@ -33,12 +33,17 @@ const CATCH_UP_MS = 5 * 60 * 1000
 /** Live prices against the armed alarms, and a catch-up over the last bars at start and every 5 minutes. */
 export function startPcAlarmWatch(): () => void {
   let alpacaKeys = false
+  const plan = (a: Alarm) => {
+    const s = useStore.getState()
+    return planAlarm(a, { stockSource: s.stockSource, yahooExtra: s.yahooExtra, alpacaKeys })
+  }
   const watch = createAlarmWatch({
     alarms: () => useStore.getState().alarms,
     update: (fn) => useStore.setState((s) => ({ alarms: fn(s.alarms) })),
-    checkable: (a) => {
-      const s = useStore.getState()
-      return !('skip' in planAlarm(a, { stockSource: s.stockSource, yahooExtra: s.yahooExtra, alpacaKeys }))
+    checkable: (a) => !('skip' in plan(a)),
+    lag: (a) => {
+      const p = plan(a)
+      return 'skip' in p ? 0 : barLag(p.source)
     },
     loadBars: (symbol, from) => fetchCandles(symbol, '5m', useStore.getState().finnhubKey, false, undefined, from),
     notify: async (a, note) => window.api.notify(alarmTitle(a), alarmBody(a, undefined, note)),
@@ -48,7 +53,7 @@ export function startPcAlarmWatch(): () => void {
   const off = useQuotes.subscribe((q) => {
     for (const sym of new Set(useStore.getState().alarms.filter(isArmed).map((a) => a.symbol))) {
       const quote = q.quotes[sym]
-      if (quote) void watch.onPrice(sym, quote.price, alarmClock(quote.time))
+      if (quote) void watch.onPrice(sym, quote.price, alarmClock(quote))
     }
   })
   const catchUp = async () => {

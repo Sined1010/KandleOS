@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { aggregate, aggregateMonths, fillGap, logicalToTime, mergeTick, snapLast, timeToLogical } from './candles.ts'
+import { aggregate, aggregateMonths, fillGap, logicalToTime, mergeTick, pageDue, snapLast, timeToLogical } from './candles.ts'
 
 test('timeToLogical / logicalToTime round-trip inside, between and beyond bars', () => {
   const times = [100, 160, 400, 460] // gap between 160 and 400
@@ -161,4 +161,12 @@ test('fillGap keeps the bar before the gap when the page starts later (a gap lon
 test('fillGap takes the page close when no tick came since asking (the shared bar is the one from before the sleep)', () => {
   const out = fillGap([bar(0), bar(3600, 10)], [bar(3600, 20, 25, 5)], 0, false)!
   assert.deepEqual(out.at(-1), { time: 3600, open: 1, high: 25, low: 5, close: 20, volume: 1 })
+})
+
+test('pageDue: a stock chart asks for a page five minutes after the last one, and only when bars came since', () => {
+  assert.equal(pageDue(900, 600, 300_000), true)
+  assert.equal(pageDue(900, 600, 299_000), false)
+  assert.equal(pageDue(600, 600, 900_000), false) // market closed: nothing new
+  assert.equal(pageDue(900, undefined, 900_000), false) // the first page is still on its way
+  assert.equal(pageDue(undefined, 600, 900_000), false)
 })

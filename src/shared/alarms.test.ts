@@ -64,10 +64,10 @@ test('checkedAfter never goes back before the alarm was set', () => {
 test('alarm times follow the exchange (quote time), not a device clock that is off by an hour', () => {
   const quoteTime = 10_000
   const pcClockBehind = quoteTime - 3600
-  assert.equal(alarmClock(quoteTime, pcClockBehind), quoteTime)
+  assert.equal(alarmClock({ time: quoteTime }, pcClockBehind), quoteTime)
   assert.equal(alarmClock(undefined, pcClockBehind), pcClockBehind)
   // Created with the exchange time, a spike from before the alarm existed does not fire it.
-  const a = newAlarm('ETHUSDT', 110, 100, alarmClock(quoteTime, pcClockBehind)) as Alarm
+  const a = newAlarm('ETHUSDT', 110, 100, alarmClock({ time: quoteTime }, pcClockBehind)) as Alarm
   assert.equal(hit(a, [{ time: quoteTime - 600, high: 120, low: 90 }]), null)
   assert.ok(hit(a, [{ time: quoteTime + 300, high: 120, low: 90 }]))
 })
@@ -76,9 +76,19 @@ test('a stale quote (market closed for a holiday) is no "now": alarm times never
   // The last quote carries the day's start (Nov 25, 00:00); it is Nov 26, 20:30 on the device.
   const wall = 1_795_721_400
   const dayStart = 1_795_582_800
-  assert.equal(alarmClock(dayStart, wall), wall - 7200)
+  assert.equal(alarmClock({ time: dayStart }, wall), wall - 7200)
   // A fresh quote still wins over a device clock that is off by an hour.
-  assert.equal(alarmClock(wall + 3600, wall), wall + 3600)
+  assert.equal(alarmClock({ time: wall + 3600 }, wall), wall + 3600)
+})
+
+test('after the US close "now" is the last after-hours trade: bars of the session before do not fire a new alarm', () => {
+  const close = 1_797_282_000 // Mon 2026-12-14, 16:00 New York
+  const now = close + 1800
+  // Alpaca's regular price carries the day's start after the close, the after-hours trade the real time.
+  const quote = { time: close - 16 * 3600, ext: { phase: 'post' as const, price: 228.2, changePct: 0, time: now - 30 } }
+  const a = newAlarm('AAPL', 230, 228, alarmClock(quote, now)) as Alarm
+  assert.equal(a.createdAt, now - 30)
+  assert.equal(hit(a, [{ time: close - 3300, high: 231, low: 227 }]), null)
 })
 
 const LINE = { key: 't1:AAPL', drawing: 'd1', part: 'main' }

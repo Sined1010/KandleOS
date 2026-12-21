@@ -49,7 +49,7 @@ public final class AlarmFetch {
                 List<AlarmCheck.Bar> out = new ArrayList<>();
                 for (int i = 0; ts != null && i < ts.length(); i++) {
                     if (hi.isNull(i) || lo.isNull(i)) continue;
-                    out.add(new AlarmCheck.Bar(ts.getLong(i), hi.getDouble(i), lo.getDouble(i)));
+                    out.add(new AlarmCheck.Bar(barStart(ts.getLong(i)), hi.getDouble(i), lo.getDouble(i)));
                 }
                 return out;
             }
@@ -72,6 +72,14 @@ public final class AlarmFetch {
             default:
                 return new ArrayList<>();
         }
+    }
+
+    /**
+     * Start of the 5-minute bar a time falls in. Yahoo ends its bars with an extra point stamped "now": taken as a bar
+     * of its own, the next check would start there and skip the rest of the running bar (the app: candles.ts snapLast).
+     */
+    static long barStart(long sec) {
+        return sec - sec % 300;
     }
 
     /**

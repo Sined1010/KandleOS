@@ -19,7 +19,7 @@ import { Moon, SlidersHorizontal, Sparkles, Sunrise, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { barZone, futureTimes, wall } from '../../../shared/calendar'
-import { fillGap, mergeTick } from '../../../shared/candles'
+import { fillGap, mergeTick, pageDue } from '../../../shared/candles'
 import { flowAsset, flowsPerBar } from '../../../shared/chain'
 import { candleDates } from '../../../shared/eventChart'
 import { HISTORY_LIMIT, mayLoadOlder, OLDER_RETRY_MS, prependOlder } from '../../../shared/history'
@@ -698,7 +698,10 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
       loadCandles(symbol, timeframe, finnhubKey, extended)
         .then((d) => {
           if (!active) return
-          if (!d.stale) return show(d)
+          if (!d.stale) {
+            paged(d.candles)
+            return show(d)
+          }
           // Shown again on every try, the stored copy would reset the view each time.
           if (first) show(d)
           setStatus(t('Gespeicherter Stand, keine neuen Kurse: {error}', { error: d.stale }))
@@ -723,6 +726,14 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
     let refillWait = 5_000
     let seen: number | undefined
     let gapFrom: number | undefined
+    // Stocks: bars built from quotes have no volume, and those of an outage without sleep are missing. So a page follows
+    // every 5 minutes while new bars come, from 20 minutes before the last page's end (Alpaca completes bars that late).
+    let pageEnd: number | undefined
+    let askedAt = Date.now()
+    const paged = (page: Candle[]) => {
+      pageEnd = page.at(-1)?.time
+      if (!isCrypto(symbol) && pageEnd !== undefined) seen = pageEnd - 20 * 60
+    }
     const lastTime = () => dataRef.current[dataRef.current.length - 1]?.time
     const refill = (): void => {
       if (!active || !(isCrypto(symbol) || (seconds < 86400 && !months))) return
@@ -737,6 +748,7 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
           if (!active) return
           refillWait = 5_000
           gapFrom = undefined
+          paged(candles)
           const bars = fillGap(dataRef.current, candles, since, dataRef.current[dataRef.current.length - 1] !== newest)
           if (!bars) return
           // The chart keeps the view itself: at the newest bar it moves with it, scrolled back it stays.
@@ -758,7 +770,11 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
     let tickAt = Date.now()
     const wake = setInterval(() => {
       if (Date.now() - tickAt > 90_000) refill()
-      else seen = lastTime()
+      else if (isCrypto(symbol)) seen = lastTime()
+      else if (pageDue(lastTime(), pageEnd, Date.now() - askedAt)) {
+        askedAt = Date.now()
+        refill()
+      }
       tickAt = Date.now()
     }, 30_000)
 
@@ -1154,16 +1170,20 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
       if (IS_MOBILE) {
         const pc = usePcStatus.getState().state
         const title = t('KI-Prognose')
+        const run = fcRun.current
         if (pc === 'none') {
           if (await ask(t(PC_NONE), t('Jetzt koppeln'), { title })) window.dispatchEvent(new Event('kandleos:pair'))
           return
         }
         if (pc !== 'online') return tell(t(PC_OFF), { title })
-        if (
-          !(await window.api.modelReady()) &&
-          !(await ask(t('Das Prognosemodell fehlt am PC. Jetzt am PC laden (ca. 480 MB)?'), t('Laden'), { title }))
-        )
-          return
+        const ready = await window.api.modelReady()
+        // Another symbol or candle size meanwhile: this closure would forecast the new bars under the old name.
+        if (run !== fcRun.current) return
+        if (!ready) {
+          // No answer also reads as "not ready"; the call has set the status then.
+          if (usePcStatus.getState().state !== 'online') return tell(t(PC_OFF), { title })
+          if (!(await ask(t('Das Prognosemodell fehlt am PC. Jetzt am PC laden (ca. 480 MB)?'), t('Laden'), { title })) || run !== fcRun.current) return
+        }
       }
       return void runForecast()
     }
@@ -1326,15 +1346,18 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
     } catch (e) {
       const error = ipcError(e)
       // A failed refresh keeps the forecast already shown.
-      if (run === fcRun.current && !quiet) setFc({ state: 'error', error })
+      if (run !== fcRun.current) return
+      if (!quiet) setFc({ state: 'error', error })
+      // Its check was dropped when this run began, so it no longer runs.
+      else setFc((f) => (f.result?.check === 'pending' ? { ...f, result: { ...f.result, check: null, checkTotal: undefined } } : f))
     } finally {
       stop()
     }
   }
 
-  // Changed forecast length or backtest depth: recompute a shown forecast.
+  // Changed forecast length or backtest depth: recompute a shown forecast, or start the running one again.
   useEffect(() => {
-    if (fc.state === 'shown') void runForecast()
+    if (fc.state === 'shown' || fc.state === 'loading') void runForecast()
   }, [forecastRun.horizon, forecastRun.backtestRuns, forecastRun.calibrate])
 
   // Automatic refresh: a new candle has begun, so the shown forecast is recomputed over the new history.
@@ -1500,12 +1523,11 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
   const listKey = useStore(drawingsKey)
   const lineAlarmList = useStore((s) => s.alarms)
   const drawingLists = useStore((s) => s.drawings)
-  const quoteTime = useQuotes((s) => s.quotes[symbol]?.time)
   // Only a horizontal line's value is fixed, so only it keeps a tag on the price axis; a sloped line shows its clock
   // on the line itself (DrawingOverlay).
   const lineTags = replayOn ? [] : lineAlarmList.flatMap((a) => {
     if (a.line?.key !== listKey || !isArmed(a) || drawingOf(a, drawingLists)?.type !== 'hline') return []
-    const price = lineNow(a, drawingLists, alarmClock(quoteTime))
+    const price = lineNow(a, drawingLists, alarmClock(quote))
     return price === null ? [] : [{ price, color: ALARM, ink: THEME.bg, label: '⏰' }]
   })
   useEffect(() => {

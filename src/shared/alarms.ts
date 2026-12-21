@@ -2,7 +2,7 @@
 // in the app and in the Android background check (android/.../AlarmCheck.java), so keep both in step. Times are in
 // seconds.
 import { linePrice, type Knot } from './lineAlarm.ts'
-import { isObj, TIMEFRAMES, type Timeframe } from './types.ts'
+import { isObj, TIMEFRAMES, type Quote, type Timeframe } from './types.ts'
 
 export interface Alarm {
   id: string
@@ -47,13 +47,16 @@ export const nextRound = (a: Alarm, now: number): number =>
 export const armedFor = (alarms: Alarm[], symbol: string): boolean => alarms.some((a) => a.symbol === symbol && isArmed(a))
 
 /**
- * "Now" for alarms (seconds), on the exchange's clock: the latest quote's time when there is one. Alarm times are
- * compared with bar times, and a device clock may be off (the user's PC by about an hour). A closed market's last
- * quote can be a day old (a holiday): "now" is then at most STALE_SLACK before the device clock, so arming does not
- * take in the bars of the last session.
+ * "Now" for alarms (seconds), on the exchange's clock: the latest trade's time when there is a quote; outside the US
+ * session that is the extra price's (Alpaca's regular price then carries the day's start). Alarm times are compared
+ * with bar times, and a device clock may be off (the user's PC by about an hour). A closed market's last quote can be a
+ * day old (a holiday): "now" is then at most STALE_SLACK before the device clock, so arming does not take in the bars
+ * of the last session.
  */
-export const alarmClock = (quoteTime: number | undefined, wall = Math.floor(Date.now() / 1000)): number =>
-  quoteTime !== undefined && Number.isFinite(quoteTime) && quoteTime > 0 ? Math.max(Math.floor(quoteTime), wall - STALE_SLACK) : wall
+export const alarmClock = (quote: Pick<Quote, 'time' | 'ext'> | undefined, wall = Math.floor(Date.now() / 1000)): number => {
+  const time = quote && Math.max(quote.time, quote.ext?.time ?? 0)
+  return time !== undefined && Number.isFinite(time) && time > 0 ? Math.max(Math.floor(time), wall - STALE_SLACK) : wall
+}
 /** How far a device clock may be ahead of the exchange (seconds); beyond it a quote counts as stale. */
 const STALE_SLACK = 2 * 3600
 
