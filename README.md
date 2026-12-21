@@ -116,7 +116,7 @@ You choose the stock data source on first start; you can change it any time in t
 |---|---|---|
 | [Binance](https://www.binance.com/) | Crypto prices and the list of tradable crypto pairs for the search | not needed |
 | [Alpaca](https://alpaca.markets/) | US stocks and ETFs (recommended for US stocks) | your own free key. Use **paper trading keys**: KandleOS only reads market data, live keys would also allow trading |
-| Yahoo Finance | Stocks worldwide, indices, commodities, pre-/post-market | not needed, opt-in |
+| Yahoo Finance | Stocks worldwide, indices, commodities, pre-/post-market; next to Alpaca also US stocks while Alpaca is down | not needed, opt-in |
 | [Finnhub](https://finnhub.io/) | Optional real-time trades for US stocks, company info, and for US stocks insider deals, 8-K filings and company news in the Events tab | your own free key |
 | [BaFin](https://portal.mvp.bafin.de/database/DealingsInfo/) | Insider dealings of German companies, last 12 months (Events tab, asked only with events switched on). Source: © Bundesanstalt für Finanzdienstleistungsaufsicht / www.bafin.de | not needed |
 | [Coin Metrics](https://docs.coinmetrics.io/packages/coin-metrics-community-data) | Daily exchange in- and outflows of BTC and ETH (Events tab, only with events switched on and a BTC or ETH chart open, at most once a day). Community data under [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/): non-commercial use only, which also applies to modified versions of KandleOS | not needed |

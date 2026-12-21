@@ -7,6 +7,7 @@ import MarketBadge, { ExtIcon, extTitle } from '../renderer/src/components/Marke
 import { IndicatorMenu } from '../renderer/src/components/TopBar'
 import { formatChange, formatPrice } from '../renderer/src/lib/format'
 import { usePcStatus } from '../renderer/src/lib/pcStatus'
+import { standInText } from '../renderer/src/services/quoteFeed'
 import { metaFor, useChartMeta } from '../renderer/src/store/chartMeta'
 import { useQuotes, useStore } from '../renderer/src/store/useStore'
 import { useUnseen } from '../renderer/src/components/EventsButton'
@@ -43,6 +44,7 @@ export default function MobileHeader(p: { drawing: boolean; onDraw(): void; onMe
   // Alpaca rejecting the key, Yahoo refusing every symbol, or offline (stocks.ts stockQuotes), as the PC's source badge.
   const source = useStore((s) => s.stockSource) ?? 'none'
   const stockError = useQuotes((s) => (source === 'none' ? null : s.stockError))
+  const standIn = useQuotes((s) => (stockError ? null : s.standIn))
   const unseen = useUnseen(symbol).length
   const armed = useStore((s) => armedCount(s.alarms, s.symbol))
   const fired = useFiredCount()
@@ -103,6 +105,11 @@ export default function MobileHeader(p: { drawing: boolean; onDraw(): void; onMe
             {stockError && (
               <button onClick={() => notice(stockError)} aria-label={t('Kursfehler: {error}', { error: stockError })} className="shrink-0 px-1 font-semibold text-down">
                 · {t('Kursfehler')}
+              </button>
+            )}
+            {standIn && (
+              <button onClick={() => notice(standInText(standIn))} className="shrink-0 px-1 font-semibold text-yellow-400">
+                · {t('Ersatz: Yahoo')}
               </button>
             )}
           </div>

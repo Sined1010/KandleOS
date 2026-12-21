@@ -48,6 +48,23 @@ export async function saveAlpacaKeys(k: Keys | null): Promise<void> {
   cached = k
 }
 
+/** Alpaca failing, not refusing: no answer, too many requests, or its server's error (the number, HTTP 5xx). */
+export type OutageKind = 'down' | 'limit' | number
+const outages = new WeakMap<object, OutageKind | 'unknown'>()
+const marked = (e: Error, kind: OutageKind | 'unknown'): Error => (outages.set(e, kind), e)
+
+/**
+ * What an error from Alpaca says about it: the outage, null when it did answer (or no key is set), 'unknown' when that
+ * cannot be told: Android reads an error answer without a body as FileNotFoundException and drops its status (http.ts).
+ */
+export const outageOf = (e: unknown): OutageKind | 'unknown' | null => (e instanceof Object ? outages.get(e) : undefined) ?? null
+
+/** The outage in a few words; the raw error may be English, or blame the user's own connection. */
+export const outageText = (k: OutageKind): string =>
+  k === 'down' ? t('Alpaca nicht erreichbar') : k === 'limit' ? t('Alpaca: Anfragelimit erreicht') : `Alpaca HTTP ${k}`
+
+const unanswered = (e: unknown): boolean => ['TimeoutError', 'TypeError', 'AbortError'].includes((e as Error)?.name)
+
 async function request(url: string, k: Keys | null = keys()): Promise<any> {
   if (!k) throw new Error(t('Kein Alpaca-Key hinterlegt. In den Einstellungen eintragen.'))
   const res = await http(url, {
@@ -55,11 +72,19 @@ async function request(url: string, k: Keys | null = keys()): Promise<any> {
     // Redirects keep custom headers: never follow one with the keys (the 3xx fails below).
     redirect: 'manual',
     timeoutMs: 15_000
+  }).catch((e: Error) => {
+    throw marked(e, unanswered(e) ? 'down' : 'unknown')
   })
   if (res.status === 401 || res.status === 403) throw new Error(t('Alpaca: API-Key ungültig'))
-  if (res.status === 429) throw new Error(t('Alpaca: Anfragelimit erreicht, gleich erneut versuchen'))
-  if (!res.ok) throw new Error(`Alpaca HTTP ${res.status}`)
-  return res.json()
+  if (res.status === 429) throw marked(new Error(t('Alpaca: Anfragelimit erreicht, gleich erneut versuchen')), 'limit')
+  if (!res.ok) {
+    const e = new Error(`Alpaca HTTP ${res.status}`)
+    throw res.status >= 500 ? marked(e, res.status) : e
+  }
+  return res.json().catch((e: Error) => {
+    // The connection broke while reading; text that is no JSON is an answer.
+    throw unanswered(e) ? marked(e, 'down') : e
+  })
 }
 
 /** Checks and saves the key pair (empty values remove it). Returns null if it works, else the reason. */

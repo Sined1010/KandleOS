@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { alarmClock, armedCount, armedFor, checkAlarm, checkedAfter, dropAlarmsOf, dropAlarmsOfTab, hit, isArmed, mergeTriggered, newAlarm, nextRound, seenFired, seenOnLoad, unseenFired, reachedElsewhere, newLineAlarm, restartLine, type Alarm } from './alarms.ts'
+import { alarmClock, alarmQuote, armedCount, armedFor, checkAlarm, checkedAfter, dropAlarmsOf, dropAlarmsOfTab, hit, isArmed, mergeTriggered, newAlarm, nextRound, seenFired, seenOnLoad, unseenFired, reachedElsewhere, newLineAlarm, restartLine, type Alarm } from './alarms.ts'
 import type { Knot } from './lineAlarm.ts'
 
 test('newAlarm picks above or below from where the price is now', () => {
@@ -276,4 +276,14 @@ test('nextRound starts after the old round even when the price clock stands stil
   assert.equal(nextRound(alarm({ createdAt: 500, triggeredAt: 600 }), 500), 601)
   assert.equal(nextRound(alarm({ createdAt: 500, cancelledAt: 550 }), 500), 551)
   assert.equal(nextRound(alarm({ createdAt: 500, triggeredAt: 600 }), 900), 900)
+})
+
+test('alarmQuote leaves out a price from before a change of source, also under a later after-hours trade', () => {
+  const q = { price: 230.02, changePct: 0, time: 1 }
+  const ext = { phase: 'post' as const, price: 231, changePct: 0, time: 9 }
+  assert.equal(alarmQuote(q), q)
+  assert.equal(alarmQuote({ ...q, held: true }), undefined)
+  // What watchQuotes builds from a Finnhub trade after the close.
+  assert.equal(alarmQuote({ ...{ ...q, held: true as const }, ext }), undefined)
+  assert.equal(alarmQuote(undefined), undefined)
 })

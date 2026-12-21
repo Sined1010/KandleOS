@@ -1,7 +1,12 @@
 import { useEffect } from 'react'
 import { watchQuotes } from './marketData'
-import { setFeedStatus, setQuote, setStockError, useStore } from '../store/useStore'
+import { dropQuote, setFeedStatus, setQuote, setStandIn, setStockError, useStore } from '../store/useStore'
 import { isArmed } from '../../../shared/alarms'
+import { t } from '../../../shared/i18n'
+
+/** What the source badge (PC) and the header (phone) say while Yahoo stands in for Alpaca. */
+export const standInText = (reason: string): string =>
+  t('{reason}. US-Kurse kommen vorübergehend von Yahoo Finance. KandleOS fragt Alpaca regelmäßig an und wechselt von selbst zurück.', { reason })
 
 /** Live prices for the watchlist and the chart symbol (desktop App and phone MobileApp). */
 export function useQuoteFeed(): void {
@@ -17,9 +22,11 @@ export function useQuoteFeed(): void {
   // keeps the Finnhub and Binance connections open instead of reconnecting.
   const feed = [...new Set([...folders.flatMap((f) => f.symbols), symbol, ...(alarmSymbols ? alarmSymbols.split(',') : [])])].sort().join(',')
 
+  // Not with every change of the watchlist: the charts take the notice going for Alpaca being back.
+  useEffect(() => setStandIn(null), [stockSource, yahooExtra])
   useEffect(() => {
     // A new source starts without the old error; the next poll tells.
     setStockError(null)
-    return watchQuotes(feed.split(','), finnhubKey, stockSource, yahooExtra, setQuote, setFeedStatus, setStockError)
+    return watchQuotes(feed.split(','), finnhubKey, stockSource, yahooExtra, setQuote, setFeedStatus, setStockError, setStandIn, dropQuote)
   }, [feed, finnhubKey, stockSource, yahooExtra])
 }

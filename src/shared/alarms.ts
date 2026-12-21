@@ -60,6 +60,12 @@ export const alarmClock = (quote: Pick<Quote, 'time' | 'ext'> | undefined, wall 
 /** How far a device clock may be ahead of the exchange (seconds); beyond it a quote counts as stale. */
 const STALE_SLACK = 2 * 3600
 
+/**
+ * The quote if its price may fire alarms: not one from before a change of source (Quote.held). That one stays held when
+ * an after-hours trade is put on top of it.
+ */
+export const alarmQuote = (quote: Quote | undefined): Quote | undefined => (quote?.held ? undefined : quote)
+
 /** The direction follows from where the price is now; at the current price there is nothing to wait for. */
 export function newAlarm(symbol: string, price: number, current: number, now = Math.floor(Date.now() / 1000)): Alarm | 'at-price' {
   if (price === current) return 'at-price'

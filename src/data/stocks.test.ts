@@ -1,8 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { netError, setHttp } from './http.ts'
+import { useAlpacaKeyStore } from './alpaca.ts'
+import { netError, setHttp, type HttpRes } from './http.ts'
 import { t } from '../shared/i18n.ts'
-import { finnhubCheck, setStockSource, splitFactorFor, splitFactorOf, stockQuotes, yahooDescription, yahooSplitFactor } from './stocks.ts'
+import { finnhubCheck, setStockSource, splitFactorFor, splitFactorOf, stockCandles, stockQuotes, yahooDescription, yahooSplitFactor } from './stocks.ts'
 
 const KEY = 'abcdefghij1234567890'
 // Tuesday 2026-11-24 15:00 UTC = 10:00 in New York, regular session.
@@ -120,4 +121,155 @@ test('yahooDescription: no text and a failing source are gaps without the source
   assert.deepEqual(await yahooDescription('AAPL'), { what: t('Firmenbeschreibung'), reason: t('Quelle hat nicht geantwortet') })
   setHttp(async () => { throw new Error('ECONNRESET secret-host') })
   assert.deepEqual(await yahooDescription('AAPL'), { what: t('Firmenbeschreibung'), reason: t('Quelle hat nicht geantwortet') })
+})
+
+// Yahoo standing in for Alpaca (standIn.ts has the rules; here: consent, symbols and candles).
+const noon = IN_SESSION / 1000
+const yahooPage = (price: number) => ({
+  chart: { result: [{
+    meta: { regularMarketPrice: price, chartPreviousClose: 99, regularMarketTime: noon, currency: 'USD', exchangeTimezoneName: 'America/New_York' },
+    timestamp: [noon - 600, noon - 300],
+    indicators: { quote: [{ open: [1, 1], high: [1, 1], low: [1, 1], close: [1, price], volume: [1, 1] }] }
+  }] }
+})
+type Answer = () => HttpRes | Promise<HttpRes>
+/** Alpaca with the Yahoo extra (unless `extra` is false), each side answering as told; keeps the addresses asked. */
+function sources(o: { bars?: Answer; quotes?: Answer; yahoo?: Answer; extra?: boolean }) {
+  useAlpacaKeyStore(() => ({ id: 'PKABCDEFGHIJ1234567890', secret: 'abcdefghij1234567890abcdefghij1234567890' }), async () => {})
+  setStockSource('none')
+  setStockSource('alpaca', o.extra ?? true)
+  const now = { yahoo: () => reply(200, yahooPage(100)), bars: () => reply(503, {}), quotes: () => reply(503, {}), ...o } as Required<typeof o>
+  const urls: string[] = []
+  setHttp(async (url) => {
+    urls.push(url)
+    return url.includes('yahoo.com') ? now.yahoo() : url.includes('/stocks/bars') ? now.bars() : now.quotes()
+  })
+  const count = (part: string) => urls.filter((u) => u.includes(part)).length
+  return { now, urls, yahoo: () => count('yahoo.com'), bars: () => count('/stocks/bars') }
+}
+const alpacaBar = () => reply(200, { bars: { AAPL: [{ t: new Date((noon - 300) * 1000).toISOString(), o: 2, h: 2, l: 2, c: 2, v: 2 }] } })
+
+test('with Alpaca down the poll answers from Yahoo, but only with the extra ticked', async () => {
+  await at(IN_SESSION, async () => {
+    sources({})
+    const r = await stockQuotes(['AAPL'])
+    assert.equal(r.quotes.AAPL.price, 100)
+    assert.deepEqual([r.error, r.standIn], [null, 'Alpaca HTTP 503'])
+    const off = sources({ extra: false })
+    assert.equal((await stockQuotes(['AAPL'])).error, 'Alpaca HTTP 503')
+    assert.equal(off.yahoo(), 0)
+  })
+})
+
+test('the poll of the Yahoo values says nothing about the stand-in', async () => {
+  await at(IN_SESSION, async () => {
+    sources({})
+    await stockQuotes(['AAPL'])
+    assert.equal('standIn' in (await stockQuotes(['SAP.DE'])), false)
+  })
+})
+
+test('the window telling the same source again keeps the outage, another one ends it', async () => {
+  await at(IN_SESSION, async () => {
+    const s = sources({})
+    await stockQuotes(['AAPL'])
+    setStockSource('alpaca', true)
+    const before = s.urls.length
+    await stockQuotes(['AAPL'])
+    assert.equal(s.urls.slice(before).filter((u) => u.includes('alpaca')).length, 0)
+    setStockSource('alpaca', false)
+    assert.equal((await stockQuotes(['AAPL'])).standIn, null)
+  })
+})
+
+test('a share class is written with a dash at Yahoo (BRK.B is not found there), an exchange suffix stays', async () => {
+  await at(IN_SESSION, async () => {
+    const s = sources({})
+    assert.ok((await stockQuotes(['BRK.B'])).quotes['BRK.B'])
+    await stockCandles('BRK.B', '5m', '', false, undefined, true)
+    await stockCandles('BRK.B', '5m', '', false, { before: noon - 9000, provider: 'yahoo' })
+    await stockQuotes(['SAP.DE'])
+    const asked = s.urls.filter((u) => u.includes('yahoo.com')).map((u) => new URL(u).pathname.split('/').at(-1))
+    assert.deepEqual(asked, ['BRK-B', 'BRK-B', 'BRK-B', 'SAP.DE'])
+  })
+})
+
+test('candles come from Yahoo only where that is allowed: the AI analysis and the daily forecast never get them', async () => {
+  await at(IN_SESSION, async () => {
+    const s = sources({})
+    await stockQuotes(['AAPL'])
+    const before = s.yahoo()
+    await assert.rejects(stockCandles('AAPL', '1D', ''), /Alpaca HTTP 503/)
+    assert.equal(s.yahoo(), before)
+    assert.equal((await stockCandles('AAPL', '1D', '', false, undefined, true)).provider, 'yahoo')
+    const off = sources({ extra: false })
+    await assert.rejects(stockCandles('AAPL', '1D', '', false, undefined, true), /Alpaca HTTP 503/)
+    assert.equal(off.yahoo(), 0)
+  })
+})
+
+test('a wrong key or a value without bars never sends candles to Yahoo', async () => {
+  await at(IN_SESSION, async () => {
+    for (const bars of [() => reply(401, {}), () => reply(200, { bars: {} })]) {
+      const s = sources({ bars })
+      await assert.rejects(stockCandles('AAPL', '1D', '', false, undefined, true))
+      assert.equal(s.yahoo(), 0)
+    }
+  })
+})
+
+test('only the candles down: the quotes stay with Alpaca, and it is asked for candles again after a minute', async () => {
+  const trade = () => reply(200, { AAPL: { latestTrade: { p: 50, t: new Date(IN_SESSION).toISOString() } } })
+  const s = sources({ quotes: trade })
+  const load = (ms: number) => at(IN_SESSION + ms, () => stockCandles('AAPL', '1D', '', false, undefined, true))
+  assert.equal((await load(0)).provider, 'yahoo')
+  const r = await at(IN_SESSION, () => stockQuotes(['AAPL']))
+  assert.deepEqual([r.quotes.AAPL.price, r.standIn], [50, null])
+  const asked = s.bars()
+  await load(59_000)
+  assert.equal(s.bars(), asked)
+  s.now.bars = alpacaBar
+  assert.equal((await load(60_000)).provider, 'alpaca')
+})
+
+test('candles with both down: Alpaca\'s error, not Yahoo\'s', async () => {
+  await at(IN_SESSION, async () => {
+    sources({ yahoo: () => reply(404, {}) })
+    await assert.rejects(stockCandles('AAPL', '1D', '', false, undefined, true), /Alpaca HTTP 503/)
+    const s = sources({})
+    await stockQuotes(['AAPL'])
+    s.now.yahoo = () => reply(404, {})
+    await assert.rejects(stockCandles('AAPL', '1D', '', false, undefined, true), /Alpaca HTTP 503/)
+  })
+})
+
+test('Yahoo unticked while Alpaca hangs: no candles are asked from it', async () => {
+  await at(IN_SESSION, async () => {
+    let answer = (_: HttpRes) => {}
+    const s = sources({ bars: () => new Promise<HttpRes>((ok) => (answer = ok)) })
+    const asking = stockCandles('AAPL', '1D', '', false, undefined, true)
+    setStockSource('alpaca', false)
+    answer(reply(503, {}))
+    await assert.rejects(asking, /Alpaca HTTP 503/)
+    assert.equal(s.yahoo(), 0)
+  })
+})
+
+test('Yahoo\'s closing point after 16:00 goes into the session\'s last bar: as one of its own it would fire an alarm set after the close', async () => {
+  const close = Date.UTC(2026, 10, 24, 21) / 1000
+  const page = {
+    chart: { result: [{
+      meta: { currency: 'USD', exchangeTimezoneName: 'America/New_York' },
+      timestamp: [close - 600, close - 300, close + 1],
+      indicators: { quote: [{ open: [1, 2, 5], high: [1, 3, 5], low: [1, 2, 5], close: [1, 2, 5], volume: [1, 7, 0] }] }
+    }] }
+  }
+  await at((close + 3600) * 1000, async () => {
+    sources({ yahoo: () => reply(200, page) })
+    const { candles } = await stockCandles('AAPL', '5m', '', false, undefined, true)
+    assert.deepEqual(candles.at(-1), { time: close - 300, open: 2, high: 5, low: 2, close: 5, volume: 7 })
+    assert.equal(candles.length, 2)
+    // With after-hours shown the bars go on past the close.
+    assert.equal((await stockCandles('AAPL', '5m', '', true, undefined, true)).candles.length, 3)
+  })
 })

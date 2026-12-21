@@ -229,7 +229,7 @@ export async function createMobileApi(): Promise<Api> {
       if (key) await KandleNative.secureSet({ name: 'finnhub', value: key })
       else await KandleNative.secureRemove({ name: 'finnhub' })
     },
-    stockCandles: (symbol, tf, key, extended = false, older) => stockCandles(symbol, tf, key, extended, older),
+    stockCandles: (symbol, tf, key, extended = false, older, standIn = false) => stockCandles(symbol, tf, key, extended, older, standIn),
     stockQuotes: (symbols) => stockQuotes(symbols),
     searchSymbols: (query) => searchSymbols(query),
     warmSearch,

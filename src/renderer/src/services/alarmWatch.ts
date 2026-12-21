@@ -1,6 +1,6 @@
 // Price alarms on the PC: checked while KandleOS runs (also hidden in the notification area), reported as a system
 // notification. The rule is lib/alarmCore.ts, shared with the phone; alarms sync between both (shared/sync.ts).
-import { alarmClock, isArmed, type Alarm } from '../../../shared/alarms'
+import { alarmClock, alarmQuote, isArmed, type Alarm } from '../../../shared/alarms'
 import { t } from '../../../shared/i18n'
 import { barLag, planAlarm } from '../../../mobile/alarmPlan'
 import { createAlarmWatch, type AlarmNote } from '../lib/alarmCore'
@@ -45,14 +45,14 @@ export function startPcAlarmWatch(): () => void {
       const p = plan(a)
       return 'skip' in p ? 0 : barLag(p.source)
     },
-    loadBars: (symbol, from) => fetchCandles(symbol, '5m', useStore.getState().finnhubKey, false, undefined, from),
+    loadBars: (symbol, from) => fetchCandles(symbol, '5m', useStore.getState().finnhubKey, false, undefined, from, true),
     notify: async (a, note) => window.api.notify(alarmTitle(a), alarmBody(a, undefined, note)),
     collect: async () => {},
     knotsFor: (a, now) => knotsFor(a, useStore.getState().drawings, now)
   })
   const off = useQuotes.subscribe((q) => {
     for (const sym of new Set(useStore.getState().alarms.filter(isArmed).map((a) => a.symbol))) {
-      const quote = q.quotes[sym]
+      const quote = alarmQuote(q.quotes[sym])
       if (quote) void watch.onPrice(sym, quote.price, alarmClock(quote))
     }
   })

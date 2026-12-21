@@ -7,6 +7,7 @@ import {
   alpacaKnows,
   cryptoQuoteAsset,
   isCrypto,
+  stockRoute,
   TF_MONTHS,
   type Candle,
   type CandleData,
@@ -63,11 +64,12 @@ export async function loadCandles(
   tf: Timeframe,
   finnhubKey: string,
   extended = false,
-  older?: OlderRequest
+  older?: OlderRequest,
+  standIn = false
 ): Promise<CandleData> {
-  if (!cache || older) return fetchCandles(symbol, tf, finnhubKey, extended, older)
+  if (!cache || older) return fetchCandles(symbol, tf, finnhubKey, extended, older, undefined, standIn)
   try {
-    const data = await fetchCandles(symbol, tf, finnhubKey, extended)
+    const data = await fetchCandles(symbol, tf, finnhubKey, extended, undefined, undefined, standIn)
     cache.put(slot(symbol, extended), tf, data).catch(() => {})
     return data
   } catch (e) {
@@ -78,16 +80,20 @@ export async function loadCandles(
   }
 }
 
-/** Straight from the source, without the stored copies (the alarm checks: they have no use for a stale copy). */
+/**
+ * Straight from the source, without the stored copies (the alarm checks: they have no use for a stale copy).
+ * `standIn`: Yahoo may send a stock's candles while Alpaca is down (`provider` tells); off unless asked for.
+ */
 export async function fetchCandles(
   symbol: string,
   tf: Timeframe,
   finnhubKey: string,
   extended = false,
   older?: OlderRequest,
-  from?: number
+  from?: number,
+  standIn = false
 ): Promise<CandleData> {
-  if (!isCrypto(symbol)) return window.api.stockCandles(symbol, tf, finnhubKey, extended, older)
+  if (!isCrypto(symbol)) return window.api.stockCandles(symbol, tf, finnhubKey, extended, older, standIn)
   // Sections before a time come from the bar size itself; month-based charts load all history at once. The alarm
   // catch-up reads on from its last check (`from`): the newest 1000 bars alone leave a gap after a few days away.
   const candles = await klines(symbol, BINANCE_TF[tf], 1000, older && older.before * 1000 - 1, from && from * 1000)
@@ -152,7 +158,8 @@ export interface FeedStatus {
  * Live quotes: Binance ticker for crypto; for stocks polling of the chosen source via IPC (Alpaca every 5 s,
  * its free real-time IEX prices; Yahoo every 15 s, slower for long lists: lib/pollPace.ts), plus Finnhub trades
  * with a valid key.
- * `onStatus` reports the Finnhub connection, `onStockError` why the stock source sent nothing, for the status badge.
+ * `onStatus` reports the Finnhub connection, `onStockError` why the stock source sent nothing, for the status badge;
+ * `onStandIn` why Yahoo stands in for Alpaca (null: it does not), `onGone` a value whose price has no source any more.
  */
 export function watchQuotes(
   symbols: string[],
@@ -161,12 +168,16 @@ export function watchQuotes(
   yahooExtra: boolean,
   onQuote: (s: string, q: Quote) => void,
   onStatus: (s: FeedStatus) => void,
-  onStockError: (e: string | null) => void
+  onStockError: (e: string | null) => void,
+  onStandIn: (reason: string | null) => void,
+  onGone: (symbol: string) => void
 ): () => void {
   const crypto = symbols.filter(isCrypto)
   // Without a stock source there are no stock prices; Finnhub trades need a polled quote to build on.
   const stocks = source === 'alpaca' || source === 'yahoo' ? symbols.filter((s) => !isCrypto(s)) : []
   if (!stocks.length) finnhubKey = ''
+  // No value of Alpaca's left to poll: nobody would take the notice off.
+  if (!stocks.some((s) => stockRoute(source, yahooExtra, s) === 'alpaca')) onStandIn(null)
   const cleanups: (() => void)[] = []
   let active = true
 
@@ -206,9 +217,15 @@ export function watchQuotes(
   const poll = (list = stocks, group = 0) =>
     window.api
       .stockQuotes(list)
-      .then(({ quotes, error: sourceError }) => {
+      .then(({ quotes, error: sourceError, standIn, gone }) => {
         if (!active) return
         onStockError(stockError.report(group, sourceError))
+        // Undefined: a group without values of Alpaca's, which knows nothing about it.
+        if (standIn !== undefined) onStandIn(standIn)
+        for (const s of gone ?? []) {
+          delete polled[s]
+          if (!traded[s]) onGone(s)
+        }
         for (const [s, q] of Object.entries(quotes)) {
           polled[s] = q
           if (!(traded[s] > q.time)) onQuote(s, q)

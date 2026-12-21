@@ -60,6 +60,19 @@ export interface Quote {
    * relative to the regular close `price`.
    */
   ext?: { phase: 'pre' | 'post'; price: number; changePct: number; time: number }
+  /**
+   * The source changed (data/standIn.ts) and `price` is from before that: alarms leave it alone until the next regular
+   * trade, as the two sources' closing prices differ a little.
+   */
+  held?: true
+}
+
+/** Answer to a poll of stock prices (data/stocks.ts stockQuotes). */
+export interface StockQuotes {
+  quotes: Record<string, Quote>
+  error: string | null
+  standIn?: string | null
+  gone?: string[]
 }
 
 /** Where stock prices come from: Alpaca (own key), Yahoo Finance (unofficial, opt-in) or none (crypto only). */

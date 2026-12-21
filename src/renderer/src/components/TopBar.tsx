@@ -5,6 +5,7 @@ import { armedCount } from '../../../shared/alarms'
 import { locale, msg, t } from '../../../shared/i18n'
 import { isCrypto, tfLabel, type StockSource, type Timeframe } from '../../../shared/types'
 import type { FeedStatus } from '../services/marketData'
+import { standInText } from '../services/quoteFeed'
 import { useQuotes, useStore, type Indicators } from '../store/useStore'
 import AlarmsModal from './AlarmsModal'
 import { IDLE, ON } from './barLook'
@@ -248,13 +249,16 @@ function FeedBadge({ onClick }: { onClick: () => void }) {
   // Alpaca rejecting the key, Yahoo refusing every symbol, or offline (stocks.ts stockQuotes).
   const stockError = useQuotes((s) => (source === 'none' ? null : s.stockError))
   const yahooExtra = useStore((s) => s.yahooExtra)
+  // Alpaca is down and Yahoo fills in; without prices from there either, the error above counts.
+  const standIn = useQuotes((s) => (stockError ? null : s.standIn))
   const [okDot, label, extra, hint] = SOURCE[source]
   const finnhub = feed.state === 'off' ? null : FEED[feed.state]
-  const dot = stockError ? 'bg-down' : (finnhub?.[0] ?? okDot)
+  const dot = stockError ? 'bg-down' : standIn ? 'bg-yellow-400' : (finnhub?.[0] ?? okDot)
   const details = [
     t(hint),
     stockError,
-    yahooExtra && t('Indizes, Rohstoffe und Börsen außerhalb der USA über Yahoo Finance (nur für private Zwecke).'),
+    standIn && standInText(standIn),
+    yahooExtra && t('Indizes, Rohstoffe und Börsen außerhalb der USA über Yahoo Finance, bei einem Alpaca-Ausfall auch US-Aktien (nur für private Zwecke).'),
     // Narrow, only the dot shows: the tooltip names Finnhub, whose state may be what colours it.
     finnhub && `Finnhub: ${t(finnhub[2])}`,
     feed.detail,
@@ -277,6 +281,7 @@ function FeedBadge({ onClick }: { onClick: () => void }) {
       {/* The name always stays; narrow, the rest gives way (it is in the hint); a long error text is cut. */}
       <span>
         {t(label)}
+        {standIn && ` · ${t('Ersatz: Yahoo')}`}
         <span className="in-data-compact:hidden">
           {extra && ` · ${t(extra)}`}
           {finnhub?.[1]()}

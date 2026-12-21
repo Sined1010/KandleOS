@@ -1029,12 +1029,16 @@ export const useStore = create<State>()(
 
 /** Live quotes change several times per second, so they live outside the persisted store. */
 /** stockError: why the stock source (Alpaca) sent no prices on the last poll, else null. */
-export const useQuotes = create<{ quotes: Record<string, Quote>; feed: FeedStatus; stockError: string | null }>(() => ({
+/** standIn: why Yahoo stands in for Alpaca (data/standIn.ts), null while it does not. */
+export const useQuotes = create<{ quotes: Record<string, Quote>; feed: FeedStatus; stockError: string | null; standIn: string | null }>(() => ({
   quotes: {},
   feed: { state: 'off' },
-  stockError: null
+  stockError: null,
+  standIn: null
 }))
 export const setStockError = (stockError: string | null): void => useQuotes.setState({ stockError })
+export const setStandIn = (standIn: string | null): void => useQuotes.setState({ standIn })
+export const dropQuote = (symbol: string): void => useQuotes.setState((s) => ({ quotes: Object.fromEntries(Object.entries(s.quotes).filter(([k]) => k !== symbol)) }))
 export const setFeedStatus = (feed: FeedStatus): void => useQuotes.setState({ feed })
 // Finnhub ticks name no exchange; keep the time zone an earlier Yahoo quote reported.
 export const setQuote = (symbol: string, q: Quote): void =>

@@ -276,7 +276,7 @@ ipcMain.handle('backup:apply', async (e, password) => {
   e.sender.once('did-finish-load', () => (importing = false))
   e.sender.reload()
 })
-ipcMain.handle('stocks:candles', (_e, symbol, tf, key, extended, older) => stockCandles(symbol, tf, key, extended, older))
+ipcMain.handle('stocks:candles', (_e, symbol, tf, key, extended, older, standIn) => stockCandles(symbol, tf, key, extended, older, standIn))
 ipcMain.handle('stocks:quotes', (_e, symbols) => stockQuotes(symbols))
 ipcMain.handle('symbols:search', (_e, query) => searchSymbols(query))
 ipcMain.on('symbols:warm', (_e, wkn) => warmSearch(wkn === true))

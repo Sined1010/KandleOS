@@ -11,7 +11,7 @@ import type { LinkStatus } from '../main/link'
 import type { ArchiveEntry, Settlement, SummaryRow } from '../shared/archive'
 import type { PracticeLine } from '../shared/practice'
 import type { EventsResult } from '../shared/events'
-import type { CandleData, CompanyInfo, OlderRequest, Quote, SearchResult, Timeframe } from '../shared/types'
+import type { CandleData, CompanyInfo, OlderRequest, SearchResult, StockQuotes, Timeframe } from '../shared/types'
 
 /** Subscribes to a main-process event channel; returns the unsubscribe function. */
 function listen<T>(channel: string, cb: (value: T) => void): () => void {
@@ -43,10 +43,11 @@ const api = {
   /**
    * `extended`: intraday candles include pre-market and after-hours trading (Yahoo only).
    * `older`: the section just before that time, from the same source; empty candles mean history ends.
+   * `standIn`: Yahoo may send them while Alpaca is down (with the Yahoo extra; the answer's `provider` tells).
    */
-  stockCandles: (symbol: string, tf: Timeframe, key: string, extended = false, older?: OlderRequest): Promise<CandleData> =>
-    ipcRenderer.invoke('stocks:candles', symbol, tf, key, extended, older),
-  stockQuotes: (symbols: string[]): Promise<{ quotes: Record<string, Quote>; error: string | null }> =>
+  stockCandles: (symbol: string, tf: Timeframe, key: string, extended = false, older?: OlderRequest, standIn = false): Promise<CandleData> =>
+    ipcRenderer.invoke('stocks:candles', symbol, tf, key, extended, older, standIn),
+  stockQuotes: (symbols: string[]): Promise<StockQuotes> =>
     ipcRenderer.invoke('stocks:quotes', symbols),
   searchSymbols: (query: string): Promise<SearchResult[]> => ipcRenderer.invoke('symbols:search', query),
   /** The search got the focus (or, with `wkn`, a digit): loads the lists it matches against ahead of it. */

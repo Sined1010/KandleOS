@@ -574,10 +574,15 @@ export const EN: Record<string, string> = {
   'Alpaca: API-Key ungültig': 'Alpaca: invalid API key',
   'Alpaca: Anfragelimit erreicht, gleich erneut versuchen': 'Alpaca: rate limit reached, try again shortly',
   'Alpaca nicht erreichbar': 'Alpaca unreachable',
+  'Alpaca: Anfragelimit erreicht': 'Alpaca: rate limit reached',
   '{symbol} gibt es bei Alpaca nicht: Alpaca liefert nur US-Aktien und ETFs. Indizes, Rohstoffe und ausländische Börsen lassen sich in den Einstellungen über Yahoo Finance ergänzen.':
     '{symbol} is not available on Alpaca: Alpaca only serves US stocks and ETFs. Indices, commodities and foreign exchanges can be added via Yahoo Finance in the settings.',
-  'Indizes, Rohstoffe und Börsen außerhalb der USA über Yahoo Finance (nur für private Zwecke).':
-    'Indices, commodities and exchanges outside the US via Yahoo Finance (for private use only).',
+  'Indizes, Rohstoffe und Börsen außerhalb der USA über Yahoo Finance, bei einem Alpaca-Ausfall auch US-Aktien (nur für private Zwecke).':
+    'Indices, commodities and exchanges outside the US via Yahoo Finance, US stocks too while Alpaca is down (for private use only).',
+  'Ersatz: Yahoo': 'Fallback: Yahoo',
+  '{reason}. US-Kurse kommen vorübergehend von Yahoo Finance. KandleOS fragt Alpaca regelmäßig an und wechselt von selbst zurück.':
+    '{reason}. US prices temporarily come from Yahoo Finance. KandleOS keeps asking Alpaca and switches back by itself.',
+  'Kerzen vorübergehend von Yahoo Finance': 'Candles temporarily from Yahoo Finance',
   'Aktienkurse sind ausgeschaltet. In den Einstellungen eine Datenquelle für Aktien wählen.':
     'Stock prices are switched off. Choose a data source for stocks in the settings.',
   'KandleOS erhebt keine Nutzungsdaten und sendet nichts an den Hersteller (keine Telemetrie). Watchlist, Zeichnungen und Einstellungen bleiben auf diesem Rechner, API-Keys werden verschlüsselt gespeichert (unter Linux nur mit gnome-keyring oder KWallet, sonst nur für deinen Benutzer lesbar). Zum Laden der Kurse verbindet sich die App direkt mit diesen Anbietern, die dabei technisch bedingt deine IP-Adresse erhalten; es gelten deren Datenschutzbestimmungen, die Server stehen teils in den USA:':
@@ -618,8 +623,8 @@ export const EN: Record<string, string> = {
     'recommended for US markets',
   'Nur US-Aktien und ETFs, in Echtzeit von der Börse IEX. Offizielle Schnittstelle; ein kostenloses Alpaca-Konto ist nötig.':
     'US stocks and ETFs only, in real time from the IEX exchange. Official interface; a free Alpaca account is required.',
-  'Auch Indizes, Rohstoffe und Aktien außerhalb der USA (z. B. DAX) über Yahoo Finance ergänzen. Ich nutze Yahoo Finance nur für private Zwecke; es gelten Yahoos Nutzungsbedingungen.':
-    'Also add indices, commodities and stocks outside the US (e.g. DAX) via Yahoo Finance. I use Yahoo Finance for private purposes only; Yahoo’s terms of service apply.',
+  'Auch Indizes, Rohstoffe und Aktien außerhalb der USA (z. B. DAX) über Yahoo Finance ergänzen. Fällt Alpaca aus, kommen auch US-Aktien vorübergehend von dort. Ich nutze Yahoo Finance nur für private Zwecke; es gelten Yahoos Nutzungsbedingungen.':
+    'Also add indices, commodities and stocks outside the US (e.g. DAX) via Yahoo Finance. If Alpaca fails, US stocks temporarily come from there too. I use Yahoo Finance for private purposes only; Yahoo’s terms of service apply.',
   'Keys entfernen':
     'Remove keys',
   'Kostenlos registrieren und unter „API Keys“ ein Key-Paar erstellen; ein Testkonto (Paper Trading) ohne Geld genügt:':

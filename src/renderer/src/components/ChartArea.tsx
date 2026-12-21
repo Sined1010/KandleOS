@@ -30,10 +30,12 @@ import { phaseAt } from '../../../shared/market'
 import { barsKey, regularBars, regularTail, RESULT_TAIL, settledAt, type PatternResult } from '../../../shared/patterns'
 import { entryContext } from '../lib/entryContext'
 import { setSnapChart, snapAiNote } from '../lib/chartSnap'
+import { pageUse, tickTime, wantsAlpaca } from '../lib/chartSource'
 import {
   FORECAST_MIN_BARS,
   forecastSteps,
   isCrypto,
+  stockRoute,
   TF_MONTHS,
   TF_SECONDS,
   tfLabel,
@@ -203,6 +205,8 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
   const [legend, setLegend] = useState<LegendGroup[]>([])
   const [valueTags, setValueTags] = useState<Tag[]>([])
   const [status, setStatus] = useState<string | null>(null)
+  // Not in `status`, which keeps a replay from starting.
+  const [yahooCandles, setYahooCandles] = useState(false)
   // Currency and exchange time zone of the loaded candles; the phone's header reads them too. The forecast's time
   // axis follows that exchange's calendar.
   const { currency, timeZone: exchangeZone } = metaFor(useChartMeta(), symbol)
@@ -385,6 +389,7 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
     const seconds = TF_SECONDS[timeframe]
     const months = TF_MONTHS[timeframe]
     const intraday = seconds < 86400
+    const route = isCrypto(symbol) ? null : stockRoute(stockSource, yahooExtra, symbol)
     // A day, week or month bar carries a date, not a moment: read in the local zone west of UTC, Binance's January
     // bar (00:00 UTC) would say "Dec". barZone: UTC for such date labels, else the exchange's zone.
     const dateZone = () => (intraday ? undefined : barZone(dataRef.current.slice(-50).map((c) => c.time), timezoneRef.current ?? 'UTC'))
@@ -412,6 +417,7 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
     // Dragging a price axis turns its auto-scale off; a new symbol or candle size would keep the old price range.
     api.chart.panes().forEach((p) => p.priceScale('right').applyOptions({ autoScale: true }))
     setManualScale(false)
+    setYahooCandles(false)
     setStatus(t('Lade {symbol} …', { symbol }))
     // A replay is the same symbol: currency and zone stay while its cut loads (show sets the replay's own).
     if (!replayOn) useChartMeta.setState({ symbol, currency: '', timeZone: undefined })
@@ -490,6 +496,7 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
         timezoneRef.current = timezone
         useChartMeta.setState({ symbol, currency, timeZone: timezone })
         older.current.provider = provider
+        setYahooCandles(fresh && route === 'alpaca' && provider === 'yahoo')
         // Over the stored copy "Loading …" stays until fresh candles come: old bars must not pass for current ones.
         if (!fresh) return
         setStatus(null)
@@ -694,13 +701,21 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
     let retry: ReturnType<typeof setTimeout> | undefined
     // After an error: 15 s, doubling up to 5 minutes (an unknown symbol keeps failing).
     let wait = 15_000
-    const load = (first: boolean) =>
-      loadCandles(symbol, timeframe, finnhubKey, extended)
+    const load = (first: boolean) => {
+      const { gen } = older.current
+      // Swapped by a refill meanwhile: newer candles are in.
+      const late = () => !active || gen !== older.current.gen
+      return loadCandles(symbol, timeframe, finnhubKey, extended, undefined, true)
         .then((d) => {
-          if (!active) return
+          if (late()) return
           if (!d.stale) {
+            // The stored copy shown so far may be the other source's.
+            if (d.candles.length) replaced()
             paged(d.candles)
-            return show(d)
+            show(d)
+            settled = true
+            missed = d.provider === 'alpaca' && useQuotes.getState().standIn !== null
+            return askLater(15_000)
           }
           // Shown again on every try, the stored copy would reset the view each time.
           if (first) show(d)
@@ -710,12 +725,13 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
           wait = Math.min(wait * 2, 300_000)
         })
         .catch((e: Error) => {
-          if (!active) return
+          if (late()) return
           setStatus(ipcError(e))
           // The network may still be coming up (start, wake from sleep): ask again.
           retry = setTimeout(() => load(first), wait)
           wait = Math.min(wait * 2, 300_000)
         })
+    }
     load(true)
     // After a dropped stream or a sleep the bars in between are missing: the newest page fills them in. Not for stock
     // bars of a day or longer: Yahoo stamps today's bar with the quote time, which would add a second bar for today.
@@ -743,9 +759,17 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
       clearTimeout(refillRetry)
       // A tick replaces the newest bar object (push): the same object at the answer means none came meanwhile.
       const newest = dataRef.current[dataRef.current.length - 1]
-      fetchCandles(symbol, timeframe, finnhubKey, extended)
-        .then(({ candles }) => {
+      const { gen, provider: shown } = older.current
+      // Only a chart of Yahoo's candles goes on with Yahoo's; one of Alpaca's waits until Alpaca fills its gap.
+      fetchCandles(symbol, timeframe, finnhubKey, extended, undefined, undefined, route === 'alpaca' && shown === 'yahoo')
+        .then((page) => {
           if (!active) return
+          // What the chart shows now: a load may have replaced a stored copy of the other source meanwhile.
+          const use = pageUse(older.current.provider, page.provider, { stale: gen !== older.current.gen, whole: false })
+          if (use === 'drop') return
+          if (use === 'swap') return swap(page)
+          const { candles } = page
+          recovered()
           refillWait = 5_000
           gapFrom = undefined
           paged(candles)
@@ -759,13 +783,89 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
         })
         .catch(() => {
           // Right after waking the network is often not back yet; stocks have no reconnect to try again.
-          if (!active) return
+          if (!active || gen !== older.current.gen) return
           // wake and a reconnect may both have asked: one retry, not two.
           clearTimeout(refillRetry)
           refillRetry = setTimeout(refill, refillWait)
           refillWait = Math.min(refillWait * 2, 300_000)
         })
     }
+    // Back to Alpaca after Yahoo stood in: follows from what the chart shows, not from the moment the outage ends, so a
+    // failed try is made again (15 s, doubling up to 5 minutes).
+    let askTimer: ReturnType<typeof setTimeout> | undefined
+    let askWait = 15_000
+    // The first candles are in; before that `load` keeps asking.
+    let settled = false
+    // An outage went by over a chart of Alpaca's candles.
+    let missed = false
+    let failed = false
+    const recovered = () => {
+      if (failed) setStatus(null)
+      failed = false
+    }
+    const wants = () =>
+      active && settled && wantsAlpaca({ route, shown: older.current.provider, standIn: useQuotes.getState().standIn !== null, missed, seconds })
+    const askLater = (ms: number) => {
+      clearTimeout(askTimer)
+      if (wants()) askTimer = setTimeout(askAlpaca, ms)
+    }
+    const askAlpaca = () => {
+      if (!wants()) return
+      const { gen } = older.current
+      const again = () => {
+        askLater(askWait)
+        askWait = Math.min(askWait * 2, 300_000)
+      }
+      // Yahoo may answer here too: then Alpaca is still down, while an error is one to show (a rejected key).
+      fetchCandles(symbol, timeframe, finnhubKey, extended, undefined, undefined, true)
+        .then((page) => {
+          if (!active || gen !== older.current.gen) return
+          if (page.candles.length && pageUse(older.current.provider, page.provider, { stale: false, whole: true }) === 'swap') return swap(page)
+          recovered()
+          again()
+        })
+        .catch((e: Error) => {
+          if (!active || gen !== older.current.gen) return
+          failed = true
+          setStatus(ipcError(e))
+          again()
+        })
+    }
+    /** All candles go. A new `gen`: older sections and pages still on their way belong to the ones that go now. */
+    const replaced = () => {
+      Object.assign(older.current, { gen: older.current.gen + 1, ready: false, busy: false, done: !!months, retryAt: 0 })
+      hint(null)
+    }
+    /** All candles replaced by another source's, the view kept as far as they reach. */
+    const swap = (d: CandleData) => {
+      const view = api.chart.timeScale().getVisibleLogicalRange()
+      const shift = d.candles.length - dataRef.current.length
+      replaced()
+      settled = true
+      clearTimeout(retry)
+      clearTimeout(refillRetry)
+      refillWait = 5_000
+      gapFrom = undefined
+      missed = failed = false
+      askWait = 15_000
+      paged(d.candles)
+      show(d)
+      // Counted from the newest bar, as the two sources reach back differently.
+      if (view && view.to + shift > 0) api.chart.timeScale().setVisibleLogicalRange({ from: view.from + shift, to: view.to + shift })
+    }
+    const offStandIn = useQuotes.subscribe((s, prev) => {
+      if (s.standIn === prev.standIn) return
+      if (s.standIn) {
+        missed ||= older.current.provider === 'alpaca'
+        // No asking for now, so nothing else would take an earlier try's error off.
+        recovered()
+      } else {
+        askWait = 15_000
+        askLater(0)
+        // A chart that kept Alpaca's candles has a gap now.
+        if (older.current.provider === 'alpaca') refill()
+      }
+    })
     // A sleeping PC runs no timers: a tick far later than planned means it woke up.
     let tickAt = Date.now()
     const wake = setInterval(() => {
@@ -789,7 +889,8 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
           const zone = months || seconds === 86400 ? barZone(arr.map((c) => c.time), timezoneRef.current) : timezoneRef.current
           // With extended hours shown, pre-market and after-hours prices move the chart too.
           const tick = extended && q.ext && q.ext.time >= q.time ? q.ext : q
-          push(mergeTick(arr[arr.length - 1], tick.price, tick.time, seconds, months, zone))
+          const time = tick === q && intraday && route === 'alpaca' ? tickTime(symbol, timezoneRef.current, q.time) : tick.time
+          push(mergeTick(arr[arr.length - 1], tick.price, time, seconds, months, zone))
         })
     return () => {
       active = false
@@ -797,8 +898,10 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
       fcRun.current++
       clearTimeout(retry)
       clearTimeout(refillRetry)
+      clearTimeout(askTimer)
       clearTimeout(soon)
       clearInterval(wake)
+      offStandIn()
       stop()
     }
   }, [api, symbol, timeframe, finnhubKey, extended, stockSource, yahooExtra, replayOn])
@@ -2026,6 +2129,11 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
         {olderHint && !status && (
           <div className="snap-hide pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 rounded-md border border-line bg-panel/80 px-2 py-1 text-xs text-muted backdrop-blur">
             {t(OLDER_HINT[olderHint])}
+          </div>
+        )}
+        {yahooCandles && !replayOn && !status && !olderHint && (
+          <div className="snap-hide pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 rounded-md border border-line bg-panel/80 px-2 py-1 text-xs text-muted backdrop-blur">
+            {t('Kerzen vorübergehend von Yahoo Finance')}
           </div>
         )}
         <AgentsPanel

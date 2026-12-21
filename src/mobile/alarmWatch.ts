@@ -1,5 +1,5 @@
 import { App as CapApp } from '@capacitor/app'
-import { alarmClock, isArmed, type Alarm } from '../shared/alarms'
+import { alarmClock, alarmQuote, isArmed, type Alarm } from '../shared/alarms'
 import { partnerOf } from '../shared/boxAlarm'
 import { createAlarmWatch, type AlarmNote } from '../renderer/src/lib/alarmCore'
 import { knotsFor } from '../renderer/src/lib/lineAlarms'
@@ -35,7 +35,7 @@ const watch = createAlarmWatch({
     const p = plan(a)
     return 'skip' in p ? 0 : barLag(p.source)
   },
-  loadBars: (symbol, from) => fetchCandles(symbol, '5m', useStore.getState().finnhubKey, false, undefined, from),
+  loadBars: (symbol, from) => fetchCandles(symbol, '5m', useStore.getState().finnhubKey, false, undefined, from, true),
   notify: notifyAlarm,
   collect: collectNative,
   knotsFor: (a, now) => knotsFor(a, useStore.getState().drawings, now)
@@ -106,7 +106,7 @@ async function refresh(): Promise<void> {
 export function startAlarmWatch(): () => void {
   const off = useQuotes.subscribe((q) => {
     for (const sym of new Set(armed().map((a) => a.symbol))) {
-      const quote = q.quotes[sym]
+      const quote = alarmQuote(q.quotes[sym])
       if (quote) void watch.onPrice(sym, quote.price, alarmClock(quote))
     }
   })
