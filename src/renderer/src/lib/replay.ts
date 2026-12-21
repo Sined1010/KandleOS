@@ -1,5 +1,5 @@
 // Bar replay: cut the bars at a point in time, append the next forward section, and the per-tab state with its practice drawings.
-import { futureTimes, wall } from '../../../shared/calendar.ts'
+import { futureTimes, utcOffset, wall } from '../../../shared/calendar.ts'
 import { clusterOf, type ChartEvent } from '../../../shared/events.ts'
 import { TF_MONTHS, TF_SECONDS, type Candle, type CandleProvider, type Timeframe } from '../../../shared/types.ts'
 import type { Drawing } from '../store/useStore.ts'
@@ -7,10 +7,16 @@ import { drawingsKey } from './charts.ts'
 import type { Front, PracticeTrade } from './practice.ts'
 import type { ForecastOutcome, ReplayForecast } from './replayForecast.ts'
 
-/** End of a bar: one size later; month-based bars end where the next period starts (`zone`: exchange zone). */
+/**
+ * End of a bar: one size later; month-based bars end where the next period starts (`zone`: exchange zone). A bar of a
+ * day or longer loses the hour the clocks go forward, or it would end after the next one starts. The hour gained in
+ * autumn is left out, as a single bar does not tell whether its source dates in the zone or in UTC.
+ */
 export function barEnd(time: number, tf: Timeframe, zone?: string): number {
   const months = TF_MONTHS[tf]
-  return months ? futureTimes([time], TF_SECONDS[tf], 1, zone, months)[0] : time + TF_SECONDS[tf]
+  if (months) return futureTimes([time], TF_SECONDS[tf], 1, zone, months)[0]
+  const end = time + TF_SECONDS[tf]
+  return zone && TF_SECONDS[tf] >= 86400 ? end - Math.max(0, utcOffset(end, zone) - utcOffset(time, zone)) : end
 }
 
 /** True if a bar ended after `start`: it was still running at the start, or came later. */
