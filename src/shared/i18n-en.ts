@@ -726,6 +726,12 @@ export const EN: Record<string, string> = {
     'Import',
   'Gespeichert: {path}':
     'Saved: {path}',
+  'Enthaltene API-Keys: {names}.':
+    'API keys included: {names}.',
+  'Keine API-Keys gefunden, die Datei enthält keine.':
+    'No API keys found, the file contains none.',
+  'Die gespeicherten API-Keys lassen sich gerade nicht lesen (gesperrter Schlüsselbund?). Es wurde keine Datei geschrieben.':
+    'The stored API keys cannot be read right now (locked keyring?). No file was written.',
   'Die Sicherung stammt von einer neueren KandleOS-Version.':
     'The backup comes from a newer version of KandleOS.',
   'Sicherung vom {date} (KandleOS {version}): {symbols} Werte in der Watchlist, {analyses} gespeicherte Analysen.':

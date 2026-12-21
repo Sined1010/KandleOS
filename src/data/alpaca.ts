@@ -41,8 +41,6 @@ function keys(): Keys | null {
 }
 
 export const alpacaHasKeys = (): boolean => !!keys()
-/** For the backup file (backup.ts); never sent to the window. */
-export const alpacaKeys = (): Keys | null => keys()
 
 /** Stores (or with null removes) a key pair without checking it with Alpaca. */
 export async function saveAlpacaKeys(k: Keys | null): Promise<void> {

@@ -4,15 +4,15 @@ import { app, BrowserWindow, dialog, type WebContents } from 'electron'
 import { readFile, stat } from 'node:fs/promises'
 import { writeFileAtomic } from './atomicFile'
 import { allAnalyses, readKeys, saveAnalysis, writeKeys } from './agents'
-import { alpacaKeys, saveAlpacaKeys } from '../data/alpaca'
+import { saveAlpacaKeys } from '../data/alpaca'
 import { archive } from './archive'
 import { analysisRoot, book } from './analysis'
 import { allRuns, saveRunIfNew } from './analysisFiles'
 import { checkImported } from './analysisRun'
 import type { BookKind } from '../shared/analysis/book'
 import { practice } from './practice'
-import { MAX_BACKUP_BYTES, MIN_PASSWORD, openKeys, parseBackup, sealKeys, type Backup, type BackupKeys } from './backupFormat'
-import { finnhubKey, saveFinnhubKey } from './keys'
+import { keyNames, MAX_BACKUP_BYTES, MIN_PASSWORD, openKeys, parseBackup, sealKeys, type Backup, type BackupKeys } from './backupFormat'
+import { alpacaKeysFromDisk, finnhubKey, keysUnreadable, saveFinnhubKey } from './keys'
 import { t } from '../shared/i18n'
 
 const KINDS: BookKind[] = ['live', 'replay', 'test']
@@ -22,18 +22,21 @@ function currentKeys(): BackupKeys {
   const keys: BackupKeys = {}
   const finnhub = finnhubKey()
   if (finnhub) keys.finnhub = finnhub
-  const alpaca = alpacaKeys()
+  // From the file, not the copy kept in memory: that one says "none" all session if the keyring was locked at the start.
+  const alpaca = alpacaKeysFromDisk()
   if (alpaca) keys.alpaca = alpaca
   const agents = readKeys()
   if (Object.keys(agents).length) keys.agents = agents
   return keys
 }
 
-/** Writes a backup file the user picks; resolves to its path, or null if the dialog was cancelled. */
-export async function exportBackup(wc: WebContents, store: string | null, opts: unknown): Promise<string | null> {
+/** Writes a backup file the user picks; resolves to its path and the names of the keys in it, or null if the dialog was cancelled. */
+export async function exportBackup(wc: WebContents, store: string | null, opts: unknown): Promise<{ path: string; keys: string[] } | null> {
   const { withKeys, password } = (opts ?? {}) as { withKeys?: unknown; password?: unknown }
   if (withKeys === true && (typeof password !== 'string' || password.length < MIN_PASSWORD))
     throw new Error(t('Das Passwort muss mindestens {n} Zeichen haben.', { n: String(MIN_PASSWORD) }))
+  if (withKeys === true && keysUnreadable())
+    throw new Error(t('Die gespeicherten API-Keys lassen sich gerade nicht lesen (gesperrter Schlüsselbund?). Es wurde keine Datei geschrieben.'))
   const keys = withKeys === true ? currentKeys() : null
   const backup: Backup = {
     app: 'KandleOS',
@@ -66,7 +69,7 @@ export async function exportBackup(wc: WebContents, store: string | null, opts: 
   if (canceled || !filePath) return null
   // Over an older backup: a crash or a full disk midway must leave that one whole, not two broken files.
   await writeFileAtomic(filePath, json)
-  return filePath
+  return { path: filePath, keys: keyNames(keys ?? {}) }
 }
 
 export interface BackupSummary {

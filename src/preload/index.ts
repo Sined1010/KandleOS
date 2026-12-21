@@ -58,8 +58,8 @@ const api = {
   events: (symbol: string, key: string): Promise<EventsResult> => ipcRenderer.invoke('events:get', symbol, key),
   /** Backup file: main shows the file dialogs; keys go into the file only encrypted with the password. */
   backup: {
-    /** Resolves to the saved path, or null if the dialog was cancelled. */
-    export: (withKeys: boolean, password: string): Promise<string | null> =>
+    /** Resolves to the saved path and the names of the keys in the file, or null if the dialog was cancelled. */
+    export: (withKeys: boolean, password: string): Promise<{ path: string; keys: string[] } | null> =>
       ipcRenderer.invoke('backup:export', { withKeys, password }),
     /** Picks and checks a file; null if cancelled. */
     pick: (): Promise<BackupSummary | null> => ipcRenderer.invoke('backup:pick'),

@@ -41,9 +41,10 @@ export default function BackupSection() {
 
   const exportData = () =>
     run(async () => {
-      const path = await window.api.backup.export(withKeys, withKeys ? password : '')
-      if (!path) return
-      setStatus(t('Gespeichert: {path}', { path }))
+      const saved = await window.api.backup.export(withKeys, withKeys ? password : '')
+      if (!saved) return
+      const keys = !withKeys ? '' : saved.keys.length ? t('Enthaltene API-Keys: {names}.', { names: saved.keys.join(', ') }) : t('Keine API-Keys gefunden, die Datei enthält keine.')
+      setStatus(`${t('Gespeichert: {path}', { path: saved.path })} ${keys}`)
       setPassword('')
       setRepeat('')
     })

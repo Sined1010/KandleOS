@@ -3,7 +3,7 @@
 import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from 'node:crypto'
 import type { SavedAnalysis } from './agents'
 import type { BookKind } from '../shared/analysis/book.ts'
-import { keyEnvFor } from '../shared/agents.ts'
+import { keyEnvFor, PROVIDERS } from '../shared/agents.ts'
 import { t } from '../shared/i18n.ts'
 import { checkAnalyses } from '../shared/savedAnalysis.ts'
 import { STORE_VERSION, storeShapeOk } from '../shared/storeShape.ts'
@@ -18,6 +18,13 @@ export interface BackupKeys {
   /** Provider and FRED keys of the comprehensive analysis, by key name (shared/agents.ts). */
   agents?: Record<string, string>
 }
+
+/** What the user calls the keys in a backup, for the message after the export. */
+export const keyNames = (k: BackupKeys): string[] => [
+  ...(k.finnhub ? ['Finnhub'] : []),
+  ...(k.alpaca ? ['Alpaca'] : []),
+  ...Object.keys(k.agents ?? {}).map((name) => (name === 'fred' ? 'FRED' : t(PROVIDERS.find((p) => p.id === name)?.label ?? name)))
+]
 
 /** Keys encrypted with a password: scrypt derives the AES-256-GCM key, the tag detects a wrong password. */
 export interface SealedKeys {

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { checkKeys, openKeys, parseBackup, sealKeys } from './backupFormat.ts'
+import { checkKeys, keyNames, openKeys, parseBackup, sealKeys } from './backupFormat.ts'
 import { checkAnalyses, checkAnalysis } from '../shared/savedAnalysis.ts'
 
 const keys = { finnhub: 'abc123', alpaca: { id: 'AKID1234567890', secret: 'SECRET1234567890' }, agents: { anthropic: 'sk-ant-x', fred: 'f1' } }
@@ -180,4 +180,9 @@ test('an old backup without both parts still loads', () => {
   const p = parseBackup(backup())
   assert.equal(p.aiAnalyses, undefined)
   assert.equal(p.decisions, undefined)
+})
+
+test('keyNames tells which keys a backup holds, never the keys', () => {
+  assert.deepEqual(keyNames({ finnhub: 'f', alpaca: { id: 'i', secret: 's' }, agents: { anthropic: 'a', fred: 'r' } }), ['Finnhub', 'Alpaca', 'Claude (Anthropic)', 'FRED'])
+  assert.deepEqual(keyNames({}), [])
 })
