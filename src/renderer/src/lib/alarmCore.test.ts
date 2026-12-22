@@ -357,3 +357,49 @@ test('a failed load is not asked again for the other alarms of that symbol in th
   assert.deepEqual(loads, [10])
   assert.ok(alarms().every((a) => a.checkedUntil === undefined))
 })
+
+/** A source that completes its bars 20 minutes later (Alpaca). `bars` is read at every load. */
+function lateSetup(alarms: Alarm[], bars: () => { time: number; high: number; low: number }[]) {
+  const told: string[] = []
+  const w = createAlarmWatch({
+    alarms: () => alarms,
+    update: (fn) => void (alarms = fn(alarms)),
+    checkable: () => true,
+    loadBars: async (_s, from) => ({ candles: bars().filter((b) => b.time >= from) }),
+    notify: async (a) => void told.push(a.id),
+    collect: async () => {},
+    knotsFor: (a) => ({ knots: [[0, a.price], [100_000, a.price]] }),
+    lag: () => 1200
+  })
+  return { w, told, alarms: () => alarms }
+}
+
+test('a source with late full bars: a spike that only shows up later still reports, from before the alarm it does not', async () => {
+  let spike = 95
+  const { w, told, alarms } = lateSetup([{ id: 'a', symbol: 'AAPL', op: 'above', price: 100, createdAt: 3000 }], () => [
+    { time: 2700, high: 105, low: 90 },
+    { time: 3300, high: spike, low: 90 },
+    { time: 3900, high: 95, low: 90 }
+  ])
+  await w.catchUp()
+  assert.deepEqual(told, [])
+  spike = 101
+  await w.catchUp()
+  assert.deepEqual(told, ['a'])
+  assert.equal(alarms()[0].triggeredAt, 3300)
+})
+
+test('box: looking back for late bars is no gap, so live prices still decide', async () => {
+  const line = (part: string) => ({ key: 't:AAPL', drawing: 'b', part })
+  const box = { entry: 100, wait: false }
+  const { w, told } = lateSetup(
+    [
+      { id: 'target', symbol: 'AAPL', op: 'above', price: 110, createdAt: 10, line: line('target'), box },
+      { id: 'stop', symbol: 'AAPL', op: 'below', price: 95, createdAt: 10, line: line('stop'), box }
+    ],
+    () => [{ time: 6000, high: 101, low: 99 }]
+  )
+  await w.catchUp()
+  await w.onPrice('AAPL', 112, 6290)
+  assert.deepEqual(told, ['target'])
+})

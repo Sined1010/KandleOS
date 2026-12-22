@@ -60,16 +60,17 @@ export function mergeDevices(current: LinkDevice[], before: LinkDevice[], after:
 // message must not change anything on the PC.
 const UNCOUNTED = new Set(['agents.job', 'analysis.job'])
 
-export async function handleRequest(env: unknown, state: LinkState, ctx: LinkContext): Promise<{ state: LinkState; reply: Reply }> {
+export async function handleRequest(env: unknown, state: LinkState, ctx: LinkContext): Promise<{ state: LinkState; reply: Reply; badCode?: true }> {
   const e = env as Envelope
   if (typeof e?.d !== 'string') return { state, reply: null }
 
   if (e.d === 'pair') {
     const p = state.pairing
-    if (!p || ctx.now > p.exp) return { state, reply: null }
+    // badCode is for this PC's own window only: the sender still gets no answer.
+    if (!p || ctx.now > p.exp) return { state, reply: null, badCode: true }
     const key = fromB64url(p.key)!
     const opened = await openEnvelope(key, e, 0, 'req')
-    if (!opened.ok || opened.body.op !== 'pair') return { state, reply: null }
+    if (!opened.ok || opened.body.op !== 'pair') return { state, reply: null, badCode: true }
     const device: LinkDevice = {
       id: crypto.randomUUID(),
       name: deviceName(opened.body.name),

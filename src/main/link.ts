@@ -5,6 +5,7 @@ import { createServer, type Server } from 'node:http'
 import { hostname, networkInterfaces } from 'node:os'
 import { decodePairing, encodePairing, isPrivateAddress, LINK_PORT, toB64url } from '../shared/link'
 import { handleRequest, mergeDevices, type LinkDevice, type LinkState, type SourceKeys } from './linkHandler'
+import { homeIfaces } from './firewall'
 import { t } from '../shared/i18n'
 import { createSlots } from './slots'
 import { read, save, Unreadable } from './keys'
@@ -28,6 +29,10 @@ export interface LinkStatus {
   devices: { id: string; name: string; lastSeen: number }[]
   /** Until when the shown QR code is valid (ms), or null. */
   pairingUntil: number | null
+  /** Address of the last device that tried to pair since the code was shown, but with a code that is not valid. */
+  knock: string | null
+  /** Addresses in the pairing code. */
+  addrs: string[]
 }
 
 // A forecast with 30 backtests carries up to 64 series of 2048 values.
@@ -40,6 +45,7 @@ let file: LinkFile | null = null
 // While the stored file cannot be decrypted (keyring locked): a fresh state that is not kept, so a later read finds it.
 let unread: LinkFile | null = null
 let pairing: LinkState['pairing'] = null
+let knock: string | null = null
 let server: Server | null = null
 let error: string | null = null
 let queue: Promise<unknown> = Promise.resolve()
@@ -76,7 +82,9 @@ export function linkStatus(): LinkStatus {
     vpnHost: f.vpnHost,
     autostart: f.autostart,
     devices: f.devices.map(({ id, name, lastSeen }) => ({ id, name, lastSeen })),
-    pairingUntil: pairing && pairing.exp > Date.now() ? pairing.exp : null
+    pairingUntil: pairing && pairing.exp > Date.now() ? pairing.exp : null,
+    knock,
+    addrs: addresses()
   }
 }
 
@@ -88,7 +96,7 @@ export function configureLink(o: { keys: () => SourceKeys; forward: typeof forwa
 }
 
 /** `release` lets the next request in: once this one's counter is saved, or when it ends. */
-async function answer(raw: string, release: () => void): Promise<string | null> {
+async function answer(raw: string, from: string, release: () => void): Promise<string | null> {
   let env: unknown
   try {
     env = JSON.parse(raw)
@@ -111,7 +119,9 @@ async function answer(raw: string, release: () => void): Promise<string | null> 
     await save(s.devices)
     release()
   }
-  const { state, reply } = await handleRequest(env, { pcId: f.pcId, pcName: hostname(), devices: before, removed: f.removed ?? [], pairing: open }, { now: Date.now(), keys, forward, accepted })
+  const { state, reply, badCode } = await handleRequest(env, { pcId: f.pcId, pcName: hostname(), devices: before, removed: f.removed ?? [], pairing: open }, { now: Date.now(), keys, forward, accepted })
+  // `pairing` stays set after the code ran out, so a late scan counts too; with the wizard closed nothing is kept.
+  if (badCode && open && pairing === open) knock = from.replace(/^::ffff:/, '')
   // The window may take seconds to answer a sync: meanwhile a phone may have been removed or a new QR shown.
   if (state.pairing !== open && pairing === open) pairing = state.pairing
   await save(state.devices)
@@ -141,7 +151,7 @@ function start(): Promise<void> {
       // next requests.
       let release!: () => void
       const turn = new Promise<void>((ok) => (release = ok))
-      const run = queue.then(() => answer(Buffer.concat(chunks).toString('utf8'), release))
+      const run = queue.then(() => answer(Buffer.concat(chunks).toString('utf8'), req.socket.remoteAddress ?? '', release))
       queue = Promise.race([turn, run.then(() => {}, () => {})])
       run
         .then((out) => {
@@ -151,7 +161,13 @@ function start(): Promise<void> {
         .catch(() => req.socket.destroy())
     })
   })
+  let v4 = false
   s.on('error', (err: NodeJS.ErrnoException) => {
+    // A kernel started without IPv6 (ipv6.disable=1) knows no '::'.
+    if (err.code === 'EAFNOSUPPORT' && !v4) {
+      v4 = true
+      return void s.listen(LINK_PORT, '0.0.0.0')
+    }
     error = err.code === 'EADDRINUSE' ? t('Port {port} ist belegt', { port: String(LINK_PORT) }) : err.message
     server = null
     // Started hidden at login, nobody would see it in the settings.
@@ -174,7 +190,7 @@ function start(): Promise<void> {
   server = s
   return new Promise((resolve) => {
     s.once('listening', resolve)
-    s.once('error', () => resolve())
+    s.on('error', () => server === null && resolve())
   })
 }
 
@@ -184,6 +200,7 @@ function stop(): void {
   server?.closeAllConnections()
   server = null
   pairing = null
+  knock = null
 }
 
 /** Called once at startup and whenever the switch changes. */
@@ -201,25 +218,28 @@ export const resumeLink = (): void => void (load().enabled && start())
 
 /** Private IPv4 addresses of this PC, plus the VPN address/hostname the user entered. */
 function addresses(): string[] {
-  const own = Object.values(networkInterfaces())
-    .flat()
-    .filter((a) => a && a.family === 'IPv4' && !a.internal && isPrivateAddress(a.address))
-    .map((a) => a!.address)
+  const own = homeIfaces(networkInterfaces()).map((a) => a.address)
   const vpn = load().vpnHost
-  return vpn ? [...own, vpn] : own
+  // The VPN address may be one of this PC's own already.
+  return [...new Set(vpn ? [...own, vpn] : own)]
 }
 
 export function startPairing(): string {
   if (!server) throw new Error(t('Handy-Kopplung ist aus'))
+  const addrs = addresses()
+  if (!addrs.length) throw new Error(t('Dieser PC hat gerade keine Adresse im Heimnetz. Ist er mit WLAN oder Kabel verbunden?'))
   const key = toB64url(crypto.getRandomValues(new Uint8Array(32)))
   const exp = Date.now() + PAIRING_MS
   pairing = { key, exp }
-  return encodePairing({ v: 1, pc: load().pcId, name: hostname(), addrs: addresses(), port: LINK_PORT, key, exp: Math.floor(exp / 1000) })
+  knock = null
+  return encodePairing({ v: 1, pc: load().pcId, name: hostname(), addrs, port: LINK_PORT, key, exp: Math.floor(exp / 1000) })
 }
 
 /** The wizard closed: its code stops working at once, not after 5 minutes. Only that code, never a newer one. */
 export function cancelPairing(code: unknown): void {
-  if (isCurrentPairing(code)) pairing = null
+  if (!isCurrentPairing(code)) return
+  pairing = null
+  knock = null
 }
 
 /** The code the wizard shows right now: the only one "Copy code" puts on the clipboard. */

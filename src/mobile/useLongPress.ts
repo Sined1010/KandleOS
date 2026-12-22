@@ -1,10 +1,10 @@
 import { Haptics, ImpactStyle } from '@capacitor/haptics'
 import { useRef, type PointerEvent } from 'react'
-import { createPress } from './pressLogic'
+import { createPress, swallowClick } from './pressLogic'
 
 /**
  * Tap and long press (500 ms, with a short vibration) on one element; moving the finger more than 10 px
- * (scrolling) cancels both. The tap comes with the click (see pressLogic). Spread the result onto the element.
+ * (scrolling) cancels both. The tap comes on lifting the finger (see pressLogic). Spread the result onto the element.
  */
 export function useLongPress(onLong: () => void, onTap?: () => void) {
   // The latest callbacks; the press itself lives as long as the element.
@@ -14,6 +14,7 @@ export function useLongPress(onLong: () => void, onTap?: () => void) {
   press.current ??= createPress({
     onLong: () => {
       void Haptics.impact({ style: ImpactStyle.Medium }).catch(() => {})
+      swallowClick(document)
       cb.current.onLong()
     },
     onTap: () => cb.current.onTap?.(),

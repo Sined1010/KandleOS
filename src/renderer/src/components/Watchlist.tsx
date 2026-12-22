@@ -29,9 +29,10 @@ import {
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { t } from '../../../shared/i18n'
-import { isCrypto, type Quote } from '../../../shared/types'
+import { isCrypto, stockRoute, type Quote } from '../../../shared/types'
 import { formatChange, formatPrice } from '../lib/format'
 import { insertTarget, type WatchSort } from '../lib/watchlist'
+import { createBatch, createQueue } from '../lib/pollPace'
 import { Menu, type MenuEntry, type MenuRow } from './Menu'
 import { MAX_TABS, replayOf, useQuotes, useStore, type Folder } from '../store/useStore'
 import AlarmsModal from './AlarmsModal'
@@ -106,31 +107,50 @@ function FolderNameInput({ folder: f, onDone, className }: { folder: Folder; onD
   )
 }
 
+const foundName = createBatch<string>((found) => useStore.getState().addNames(found), 250, 3_000)
+function lookUpName(s: string): void {
+  // Removed or named while it waited.
+  const { folders, tabs, names } = useStore.getState()
+  if (names[s] || !(folders.some((f) => f.symbols.includes(s)) || tabs.some((x) => x.symbol === s))) return
+  window.api
+    .symbolName(s)
+    .then((n) => n && foundName(s, n))
+    .catch(() => {})
+}
+/** Names from Yahoo one a second after the first 30: an imported list would otherwise ask for hundreds at once. */
+const yahooNames = createQueue(lookUpName, 30, 1_000)
+
 /** Fills in readable names for symbols that have none yet (new symbols, or after a reset); shared with the phone.
  *  Also for the charts in the tabs: a value opened from the search is often in no folder. */
 export function useSymbolNames(): void {
   const folders = useStore((s) => s.folders)
   const tabs = useStore((s) => s.tabs)
   const names = useStore((s) => s.names)
-  const setName = useStore((s) => s.setName)
   // Symbols looked up this session without a name since, so a symbol Yahoo does not know is not asked for again.
   // One with a name leaves the set: cleared later (reset in the list, on the phone or the PC), it is looked up again.
   const looked = useRef(new Set<string>())
   useEffect(() => {
-    for (const s of new Set([...folders.flatMap((f) => f.symbols), ...tabs.map((t) => t.symbol)])) {
+    const fromYahoo: string[] = []
+    const all = new Set([...folders.flatMap((f) => f.symbols), ...tabs.map((t) => t.symbol)])
+    // Removed: looked up again if it comes back.
+    for (const s of looked.current) if (!all.has(s)) looked.current.delete(s)
+    for (const s of all) {
       if (names[s]) {
         looked.current.delete(s)
         continue
       }
-      if (looked.current.has(s)) continue
+      if (looked.current.has(s)) {
+        // Opened while it still waits: its name shows in the tab.
+        if (tabs.some((x) => x.symbol === s)) yahooNames.hurry(s)
+        continue
+      }
       looked.current.add(s)
-      window.api
-        .symbolName(s)
-        // A name typed by the user while the lookup ran wins.
-        .then((n) => n && !useStore.getState().names[s] && setName(s, n))
-        .catch(() => {})
+      const { stockSource, yahooExtra } = useStore.getState()
+      if (isCrypto(s) ? stockSource === 'yahoo' : stockRoute(stockSource, yahooExtra, s) === 'yahoo') fromYahoo.push(s)
+      else lookUpName(s)
     }
-  }, [folders, tabs, names, setName])
+    if (fromYahoo.length) yahooNames.add(fromYahoo)
+  }, [folders, tabs, names])
 }
 
 export default function Watchlist() {

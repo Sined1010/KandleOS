@@ -143,3 +143,11 @@ export function isPrivateAddress(ip: string): boolean {
 /** Strictly growing message counter per sender (app and AnalysisWorker may meet on one value, linkClient.ts send); the
  * clock only makes it start high after a reinstall. */
 export const nextCtr = (last: number, now = Date.now()) => Math.max(now, last + 1)
+
+const AWAY_MS = 5 * 60_000
+/** Name of a paired phone that had been away when the code was shown (`since`, ms) and has been in touch after it. */
+export const backAgain = (known: { id: string; lastSeen: number }[], now: { id: string; name: string; lastSeen: number }[], since: number): string | null =>
+  now.find((d) => d.lastSeen > since && known.some((k) => k.id === d.id && since - k.lastSeen > AWAY_MS))?.name ?? null
+
+/** Whether any paired phone has reached this PC since: then neither the network nor a firewall is in the way. */
+export const gotThrough = (devices: { lastSeen: number }[], since: number): boolean => devices.some((d) => d.lastSeen > since)

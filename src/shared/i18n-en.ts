@@ -239,9 +239,10 @@ export const EN: Record<string, string> = {
   'Prognose aus': 'Forecast off',
   'Lade Modell {pct} %': 'Downloading model {pct} %',
   'Rechne …': 'Computing …',
-  'Prognose-Anzeige: Linie oder Kerzen, Bereiche, Rückblick – und die umfassende Analyse mit TradingAgents':
-    'Forecast display: line or candles, ranges, backtest and the comprehensive analysis with TradingAgents',
-  'Prognose-Anzeige einstellen': 'Forecast display settings',
+  'KI-Funktion wählen': 'Choose AI function',
+  'KI-Prognose oder KI-Analyse für diesen Knopf, dazu die Einstellungen der Prognose':
+    'AI forecast or AI analysis for this button, plus the forecast settings',
+  'Öffnet das Analyse-Fenster. Die Analyse startet erst dort.': 'Opens the analysis panel. The analysis only starts there.',
   Zeitraum: 'Time range',
   '{title} ({tf}-Kerzen)': '{title} ({tf} candles)',
   'Vorbörse und Nachbörse (US-Aktien, 10:00–15:30 und 22:00–02:00 deutscher Zeit) als Kerzen zeigen, grau hinterlegt':
@@ -326,7 +327,6 @@ export const EN: Record<string, string> = {
   'wo der Kurs am wahrscheinlichsten liegt': 'where the price is most likely',
   'übliche Schwankung': 'typical swing',
   'auch seltene Ausschläge': 'including rare spikes',
-  'Prognose-Anzeige': 'Forecast display',
   Darstellung: 'Style',
   'Linie (Median)': 'Line (median)',
   Kerzen: 'Candles',
@@ -423,6 +423,9 @@ export const EN: Record<string, string> = {
   StdAbw: 'StdDev',
   'ATR-Periode': 'ATR period',
   Stufen: 'Rows',
+  '{n} an': '{n} on',
+  '{name} verringern': 'Decrease {name}',
+  '{name} erhöhen': 'Increase {name}',
   // Candlestick patterns
   Kerzenmuster: 'Candlestick patterns',
   'Kerzenmuster anzeigen': 'Show candlestick patterns',
@@ -574,10 +577,17 @@ export const EN: Record<string, string> = {
   'Alpaca: API-Key ungültig': 'Alpaca: invalid API key',
   'Alpaca: Anfragelimit erreicht, gleich erneut versuchen': 'Alpaca: rate limit reached, try again shortly',
   'Alpaca nicht erreichbar': 'Alpaca unreachable',
+  'Alpaca: Anfragelimit erreicht': 'Alpaca: rate limit reached',
+  'Störung bei Alpaca, Fehler {status}': 'Alpaca outage, error {status}',
+  'Alpaca hat mit einem Fehler geantwortet': 'Alpaca answered with an error',
   '{symbol} gibt es bei Alpaca nicht: Alpaca liefert nur US-Aktien und ETFs. Indizes, Rohstoffe und ausländische Börsen lassen sich in den Einstellungen über Yahoo Finance ergänzen.':
     '{symbol} is not available on Alpaca: Alpaca only serves US stocks and ETFs. Indices, commodities and foreign exchanges can be added via Yahoo Finance in the settings.',
-  'Indizes, Rohstoffe und Börsen außerhalb der USA über Yahoo Finance (nur für private Zwecke).':
-    'Indices, commodities and exchanges outside the US via Yahoo Finance (for private use only).',
+  'Indizes, Rohstoffe und Börsen außerhalb der USA über Yahoo Finance, bei einem Alpaca-Ausfall auch US-Aktien (nur für private Zwecke).':
+    'Indices, commodities and exchanges outside the US via Yahoo Finance, US stocks too while Alpaca is down (for private use only).',
+  'Ersatz: Yahoo': 'Fallback: Yahoo',
+  '{reason}. US-Kurse kommen vorübergehend von Yahoo Finance. KandleOS fragt Alpaca regelmäßig an und wechselt von selbst zurück.':
+    '{reason}. US prices temporarily come from Yahoo Finance. KandleOS keeps asking Alpaca and switches back by itself.',
+  'Kerzen vorübergehend von Yahoo Finance': 'Candles temporarily from Yahoo Finance',
   'Aktienkurse sind ausgeschaltet. In den Einstellungen eine Datenquelle für Aktien wählen.':
     'Stock prices are switched off. Choose a data source for stocks in the settings.',
   'KandleOS erhebt keine Nutzungsdaten und sendet nichts an den Hersteller (keine Telemetrie). Watchlist, Zeichnungen und Einstellungen bleiben auf diesem Rechner, API-Keys werden verschlüsselt gespeichert (unter Linux nur mit gnome-keyring oder KWallet, sonst nur für deinen Benutzer lesbar). Zum Laden der Kurse verbindet sich die App direkt mit diesen Anbietern, die dabei technisch bedingt deine IP-Adresse erhalten; es gelten deren Datenschutzbestimmungen, die Server stehen teils in den USA:':
@@ -618,8 +628,8 @@ export const EN: Record<string, string> = {
     'recommended for US markets',
   'Nur US-Aktien und ETFs, in Echtzeit von der Börse IEX. Offizielle Schnittstelle; ein kostenloses Alpaca-Konto ist nötig.':
     'US stocks and ETFs only, in real time from the IEX exchange. Official interface; a free Alpaca account is required.',
-  'Auch Indizes, Rohstoffe und Aktien außerhalb der USA (z. B. DAX) über Yahoo Finance ergänzen. Ich nutze Yahoo Finance nur für private Zwecke; es gelten Yahoos Nutzungsbedingungen.':
-    'Also add indices, commodities and stocks outside the US (e.g. DAX) via Yahoo Finance. I use Yahoo Finance for private purposes only; Yahoo’s terms of service apply.',
+  'Auch Indizes, Rohstoffe und Aktien außerhalb der USA (z. B. DAX) über Yahoo Finance ergänzen. Fällt Alpaca aus, kommen auch US-Aktien vorübergehend von dort. Ich nutze Yahoo Finance nur für private Zwecke; es gelten Yahoos Nutzungsbedingungen.':
+    'Also add indices, commodities and stocks outside the US (e.g. DAX) via Yahoo Finance. If Alpaca fails, US stocks temporarily come from there too. I use Yahoo Finance for private purposes only; Yahoo’s terms of service apply.',
   'Keys entfernen':
     'Remove keys',
   'Kostenlos registrieren und unter „API Keys“ ein Key-Paar erstellen; ein Testkonto (Paper Trading) ohne Geld genügt:':
@@ -698,6 +708,33 @@ export const EN: Record<string, string> = {
     'Wrong password',
   'Keine gültige KandleOS-Sicherung':
     'Not a valid KandleOS backup',
+  'Die Datei ist weder eine KandleOS-Sicherung noch eine Textliste.':
+    'The file is neither a KandleOS backup nor a text list.',
+  'Die Liste hat mehr als {max} Einträge.':
+    'The list has more than {max} entries.',
+  'Nur Watchlist': 'Watchlist only',
+  'Die Werte deiner Watchlist als Textdatei (.txt). Liest auch Listen von TradingView. Beim Importieren kommen Werte nur dazu, nichts wird ersetzt.':
+    'The symbols of your watchlist as a text file (.txt). Also reads lists from TradingView. Importing only adds symbols, nothing is replaced.',
+  'Börse nicht bekannt': 'Unknown exchange',
+  'Börsenplatz nicht eindeutig': 'Exchange location unclear',
+  'Dauer-Kontrakt': 'Perpetual contract',
+  'Kein passendes Kürzel': 'Not a usable symbol',
+  '{n} neuer Wert': '{n} new symbol',
+  '{n} neue Werte': '{n} new symbols',
+  '{n} schon da': '{n} already there',
+  '{n} neu': '{n} new',
+  'neuer Ordner': 'new folder',
+  '1 Krypto-Wert von einer anderen Börse: Kurse kommen von Binance.': '1 coin from another exchange: prices come from Binance.',
+  '{n} Krypto-Werte von anderen Börsen: Kurse kommen von Binance.': '{n} coins from other exchanges: prices come from Binance.',
+  '1 Eintrag nicht erkannt': '1 entry not recognized',
+  '{n} Einträge nicht erkannt': '{n} entries not recognized',
+  'und {n} weitere': 'and {n} more',
+  '{n} Wert übernehmen': 'Add {n} symbol',
+  '{n} Werte übernehmen': 'Add {n} symbols',
+  '{n} Wert übernommen': '{n} symbol added',
+  '{n} Werte übernommen': '{n} symbols added',
+  'Watchlist exportieren':
+    'Export watchlist',
   'Daten exportieren':
     'Export data',
   'Daten importieren':
@@ -726,6 +763,12 @@ export const EN: Record<string, string> = {
     'Import',
   'Gespeichert: {path}':
     'Saved: {path}',
+  'Enthaltene API-Keys: {names}.':
+    'API keys included: {names}.',
+  'Keine API-Keys gefunden, die Datei enthält keine.':
+    'No API keys found, the file contains none.',
+  'Die gespeicherten API-Keys lassen sich gerade nicht lesen (gesperrter Schlüsselbund?). Es wurde keine Datei geschrieben.':
+    'The stored API keys cannot be read right now (locked keyring?). No file was written.',
   'Die Sicherung stammt von einer neueren KandleOS-Version.':
     'The backup comes from a newer version of KandleOS.',
   'Sicherung vom {date} (KandleOS {version}): {symbols} Werte in der Watchlist, {analyses} gespeicherte Analysen.':
@@ -736,6 +779,24 @@ export const EN: Record<string, string> = {
     'Password for the API keys',
   'Ersetzt Watchlist, Zeichnungen, Chart-Stände, Alarme, Einstellungen, das Prognose-Archiv und das Übungskonto auf diesem Rechner; gespeicherte Analysen kommen dazu. KandleOS lädt danach neu.':
     'Replaces the watchlist, drawings, saved charts, alarms, settings, forecast archive and practice account on this computer; saved analyses are added. KandleOS then reloads.',
+  'Ersetzt Watchlist, Chart-Tabs, Zeichnungen, Chart-Stände, Indikatoren und Alarme auf diesem Rechner. Einstellungen, Analysen, Prognose-Archiv und Übungskonto bleiben. KandleOS lädt danach neu.':
+    'Replaces the watchlist, chart tabs, drawings, saved charts, indicators and alarms on this computer. Settings, analyses, forecast archive and practice account stay. KandleOS then reloads.',
+  'Ersetzt Watchlist, Chart-Tabs, Zeichnungen, Chart-Stände, Indikatoren, Alarme und Einstellungen auf diesem Handy; die Kursquelle bleibt. KandleOS lädt danach neu.':
+    'Replaces the watchlist, chart tabs, drawings, saved charts, indicators, alarms and settings on this phone; the price source stays. KandleOS then reloads.',
+  'Ersetzt Watchlist, Chart-Tabs, Zeichnungen, Chart-Stände, Indikatoren und Alarme auf diesem Handy. Einstellungen bleiben; Analysen, Prognose-Archiv, Übungskonto und API-Keys aus der Datei werden nicht übernommen. KandleOS lädt danach neu.':
+    'Replaces the watchlist, chart tabs, drawings, saved charts, indicators and alarms on this phone. Settings stay; analyses, forecast archive, practice account and API keys in the file are not imported. KandleOS then reloads.',
+  'Beim nächsten Abgleich wird auch der Stand auf deinem PC ersetzt. Tipp: Sichere ihn vorher am PC unter Einstellungen → „Daten sichern“.':
+    'The next sync also replaces the data on your PC. Tip: back it up there first under Settings → “Back up data”.',
+  'Beim nächsten Abgleich wird auch der Stand auf dem gekoppelten Handy ersetzt.':
+    'The next sync also replaces the data on the paired phone.',
+  'Alarme aus der Datei, deren Marke inzwischen erreicht wurde, melden sich danach.':
+    'Alarms in the file whose level has been reached meanwhile will then go off.',
+  'Watchlist, Zeichnungen, Chart-Stände, Alarme, Indikatoren, Chart-Tabs und Einstellungen als Datei sichern, z. B. für ein neues Handy. Die Datei passt auch am PC. API-Keys sind nicht enthalten.':
+    'Save the watchlist, drawings, saved charts, alarms, indicators, chart tabs and settings to a file, e.g. for a new phone. The file also works on the PC. API keys are not included.',
+  'Sicherung vom {date} (KandleOS {version}): {symbols} Werte in der Watchlist.':
+    'Backup from {date} (KandleOS {version}): {symbols} symbols in the watchlist.',
+  'Gespeichert':
+    'Saved',
   'Bereiche anpassen':
     'Adjust ranges',
   'Bereiche so breit machen, wie sie im Rückblick hätten sein müssen; der Median bleibt gleich. Mit 30 Rückblicken am verlässlichsten.':
@@ -907,6 +968,17 @@ export const EN: Record<string, string> = {
   Text: 'Text',
   '1 Klick': '1 click',
   '{n} Klicks': '{n} clicks',
+  Weitere: 'More',
+  'Alle Werkzeuge': 'All tools',
+  '1 Punkt': '1 point',
+  '{n} Punkte': '{n} points',
+  Horizontal: 'Horizontal',
+  Vertikal: 'Vertical',
+  Kanal: 'Channel',
+  Impuls: 'Impulse',
+  ABC: 'ABC',
+  Dreieck: 'Triangle',
+  Sinus: 'Sine',
   '▸ Rechtsklick: weitere Werkzeuge': '▸ Right-click: more tools',
   'Weitere Werkzeuge: {group}': 'More tools: {group}',
   'Elliott ABC': 'Elliott ABC',
@@ -1089,6 +1161,8 @@ export const EN: Record<string, string> = {
   '{n} Wert': '{n} symbol',
   KI: 'AI',
   'Sofort-Alarme': 'Instant alarms',
+  'Ton bei Kurs-Alarmen': 'Sound for price alarms',
+  'Probe hören': 'Play sample',
   'Kurs-Alarme alle 15 Sekunden statt etwa alle 15 Minuten prüfen. Kostet mehr Akku; Android zeigt dafür einen Dauer-Hinweis.': 'Check price alarms every 15 seconds instead of about every 15 minutes. Uses more battery; Android shows a permanent notification for it.',
   'Gespeicherter Stand, keine neuen Kurse: {error}': 'Stored data, no new prices: {error}',
   'Die Sicherung wäre größer als 50 MB (zu viele gespeicherte Analysen).': 'The backup would be larger than 50 MB (too many saved analyses).',
@@ -1119,8 +1193,23 @@ export const EN: Record<string, string> = {
   Kursfehler: 'Price error',
   'Kursfehler: {error}': 'Price error: {error}',
   'PC aus': 'PC off',
-  'PC nicht erreichbar, oder der Code ist abgelaufen oder schon benutzt. Ist das Handy im selben WLAN oder im VPN? Blockt eine Firewall am PC (z. B. Portmaster) die Verbindung?':
-    'PC not reachable, or the code has expired or was already used. Is the phone on the same Wi-Fi or in the VPN? Is a firewall on the PC (e.g. Portmaster) blocking the connection?',
+  'keine Antwort': 'no answer',
+  'keine Verbindung': 'no connection',
+  'Code nicht angenommen': 'code not accepted',
+  'Der PC antwortet nicht': 'The PC does not answer',
+  'PC gefunden, aber der Code gilt nicht mehr.': 'PC found, but the code is no longer valid.',
+  'Am PC einen neuen Code anzeigen und noch einmal scannen.': 'Show a new code on the PC and scan again.',
+  'Sind Handy und PC im selben WLAN? Ein Gast-WLAN trennt Geräte voneinander.': 'Are phone and PC on the same Wi-Fi? A guest Wi-Fi keeps devices apart.',
+  'Ein VPN am Handy oder PC kurz ausschalten.': 'Turn off a VPN on the phone or PC for a moment.',
+  'Blockt eine Firewall am PC? Hilfe dazu steht dort unter dem Code.': 'Is a firewall on the PC blocking? Help is shown there below the code.',
+  'Nochmal scannen': 'Scan again',
+  'Kamera erkennt den Code nicht? Am PC „Code kopieren“ und hier einfügen.': 'Camera does not read the code? Use “Copy the code” on the PC and paste it here.',
+  'Dieser Code gehört zu einem anderen PC („{pc}“). Das Handy ist danach nicht mehr mit „{old}“ gekoppelt.':
+    'This code belongs to another PC (“{pc}”). The phone will then no longer be paired with “{old}”.',
+  'Neu koppeln': 'Pair anew',
+  'PC ist an? Dann hat er vielleicht eine neue Adresse: am PC „Jetzt koppeln“ öffnen und den Code neu scannen. Zeichnungen und Alarme bleiben.':
+    'Is the PC on? Then it may have a new address: open “Pair now” on the PC and scan the code again. Drawings and alarms stay.',
+  'Code neu scannen': 'Scan the code again',
   'Das ist kein KandleOS-Kopplungscode.': 'This is not a KandleOS pairing code.',
   'Mit PC koppeln': 'Pair with PC',
   'Den ganzen Code mit etwas Rand in den Rahmen halten, nicht zu nah.': 'Hold the whole code inside the frame with some margin, not too close.',
@@ -1172,6 +1261,14 @@ export const EN: Record<string, string> = {
   'Code kopiert ✓': 'Code copied ✓',
   'und in der App einfügen.': 'and paste it in the app.',
   'Klappt nicht?': 'Not working?',
+  'Dieser PC hat gerade keine Adresse im Heimnetz. Ist er mit WLAN oder Kabel verbunden?': 'This PC has no address on the home network right now. Is it connected by Wi-Fi or cable?',
+  '{ip} hat sich gemeldet, aber der Code passte nicht. Zeig einen neuen Code an und scanne ihn noch einmal.': '{ip} got in touch, but the code did not match. Show a new code and scan it again.',
+  'Bisher hat sich kein Gerät bei diesem PC ({addrs}) gemeldet.': 'No device has got in touch with this PC ({addrs}) so far.',
+  'Auf diesem PC ist die Firewall {name} an. Zum Freigeben im Terminal eingeben:': 'The firewall {name} is on. To let the phone in, enter this in a terminal:',
+  'Läuft hier eine Firewall, muss TCP {port} frei sein.': 'If a firewall is running here, TCP {port} must be open.',
+  'Befehl kopieren': 'Copy the command',
+  'Befehl kopiert ✓': 'Command copied ✓',
+  '„{name}“ ist wieder verbunden.': '“{name}” is connected again.',
   'Ist das Handy im selben WLAN wie dieser PC?': 'Is the phone on the same Wi-Fi as this PC?',
   'Ist die KandleOS-App auf dem Handy auf dem neuesten Stand?': 'Is the KandleOS app on the phone up to date?',
   'Auf diesem PC läuft {name}. Erlaube dort KandleOS eingehende Verbindungen im Heimnetz.': '{name} is running on this PC. Allow incoming connections on your home network for KandleOS there.',
@@ -1179,7 +1276,6 @@ export const EN: Record<string, string> = {
   'Watchlist, Zeichnungen und Alarme mit der KandleOS-App auf dem Handy abgleichen.': 'Sync the watchlist, drawings and alarms with the KandleOS app on your phone.',
   'Ausgeschaltet – gekoppelte Handys erreichen den PC gerade nicht.': 'Turned off. Paired phones cannot reach the PC right now.',
   'Einschalten': 'Turn on',
-  'Weiteres Handy koppeln': 'Pair another phone',
   'Jetzt koppeln': 'Pair now',
   'Beim Schließen des Fensters läuft KandleOS im Infobereich weiter, damit das Handy den PC erreicht.': 'When you close the window, KandleOS keeps running in the notification area so the phone can reach the PC.',
   'Erweitert': 'Advanced',
@@ -1348,10 +1444,9 @@ export const EN: Record<string, string> = {
   'Bitte KandleOS aktualisieren. Änderungen werden in dieser Sitzung nicht gespeichert.': 'Please update KandleOS. Changes are not saved in this session.',
   'Teilen hat nicht geklappt: {error}': 'Sharing did not work: {error}',
   'Chronos-2 · statistische Prognose aus dem Kursverlauf, lokal berechnet. Keine Anlageberatung.': 'Chronos-2 · statistical forecast from the price history, computed locally. Not investment advice.',
-  Analyse: 'Analysis',
   Stand: 'Status',
   'Mehrere KI-Agenten werten Nachrichten, Unternehmenszahlen und Stimmung aus und wägen ab. Dauert einige Minuten.': 'Several AI agents evaluate news, company figures and sentiment and weigh them up. Takes a few minutes.',
-  'Einrichten geht nur am PC: Prognose-Menü → Reiter „Analyse“ → Einrichten.': 'Setup is only possible on the PC: forecast menu → “Analysis” tab → Set up.',
+  'Einrichten geht nur am PC: Pfeil am KI-Knopf → Reiter „KI-Analyse“ → Einrichten.': 'Setup is only possible on the PC: arrow on the AI button → “AI analysis” tab → Set up.',
   'Die Analyse rechnet dein PC. Dafür das Handy einmal mit dem PC koppeln.': 'Your PC runs the analysis. Pair the phone with the PC once for this.',
   Koppeln: 'Pair',
   'PC nicht erreichbar – ist er an und im selben WLAN oder VPN?': 'PC not reachable. Is it on and on the same Wi-Fi or VPN?',
@@ -1402,7 +1497,7 @@ export const EN: Record<string, string> = {
   'Risiko reicht nicht für 1 Stück': 'Risk is not enough for 1 unit',
   'Kapital reicht nicht für 1 Stück': 'Capital too small for 1 unit',
   'Bleibt auf diesem Gerät (und in „Daten sichern“). Wird nicht mit dem Handy abgeglichen und nicht in Chart-Stände gespeichert.': 'Stays on this device (and in “Back up data”). Not synced with the phone and not saved in chart snapshots.',
-  'Bleibt auf diesem Gerät. Wird nicht mit dem PC abgeglichen und nicht in Chart-Stände gespeichert.': 'Stays on this device. Not synced with the PC and not saved in chart snapshots.',
+  'Bleibt auf diesem Gerät (und in „Daten sichern“). Wird nicht mit dem PC abgeglichen und nicht in Chart-Stände gespeichert.': 'Stays on this device (and in “Back up data”). Not synced with the PC and not saved in chart snapshots.',
 
   // Bar replay (PC)
   Replay: 'Replay',

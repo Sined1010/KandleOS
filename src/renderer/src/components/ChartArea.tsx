@@ -15,11 +15,11 @@ import {
   type Time,
   type UTCTimestamp
 } from 'lightweight-charts'
-import { Moon, SlidersHorizontal, Sparkles, Sunrise, X } from 'lucide-react'
+import { BrainCircuit, ChevronDown, Moon, Sparkles, Sunrise, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { barZone, futureTimes, wall } from '../../../shared/calendar'
-import { fillGap, mergeTick } from '../../../shared/candles'
+import { fillGap, mergeTick, openFrom, pageDue } from '../../../shared/candles'
 import { flowAsset, flowsPerBar } from '../../../shared/chain'
 import { candleDates } from '../../../shared/eventChart'
 import { HISTORY_LIMIT, mayLoadOlder, OLDER_RETRY_MS, prependOlder } from '../../../shared/history'
@@ -29,11 +29,14 @@ import { locale, msg, t } from '../../../shared/i18n'
 import { phaseAt } from '../../../shared/market'
 import { barsKey, regularBars, regularTail, RESULT_TAIL, settledAt, type PatternResult } from '../../../shared/patterns'
 import { entryContext } from '../lib/entryContext'
+import { kiButton } from '../lib/kiButton'
 import { setSnapChart, snapAiNote } from '../lib/chartSnap'
+import { pageUse, tickTime, wantsAlpaca } from '../lib/chartSource'
 import {
   FORECAST_MIN_BARS,
   forecastSteps,
   isCrypto,
+  stockRoute,
   TF_MONTHS,
   TF_SECONDS,
   tfLabel,
@@ -95,6 +98,9 @@ const FLOW_OUT = '#818cf8'
 const SESSION_TITLE = { pre: msg('Vorbörse'), post: msg('Nachbörse'), close: msg('Schluss') }
 // Line and tag colours: orange (sunrise) before, indigo (moon) after the session, grey for the regular close.
 const SESSION_TAG = { pre: { color: '#fb923c', ink: '#0a0c16' }, post: { color: '#a5b4fc', ink: '#0a0c16' }, close: { color: '#5d6375', ink: '#fff' } }
+/** The KI button's two labels: stacked in one grid cell, the chosen one rolls in from below or above. */
+const KI_ROLL = 'col-start-1 row-start-1 inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition duration-[420ms] ease-[cubic-bezier(.34,1.45,.64,1)] motion-reduce:transition-none'
+
 const FORECAST = '#ffd54f'
 const ALARM = '#a78bfa'
 // Bars left of the view at which the section before the oldest bar is loaded.
@@ -184,6 +190,7 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
   const replayPick = useStore((s) => !IS_MOBILE && s.replayPick)
   const quote = useQuotes((s) => s.quotes[symbol])
   const forecastView = useStore((s) => s.forecastView)
+  const aiMode = useStore((s) => s.aiMode)
   const forecastRun = useStore((s) => s.forecastRun)
   const maxSteps = forecastRun.horizon === 'auto' ? 64 : forecastRun.horizon
   const containerRef = useRef<HTMLDivElement>(null)
@@ -203,6 +210,8 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
   const [legend, setLegend] = useState<LegendGroup[]>([])
   const [valueTags, setValueTags] = useState<Tag[]>([])
   const [status, setStatus] = useState<string | null>(null)
+  // Not in `status`, which keeps a replay from starting.
+  const [yahooCandles, setYahooCandles] = useState(false)
   // Currency and exchange time zone of the loaded candles; the phone's header reads them too. The forecast's time
   // axis follows that exchange's calendar.
   const { currency, timeZone: exchangeZone } = metaFor(useChartMeta(), symbol)
@@ -385,6 +394,7 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
     const seconds = TF_SECONDS[timeframe]
     const months = TF_MONTHS[timeframe]
     const intraday = seconds < 86400
+    const route = isCrypto(symbol) ? null : stockRoute(stockSource, yahooExtra, symbol)
     // A day, week or month bar carries a date, not a moment: read in the local zone west of UTC, Binance's January
     // bar (00:00 UTC) would say "Dec". barZone: UTC for such date labels, else the exchange's zone.
     const dateZone = () => (intraday ? undefined : barZone(dataRef.current.slice(-50).map((c) => c.time), timezoneRef.current ?? 'UTC'))
@@ -412,6 +422,7 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
     // Dragging a price axis turns its auto-scale off; a new symbol or candle size would keep the old price range.
     api.chart.panes().forEach((p) => p.priceScale('right').applyOptions({ autoScale: true }))
     setManualScale(false)
+    setYahooCandles(false)
     setStatus(t('Lade {symbol} …', { symbol }))
     // A replay is the same symbol: currency and zone stay while its cut loads (show sets the replay's own).
     if (!replayOn) useChartMeta.setState({ symbol, currency: '', timeZone: undefined })
@@ -490,6 +501,7 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
         timezoneRef.current = timezone
         useChartMeta.setState({ symbol, currency, timeZone: timezone })
         older.current.provider = provider
+        setYahooCandles(fresh && route === 'alpaca' && provider === 'yahoo')
         // Over the stored copy "Loading …" stays until fresh candles come: old bars must not pass for current ones.
         if (!fresh) return
         setStatus(null)
@@ -694,11 +706,22 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
     let retry: ReturnType<typeof setTimeout> | undefined
     // After an error: 15 s, doubling up to 5 minutes (an unknown symbol keeps failing).
     let wait = 15_000
-    const load = (first: boolean) =>
-      loadCandles(symbol, timeframe, finnhubKey, extended)
+    const load = (first: boolean) => {
+      const { gen } = older.current
+      // Swapped by a refill meanwhile: newer candles are in.
+      const late = () => !active || gen !== older.current.gen
+      return loadCandles(symbol, timeframe, finnhubKey, extended, undefined, true)
         .then((d) => {
-          if (!active) return
-          if (!d.stale) return show(d)
+          if (late()) return
+          if (!d.stale) {
+            // The stored copy shown so far may be the other source's.
+            if (d.candles.length) replaced()
+            paged(d.candles)
+            show(d)
+            settled = true
+            missed = d.provider === 'alpaca' && useQuotes.getState().standIn !== null
+            return askLater(15_000)
+          }
           // Shown again on every try, the stored copy would reset the view each time.
           if (first) show(d)
           setStatus(t('Gespeicherter Stand, keine neuen Kurse: {error}', { error: d.stale }))
@@ -707,12 +730,13 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
           wait = Math.min(wait * 2, 300_000)
         })
         .catch((e: Error) => {
-          if (!active) return
+          if (late()) return
           setStatus(ipcError(e))
           // The network may still be coming up (start, wake from sleep): ask again.
           retry = setTimeout(() => load(first), wait)
           wait = Math.min(wait * 2, 300_000)
         })
+    }
     load(true)
     // After a dropped stream or a sleep the bars in between are missing: the newest page fills them in. Not for stock
     // bars of a day or longer: Yahoo stamps today's bar with the quote time, which would add a second bar for today.
@@ -723,6 +747,14 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
     let refillWait = 5_000
     let seen: number | undefined
     let gapFrom: number | undefined
+    // Stocks: bars built from quotes have no volume, and those of an outage without sleep are missing. So a page follows
+    // every 5 minutes while bars come or can still grow, from the first bar that was not whole in the last one.
+    let pageEnd: number | undefined
+    let askedAt = Date.now()
+    const paged = (page: Candle[]) => {
+      pageEnd = page.at(-1)?.time
+      if (!isCrypto(symbol) && pageEnd !== undefined) seen = openFrom(pageEnd, seconds)
+    }
     const lastTime = () => dataRef.current[dataRef.current.length - 1]?.time
     const refill = (): void => {
       if (!active || !(isCrypto(symbol) || (seconds < 86400 && !months))) return
@@ -732,11 +764,20 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
       clearTimeout(refillRetry)
       // A tick replaces the newest bar object (push): the same object at the answer means none came meanwhile.
       const newest = dataRef.current[dataRef.current.length - 1]
-      fetchCandles(symbol, timeframe, finnhubKey, extended)
-        .then(({ candles }) => {
+      const { gen, provider: shown } = older.current
+      // Only a chart of Yahoo's candles goes on with Yahoo's; one of Alpaca's waits until Alpaca fills its gap.
+      fetchCandles(symbol, timeframe, finnhubKey, extended, undefined, undefined, route === 'alpaca' && shown === 'yahoo')
+        .then((page) => {
           if (!active) return
+          // What the chart shows now: a load may have replaced a stored copy of the other source meanwhile.
+          const use = pageUse(older.current.provider, page.provider, { stale: gen !== older.current.gen, whole: false })
+          if (use === 'drop') return
+          if (use === 'swap') return swap(page)
+          const { candles } = page
+          recovered()
           refillWait = 5_000
           gapFrom = undefined
+          paged(candles)
           const bars = fillGap(dataRef.current, candles, since, dataRef.current[dataRef.current.length - 1] !== newest)
           if (!bars) return
           // The chart keeps the view itself: at the newest bar it moves with it, scrolled back it stays.
@@ -747,18 +788,98 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
         })
         .catch(() => {
           // Right after waking the network is often not back yet; stocks have no reconnect to try again.
-          if (!active) return
+          if (!active || gen !== older.current.gen) return
           // wake and a reconnect may both have asked: one retry, not two.
           clearTimeout(refillRetry)
           refillRetry = setTimeout(refill, refillWait)
           refillWait = Math.min(refillWait * 2, 300_000)
         })
     }
+    // Back to Alpaca after Yahoo stood in: follows from what the chart shows, not from the moment the outage ends, so a
+    // failed try is made again (15 s, doubling up to 5 minutes).
+    let askTimer: ReturnType<typeof setTimeout> | undefined
+    let askWait = 15_000
+    // The first candles are in; before that `load` keeps asking.
+    let settled = false
+    // An outage went by over a chart of Alpaca's candles.
+    let missed = false
+    let failed = false
+    const recovered = () => {
+      if (failed) setStatus(null)
+      failed = false
+    }
+    const wants = () =>
+      active && settled && wantsAlpaca({ route, shown: older.current.provider, standIn: useQuotes.getState().standIn !== null, missed, seconds })
+    const askLater = (ms: number) => {
+      clearTimeout(askTimer)
+      if (wants()) askTimer = setTimeout(askAlpaca, ms)
+    }
+    const askAlpaca = () => {
+      if (!wants()) return
+      const { gen } = older.current
+      const again = () => {
+        askLater(askWait)
+        askWait = Math.min(askWait * 2, 300_000)
+      }
+      // Yahoo may answer here too: then Alpaca is still down, while an error is one to show (a rejected key).
+      fetchCandles(symbol, timeframe, finnhubKey, extended, undefined, undefined, true)
+        .then((page) => {
+          if (!active || gen !== older.current.gen) return
+          if (page.candles.length && pageUse(older.current.provider, page.provider, { stale: false, whole: true }) === 'swap') return swap(page)
+          recovered()
+          again()
+        })
+        .catch((e: Error) => {
+          if (!active || gen !== older.current.gen) return
+          failed = true
+          setStatus(ipcError(e))
+          again()
+        })
+    }
+    /** All candles go. A new `gen`: older sections and pages still on their way belong to the ones that go now. */
+    const replaced = () => {
+      Object.assign(older.current, { gen: older.current.gen + 1, ready: false, busy: false, done: !!months, retryAt: 0 })
+      hint(null)
+    }
+    /** All candles replaced by another source's, the view kept as far as they reach. */
+    const swap = (d: CandleData) => {
+      const view = api.chart.timeScale().getVisibleLogicalRange()
+      const shift = d.candles.length - dataRef.current.length
+      replaced()
+      settled = true
+      clearTimeout(retry)
+      clearTimeout(refillRetry)
+      refillWait = 5_000
+      gapFrom = undefined
+      missed = failed = false
+      askWait = 15_000
+      paged(d.candles)
+      show(d)
+      // Counted from the newest bar, as the two sources reach back differently.
+      if (view && view.to + shift > 0) api.chart.timeScale().setVisibleLogicalRange({ from: view.from + shift, to: view.to + shift })
+    }
+    const offStandIn = useQuotes.subscribe((s, prev) => {
+      if (s.standIn === prev.standIn) return
+      if (s.standIn) {
+        missed ||= older.current.provider === 'alpaca'
+        // No asking for now, so nothing else would take an earlier try's error off.
+        recovered()
+      } else {
+        askWait = 15_000
+        askLater(0)
+        // A chart that kept Alpaca's candles has a gap now.
+        if (older.current.provider === 'alpaca') refill()
+      }
+    })
     // A sleeping PC runs no timers: a tick far later than planned means it woke up.
     let tickAt = Date.now()
     const wake = setInterval(() => {
       if (Date.now() - tickAt > 90_000) refill()
-      else seen = lastTime()
+      else if (isCrypto(symbol)) seen = lastTime()
+      else if (pageDue(lastTime(), pageEnd, askedAt, Date.now(), seconds)) {
+        askedAt = Date.now()
+        refill()
+      }
       tickAt = Date.now()
     }, 30_000)
 
@@ -773,7 +894,8 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
           const zone = months || seconds === 86400 ? barZone(arr.map((c) => c.time), timezoneRef.current) : timezoneRef.current
           // With extended hours shown, pre-market and after-hours prices move the chart too.
           const tick = extended && q.ext && q.ext.time >= q.time ? q.ext : q
-          push(mergeTick(arr[arr.length - 1], tick.price, tick.time, seconds, months, zone))
+          const time = tick === q && intraday && route === 'alpaca' ? tickTime(symbol, timezoneRef.current, q.time) : tick.time
+          push(mergeTick(arr[arr.length - 1], tick.price, time, seconds, months, zone))
         })
     return () => {
       active = false
@@ -781,8 +903,10 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
       fcRun.current++
       clearTimeout(retry)
       clearTimeout(refillRetry)
+      clearTimeout(askTimer)
       clearTimeout(soon)
       clearInterval(wake)
+      offStandIn()
       stop()
     }
   }, [api, symbol, timeframe, finnhubKey, extended, stockSource, yahooExtra, replayOn])
@@ -1154,16 +1278,20 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
       if (IS_MOBILE) {
         const pc = usePcStatus.getState().state
         const title = t('KI-Prognose')
+        const run = fcRun.current
         if (pc === 'none') {
           if (await ask(t(PC_NONE), t('Jetzt koppeln'), { title })) window.dispatchEvent(new Event('kandleos:pair'))
           return
         }
         if (pc !== 'online') return tell(t(PC_OFF), { title })
-        if (
-          !(await window.api.modelReady()) &&
-          !(await ask(t('Das Prognosemodell fehlt am PC. Jetzt am PC laden (ca. 480 MB)?'), t('Laden'), { title }))
-        )
-          return
+        const ready = await window.api.modelReady()
+        // Another symbol or candle size meanwhile: this closure would forecast the new bars under the old name.
+        if (run !== fcRun.current) return
+        if (!ready) {
+          // No answer also reads as "not ready"; the call has set the status then.
+          if (usePcStatus.getState().state !== 'online') return tell(t(PC_OFF), { title })
+          if (!(await ask(t('Das Prognosemodell fehlt am PC. Jetzt am PC laden (ca. 480 MB)?'), t('Laden'), { title })) || run !== fcRun.current) return
+        }
       }
       return void runForecast()
     }
@@ -1326,15 +1454,18 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
     } catch (e) {
       const error = ipcError(e)
       // A failed refresh keeps the forecast already shown.
-      if (run === fcRun.current && !quiet) setFc({ state: 'error', error })
+      if (run !== fcRun.current) return
+      if (!quiet) setFc({ state: 'error', error })
+      // Its check was dropped when this run began, so it no longer runs.
+      else setFc((f) => (f.result?.check === 'pending' ? { ...f, result: { ...f.result, check: null, checkTotal: undefined } } : f))
     } finally {
       stop()
     }
   }
 
-  // Changed forecast length or backtest depth: recompute a shown forecast.
+  // Changed forecast length or backtest depth: recompute a shown forecast, or start the running one again.
   useEffect(() => {
-    if (fc.state === 'shown') void runForecast()
+    if (fc.state === 'shown' || fc.state === 'loading') void runForecast()
   }, [forecastRun.horizon, forecastRun.backtestRuns, forecastRun.calibrate])
 
   // Automatic refresh: a new candle has begun, so the shown forecast is recomputed over the new history.
@@ -1500,12 +1631,11 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
   const listKey = useStore(drawingsKey)
   const lineAlarmList = useStore((s) => s.alarms)
   const drawingLists = useStore((s) => s.drawings)
-  const quoteTime = useQuotes((s) => s.quotes[symbol]?.time)
   // Only a horizontal line's value is fixed, so only it keeps a tag on the price axis; a sloped line shows its clock
   // on the line itself (DrawingOverlay).
   const lineTags = replayOn ? [] : lineAlarmList.flatMap((a) => {
     if (a.line?.key !== listKey || !isArmed(a) || drawingOf(a, drawingLists)?.type !== 'hline') return []
-    const price = lineNow(a, drawingLists, alarmClock(quoteTime))
+    const price = lineNow(a, drawingLists, alarmClock(quote))
     return price === null ? [] : [{ price, color: ALARM, ink: THEME.bg, label: '⏰' }]
   })
   useEffect(() => {
@@ -1729,17 +1859,22 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
           'Statistische Prognose der nächsten {n} Kerzen mit Chronos-2, lokal berechnet: Median (gestrichelt) mit Fächer aus 50/80/90 %-Bereichen, Werte beim Überfahren, dazu ein Rückblick auf die Treffsicherheit. Keine Anlageberatung.',
           { n: forecastSteps(timeframe, data.length, maxSteps) }
         ) + (fc.state === 'idle' ? ' ' + t('Beim ersten Mal wird das Modell geladen (ca. 480 MB).') : '')
+  const openAnalysis = () => {
+    if (replayOn) return notice(t('Im Replay nicht verfügbar'))
+    setQualityOpen(false)
+    setAiOpen(false)
+    setAgentsOpen(true)
+  }
+  const ki = kiButton(aiMode, fc.state, data.length < FORECAST_MIN_BARS)
+  const kiLabel = aiMode === 'analysis' ? t('KI-Analyse') : fcLabel
+  const kiDetail = aiMode === 'analysis' ? t('Öffnet das Analyse-Fenster. Die Analyse startet erst dort.') : fcDetail
   const settingsMenu = fcMenu && (
     <ForecastSettings
       symbol={symbol}
+      onForecastOff={fc.state === 'shown' ? () => void toggleForecast() : undefined}
       onSetup={() => setAgentsSetup(true)}
       onClose={() => setFcMenu(false)}
-      onOpenAnalysis={() => {
-        if (replayOn) return notice(t('Im Replay nicht verfügbar'))
-        setQualityOpen(false)
-        setAiOpen(false)
-        setAgentsOpen(true)
-      }}
+      onOpenAnalysis={openAnalysis}
     />
   )
   const summary = fc.result && (
@@ -1755,12 +1890,7 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
         setAiOpen(false)
         setQualityOpen(true)
       }}
-      onOpenAnalysis={() => {
-        if (replayOn) return notice(t('Im Replay nicht verfügbar'))
-        setQualityOpen(false)
-        setAiOpen(false)
-        setAgentsOpen(true)
-      }}
+      onOpenAnalysis={openAnalysis}
     />
   )
   return (
@@ -1898,36 +2028,47 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
           {summary}
           <div className="snap-hide relative flex">
             <button
-              onClick={toggleForecast}
-              aria-label={fcLabel}
-              disabled={fc.state === 'loading' || data.length < FORECAST_MIN_BARS}
-              data-hint={fcLabel}
-              data-hint-detail={fcDetail}
-              aria-description={fcDetail}
-              className={`inline-flex items-center gap-1.5 rounded-l-lg px-3 py-1.5 text-sm font-semibold transition disabled:opacity-40 ${
-                fc.state === 'shown'
+              onClick={() => (ki.tap === 'analysis' ? openAnalysis() : void toggleForecast())}
+              aria-label={kiLabel}
+              disabled={ki.tap === null}
+              data-hint={kiLabel}
+              data-hint-detail={kiDetail}
+              aria-description={kiDetail}
+              // Both labels share one grid cell: the button keeps its width while they roll past each other.
+              className={`grid overflow-hidden rounded-l-lg px-3 py-1.5 text-sm font-semibold transition disabled:opacity-40 ${
+                ki.shown
                   ? 'bg-panel/90 text-slate-200 ring-1 ring-accent/60 backdrop-blur hover:bg-line'
                   : 'bg-brand text-white shadow-glow enabled:hover:brightness-110'
-              } ${fc.state === 'loading' ? 'animate-pulse disabled:cursor-wait disabled:opacity-90' : 'disabled:cursor-not-allowed'} ${pcOff && fc.state !== 'shown' ? 'opacity-40 grayscale' : ''}`}
+              } ${ki.loading ? 'animate-pulse disabled:cursor-wait disabled:opacity-90' : 'disabled:cursor-not-allowed'}`}
             >
-              {fc.state === 'shown' ? <X size={15} /> : <Sparkles size={15} className="text-amber-200" />}
-              {fcLabel}
+              <span aria-hidden={aiMode !== 'forecast'} className={`${KI_ROLL} ${aiMode === 'forecast' ? '' : '-translate-y-[180%] opacity-0'}`}>
+                {fc.state === 'shown' ? <X size={15} /> : <Sparkles size={15} className="text-amber-200" />}
+                {fcLabel}
+              </span>
+              <span aria-hidden={aiMode !== 'analysis'} className={`${KI_ROLL} ${aiMode === 'analysis' ? '' : 'translate-y-[180%] opacity-0'}`}>
+                <BrainCircuit size={15} />
+                {t('KI-Analyse')}
+              </span>
             </button>
             <button
-              onClick={() => setFcMenu((o) => !o)}
+              onClick={() => {
+                // The shortcut overview would close together with the menu on Esc.
+                setHelp(false)
+                setFcMenu((o) => !o)
+              }}
               aria-expanded={fcMenu}
               aria-haspopup="dialog"
-              data-hint={t('Prognose-Anzeige einstellen')}
-              data-hint-detail={t('Prognose-Anzeige: Linie oder Kerzen, Bereiche, Rückblick – und die umfassende Analyse mit TradingAgents')}
-              aria-description={t('Prognose-Anzeige: Linie oder Kerzen, Bereiche, Rückblick – und die umfassende Analyse mit TradingAgents')}
-              aria-label={t('Prognose-Anzeige einstellen')}
-              className={`rounded-r-lg border-l border-white/20 px-2 transition ${
-                fc.state === 'shown'
+              data-hint={t('KI-Funktion wählen')}
+              data-hint-detail={t('KI-Prognose oder KI-Analyse für diesen Knopf, dazu die Einstellungen der Prognose')}
+              aria-description={t('KI-Prognose oder KI-Analyse für diesen Knopf, dazu die Einstellungen der Prognose')}
+              aria-label={t('KI-Funktion wählen')}
+              className={`rounded-r-lg border-l border-white/20 px-3.5 transition ${
+                ki.shown
                   ? 'bg-panel/90 text-slate-200 ring-1 ring-accent/60 backdrop-blur hover:bg-line'
                   : 'bg-brand text-white shadow-glow hover:brightness-110'
               }`}
             >
-              <SlidersHorizontal size={15} />
+              <ChevronDown size={18} className={`transition-transform motion-reduce:transition-none ${fcMenu ? 'rotate-180' : ''}`} />
             </button>
             {settingsMenu}
           </div>
@@ -1938,11 +2079,11 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
           kiSlot &&
           createPortal(
             <MobileKiButton
-              state={fc.state}
+              ki={ki}
               pct={fc.pct}
-              disabled={data.length < FORECAST_MIN_BARS}
               pcOff={pcOff}
               onToggle={() => void toggleForecast()}
+              onAnalysis={openAnalysis}
               onSettings={() => setFcMenu(true)}
               settings={settingsMenu}
             />,
@@ -2004,6 +2145,11 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
         {olderHint && !status && (
           <div className="snap-hide pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 rounded-md border border-line bg-panel/80 px-2 py-1 text-xs text-muted backdrop-blur">
             {t(OLDER_HINT[olderHint])}
+          </div>
+        )}
+        {yahooCandles && !replayOn && !status && !olderHint && (
+          <div className="snap-hide pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 rounded-md border border-line bg-panel/80 px-2 py-1 text-xs text-muted backdrop-blur">
+            {t('Kerzen vorübergehend von Yahoo Finance')}
           </div>
         )}
         <AgentsPanel

@@ -1,4 +1,4 @@
-// A saved TradingAgents analysis from outside this device: a backup file (main/backupFormat.ts) or, on the phone,
+// A saved TradingAgents analysis from outside this device: a backup file (backup.ts) or, on the phone,
 // the paired PC (mobile/api.ts). Rebuilt from known fields only, so nothing broken gets stored or shown.
 import type { SavedAnalysis } from '../main/agents'
 import { parseStructured, PROVIDERS, type ProviderId } from './agents.ts'

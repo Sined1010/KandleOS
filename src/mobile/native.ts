@@ -1,4 +1,5 @@
 import { registerPlugin, WebPlugin } from '@capacitor/core'
+import { Directory, Encoding, Filesystem } from '@capacitor/filesystem'
 import type { NativeTrigger } from '../shared/alarms'
 import type { Knot } from '../shared/lineAlarm'
 import type { AlarmSource } from './alarmPlan'
@@ -24,6 +25,11 @@ export interface KandleNativePlugin {
   clearClipboard(): Promise<void>
   /** What the screen shows in this rectangle (CSS px) as a PNG in the app's cache, for sharing (share.ts). */
   snapshot(o: { x: number; y: number; width: number; height: number; dpr: number }): Promise<{ uri: string }>
+  /**
+   * Android's "Save as": copies the file `cache` (a plain name in the app's cache) to the place the user picks, offered
+   * as `name`. Never pass the text itself (backupFiles.ts).
+   */
+  saveFile(o: { cache: string; name: string; type?: 'text/plain' }): Promise<{ saved: boolean }>
   /** Whether this is the debug APK (BuildConfig.DEBUG); the phone's own analysis is allowed only there (ownGate.ts). */
   buildInfo(): Promise<{ debug: boolean }>
   /** Keeps the screen on during a cloud call: with the screen off the app has no internet and the call would die. */
@@ -84,6 +90,15 @@ class KandleNativeWeb extends WebPlugin implements KandleNativePlugin {
     return { debug: import.meta.env.DEV }
   }
   async keepScreenOn() {}
+  async saveFile({ cache, name, type }: { cache: string; name: string; type?: 'text/plain' }) {
+    const { data } = await Filesystem.readFile({ path: cache, directory: Directory.Cache, encoding: Encoding.UTF8 })
+    const a = document.createElement('a')
+    a.href = URL.createObjectURL(new Blob([data], { type: type ?? 'application/json' }))
+    a.download = name
+    a.click()
+    setTimeout(() => URL.revokeObjectURL(a.href), 10_000)
+    return { saved: true }
+  }
   async snapshot(): Promise<{ uri: string }> {
     throw new Error('no screen picture in the browser')
   }

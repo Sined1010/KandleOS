@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { aggregate, aggregateMonths, fillGap, logicalToTime, mergeTick, snapLast, timeToLogical } from './candles.ts'
+import { aggregate, aggregateMonths, fillGap, logicalToTime, mergeTick, openFrom, pageDue, snapLast, timeToLogical } from './candles.ts'
 
 test('timeToLogical / logicalToTime round-trip inside, between and beyond bars', () => {
   const times = [100, 160, 400, 460] // gap between 160 and 400
@@ -161,4 +161,29 @@ test('fillGap keeps the bar before the gap when the page starts later (a gap lon
 test('fillGap takes the page close when no tick came since asking (the shared bar is the one from before the sleep)', () => {
   const out = fillGap([bar(0), bar(3600, 10)], [bar(3600, 20, 25, 5)], 0, false)!
   assert.deepEqual(out.at(-1), { time: 3600, open: 1, high: 25, low: 5, close: 20, volume: 1 })
+})
+
+test('pageDue: a stock chart asks every five minutes while bars come or its last bar can still grow', () => {
+  const min = 60
+  const t = (m: number) => 1_000_000 + m * min
+  const due = (last: number | undefined, pageEnd: number | undefined, asked: number, now: number, seconds = 300) => pageDue(last, pageEnd, asked * 1000, now * 1000, seconds)
+  // The page is complete (asked long after its last bar): only a newer bar is a reason.
+  assert.equal(due(t(100), t(0), t(90), t(101)), true)
+  assert.equal(due(t(100), t(0), t(97), t(101)), false)
+  assert.equal(due(t(0), t(0), t(60), t(600)), false)
+  // After the close no new bar comes, but full-market data is 15 minutes late: ask until the last bar is whole, then stop.
+  assert.equal(due(t(0), t(0), t(4), t(10)), true)
+  assert.equal(due(t(0), t(0), t(20), t(25)), true)
+  assert.equal(due(t(0), t(0), t(25), t(30)), false)
+  assert.equal(due(t(0), undefined, t(0), t(10)), false) // the first page is still on its way
+  assert.equal(due(undefined, t(0), t(0), t(10)), false)
+})
+
+test('openFrom: the next page replaces every bar that lacked its late volume, in every bar size', () => {
+  for (const seconds of [60, 300, 900, 1800, 3600, 7200, 14400])
+    for (let now = 10 * seconds; now < 12 * seconds; now += 30) {
+      const pageEnd = Math.floor(now / seconds) * seconds
+      for (let bar = pageEnd - 5 * seconds; bar <= pageEnd; bar += seconds)
+        if (bar + seconds > now - 15 * 60) assert.ok(bar >= openFrom(pageEnd, seconds), `${seconds} s, bar ${bar}, now ${now}`)
+    }
 })

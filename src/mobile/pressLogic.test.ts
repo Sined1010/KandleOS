@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { createBackdrop, createPress } from './pressLogic.ts'
+import { createBackdrop, createPress, swallowClick } from './pressLogic.ts'
 
 /** A press with a manual clock: `later()` runs the pending long-press timer. */
 function setup() {
@@ -138,4 +138,30 @@ test('a backdrop ignores the click of the tap that opened it, but closes on a pr
   // A press inside the dialog that ends on the backdrop does not close it either.
   backdrop.down(false)
   assert.equal(backdrop.click(true), false)
+})
+
+/** A click as the document sees it first; true when it was kept from its target. */
+const swallowed = (doc: EventTarget, detail: number) => {
+  const e = new CustomEvent('click', { detail, cancelable: true })
+  doc.dispatchEvent(e)
+  return e.defaultPrevented && e.cancelBubble
+}
+
+test('the click on lifting the finger after a long press hits nothing the press opened', () => {
+  const doc = new EventTarget()
+  swallowClick(doc)
+  assert.equal(swallowed(doc, 1), true)
+})
+
+test('a long press without a click after it does not cost the next tap', () => {
+  const doc = new EventTarget()
+  swallowClick(doc)
+  doc.dispatchEvent(new Event('pointerdown'))
+  assert.equal(swallowed(doc, 1), false)
+})
+
+test('keyboard and TalkBack clicks pass after a long press', () => {
+  const doc = new EventTarget()
+  swallowClick(doc)
+  assert.equal(swallowed(doc, 0), false)
 })

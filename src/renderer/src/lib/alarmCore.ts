@@ -17,6 +17,8 @@ export interface AlarmDeps {
   notify(a: Alarm, note?: AlarmNote): Promise<void>
   /** Phone: take over what the background check already reported, before reporting it again. */
   collect(): Promise<void>
+  /** How long the source's newest bars may still change (seconds): the next check starts that far back. */
+  lag?(a: Alarm): number
   /** Line alarms only: where the line runs (lib/lineAlarms.ts); `until` = the drawing's alarm end. */
   knotsFor?(a: Alarm, now: number): { knots: Knot[]; until?: number } | 'missing'
 }
@@ -64,8 +66,8 @@ export function createAlarmWatch(deps: AlarmDeps) {
   }
 
   /** Where the next check starts, and a run-out end, after bars up to the newest one without a hit. */
-  const checked = (table: { until?: number }, candles: { time: number }[]) => {
-    const last = candles[candles.length - 1].time
+  const checked = (a: Alarm, table: { until?: number }, candles: { time: number }[]) => {
+    const last = candles[candles.length - 1].time - (deps.lag?.(a) ?? 0)
     // Past the line's end without a touch: run out, quietly. The end of a year-ahead table is no end.
     const ran = table.until !== undefined && last > table.until ? table.until : undefined
     return (x: Alarm): Alarm => ({ ...x, checkedUntil: checkedAfter(x, last), ...(ran !== undefined && { expiredAt: ran }) })
@@ -102,7 +104,7 @@ export function createAlarmWatch(deps: AlarmDeps) {
       return fire(w, r.hit!, seen, note)
     }
     if (!candles.length) return
-    const next = checked(table, candles)
+    const next = checked(fresh, table, candles)
     const entryAt = earliest([mine.entryAt, theirs.entryAt])
     deps.update((list) => list.map((x) => (x.id === fresh.id || x.id === other?.id ? next(withEntry(x, entryAt)) : x)))
   }
@@ -132,7 +134,7 @@ export function createAlarmWatch(deps: AlarmDeps) {
             a.symbol === symbol &&
             isArmed(a) &&
             // Without a price source no catch-up moves checkedUntil on: there the gap rule would lock it for good.
-            !(a.box && ((a.box.wait && a.box.entryAt === undefined) || (deps.checkable(a) && time - (a.checkedUntil ?? a.createdAt) > BOX_TICK_GAP)))
+            !(a.box && ((a.box.wait && a.box.entryAt === undefined) || (deps.checkable(a) && time - (a.checkedUntil ?? a.createdAt) > BOX_TICK_GAP + (deps.lag?.(a) ?? 0))))
         )
       await Promise.all(
         due.map((a) => {
@@ -176,7 +178,7 @@ export function createAlarmWatch(deps: AlarmDeps) {
           if (h) await fire(fresh, h)
           else if (candles.length) {
             // The newest bar may still move, so it is looked at again next time.
-            const next = checked(table, candles)
+            const next = checked(fresh, table, candles)
             deps.update((list) => list.map((x) => (x.id === a.id ? next(x) : x)))
           }
         } catch {

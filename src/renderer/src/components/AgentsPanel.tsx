@@ -53,7 +53,7 @@ const errorText = (e: unknown) => {
 
 ${message}` : message
 }
-export const PC_SETUP = msg('Einrichten geht nur am PC: Prognose-Menü → Reiter „Analyse“ → Einrichten.')
+export const PC_SETUP = msg('Einrichten geht nur am PC: Pfeil am KI-Knopf → Reiter „KI-Analyse“ → Einrichten.')
 const RUN_TITLE = {
   own: msg('Analyse von {symbol} läuft · {time}'),
   pc: msg('Am PC gestartet: Analyse von {symbol} läuft · {time}'),
@@ -225,7 +225,11 @@ export default function AgentsPanel({ open, setupOpen, symbol, price, onClose, o
   }, [open, own, pcOff])
   // Read again when a run ends, so its result shows up even if this panel was rebuilt meanwhile.
   const idle = !running
-  useEffect(() => setShownId(null), [symbol])
+  useEffect(() => {
+    setShownId(null)
+    // Another value's analysis must never stand under this name.
+    setSaved([])
+  }, [symbol])
   useEffect(() => {
     let live = true
     window.api.agents.results(symbol).then((list) => live && setSaved(list))

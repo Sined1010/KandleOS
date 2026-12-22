@@ -26,9 +26,13 @@ export function showWindow(): void {
   w.focus()
 }
 
-export function notify(title: unknown, body: unknown): void {
+/**
+ * `silent`: without the system's own sound (price alarms ring themselves, services/alarmWatch.ts). Windows only:
+ * on Linux Electron 44 does not pass it on, there the desktop decides.
+ */
+export function notify(title: unknown, body: unknown, silent?: unknown): void {
   if (typeof title === 'string' && Notification.isSupported())
-    new Notification({ title: title.slice(0, 120), body: typeof body === 'string' ? body.slice(0, 300) : '', icon }).show()
+    new Notification({ title: title.slice(0, 120), body: typeof body === 'string' ? body.slice(0, 300) : '', icon, silent: silent === true }).show()
 }
 
 /** Asks first while an analysis runs, since quitting stops it. */
@@ -47,10 +51,13 @@ async function quit(): Promise<void> {
   app.quit()
 }
 
-/** Tray icon while phone access is on (call after every switch). */
+/** Tray icon while phone access is on (call after every switch, and when the window reports its language). */
 export function syncTray(): void {
-  if (linkEnabled() && !tray && !noTray) {
-    tray = new Tray(icon)
+  if (linkEnabled() && !noTray) {
+    if (!tray) {
+      tray = new Tray(icon)
+      tray.on('click', showWindow)
+    }
     tray.setContextMenu(
       Menu.buildFromTemplate([
         { label: t('Öffnen'), click: showWindow },
@@ -66,8 +73,7 @@ export function syncTray(): void {
         { label: t('Beenden'), click: () => void quit() }
       ])
     )
-    tray.on('click', showWindow)
-  } else if (!linkEnabled() && tray) {
+  } else if (tray) {
     tray.destroy()
     tray = null
   }

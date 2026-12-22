@@ -11,6 +11,7 @@ import {
 import { drawingsKey, reloadDrawings, withoutAlarmEnds, type SavedChart } from '../lib/charts'
 import { rangeById, type RangeId } from '../lib/ranges'
 import { moveSymbolTo, type WatchSort } from '../lib/watchlist'
+import { applyList, type ListSection } from '../../../shared/tvList'
 import { LMSTUDIO_URL, LOCAL_CONTEXT, OLLAMA_URL, type AnalystId, type ProviderId } from '../../../shared/agents'
 import { t, type Lang } from '../../../shared/i18n'
 import { alarmClock, checkAlarm, dropAlarmsOf, dropAlarmsOfTab, isArmed, mergeTriggered, newLineAlarm, nextRound, restartLine, seenFired, seenOnLoad, type Alarm, type NativeTrigger } from '../../../shared/alarms'
@@ -26,6 +27,7 @@ import { addForecast, patchForecast, revealForecasts, settleAtEnd, type Forecast
 import { cleanIndicators, emptySync, MAX_TABS, type SyncState } from '../../../shared/sync'
 import { STORE_VERSION, storeShapeOk } from '../../../shared/storeShape'
 import { checkPhoneAi, PERSISTED, persistedOnly } from './persisted'
+import { aiModeOf, type AiMode } from '../lib/kiButton'
 import type { CloudProvider } from '../../../mobile/aiRoute'
 import type { FeedStatus } from '../services/marketData'
 import { DEFAULT_INDICATORS } from '../lib/indicatorDefaults'
@@ -169,6 +171,9 @@ interface State extends PositionPrefs {
   /** Intraday stock charts include pre-market and after-hours candles. */
   extendedHours: boolean
   toggleExtendedHours: () => void
+  /** What the KI button stands for (lib/kiButton.ts). Per device, not synced. */
+  aiMode: AiMode
+  setAiMode: (mode: AiMode) => void
   forecastView: ForecastView
   setForecastView: (patch: Partial<ForecastView>) => void
   forecastRun: ForecastRun
@@ -183,7 +188,11 @@ interface State extends PositionPrefs {
   setLanguage: (lang: Lang) => void
   /** An empty name removes it, so the automatic name is looked up again. */
   setName: (symbol: string, name: string) => void
+  /** Names looked up; one the user typed meanwhile wins. */
+  addNames: (found: Record<string, string>) => void
   addFolder: (name: string) => string
+  /** Adds the values of a text list (shared/tvList.ts) to the folders named there; nothing is removed or moved. */
+  importWatchlist: (sections: ListSection[]) => void
   renameFolder: (id: string, name: string) => void
   removeFolder: (id: string) => void
   toggleFolder: (id: string) => void
@@ -294,6 +303,8 @@ interface State extends PositionPrefs {
   sync: SyncState
   /** Phone: check alarms every 15 s with a permanent notification instead of every 15 min. */
   instantAlarms: boolean
+  /** PC: a price alarm rings (services/alarmWatch.ts); off = its notification is silent too. Per device. */
+  alarmSound: boolean
   /** Drawing magnet (lib/magnet.ts): points near a bar's open/high/low/close snap onto it. Per device. */
   magnet: boolean
   /** PC drawing bar shows tool names (lib/toolGroups.ts). Per device. */
@@ -429,7 +440,7 @@ function stepDrawing(dir: Dir): 'done' | 'empty' | 'gone' {
   const key = historyKey(s)
   const practice = replayOf(s)
   const q = useQuotes.getState().quotes[s.symbol]
-  const now = alarmClock(q?.time)
+  const now = alarmClock(q)
   const r = practice
     ? // Practice drawings carry no alarms: their steps run on the practice list alone.
       runStep({ drawings: { [key]: practice.drawings }, alarms: [], history: s.history }, key, dir, 0, () => null)
@@ -581,6 +592,8 @@ export const useStore = create<State>()(
         }),
       extendedHours: false,
       toggleExtendedHours: () => set((s) => ({ extendedHours: !s.extendedHours, ...dropForecasts(s.replay, Object.keys(s.replay), sameBars) })),
+      aiMode: 'forecast',
+      setAiMode: (aiMode) => set({ aiMode }),
       forecastView: { style: 'candles', band50: true, band80: true, band90: true, hover: true },
       setForecastView: (patch) => set((s) => ({ forecastView: { ...s.forecastView, ...patch } })),
       forecastRun: { horizon: 'auto', backtestRuns: 30, calibrate: false, autoUpdate: false, archive: true },
@@ -605,11 +618,13 @@ export const useStore = create<State>()(
           const { [symbol]: _, ...rest } = s.names
           return { names: name ? { ...rest, [symbol]: name } : rest }
         }),
+      addNames: (found) => set((s) => ({ names: { ...found, ...s.names } })),
       addFolder: (name) => {
         const f = folder(name, [])
         set((s) => ({ folders: [...s.folders, f] }))
         return f.id
       },
+      importWatchlist: (sections) => set((s) => ({ folders: applyList(s.folders, sections, folder) })),
       renameFolder: (id, name) => set((s) => mapFolder(s, id, (f) => ({ ...f, name }))),
       removeFolder: (id) => set((s) => keepPins(s.pinned, s.folders.filter((f) => f.id !== id))),
       toggleFolder: (id) => set((s) => mapFolder(s, id, (f) => ({ ...f, collapsed: !f.collapsed }))),
@@ -637,7 +652,7 @@ export const useStore = create<State>()(
           if (!('drawings' in next) || !old || !lineMoved(old, d) || !s.alarms.some((a) => a.line?.key === key && a.line.drawing === d.id))
             return recorded(s, next)
           const q = useQuotes.getState().quotes[s.symbol]
-          const now = alarmClock(q?.time)
+          const now = alarmClock(q)
           // A line the edit took away (a ray turned to the left) takes its alarm with it.
           const alarms = s.alarms
             .filter((a) => a.line?.key !== key || a.line.drawing !== d.id || lineParts(d).includes(a.line.part))
@@ -820,6 +835,7 @@ export const useStore = create<State>()(
       alarms: [],
       sync: emptySync(),
       instantAlarms: false,
+      alarmSound: true,
       magnet: true,
       toolbarWide: false,
       toolbarAuto: false,
@@ -988,6 +1004,7 @@ export const useStore = create<State>()(
           ...current,
           ...p,
           indicators: cleanIndicators(current.indicators, p.indicators),
+          aiMode: aiModeOf(p.aiMode),
           forecastView: { ...current.forecastView, ...view },
           // The backtest used to be a display switch of its own; switched off, it now means depth 0.
           forecastRun: { ...current.forecastRun, ...(backtest === false && { backtestRuns: 0 as const }), ...p.forecastRun },
@@ -1029,15 +1046,22 @@ export const useStore = create<State>()(
 
 /** Live quotes change several times per second, so they live outside the persisted store. */
 /** stockError: why the stock source (Alpaca) sent no prices on the last poll, else null. */
-export const useQuotes = create<{ quotes: Record<string, Quote>; feed: FeedStatus; stockError: string | null }>(() => ({
+/** standIn: why Yahoo stands in for Alpaca (data/standIn.ts), null while it does not. */
+export const useQuotes = create<{ quotes: Record<string, Quote>; feed: FeedStatus; stockError: string | null; standIn: string | null }>(() => ({
   quotes: {},
   feed: { state: 'off' },
-  stockError: null
+  stockError: null,
+  standIn: null
 }))
 export const setStockError = (stockError: string | null): void => useQuotes.setState({ stockError })
+export const setStandIn = (standIn: string | null): void => useQuotes.setState({ standIn })
+export const dropQuote = (symbol: string): void => useQuotes.setState((s) => ({ quotes: Object.fromEntries(Object.entries(s.quotes).filter(([k]) => k !== symbol)) }))
 export const setFeedStatus = (feed: FeedStatus): void => useQuotes.setState({ feed })
 // Finnhub ticks name no exchange; keep the time zone an earlier Yahoo quote reported.
-export const setQuote = (symbol: string, q: Quote): void =>
-  useQuotes.setState((s) => ({
-    quotes: { ...s.quotes, [symbol]: { ...q, timezone: q.timezone ?? s.quotes[symbol]?.timezone } }
-  }))
+// All of an answer in one step: each step copies the prices and asks every row, which adds up in a long list.
+export const setQuotes = (quotes: Record<string, Quote>): void =>
+  useQuotes.setState((s) => {
+    const next = { ...s.quotes }
+    for (const [symbol, q] of Object.entries(quotes)) next[symbol] = { ...q, timezone: q.timezone ?? next[symbol]?.timezone }
+    return { quotes: next }
+  })

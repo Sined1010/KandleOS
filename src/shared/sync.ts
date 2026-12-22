@@ -5,6 +5,7 @@
 import { checkAlarm, type Alarm } from './alarms.ts'
 import { settlePairs } from './boxAlarm.ts'
 import { checkDrawing } from './drawings.ts'
+import { lineMoved } from './lineAlarm.ts'
 import { isObj, TIMEFRAMES, type Timeframe } from './types.ts'
 import type { ChartTab, Drawing, Folder, Indicators } from '../renderer/src/store/useStore.ts'
 import type { SavedChart } from '../renderer/src/lib/charts.ts'
@@ -136,6 +137,16 @@ export function mergeUnits(base: Units, mine: Units, theirs: Units, stampsMine: 
     }
     if (v !== undefined) out[k] = v
   }
+  // With the line in different places its alarm goes with the line that won: armed for the other place it would ring at
+  // once or miss the line.
+  for (const k of Object.keys(out)) {
+    if (!k.startsWith('alarm:') || mine[k] === theirs[k] || mine[k] === undefined || theirs[k] === undefined) continue
+    const line = parse<Partial<Alarm> | null>(mine[k], null)?.line
+    if (!isObj(line)) continue
+    const d = `drawing:${line.key}:${line.drawing}`
+    const [a, b, won] = [mine[d], theirs[d], out[d]].map((u) => checkDrawing(parse<unknown>(u, null)))
+    if (a && b && won && lineMoved(a, b)) out[k] = lineMoved(a, won) ? theirs[k] : mine[k]
+  }
   return normalize(out, [mine, theirs, base])
 }
 
@@ -204,7 +215,7 @@ function normalize(out: Units, sources: Units[]): Units {
 export const norm = (s: string): string => s.trim().toLocaleLowerCase()
 // The start folders carry the language of the install (an older PC has "Krypto", a new phone "Crypto"): one folder.
 const SAME_FOLDER: Record<string, string> = { krypto: 'crypto', aktien: 'stocks' }
-const folderName = (s: string) => SAME_FOLDER[norm(s)] ?? norm(s)
+export const folderName = (s: string) => SAME_FOLDER[norm(s)] ?? norm(s)
 
 // The id follows from tab and symbol, so a retried first sync recognizes the chart it already made.
 const chartFromTab = (s: SyncSlice, tab: ChartTab, drawings: Drawing[], name: string): SavedChart => ({
@@ -216,6 +227,22 @@ const chartFromTab = (s: SyncSlice, tab: ChartTab, drawings: Drawing[], name: st
   indicators: s.indicators,
   savedAt: Date.now()
 })
+
+/**
+ * Adds a chart under its id, or under a numbered one when that id holds other drawings (same tab, paired again).
+ * False when a chart with this id already has every drawing, as after a retried first sync.
+ */
+function addChart(charts: SavedChart[], c: SavedChart): boolean {
+  let id = c.id
+  for (let n = 2; ; n++) {
+    const have = charts.find((p) => p.id === id)?.drawings.map(stable)
+    if (!have) break
+    if (c.drawings.every((d) => have.includes(stable(d)))) return false
+    id = `${c.id}-${n}`
+  }
+  charts.push({ ...c, id })
+  return true
+}
 
 /** Drawings of a tab, over all symbols it showed (keys "<tabId>:<symbol>"). */
 const drawingsOf = (s: SyncSlice, tabId: string) => Object.entries(s.drawings).filter(([k]) => k.startsWith(`${tabId}:`))
@@ -239,17 +266,18 @@ export function firstMerge(pc: SyncSlice, phone: SyncSlice, tabLabel: string, cl
   }
   const charts = [...pc.charts]
   for (const c of phone.charts) {
-    if (charts.some((p) => p.id === c.id)) continue
     const taken = charts.some((p) => p.symbol === c.symbol && norm(p.name) === norm(c.name))
-    charts.push(taken ? { ...c, name: c.name + clash } : c)
+    addChart(charts, taken ? { ...c, name: c.name + clash } : c)
   }
   let savedTabs = 0
   for (const tab of phone.tabs) {
+    // Synced before, tabs carry the same id on both sides: what the PC's tab shows too needs no copy.
+    const pcTab = pc.tabs.some((p) => p.id === tab.id)
     for (const [key, list] of drawingsOf(phone, tab.id)) {
+      const have = pcTab ? pc.drawings[key]?.map(stable) : undefined
+      if (have && list.every((d) => have.includes(stable(d)))) continue
       const c = chartFromTab(phone, { ...tab, symbol: key.slice(tab.id.length + 1) }, list, tabLabel)
-      if (!list.length || charts.some((p) => p.id === c.id)) continue
-      charts.push(c)
-      savedTabs++
+      if (list.length && addChart(charts, c)) savedTabs++
     }
   }
   return {
@@ -275,7 +303,7 @@ export function capTabs(s: SyncSlice, max: number, label: string): SyncSlice {
   for (const tab of s.tabs.slice(max))
     for (const [key, list] of drawingsOf(s, tab.id)) {
       const c = chartFromTab(s, { ...tab, symbol: key.slice(tab.id.length + 1) }, list, label)
-      if (list.length && !charts.some((p) => p.id === c.id)) charts.push(c)
+      if (list.length) addChart(charts, c)
       delete drawings[key]
     }
   return { ...s, tabs: s.tabs.slice(0, max), drawings, charts }
@@ -355,13 +383,17 @@ export function sliceOf(u: Units, keep: SyncSlice): SyncSlice {
 
 /**
  * Puts a sync result onto the store as it is now: only what changed between the units sent (`from`) and the result
- * (`to`) is applied, so anything done locally meanwhile stays (and goes along with the next sync).
+ * (`to`) is applied, so anything done locally meanwhile stays (and goes along with the next sync), also where the
+ * other side changed the same unit: the change here is the later one. Alarms go by their rounds, as in the merge.
  */
 export function applyUnits(current: SyncSlice, from: Units, to: Units): SyncSlice {
   const u = unitsOf(current)
   for (const k of new Set([...Object.keys(from), ...Object.keys(to)])) {
     if (from[k] === to[k]) continue
-    if (to[k] === undefined) delete u[k]
+    const mine = u[k]
+    if (mine !== undefined && mine !== from[k]) {
+      if (to[k] !== undefined && k.startsWith('alarm:')) u[k] = mergeAlarm(to[k], mine, to[k])
+    } else if (to[k] === undefined) delete u[k]
     else u[k] = to[k]
   }
   return sliceOf(normalize(u, [to, from]), current)
@@ -382,8 +414,27 @@ export interface SyncState {
 export interface Base {
   id: string
   units: Units
+  /**
+   * PC only: what the phone had in its last request on this base, where it differs from `units` (null: gone). If the
+   * phone names this base again, that answer got lost, and this is the newer common state: the PC has merged it.
+   */
+  sent?: { at: number; units: Record<UnitKey, string | null> }
+  /** A backup was imported here after this base (markImported): in the next sync what equals it counts as changed too. */
+  imported?: true
 }
 export const emptySync = (): SyncState => ({ stamps: {}, seen: {}, bases: {} })
+const importedBases = (bases: SyncState['bases']): SyncState['bases'] =>
+  Object.fromEntries(Object.entries(bases).map(([id, list]) => [id, Array.isArray(list) ? list.map((b) => ({ ...b, imported: true as const })) : list]))
+/**
+ * The device's sync memory for the store an import writes: everything counts as changed now, also an entry that is the
+ * same as at the last sync, or the other device's delete or change of it since would win over the import.
+ */
+export const markImported = (st: SyncState): SyncState => ({
+  ...st,
+  // No unit is empty: each one gets a new stamp when the page has loaded, and so does each one the import removed.
+  seen: Object.fromEntries(Object.keys(st.seen ?? {}).map((k) => [k, ''])),
+  bases: importedBases(st.bases ?? {})
+})
 /** Stamps of units that are gone: never compared again (a delete never beats a change), so they are dropped. */
 const stampsOf = (stamps: Stamps, units: Units): Stamps => Object.fromEntries(Object.entries(stamps).filter(([k]) => Object.hasOwn(units, k)))
 const KEEP_BASES = 3
@@ -431,7 +482,18 @@ export interface SyncRequest {
   phoneNow: number
   /** Id of the base the phone holds; null = never synced with this PC (first pairing or after a reinstall). */
   baseId: string | null
+  /** A backup was imported on the phone since that base. A PC before 1.2 ignores it. */
+  imported?: true
 }
+/** Phone: the request for one sync; `st` freshly stamped. */
+export const syncRequest = (units: Units, st: SyncState, pcId: string, now: number): SyncRequest => ({
+  format: SYNC_FORMAT,
+  units,
+  stamps: st.stamps,
+  phoneNow: now,
+  baseId: st.bases[pcId]?.[0]?.id ?? null,
+  ...(st.bases[pcId]?.[0]?.imported && { imported: true as const })
+})
 export interface SyncReply {
   /** SYNC_FORMAT of the PC. */
   format: number
@@ -452,7 +514,7 @@ const stampsOk = (v: unknown): v is Stamps =>
 export function checkSyncRequest(v: unknown): SyncRequest | null {
   if (!isObj(v) || !unitsOk(v.units) || !stampsOk(v.stamps) || typeof v.phoneNow !== 'number' || !Number.isFinite(v.phoneNow)) return null
   const baseId = typeof v.baseId === 'string' && v.baseId.length <= 100 ? v.baseId : null
-  return { format: formatOf(v), units: v.units, stamps: v.stamps, phoneNow: v.phoneNow, baseId }
+  return { format: formatOf(v), units: v.units, stamps: v.stamps, phoneNow: v.phoneNow, baseId, ...(v.imported === true && { imported: true as const }) }
 }
 export function checkSyncReply(v: unknown): SyncReply | null {
   if (!isObj(v) || !unitsOk(v.units) || !stampsOk(v.stamps) || typeof v.pcNow !== 'number' || !Number.isFinite(v.pcNow) || !str(v.baseId)) return null
@@ -460,9 +522,34 @@ export function checkSyncReply(v: unknown): SyncReply | null {
 }
 
 /**
+ * The base to merge a request against, and that base as the PC keeps it.
+ * After a lost answer the phone still names the old one: an entry it deleted, sent and then got back would look untouched
+ * and be deleted again. So what it had sent counts per unit, and where the phone now has something else, only if it
+ * changed that unit since: a phone that could not save (full disk) comes back with old data and must not undo on the PC
+ * what it had sent.
+ * After an import (on the phone: `req.imported`, here: `base.imported`) a unit that is the same as in the base is left
+ * out of it: without a base the import stays against a delete, and against a change the later one wins.
+ */
+function baseFor(base: Base, req: SyncRequest, mine: Units): { units: Units; kept: Base } {
+  const theirs = req.units
+  const old = Object.fromEntries(Object.entries(base.units).filter(([k, v]) => !(base.imported && mine[k] === v) && !(req.imported && theirs[k] === v)))
+  const units = { ...old }
+  for (const [k, v] of Object.entries(base.sent?.units ?? {})) {
+    const changed = req.stamps[k] > base.sent!.at
+    if (theirs[k] !== (v ?? undefined) && !changed) continue
+    // Not changed since: the same request again after a lost answer, no second import.
+    if (v === null || (base.imported && mine[k] === v) || (req.imported && changed && theirs[k] === v)) delete units[k]
+    else units[k] = v
+  }
+  const sent: Record<UnitKey, string | null> = {}
+  for (const k of new Set([...Object.keys(old), ...Object.keys(theirs)])) if (theirs[k] !== old[k]) sent[k] = theirs[k] ?? null
+  return { units, kept: { id: base.id, units: old, sent: { at: req.phoneNow, units: sent } } }
+}
+
+/**
  * PC side of one sync with a phone: merge against the base the phone names, keep at most three tabs, and answer
  * with the result and its stamps in the PC's clock. Both sides then store the result as their common base.
- * Without a known base (first sync, or answers lost more often than bases are kept) firstMerge joins both sides
+ * Without a known base (first sync) firstMerge joins both sides
  * and deletes nothing: a unit missing on one side is never read as "deleted" without a base that shows it.
  */
 export function answerSync(
@@ -480,8 +567,9 @@ export function answerSync(
   const offset = now - req.phoneNow
   const known = Array.isArray(st.bases[device]) ? st.bases[device] : []
   const base = req.baseId === null ? undefined : known.find((b) => b.id === req.baseId)
-  const mergedSlice = base
-    ? sliceOf(mergeUnits(base.units, pcUnits, req.units, pcStamps, req.stamps, offset), pc)
+  const common = base && baseFor(base, req, pcUnits)
+  const mergedSlice = common
+    ? sliceOf(mergeUnits(common.units, pcUnits, req.units, pcStamps, req.stamps, offset), pc)
     : firstMerge(pc, sliceOf(req.units, pc), labels.fromPhone, labels.clash).slice
   const merged = unitsOf(capTabs(mergedSlice, MAX_TABS, labels.fromPhone))
   const stamps: Stamps = { ...pcStamps }
@@ -489,10 +577,14 @@ export function answerSync(
   for (const k of Object.keys(merged)) stamps[k] ??= now
   const slice = applyUnits(pc, pcUnits, merged)
   const seen = unitsOf(slice)
+  // An import on this phone counts against the other phones as well.
+  const others = req.imported ? importedBases(st.bases) : st.bases
+  // The base the phone holds stays, however many answers get lost.
+  const older = known.filter((b) => b !== base).slice(0, KEEP_BASES - (base ? 2 : 1))
   const baseId = `${now}-${crypto.randomUUID().slice(0, 8)}`
   return {
     slice,
-    sync: { stamps: stampsOf(stamps, seen), seen, bases: { ...st.bases, [device]: [{ id: baseId, units: merged }, ...known].slice(0, KEEP_BASES) } },
+    sync: { stamps: stampsOf(stamps, seen), seen, bases: { ...others, [device]: [{ id: baseId, units: merged }, ...(common ? [common.kept] : []), ...older] } },
     reply: { format: SYNC_FORMAT, units: merged, stamps: stampsOf(stamps, merged), pcNow: now, baseId }
   }
 }

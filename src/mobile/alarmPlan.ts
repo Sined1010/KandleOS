@@ -7,6 +7,12 @@ export const notificationId = (id: string) => parseInt(id.replace(/-/g, '').slic
 /** Where the background check asks for an alarm's bars (Android: AlarmFetch.java). */
 export type AlarmSource = { source: 'binance' | 'yahoo' | 'alpaca'; providerSymbol: string }
 
+/**
+ * How far back (seconds) a source's bars may still change. Alpaca's free plan has the last 15 minutes from one exchange
+ * only; the bars of all of them come later and can hold a spike it did not see. Plus the 5-minute bar in between.
+ */
+export const barLag = (source: AlarmSource['source']): number => (source === 'alpaca' ? 20 * 60 : 0)
+
 /** Same routing as the chart (stockRoute); without a usable source the alarm shows "cannot be checked". */
 export function planAlarm(
   a: Alarm,

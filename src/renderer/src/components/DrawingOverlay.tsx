@@ -674,8 +674,8 @@ export default function DrawingOverlay({ chart, series, data, timeZone, replayTi
     const state = view
       ? boxLook(view.state, pr?.live?.outcome ?? pr?.booked?.exits.at(-1)?.reason)
       : (past?.side ??
-        // Not alarmClock(replayTime): it never goes more than 2 h behind now.
-        boxState(mine, d, replayTime ?? alarmClock(quote?.time)))
+        // Not alarmClock: it never goes more than 2 h behind now.
+        boxState(mine, d, replayTime ?? alarmClock(quote)))
     const n = boxNumbers(d)
     const grey = state === 'expired'
     const upColor = grey ? BOX_GREY : THEME.up
@@ -1233,7 +1233,7 @@ export default function DrawingOverlay({ chart, series, data, timeZone, replayTi
 
   // Line alarms: each armed line runs on dashed to its end, drawn from the same table the alarm checks, so what is
   // shown is what reports. The end handle sets when the alarms stop (alarmUntil).
-  const now = replayTime ?? alarmClock(quote?.time)
+  const now = replayTime ?? alarmClock(quote)
   const view = chart.timeScale().getVisibleLogicalRange()
   const rightTime = view && axis.length ? logicalToTime(axis, Math.ceil(view.to), step) : now
   const leftTime = view && axis.length ? logicalToTime(axis, Math.floor(view.from), step) : now
@@ -1459,12 +1459,12 @@ export default function DrawingOverlay({ chart, series, data, timeZone, replayTi
     const pair = alarmsOf(d.id).filter((a) => a.line?.part === 'target' || a.line?.part === 'stop')
     if ((part === 'target' || part === 'stop') && !pair.some(isArmed)) {
       if (!q) return setAlarmHint(t('Aktueller Kurs nötig.'))
-      armBoxAlarms(d.id, alarmClock(q.time), q.price)
+      armBoxAlarms(d.id, alarmClock(q), q.price)
       setAlarmHint('')
       return showPill(pillsOf(d.id))
     }
     if (!q && !on) return setAlarmHint(t('Aktueller Kurs nötig.'))
-    const r = toggleLineAlarm(d.id, part, alarmClock(q?.time), q?.price ?? 0)
+    const r = toggleLineAlarm(d.id, part, alarmClock(q), q?.price ?? 0)
     setAlarmHint(r === 'at-price' ? t('Der Kurs liegt schon dort.') : r === 'no-price' ? t('Diese Linie hat hier keinen Preis.') : '')
     if (!on && r === undefined) showPill([`${d.id}|${part}`])
   }

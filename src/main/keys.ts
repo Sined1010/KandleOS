@@ -67,6 +67,9 @@ export function read(encrypted: string, plain: string): string | null {
   }
 }
 
+/** Keys are stored but cannot be read now (locked keyring): the getters below then say "none", which a backup must not believe. */
+export const keysUnreadable = (): boolean => ['finnhub-key.bin', 'alpaca-key.bin', join('agents', 'keys.bin')].some(decryptFails)
+
 export function finnhubKey(): string {
   try {
     return read('finnhub-key.bin', 'finnhub-key.txt') ?? ''

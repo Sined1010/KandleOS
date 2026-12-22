@@ -7,7 +7,7 @@ import {
   type Front, type Money, type PracticeTrade, type Sizing
 } from './practice.ts'
 import type { BoxDrawing } from './positionBox.ts'
-import type { ReplayTab } from './replay.ts'
+import { barEnd, type ReplayTab } from './replay.ts'
 import { hideFuture, journalTrades } from '../../../shared/journal.ts'
 import { ledger, type OpenRec, type PracticeLine } from '../../../shared/practice.ts'
 import type { Candle } from '../../../shared/types.ts'
@@ -451,6 +451,18 @@ test('reconcile: a waiting box moved onto the front close while stepped back sta
   assert.equal(trades[0].state, 'waiting')
   assert.equal(trades[0].entry, 104)
   assert.deepEqual(lines, [])
+})
+
+test('straddles: the week after the clocks go forward (167 h long) is not locked, whatever zone the bars are dated in', () => {
+  const at = (iso: string) => Date.parse(iso) / 1000
+  const locked = (from: string, next: string, zone?: string) =>
+    straddles({ time: at(next), open: 1, high: 1, low: 1, close: 1, volume: 0 }, barEnd(at(from), '1W', zone), '1W', zone)
+  assert.equal(locked('2024-03-04T05:00:00Z', '2024-03-11T04:00:00Z', 'America/New_York'), false)
+  assert.equal(locked('2024-10-28T04:00:00Z', '2024-11-04T05:00:00Z', 'America/New_York'), false)
+  // London's winter midnight is also UTC midnight, like a source that dates its bars in UTC.
+  assert.equal(locked('2024-03-25T00:00:00Z', '2024-03-31T23:00:00Z', 'Europe/London'), false)
+  assert.equal(locked('2024-03-04T00:00:00Z', '2024-03-11T00:00:00Z', 'America/New_York'), false)
+  assert.equal(locked('2024-03-04T00:00:00Z', '2024-03-11T00:00:00Z'), false)
 })
 
 test('straddles: only a bar starting before the front and ending after it', () => {

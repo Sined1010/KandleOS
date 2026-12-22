@@ -134,3 +134,16 @@ export function fillGap(current: Candle[], fetched: Candle[], since: number, tic
   // Cut at the page's first bar, not at `since`: a gap longer than one page starts later, the bar before it stays.
   return [...current.filter((c) => c.time < page[0].time), ...page.slice(0, -1), last, ...current.filter((c) => c.time > end.time)]
 }
+
+/** Alpaca's free plan completes a bar 15 minutes after its end; 5 more to be sure (seconds). */
+const LATE = 20 * 60
+
+/** From where the next page replaces the bars of one ending at `pageEnd`: every bar that was not whole in it. */
+export const openFrom = (pageEnd: number, seconds: number): number => pageEnd - seconds - LATE
+
+/**
+ * Whether an open stock chart asks for the newest page again: 5 minutes after the last try (`askedAt`, ms), if bars
+ * came since its end or its last bar was not whole yet (after the close no new bar comes to ask for the rest).
+ */
+export const pageDue = (last: number | undefined, pageEnd: number | undefined, askedAt: number, now: number, seconds: number): boolean =>
+  now - askedAt >= 300_000 && last !== undefined && pageEnd !== undefined && (last > pageEnd || askedAt / 1000 < pageEnd + seconds + LATE)

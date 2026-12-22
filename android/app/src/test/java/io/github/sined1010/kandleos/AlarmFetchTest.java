@@ -56,4 +56,24 @@ public class AlarmFetchTest {
         assertEquals(now - 59 * 86400, AlarmFetch.yahooStart(now - 90 * 86400L, now));
         assertEquals(now - 59 * 86400, AlarmFetch.yahooStart(now - 59 * 86400, now));
     }
+
+    @Test
+    public void yahoosExtraPointForNowCountsToItsBar() {
+        // At 14:12:30 Yahoo adds a point with that time to the 5-minute bars: checked up to it, the rest of the 14:10 bar was skipped.
+        long from = at("2026-11-12T14:05:00Z");
+        assertEquals(at("2026-11-12T14:10:00Z"), AlarmFetch.barTime(at("2026-11-12T14:12:30Z"), from));
+        assertEquals(at("2026-11-12T14:10:00Z"), AlarmFetch.barTime(at("2026-11-12T14:10:00Z"), from));
+    }
+
+    @Test
+    public void theBarAYahooAlarmWasSetInCountsFromThen() {
+        // Set at 14:12:30; the spike to 231 at 14:13 is in the part of the 14:10 bar Yahoo sends from then on.
+        long set = at("2026-11-12T14:12:30Z");
+        long t = AlarmFetch.barTime(at("2026-11-12T14:10:00Z"), set);
+        assertEquals(set, AlarmCheck.hit("above", 230, set, false, java.util.List.of(new AlarmCheck.Bar(t, 231, 228))));
+        assertEquals(set, AlarmFetch.barTime(at("2026-11-12T14:13:15Z"), set));
+        // Bars after it keep their time, one that ended before does not come into play.
+        assertEquals(at("2026-11-12T14:15:00Z"), AlarmFetch.barTime(at("2026-11-12T14:15:00Z"), set));
+        assertEquals(at("2026-11-12T14:05:00Z"), AlarmFetch.barTime(at("2026-11-12T14:05:00Z"), set));
+    }
 }

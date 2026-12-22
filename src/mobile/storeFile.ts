@@ -62,3 +62,33 @@ export function writeAtomic(f: Files, s: string): Promise<void> {
   queue = run.catch(() => {})
   return run
 }
+
+/**
+ * The page's saves and an import of a backup. From the start of an import on the page saves nothing (its state would
+ * go over the imported one) until it reloads; if the import fails, it may save again.
+ */
+export function createStoreSaver(f: Files, first: string | null) {
+  let last = first
+  let importing = false
+  return {
+    /** The newest text handed in, also one whose write failed. */
+    text: () => last,
+    /** False during an import; throws when the write fails. */
+    save: async (s: string): Promise<boolean> => {
+      if (importing) return false
+      last = s
+      await writeAtomic(f, s)
+      return true
+    },
+    /** `build` gets the current store text. The write waits for the saves before it (writeAtomic's queue). */
+    replace: async (build: (own: string | null) => string): Promise<void> => {
+      importing = true
+      try {
+        await writeAtomic(f, build(last))
+      } catch (e) {
+        importing = false
+        throw e
+      }
+    }
+  }
+}

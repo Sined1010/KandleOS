@@ -22,6 +22,7 @@ import { startAlarmWatch } from './alarmWatch'
 import { startLink, usePcStatus } from './link'
 import PcLink from './PcLink'
 import DrawTools from './DrawTools'
+import IndicatorSheet from './IndicatorSheet'
 import Layer from './Layer'
 import Licenses from './Licenses'
 import MessageBox, { tell } from './MessageBox'
@@ -48,6 +49,7 @@ export default function MobileApp() {
   const [sheet, setSheet] = useState<SheetPos>('low')
   const [drawing, setDrawing] = useState(false)
   const [full, setFull] = useState(false)
+  const [indicators, setIndicators] = useState(false)
   const [page, setPage] = useState<'charts' | 'info' | 'licenses' | 'alarms' | 'pc' | 'events' | null>(null)
   const [alarmFor, setAlarmFor] = useState<string | null>(null)
   useEffect(() => startAlarmWatch(), [])
@@ -113,10 +115,11 @@ export default function MobileApp() {
     setDrawing(false)
   }
   // The sheet goes low, so after drawing it does not pop up at the height it had before.
-  const toggleDraw = () => (drawing ? endDrawing() : (setDrawing(true), setSheet('low')))
+  const toggleDraw = () => (drawing ? endDrawing() : (setDrawing(true), setSheet('low'), setIndicators(false)))
+  const toggleIndicators = () => (indicators ? setIndicators(false) : (setIndicators(true), setSheet('low')))
   useQuoteFeed()
   useBack('draw', drawing, endDrawing)
-  useBack('settings', settings, () => setSettings(false))
+  useBack('settings', settings, () => (setSettings(false), setSettingsFocus(undefined)))
   useBack('about', about, () => setAbout(false))
   useBack('fullscreen', full, () => setFull(false))
   useEffect(() => setFullscreen(full), [full])
@@ -127,13 +130,15 @@ export default function MobileApp() {
         <MobileHeader
           drawing={drawing}
           onDraw={toggleDraw}
+          indicatorsOpen={indicators}
+          onIndicators={toggleIndicators}
           onMenu={() => setMenu(true)}
           onPc={() => setPage('pc')}
           onAlarm={() => {
             setAlarmFor(symbol)
             setPage('alarms')
           }}
-          onFull={() => setFull(true)}
+          onFull={() => (setIndicators(false), setFull(true))}
         />
       </header>
       {/* The low sheet (grip + search) and the drawing tools both cover the bottom 96 px; the chart ends above
@@ -162,6 +167,8 @@ export default function MobileApp() {
           ]}
         />
       </div>
+      {/* Last of the three panels at the bottom edge, so on top of them. */}
+      {indicators && <div className="snap-hide"><IndicatorSheet onClose={() => setIndicators(false)} /></div>}
       {full && <div className="snap-hide"><FullscreenBar drawing={drawing} onDraw={toggleDraw} onExit={() => setFull(false)} /></div>}
       {menu && (
         <ActionMenu

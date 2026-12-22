@@ -10,7 +10,7 @@ import { resetSync, startStamping, syncWithPc } from '../renderer/src/services/s
 import { useStore } from '../renderer/src/store/useStore'
 import { notifyAlarm } from './alarmWatch'
 import { capHttp } from './capHttp'
-import { createLinkClient, type Pairing } from './linkClient'
+import { createLinkClient, watchReach, type Pairing } from './linkClient'
 import { KandleNative } from './native'
 import { afterHello, ownAllowed } from './ownGate'
 
@@ -30,7 +30,12 @@ const save = (p: Stored) => KandleNative.secureSet({ name: SECURE, value: JSON.s
 export { usePcStatus }
 
 const client = createLinkClient({ http: capHttp, load, save, onRemoved: () => unpair() })
-export const call = client.call
+export const call = watchReach(client.call, (there) => {
+  if (usePcStatus.getState().state !== (there ? 'offline' : 'online')) return
+  usePcStatus.setState(there ? { state: 'online', lastSeen: Date.now() } : { state: 'offline' })
+  // One lost answer must not grey the PC out until the next regular hello, minutes away.
+  if (!there) setTimeout(() => void hello(), 10_000)
+})
 
 const NO_KEYS: SourceKeys = { finnhub: '', alpaca: null, stockSource: null, yahooExtra: false }
 // Raised first thing, synchronously, by unpair() and a new pairing: a hello still under way sees it without a storage
@@ -54,7 +59,10 @@ const deviceName = () => /Android [\d.]+; ([^;)]+)/.exec(navigator.userAgent)?.[
 export async function hello(): Promise<void> {
   const gen = pairingGen
   const p = await load()
+  if (gen !== pairingGen) return
   if (!p) return usePcStatus.setState({ state: 'none' })
+  // Paired from the start: until the PC answers (seconds per address when it is off) it counts as off, not as unpaired.
+  if (usePcStatus.getState().state === 'none') usePcStatus.setState({ state: 'offline', pcName: p.pcName })
   let reached = false
   try {
     const res = (await call('hello')) as { keysVersion: string }
@@ -82,6 +90,8 @@ export async function hello(): Promise<void> {
       async () => (await import('./transfer')).transfer(call, await (await import('./api')).appOwnStore())
     )
   } catch (e) {
+    // Unpaired or paired anew meanwhile: this answer is about a pairing that is gone.
+    if (gen !== pairingGen) return
     const msg = (e as Error).message
     if (/removed|not-paired/.test(msg)) usePcStatus.setState({ state: 'none' })
     // Answered hello, then the sync failed (window busy, bad reply): the PC is there, the sync is what went wrong.
@@ -91,18 +101,13 @@ export async function hello(): Promise<void> {
   }
 }
 
-/** Scanned or pasted code: a new pairing, or for the PC already paired just its new addresses. */
-export async function pairWith(code: PairingCode): Promise<void> {
-  const p = await load()
-  // The known PC's new addresses: anyone can make a code with this PC's id, so one is kept only once it answers sealed
-  // with the device key, and then in front of the old ones, never instead. None answering is no error: hello() reports.
-  if (p?.pcId === code.pc) await client.learn(code.addrs.slice(0, 8)).catch(() => {})
-  else {
-    pairingGen++
-    const { keys } = await client.pair(code, deviceName())
-    await applyKeys(keys)
-  }
+/** Scanned or pasted code (linkClient.ts scan); false when the user did not want to change to another PC. */
+export async function pairWith(code: PairingCode, other: (newPc: string, oldPc: string) => Promise<boolean>): Promise<boolean> {
+  const done = await client.scan(code, deviceName(), { other, begin: () => void pairingGen++ })
+  if (done === 'cancelled') return false
+  if (done !== 'learned') await applyKeys(done.keys)
   await hello()
+  return true
 }
 
 /** Ends the pairing on this phone: the stock keys came from the PC, so they go too; the start window asks again. */

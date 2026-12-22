@@ -16,7 +16,7 @@ UPDATE_ENTRY=kandleos-update.desktop
 RELEASE=https://github.com/Sined1010/kandleos/releases/latest/download
 
 if [ "${1:-}" = "--uninstall" ]; then
-  rm -rf "$DEST" "$APPS/$ENTRY" "$APPS/$UPDATE_ENTRY" "$DESKTOP_DIR/$ENTRY"
+  rm -rf "$DEST" "$APPS/$ENTRY" "$APPS/$UPDATE_ENTRY" "$DESKTOP_DIR/$ENTRY" "$HOME/.config/autostart/$ENTRY"
   echo "KandleOS entfernt. Deine Daten in ~/.config/kandleos sind erhalten geblieben."
   exit 0
 fi

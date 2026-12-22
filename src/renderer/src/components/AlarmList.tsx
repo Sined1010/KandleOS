@@ -42,7 +42,7 @@ export default function AlarmList({
   const add = async () => {
     const p = Number(price.replace(',', '.'))
     if (!(p > 0) || current === undefined) return setError(t('Bitte einen Kurs eingeben (aktueller Kurs nötig).'))
-    const a = newAlarm(symbol, p, current, alarmClock(useQuotes.getState().quotes[symbol]?.time))
+    const a = newAlarm(symbol, p, current, alarmClock(useQuotes.getState().quotes[symbol]))
     if (a === 'at-price') return setError(t('Der Kurs liegt schon dort.'))
     setError('')
     useStore.getState().addAlarm(a)
@@ -74,7 +74,7 @@ export default function AlarmList({
       {!alarms.length && <p className="text-muted">{t('Noch keine Kurs-Alarme.')}</p>}
       {alarms.map((a) => {
         const skip = 'skip' in planAlarm(a, { stockSource, yahooExtra, alpacaKeys })
-        const now = alarmClock(useQuotes.getState().quotes[a.symbol]?.time)
+        const now = alarmClock(useQuotes.getState().quotes[a.symbol])
         const when = (time: number, timeStyle?: 'short') => new Date(time * 1000).toLocaleString(locale(), { dateStyle: 'short', timeStyle })
         const d = a.line ? drawingOf(a, drawings) : undefined
         const missing = !!a.line && !d
@@ -125,7 +125,7 @@ export default function AlarmList({
             {(a.triggeredAt || a.expiredAt || a.cancelledAt !== undefined) && !missing && (
               <button
                 // The time of the click, not of the last render: bars in between must not count.
-                onClick={() => useStore.getState().rearmAlarm(a.id, alarmClock(useQuotes.getState().quotes[a.symbol]?.time))}
+                onClick={() => useStore.getState().rearmAlarm(a.id, alarmClock(useQuotes.getState().quotes[a.symbol]))}
                 aria-label={t('Wieder scharf schalten')} className={icon}>
                 <RotateCcw size={18} />
               </button>

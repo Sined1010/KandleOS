@@ -1,10 +1,21 @@
 import { http, type HttpRes } from './http.ts'
-import { alpacaAsset, alpacaCandles, alpacaHasKeys, alpacaQuotes, alpacaSearch, alpacaSplitFactor, warmAlpaca } from './alpaca.ts'
+import {
+  alpacaAsset,
+  alpacaCandles,
+  alpacaHasKeys,
+  alpacaQuotes,
+  alpacaSearch,
+  alpacaSplitFactor,
+  outageOf,
+  outageText,
+  warmAlpaca
+} from './alpaca.ts'
+import { createStandIn, yahooDown } from './standIn.ts'
 import { asOfDay, type Gap } from '../shared/analysis/asof.ts'
 import { isinFromCusip, looksLikeWkn, warmXetra, xetraOfWkn, wikidataIsin, wknOf, xetraIds } from './isin.ts'
 import { matchCoins, mergeHits, withPrices } from '../shared/search.ts'
 import { periodIndex, timeZoneForSymbol } from '../shared/calendar.ts'
-import { t } from '../shared/i18n.ts'
+import { getLang, t, type Lang } from '../shared/i18n.ts'
 import { phaseAt, sessionOpen } from '../shared/market.ts'
 import { aggregate, aggregateMonths, snapLast } from '../shared/candles.ts'
 import { firstWhole, sectionWindow } from '../shared/history.ts'
@@ -25,6 +36,7 @@ import {
   type Quote,
   type SearchKind,
   type SearchResult,
+  type StockQuotes,
   type StockSource,
   type Timeframe
 } from '../shared/types.ts'
@@ -34,8 +46,13 @@ let source: StockSource | null = null
 // With Alpaca: whether Yahoo fills in what Alpaca does not have (indices, commodities, other exchanges).
 let yahooExtra = false
 export function setStockSource(s: unknown, extra?: unknown): void {
+  const before = { source, yahooExtra }
   if (s === 'alpaca' || s === 'yahoo' || s === 'none') source = s
   yahooExtra = source === 'alpaca' && extra === true
+  // The window tells its source again on every start; only a change ends Yahoo standing in.
+  if (before.source === source && before.yahooExtra === yahooExtra) return
+  standIn.reset()
+  candlesDown = null
 }
 
 /** The price source the window last set (the analysis checks its coverage against it). */
@@ -43,6 +60,15 @@ export const stockSourceNow = (): { source: StockSource | null; yahooExtra: bool
 
 const yahooOn = () => source === 'yahoo' || yahooExtra
 const viaAlpaca = (symbol: string) => stockRoute(source, yahooExtra, symbol) === 'alpaca'
+
+/** Yahoo standing in for Alpaca's prices; candles are decided per request (candlesOrYahoo). */
+const standIn = createStandIn({ allowed: () => yahooExtra, alpaca: alpacaQuotes, yahoo: (s) => yahooQuote(s) })
+/** Alpaca's last failure to send candles: for a minute the next chart goes to Yahoo without waiting for it again. */
+let candlesDown: { at: number; error: Error; lang: Lang } | null = null
+const CANDLES_DOWN_MS = 60_000
+
+/** Yahoo writes US share classes with a dash (BRK-B; BRK.B is not found); other suffixes are exchanges. */
+const yahooTicker = (symbol: string) => encodeURIComponent(alpacaKnows(symbol) ? symbol.replace('.', '-') : symbol)
 
 const sourceOff = () =>
   new Error(t('Aktienkurse sind ausgeschaltet. In den Einstellungen eine Datenquelle für Aktien wählen.'))
@@ -269,7 +295,7 @@ async function yahooCandles(symbol: string, tf: Timeframe, extended = false, bef
     span = `period1=${aligned(window[0], tf)}&period2=${through(before, tf)}`
   }
   const d = await getJson(
-    `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=${interval}&${span}` +
+    `https://query1.finance.yahoo.com/v8/finance/chart/${yahooTicker(symbol)}?interval=${interval}&${span}` +
       (extended ? '&includePrePost=true' : '')
   )
   const r = d.chart?.result?.[0]
@@ -329,12 +355,55 @@ export function splitFactorFor(source: string): ((symbol: string, day: string) =
 export const splitFactorOf = (symbol: string, day: string, source: string): Promise<number | Gap> =>
   splitFactorFor(source)?.(symbol, day) ?? Promise.resolve({ what: t('Splits'), reason: t('Splits nicht bekannt') })
 
+/**
+ * Yahoo's closing point after 16:00 (snapLast makes a bar of it) put into the session's last bar, as Alpaca has it: as a
+ * bar of its own it would fire an alarm set after the close, only because the two closing prices differ.
+ */
+function closeInSession(symbol: string, d: CandleData): CandleData {
+  const [prev, last] = d.candles.slice(-2)
+  if (!last || (phaseAt(symbol, d.timezone, last.time) ?? 'open') === 'open') return d
+  const whole = { ...prev, high: Math.max(prev.high, last.high), low: Math.min(prev.low, last.low), close: last.close }
+  return { ...d, candles: [...d.candles.slice(0, -2), whole] }
+}
+
+/** Candles of a value Alpaca serves, from Yahoo while Alpaca is down. The bars then all come from Yahoo. */
+async function candlesOrYahoo(symbol: string, tf: Timeframe, extended: boolean): Promise<CandleData> {
+  const down = standIn.reason()
+  // A clock set back would keep the pause for long: only a failure within the last minute counts.
+  // Its text is in the language of then: after a change Alpaca is asked again.
+  const age = candlesDown?.lang === getLang() ? Date.now() - candlesDown.at : -1
+  let error = age >= 0 && age < CANDLES_DOWN_MS ? candlesDown!.error : down !== null ? new Error(outageText(down)) : null
+  if (!error) {
+    try {
+      const data = await alpacaCandles(symbol, tf, extended)
+      candlesDown = null
+      return data
+    } catch (e) {
+      const kind = outageOf(e)
+      if (kind === null || kind === 'unknown') throw e
+      error = e as Error
+      // Asked again after waiting for Alpaca: the user may have unticked Yahoo meanwhile.
+      if (!yahooExtra || !viaAlpaca(symbol)) throw e
+      candlesDown = { at: Date.now(), error, lang: getLang() }
+    }
+  }
+  try {
+    const data = await yahooCandles(symbol, tf, extended)
+    return finish(!extended && TF_SECONDS[tf] < 86400 ? closeInSession(symbol, data) : data, tf)
+  } catch (e) {
+    console.warn(`Yahoo-Kerzen für ${symbol}:`, (e as Error).message)
+    throw error
+  }
+}
+
+/** `standIn` (only true counts): Yahoo may send the candles while Alpaca is down. The AI analysis never sets it. */
 export async function stockCandles(
   symbolArg: unknown,
   tfArg: unknown,
   keyArg: unknown,
   extendedArg?: unknown,
-  olderArg?: unknown
+  olderArg?: unknown,
+  standInArg?: unknown
 ): Promise<CandleData> {
   const [symbol, key] = checkArgs(symbolArg, keyArg)
   if (typeof tfArg !== 'string' || !(tfArg in YAHOO)) throw new Error(t('Ungültiger Timeframe: {tf}', { tf: String(tfArg) }))
@@ -354,7 +423,7 @@ export async function stockCandles(
     if (!data) throw sourceOff()
     return finish(data, tf, older.before)
   }
-  if (viaAlpaca(symbol)) return alpacaCandles(symbol, tf, extended)
+  if (viaAlpaca(symbol)) return standInArg === true && yahooExtra ? candlesOrYahoo(symbol, tf, extended) : alpacaCandles(symbol, tf, extended)
   if (!yahooOn()) throw sourceOff()
   let data: CandleData | undefined
   if (key && !extended && key !== candlesDenied) {
@@ -450,7 +519,7 @@ async function yahooQuote(symbol: string): Promise<Quote> {
   // 5-minute bars including pre- and after-market: the metadata holds the regular session,
   // the last bar the latest extended-hours price.
   const d = await getJson(
-    `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=5m&range=1d&includePrePost=true`
+    `https://query1.finance.yahoo.com/v8/finance/chart/${yahooTicker(symbol)}?interval=5m&range=1d&includePrePost=true`
   )
   const r = d.chart?.result?.[0]
   const m = r?.meta
@@ -474,22 +543,27 @@ async function yahooQuote(symbol: string): Promise<Quote> {
 /**
  * Latest prices; `error` says why the source sent none (Alpaca key rejected, offline, Yahoo refusing), for the source
  * badge. Never from Finnhub: its free plan has 60 calls a minute, which its live stream and the events need.
+ * `standIn` says why Yahoo stands in for Alpaca (null: it does not), `gone` whose price to take off the screen; both
+ * are left out when no value of Alpaca's was asked for.
  */
-export async function stockQuotes(symbols: unknown): Promise<{ quotes: Record<string, Quote>; error: string | null }> {
+export async function stockQuotes(symbols: unknown): Promise<StockQuotes> {
   const out: Record<string, Quote> = {}
   let error: string | null = null
+  let alpacaSide: Pick<StockQuotes, 'standIn' | 'gone'> = {}
   if (!Array.isArray(symbols)) return { quotes: out, error }
   const alpaca = symbols.filter((s) => typeof s === 'string' && SYMBOL_RE.test(s) && viaAlpaca(s))
   // With the Yahoo extra its symbols come in their own, slower poll group (renderer lib/pollPace.ts).
   const yahoo = yahooOn() ? symbols.filter((s) => !alpaca.includes(s)) : []
   let yahooError: string | undefined
+  const refused: string[] = []
   await Promise.all([
     // One failing source must not drop the other's prices.
     alpaca.length &&
-      alpacaQuotes(alpaca).then(
-        (q) => Object.assign(out, q),
-        (e) => void (error = (e as Error).name === 'TimeoutError' ? t('Alpaca nicht erreichbar') : (e as Error).message)
-      ),
+      standIn.quotes(alpaca).then((a) => {
+        Object.assign(out, a.quotes)
+        error = a.error
+        alpacaSide = { standIn: a.standIn, gone: a.gone }
+      }),
     ...yahoo.map(async (s) => {
       try {
         const [symbol] = checkArgs(s, '')
@@ -497,14 +571,16 @@ export async function stockQuotes(symbols: unknown): Promise<{ quotes: Record<st
       } catch (e) {
         const err = e as Error
         console.warn(err.message)
-        // Yahoo itself failing (rate limit, down, no answer), not one symbol it does not know.
-        if (/HTTP (429|5\d\d)$/.test(err.message) || ['TimeoutError', 'TypeError', 'AbortError'].includes(err.name)) yahooError = err.message
+        if (yahooDown(err)) {
+          yahooError = err.message
+          refused.push(s as string)
+        }
       }
     })
   ])
   // Yahoo refusing every symbol (rate limit, down): say so, or the watchlist and alarms would freeze unnoticed.
   if (yahooError && yahoo.every((s) => !out[s as string])) error ??= yahooError
-  return { quotes: out, error }
+  return { quotes: out, error, ...alpacaSide, ...(refused.length && { refused }) }
 }
 
 const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined)

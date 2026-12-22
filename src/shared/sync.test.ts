@@ -229,6 +229,46 @@ test('capTabs keeps the first three tabs and saves a dropped tab with drawings a
   assert.equal(out.charts.find((c) => c.name === 'Tab vom PC')?.drawings.length, 1)
 })
 
+test('first merge: pairing again keeps drawings made on the phone since, a retry does not double them', () => {
+  const h = (id: string) => ({ id, type: 'hline' as const, price: 1 })
+  const ids = (s: SyncSlice) => s.charts.map((c) => c.drawings.map((d) => d.id))
+  const phone = (...d: string[]) => slice({ drawings: { 't1:BTCUSDT': d.map(h) } })
+  const merge = (pc: SyncSlice, ph: SyncSlice) => firstMerge(pc, ph, 'Tab vom Handy', ' (Handy)')
+  const one = merge(slice(), phone('a')).slice
+  const two = merge(one, phone('b', 'c'))
+  assert.deepEqual(ids(two.slice), [['a'], ['b', 'c']])
+  assert.equal(new Set(two.slice.charts.map((c) => c.id)).size, 2)
+  assert.equal(two.savedTabs, 1)
+  assert.deepEqual(ids(merge(two.slice, phone('b', 'c')).slice), [['a'], ['b', 'c']])
+})
+
+test('first merge: a phone tab whose drawings the PC tab has too is not saved as a copy', () => {
+  const h = (id: string) => ({ id, type: 'hline' as const, price: 1 })
+  const s = (...d: string[]) => slice({ drawings: { 't1:BTCUSDT': d.map(h) } })
+  const merge = (pc: SyncSlice, ph: SyncSlice) => firstMerge(pc, ph, 'Tab vom Handy', ' (Handy)').slice.charts.map((c) => c.drawings.map((d) => d.id))
+  assert.deepEqual(merge(s('a', 'b'), s('a')), [])
+  assert.deepEqual(merge(s('a', 'b'), s('a', 'c')), [['a', 'c']])
+  // The PC closed that tab: its leftover drawings show nowhere, so the copy is needed.
+  assert.deepEqual(merge({ ...s('a'), tabs: [] }, s('a')), [['a']])
+})
+
+test('first merge: a saved chart changed on the phone is kept beside the PC version', () => {
+  const chart = (price: number) => ({ id: 'c1', name: 'Idee', symbol: 'BTCUSDT', timeframe: '1h' as const, indicators, savedAt: 1, drawings: [{ id: 'x', type: 'hline' as const, price }] })
+  const none = { drawings: {} }
+  const pc = slice({ ...none, charts: [chart(1)] })
+  const phone = slice({ ...none, charts: [chart(2)] })
+  const once = firstMerge(pc, phone, 'Tab vom Handy', ' (Handy)').slice
+  const seen = (s: SyncSlice) => s.charts.map((c) => [c.name, (c.drawings[0] as { price: number }).price])
+  assert.deepEqual(seen(once), [['Idee', 1], ['Idee (Handy)', 2]])
+  assert.deepEqual(seen(firstMerge(once, phone, 'Tab vom Handy', ' (Handy)').slice), seen(once))
+})
+
+test('capTabs keeps the drawings of a closed tab although an older chart of that tab exists', () => {
+  const tabs = ['a', 'b', 'c', 'd'].map((id) => ({ id, symbol: 'BTCUSDT', timeframe: '1h' as const, range: null }))
+  const cap = (id: string, charts: SyncSlice['charts']) => capTabs(slice({ tabs, charts, drawings: { 'd:BTCUSDT': [{ id, type: 'hline', price: 1 }] } }), 3, 'x').charts
+  assert.deepEqual(cap('new', cap('old', [])).map((c) => c.drawings[0].id), ['old', 'new'])
+})
+
 // ── applyUnits: put the merge result onto the store as it is now (it may have changed meanwhile) ──
 
 test('sliceOf rebuilds the slice from its units, keeping per-device bits', () => {
@@ -251,6 +291,18 @@ test('a drawing made while the sync was underway survives the sync result', () =
   const now = slice({ drawings: { 't1:BTCUSDT': [...sent.drawings['t1:BTCUSDT'], { id: 'C', type: 'hline', price: 8 }] } })
   const ids = applyUnits(now, sentUnits, remote).drawings['t1:BTCUSDT'].map((d) => d.id)
   assert.deepEqual(ids.sort(), ['B', 'C', 'd1', 'd2'])
+})
+
+test('something changed on both sides while the sync was underway keeps the later change made here', () => {
+  const at = (symbol: string) => slice({ tabs: [{ id: 't1', symbol, timeframe: '1h', range: null }], drawings: {} })
+  const symbolOf = (now: SyncSlice, remote: SyncSlice) => applyUnits(now, unitsOf(at('BTCUSDT')), unitsOf(remote)).tabs[0].symbol
+  assert.equal(symbolOf(at('SOLUSDT'), at('ETHUSDT')), 'SOLUSDT')
+  assert.equal(symbolOf(at('BTCUSDT'), at('ETHUSDT')), 'ETHUSDT')
+  // An alarm armed again on the other side meanwhile stays armed: the hit noted here belongs to the old round.
+  const alarm = { id: 'a1', symbol: 'BTCUSDT', op: 'above' as const, price: 120, createdAt: 1 }
+  const out = applyUnits(slice({ alarms: [{ ...alarm, triggeredAt: 5, triggeredPrice: 120 }] }), unitsOf(slice({ alarms: [alarm] })), unitsOf(slice({ alarms: [{ ...alarm, createdAt: 9 }] })))
+  assert.equal(out.alarms[0].triggeredAt, undefined)
+  assert.equal(out.alarms[0].createdAt, 9)
 })
 
 test('a folder deleted on the other side goes, with its symbols', () => {
@@ -392,6 +444,58 @@ test('a lost reply does not delete what the PC added meanwhile (retry merges aga
   assert.ok(phone.drawings['t1:BTCUSDT'].some((d) => d.id === 'D'), 'phone gets D')
 })
 
+/** After one good round the phone draws N; the PC (after `pcEdit`) takes it over, but its answer gets lost. */
+function lostRound(pcEdit: (d: SyncSlice['drawings'][string]) => SyncSlice['drawings'][string] = (d) => d) {
+  const draw = (s: SyncSlice, edit: typeof pcEdit): SyncSlice => ({ ...s, drawings: { 't1:BTCUSDT': edit(s.drawings['t1:BTCUSDT']) } })
+  const stamped = (s: SyncSlice, st: ReturnType<typeof emptySync>, now: number) => ({ ...st, stamps: stampChanges(st.seen, unitsOf(s), st.stamps, now), seen: unitsOf(s) })
+  const ask = (now: number) => {
+    w.phoneSync = stamped(w.phone, w.phoneSync, now)
+    const sent = unitsOf(w.phone)
+    const a = answerSync(w.pc, w.pcSync, 'dev', { format: SYNC_FORMAT, units: sent, stamps: w.phoneSync.stamps, phoneNow: now, baseId: w.phoneSync.bases.pc?.[0]?.id ?? null }, now, labels)
+    w.pc = a.slice
+    w.pcSync = a.sync
+    return () => {
+      const r = receiveSync(w.phone, w.phoneSync, 'pc', sent, a.reply, now)
+      w.phone = r.slice
+      w.phoneSync = r.sync
+    }
+  }
+  const w = { pc: slice(), phone: slice(), pcSync: emptySync(), phoneSync: emptySync() }
+  ask(10)()
+  const saved = { phone: w.phone, phoneSync: w.phoneSync }
+  w.phone = draw(w.phone, (d) => [...d, { id: 'N', type: 'hline', price: 9 }])
+  w.pc = draw(w.pc, pcEdit)
+  ask(20)
+  const ids = (s: SyncSlice) => s.drawings['t1:BTCUSDT'].map((d) => ('price' in d ? `${d.id}@${d.price}` : d.id)).sort()
+  return { w, saved, draw, sync: (now: number) => ask(now)(), both: () => [ids(w.pc), ids(w.phone)] }
+}
+
+test('a phone that lost its last save (full disk) and restarts does not delete on the PC what it had sent there', () => {
+  const { w, saved, sync, both } = lostRound()
+  Object.assign(w, saved)
+  sync(30)
+  assert.deepEqual(both(), [['N@9', 'd1@100', 'd2'], ['N@9', 'd1@100', 'd2']])
+})
+
+test('after a lost reply the phone cannot delete a change of the PC it never saw', () => {
+  const { w, draw, sync, both } = lostRound((d) => d.map((x) => (x.id === 'd1' ? { id: 'd1', type: 'hline', price: 111 } : x)))
+  w.phone = draw(w.phone, (d) => d.filter((x) => x.id !== 'd1'))
+  sync(30)
+  assert.deepEqual(both(), [['N@9', 'd1@111', 'd2'], ['N@9', 'd1@111', 'd2']])
+})
+
+test('after a lost reply the PC changes or deletes what the phone had sent: the phone sending it again undoes neither', () => {
+  for (const [edit, want] of [
+    [{ id: 'N', type: 'hline' as const, price: 10 }, ['N@10', 'd1@100', 'd2']],
+    [null, ['d1@100', 'd2']]
+  ] as const) {
+    const { w, draw, sync, both } = lostRound()
+    w.pc = draw(w.pc, (d) => [...d.filter((x) => x.id !== 'N'), ...(edit ? [edit] : [])])
+    sync(30)
+    assert.deepEqual(both(), [want, want])
+  }
+})
+
 test('a first sync retried after a lost reply does not save the phone tabs twice', () => {
   let pc = slice()
   const phone = slice({ tabs: [{ id: 'p1', symbol: 'ETHUSDT', timeframe: '1h', range: null }], drawings: { 'p1:ETHUSDT': [{ id: 'q', type: 'hline', price: 1 }] } })
@@ -526,6 +630,38 @@ test('a box moved on the PC (armed again) beats an entry the phone noted on the 
   const a = sliceOf(merged, pc).alarms.find((x) => x.id === 'bt')!
   assert.equal(a.price, 112)
   assert.equal(a.createdAt, 100)
+})
+
+test('one device moves a line, the other recolours it later and wins: the alarm stays with the line that is there', () => {
+  const at = (price: number, armed: number, color?: string) =>
+    unitsOf(slice({
+      drawings: { 't1:BTCUSDT': [{ id: 'L', type: 'hline', price, ...(color && { color }) }] },
+      alarms: [{ id: 'la', symbol: 'BTCUSDT', op: price > 100 ? 'above' : 'below', price, createdAt: armed, line: { key: 't1:BTCUSDT', drawing: 'L', part: 'main' } }]
+    }))
+  const key = 'drawing:t1:BTCUSDT:L'
+  const [base, moved, coloured] = [at(95, 10), at(130, 20), at(95, 10, '#fff')]
+  for (const [mine, theirs, mineAt, theirsAt] of [[moved, coloured, 1, 2], [coloured, moved, 2, 1]] as const) {
+    const m = mergeUnits(base, mine, theirs, { [key]: mineAt }, { [key]: theirsAt }, 0)
+    assert.deepEqual([m[key], m['alarm:la']], [coloured[key], coloured['alarm:la']])
+  }
+})
+
+test('a box moved on both devices: target and stop both come from the device whose box won', () => {
+  const at = (target: number, stop: number, armed: number) => {
+    const alarm = (part: 'target' | 'stop') => ({
+      id: part, symbol: 'BTCUSDT', op: part === 'target' ? ('above' as const) : ('below' as const), price: part === 'target' ? target : stop, createdAt: armed,
+      line: { key: 't1:BTCUSDT', drawing: 'bx', part }, box: { entry: 100, wait: false }
+    })
+    return unitsOf(slice({
+      drawings: { 't1:BTCUSDT': [{ id: 'bx', type: 'long', points: [{ time: 1, price: 100 }, { time: 1, price: target }, { time: 1, price: stop }, { time: 9, price: 100 }] }] },
+      alarms: [alarm('target'), alarm('stop')]
+    }))
+  }
+  const key = 'drawing:t1:BTCUSDT:bx'
+  // Armed later but its box lost (an import on the other device): nothing of its pair stays.
+  const [base, won, lost] = [at(120, 90, 10), at(115, 95, 15), at(140, 80, 20)]
+  for (const m of [mergeUnits(base, won, lost, { [key]: 2 }, { [key]: 1 }, 0), mergeUnits(base, lost, won, { [key]: 1 }, { [key]: 2 }, 0)])
+    assert.deepEqual([m[key], m['alarm:target'], m['alarm:stop']], [won[key], won['alarm:target'], won['alarm:stop']])
 })
 
 test('a line alarm whose drawing is gone after the merge goes too (PC deleted the box, phone noted its entry)', () => {

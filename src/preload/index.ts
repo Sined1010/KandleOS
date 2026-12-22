@@ -3,14 +3,15 @@ import type { AgentsEnd, AgentsEvent, AgentsJob, AgentsRequest, AgentsStatus, Sa
 import type { NewAnalysis, RunRequest, Step } from '../main/analysisRun'
 import type { PeerPreview } from '../shared/analysis/peerList'
 import type { Gap } from '../shared/analysis/asof'
-import type { BackupSummary } from '../main/backup'
+import type { BackupSummary, PickedList } from '../shared/backup'
+import type { LinuxFirewall } from '../main/firewall'
 import type { BookKind, BookView } from '../shared/analysis/book'
 import type { CoverageRow, MethodId } from '../shared/analysis/coverage'
 import type { LinkStatus } from '../main/link'
 import type { ArchiveEntry, Settlement, SummaryRow } from '../shared/archive'
 import type { PracticeLine } from '../shared/practice'
 import type { EventsResult } from '../shared/events'
-import type { CandleData, CompanyInfo, OlderRequest, Quote, SearchResult, Timeframe } from '../shared/types'
+import type { CandleData, CompanyInfo, OlderRequest, SearchResult, StockQuotes, Timeframe } from '../shared/types'
 
 /** Subscribes to a main-process event channel; returns the unsubscribe function. */
 function listen<T>(channel: string, cb: (value: T) => void): () => void {
@@ -42,10 +43,11 @@ const api = {
   /**
    * `extended`: intraday candles include pre-market and after-hours trading (Yahoo only).
    * `older`: the section just before that time, from the same source; empty candles mean history ends.
+   * `standIn`: Yahoo may send them while Alpaca is down (with the Yahoo extra; the answer's `provider` tells).
    */
-  stockCandles: (symbol: string, tf: Timeframe, key: string, extended = false, older?: OlderRequest): Promise<CandleData> =>
-    ipcRenderer.invoke('stocks:candles', symbol, tf, key, extended, older),
-  stockQuotes: (symbols: string[]): Promise<{ quotes: Record<string, Quote>; error: string | null }> =>
+  stockCandles: (symbol: string, tf: Timeframe, key: string, extended = false, older?: OlderRequest, standIn = false): Promise<CandleData> =>
+    ipcRenderer.invoke('stocks:candles', symbol, tf, key, extended, older, standIn),
+  stockQuotes: (symbols: string[]): Promise<StockQuotes> =>
     ipcRenderer.invoke('stocks:quotes', symbols),
   searchSymbols: (query: string): Promise<SearchResult[]> => ipcRenderer.invoke('symbols:search', query),
   /** The search got the focus (or, with `wkn`, a digit): loads the lists it matches against ahead of it. */
@@ -58,11 +60,13 @@ const api = {
   events: (symbol: string, key: string): Promise<EventsResult> => ipcRenderer.invoke('events:get', symbol, key),
   /** Backup file: main shows the file dialogs; keys go into the file only encrypted with the password. */
   backup: {
-    /** Resolves to the saved path, or null if the dialog was cancelled. */
-    export: (withKeys: boolean, password: string): Promise<string | null> =>
+    /** Resolves to the saved path and the names of the keys in the file, or null if the dialog was cancelled. */
+    export: (withKeys: boolean, password: string): Promise<{ path: string; keys: string[] } | null> =>
       ipcRenderer.invoke('backup:export', { withKeys, password }),
-    /** Picks and checks a file; null if cancelled. */
-    pick: (): Promise<BackupSummary | null> => ipcRenderer.invoke('backup:pick'),
+    /** Saves the watchlist as a text list; its path (on the phone its name), or null if cancelled. */
+    exportList: (text: string, name: string): Promise<string | null> => ipcRenderer.invoke('backup:exportList', text, name),
+    /** Picks and checks a file, a backup or a text list; null if cancelled. */
+    pick: (): Promise<BackupSummary | PickedList | null> => ipcRenderer.invoke('backup:pick'),
     /** Imports the picked file (keys only with the right password; empty skips them), then the window reloads. */
     apply: (password: string): Promise<void> => ipcRenderer.invoke('backup:apply', password)
   },
@@ -101,8 +105,8 @@ const api = {
   modelReady: (): Promise<boolean> => ipcRenderer.invoke('forecast:model-ready'),
   /** Model download progress in percent; returns an unsubscribe function. */
   onForecastProgress: (cb: (pct: number) => void): (() => void) => listen('forecast:progress', cb),
-  /** System notification (price alarms, phone access hints). */
-  notify: (title: string, body: string): void => ipcRenderer.send('app:notify', title, body),
+  /** System notification (price alarms, phone access hints); `silent` = without the system's sound (Windows, see main/tray.ts). */
+  notify: (title: string, body: string, silent?: boolean): void => ipcRenderer.send('app:notify', title, body, silent),
   /** Comprehensive analysis with TradingAgents: setup, keys (stored encrypted, only their presence comes back), runs. */
   agents: {
     status: (): Promise<AgentsStatus> => ipcRenderer.invoke('agents:status'),
@@ -149,6 +153,9 @@ const api = {
     addFirewall: (): Promise<boolean> => ipcRenderer.invoke('link:add-firewall'),
     /** Security suites running here that may block the phone (Portmaster, Kaspersky …), for the pairing help. */
     otherFirewalls: (): Promise<string[]> => ipcRenderer.invoke('link:other-firewalls'),
+    /** Linux: the active firewall and the command that opens the port (null elsewhere); main copies the command. */
+    linuxFirewall: (): Promise<LinuxFirewall | null> => ipcRenderer.invoke('link:linux-firewall'),
+    copyFirewall: (): Promise<void> => ipcRenderer.invoke('link:copy-firewall'),
     /** Requests from a paired phone that the window answers (sync); returns the unsubscribe function. */
     onRequest: (handler: (op: string, args: unknown, device: string) => unknown): (() => void) =>
       listen<{ id: number; op: string; args: unknown; device: string }>('link:request', async (m) => {

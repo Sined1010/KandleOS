@@ -1,5 +1,5 @@
 /**
- * Groups of the PC drawing bar (DrawingToolbar): related tools share one button, which shows the group's last used tool;
+ * Groups of the drawing bars (PC DrawingToolbar, phone DrawTools): related tools share one button, which shows the group's last used tool;
  * the rest open in a list. Kept free of React and icons so node --test can check it.
  */
 import { msg } from '../../../shared/i18n.ts'
@@ -33,6 +33,15 @@ export const BAR: (Slot | '|')[] = [
   { group: 'waves' },
   { group: 'trade' },
   { tool: 'text' }
+]
+
+/** The phone's buttons (mobile/DrawTools): the same slots without the cursor (tapping the chosen button again is the cursor). */
+export const PHONE_BAR = BAR.filter((s): s is Slot => s !== '|' && !('tool' in s && s.tool === 'cursor'))
+
+/** The phone's panel with all tools: the groups, then the tools that have a button of their own. */
+export const TOOL_SECTIONS: { label: string; tools: Tool[] }[] = [
+  ...GROUPS,
+  { label: msg('Weitere'), tools: PHONE_BAR.flatMap((s) => ('tool' in s ? [s.tool] : [])) }
 ]
 
 export const groupOf = (tool: Tool): GroupId | undefined => GROUPS.find((g) => g.tools.includes(tool))?.id

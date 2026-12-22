@@ -41,13 +41,37 @@ function keys(): Keys | null {
 }
 
 export const alpacaHasKeys = (): boolean => !!keys()
-/** For the backup file (backup.ts); never sent to the window. */
-export const alpacaKeys = (): Keys | null => keys()
 
 /** Stores (or with null removes) a key pair without checking it with Alpaca. */
 export async function saveAlpacaKeys(k: Keys | null): Promise<void> {
   await store(k)
   cached = k
+}
+
+/** Alpaca failing, not refusing: no answer, too many requests, or its server's error (the number, HTTP 5xx). */
+export type OutageKind = 'down' | 'limit' | number
+const outages = new WeakMap<object, OutageKind | 'unknown'>()
+const marked = (e: Error, kind: OutageKind | 'unknown'): Error => (outages.set(e, kind), e)
+
+/**
+ * What an error from Alpaca says about it: the outage, null when it did answer (or no key is set), 'unknown' when that
+ * cannot be told: Android reads an error answer without a body as FileNotFoundException and drops its status (http.ts).
+ */
+export const outageOf = (e: unknown): OutageKind | 'unknown' | null => (e instanceof Object ? outages.get(e) : undefined) ?? null
+
+/** The outage in a few words; the raw error may be English, or blame the user's own connection. */
+export const outageText = (k: OutageKind): string =>
+  k === 'down' ? t('Alpaca nicht erreichbar') : k === 'limit' ? t('Alpaca: Anfragelimit erreicht') : t('Störung bei Alpaca, Fehler {status}', { status: k })
+
+const unanswered = (e: unknown): boolean => ['TimeoutError', 'TypeError', 'AbortError'].includes((e as Error)?.name)
+
+/**
+ * A request without a usable answer, in plain words; the raw error stays in `cause`. The phone names being offline
+ * itself (netError): that is not Alpaca's doing.
+ */
+const failed = (e: Error, kind: 'down' | 'unknown'): Error => {
+  const text = kind === 'unknown' ? t('Alpaca hat mit einem Fehler geantwortet') : e.message === t('Keine Internetverbindung') ? e.message : outageText(kind)
+  return marked(new Error(text, { cause: e }), kind)
 }
 
 async function request(url: string, k: Keys | null = keys()): Promise<any> {
@@ -57,11 +81,18 @@ async function request(url: string, k: Keys | null = keys()): Promise<any> {
     // Redirects keep custom headers: never follow one with the keys (the 3xx fails below).
     redirect: 'manual',
     timeoutMs: 15_000
+  }).catch((e: Error) => {
+    throw failed(e, unanswered(e) ? 'down' : 'unknown')
   })
   if (res.status === 401 || res.status === 403) throw new Error(t('Alpaca: API-Key ungültig'))
-  if (res.status === 429) throw new Error(t('Alpaca: Anfragelimit erreicht, gleich erneut versuchen'))
-  if (!res.ok) throw new Error(`Alpaca HTTP ${res.status}`)
-  return res.json()
+  if (res.status === 429) throw marked(new Error(t('Alpaca: Anfragelimit erreicht, gleich erneut versuchen')), 'limit')
+  if (res.status >= 500) throw marked(new Error(outageText(res.status)), res.status)
+  // Its reason stays in `cause`: a refused symbol is named there (snapshots).
+  if (!res.ok) throw new Error(`Alpaca HTTP ${res.status}`, { cause: (await res.json().catch(() => null))?.message })
+  return res.json().catch((e: Error) => {
+    // The connection broke while reading; text that is no JSON is an answer.
+    throw unanswered(e) ? failed(e, 'down') : new Error(t('Alpaca hat mit einem Fehler geantwortet'), { cause: e })
+  })
 }
 
 /** Checks and saves the key pair (empty values remove it). Returns null if it works, else the reason. */
@@ -76,7 +107,7 @@ export async function setAlpacaKeys(idArg: unknown, secretArg: unknown): Promise
   try {
     await request(`${DATA}/stocks/snapshots?symbols=AAPL&feed=iex`, { id, secret })
   } catch (e) {
-    return (e as Error).name === 'TimeoutError' ? t('Alpaca nicht erreichbar') : (e as Error).message
+    return (e as Error).message
   }
   await saveAlpacaKeys({ id, secret })
   return null
@@ -207,11 +238,50 @@ function build(halfHours: Candle[], tf: Timeframe): Candle[] {
 
 const dayOf = (t: number) => new Intl.DateTimeFormat('en-CA', { timeZone: ZONE }).format(new Date(t * 1000))
 
+/** Tickers Alpaca refused in this session (a typo, a value it never had). */
+const refused = new Set<string>()
+const RETRIES = 5
+/** Tickers per request: they all stand in its address. */
+const PER_REQUEST = 500
+
+/** Snapshots by Alpaca's ticker. One failed request fails them all: only so does the user hear of it and Yahoo step in (standIn.ts). */
+async function snapshots(tickers: string[]): Promise<any> {
+  const parts: Promise<any>[] = []
+  for (let i = 0; i < tickers.length; i += PER_REQUEST) parts.push(snapshotsOf(tickers.slice(i, i + PER_REQUEST)))
+  return Object.assign({}, ...(await Promise.all(parts)))
+}
+
+/**
+ * One ticker Alpaca does not accept refuses the whole request (HTTP 400, by design), and it names only the first. That
+ * one is left out from then on and the rest asked again: first what is on its asset list, so that many bad ones (an
+ * imported list) do not hold up the good ones; the others go on with the next poll if there are too many.
+ */
+async function snapshotsOf(tickers: string[], retries = RETRIES, sorted = false): Promise<any> {
+  const ask = tickers.filter((x) => !refused.has(x))
+  if (!ask.length) return {}
+  try {
+    return await request(`${DATA}/stocks/snapshots?symbols=${ask.map(encodeURIComponent).join(',')}&feed=iex`)
+  } catch (e) {
+    const bad = /invalid symbol: ([A-Z0-9.^=-]+)/.exec(String((e as Error).cause))?.[1]
+    if (!bad || !ask.includes(bad)) throw e
+    refused.add(bad)
+    if (!retries) throw e
+    const listed = sorted ? null : await assetList().then((l) => new Set(l.map((x) => x.symbol)), () => null)
+    if (!listed) return snapshotsOf(ask, retries - 1, true)
+    const good = await snapshotsOf(ask.filter((x) => listed.has(x)), retries - 1, true)
+    const rest = await snapshotsOf(ask.filter((x) => !listed.has(x)), retries - 1, true).catch((err) => {
+      if (/invalid symbol/.test(String((err as Error).cause))) return {}
+      throw err
+    })
+    return { ...good, ...rest }
+  }
+}
+
 /** Latest prices from IEX (real time on the free plan) with the change against the previous close. */
 export async function alpacaQuotes(symbols: string[]): Promise<Record<string, Quote>> {
   const listed = symbols.filter(alpacaKnows)
   if (!listed.length) return {}
-  const d = await request(`${DATA}/stocks/snapshots?symbols=${listed.map(ticker).map(encodeURIComponent).join(',')}&feed=iex`)
+  const d = await snapshots(listed.map(ticker))
   const out: Record<string, Quote> = {}
   for (const symbol of listed) {
     const snap = d[ticker(symbol)]

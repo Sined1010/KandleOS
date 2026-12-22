@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { decodePairing, encodePairing, isPrivateAddress, nextCtr, openEnvelope, sealEnvelope, type PairingCode } from './link.ts'
+import { backAgain, gotThrough, decodePairing, encodePairing, isPrivateAddress, nextCtr, openEnvelope, sealEnvelope, type PairingCode } from './link.ts'
 
 const key = (fill: number) => new Uint8Array(32).fill(fill)
 const code: PairingCode = { v: 1, pc: 'pc-1', name: 'Desktop', addrs: ['192.168.1.20'], port: 47321, key: 'A'.repeat(43), exp: 1_800_000_000 }
@@ -65,4 +65,22 @@ test('only private and loopback addresses count as private', () => {
 test('nextCtr always grows, even when the clock goes back', () => {
   assert.equal(nextCtr(10, 5), 11)
   assert.equal(nextCtr(10, 50), 50)
+})
+
+test('backAgain names a phone that was away and is seen now, not one that was here all along', () => {
+  const since = 10_000_000
+  const known = [{ id: 'a', lastSeen: since - 60_000 }, { id: 'b', lastSeen: since - 3_600_000 }]
+  const now = (a: number, b: number) => [{ id: 'a', name: 'Tablet', lastSeen: a }, { id: 'b', name: 'Pixel 8', lastSeen: b }]
+  assert.equal(backAgain(known, now(since + 5000, known[1].lastSeen), since), null)
+  assert.equal(backAgain(known, now(since + 5000, since + 6000), since), 'Pixel 8')
+  // A phone paired just now is not "back".
+  assert.equal(backAgain([], now(since + 1, since + 1), since), null)
+})
+
+test('gotThrough: any paired phone seen since the code was shown proves the network and firewall fine', () => {
+  const since = 10_000_000
+  // Rescan two minutes after the last contact: too short for "back again", but the PC must not claim nobody called.
+  assert.equal(gotThrough([{ lastSeen: since - 120_000 }], since), false)
+  assert.equal(gotThrough([{ lastSeen: since - 120_000 }, { lastSeen: since + 1 }], since), true)
+  assert.equal(gotThrough([], since), false)
 })

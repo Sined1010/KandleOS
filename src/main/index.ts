@@ -21,18 +21,19 @@ import { VERSION_RE } from '../shared/version'
 import { archive } from './archive'
 import { bookText, bookView, cancelRun, coverage, giveUp, importFromPhone, jobView, list, listFolder, peers, registerAnalysisIpc, settleView, startRun } from './analysis'
 import { practice } from './practice'
-import { isBusy, readOrSetAside, writeFileAtomic } from './atomicFile'
+import { isBusy, readForImport, readOrSetAside, writeFileAtomic } from './atomicFile'
 import { checkName, checkRect, holdPicture, takePicture } from './chartImage'
-import { applyBackup, exportBackup, pickBackup } from './backup'
+import { applyBackup, exportBackup, exportList, pickBackup } from './backup'
 import { forecast, loadModel, modelReady } from './forecast'
 import { createRemoteOps } from './remoteOps'
 import { quietConsole } from './quietConsole'
 import { alpacaHasKeys, setAlpacaKeys, useAlpacaKeyStore } from '../data/alpaca'
 import { alpacaKeysFromDisk, finnhubKey, saveAlpacaKeysToDisk, saveFinnhubKey } from './keys'
-import { addFirewallRule, hasFirewallRule, otherFirewalls } from './firewall'
+import { linuxFirewall, addFirewallRule, hasFirewallRule, otherFirewalls } from './firewall'
 import { cancelPairing, configureLink, isCurrentPairing, linkStatus, removeDevice, resumeLink, setLinkEnabled, setVpnHost, startPairing } from './link'
 import { decodePairing } from '../shared/link'
 import { hiddenStart, keepRunning, notify, setAutostart, showWindow, syncTray } from './tray'
+import { createWindowCalls } from './windowCalls'
 import {
   companyInfo,
   finnhubCheck,
@@ -60,7 +61,10 @@ if (!app.commandLine.hasSwitch('user-data-dir')) app.setPath('userData', join(ap
 const storeFile = (): string => join(app.getPath('userData'), 'kandleos-store.json')
 let writeQueue = Promise.resolve()
 
-ipcMain.on('app:language', (_e, lang) => setLang(lang))
+ipcMain.on('app:language', (_e, lang) => {
+  setLang(lang)
+  syncTray()
+})
 // Also kept for the phone link, which hands the source choice to a paired phone.
 let source: { stockSource: string | null; yahooExtra: boolean } = { stockSource: null, yahooExtra: false }
 ipcMain.on('app:stock-source', (_e, s, yahooExtra) => {
@@ -69,12 +73,15 @@ ipcMain.on('app:stock-source', (_e, s, yahooExtra) => {
 })
 // Phone access (link.ts). The phone gets the stock keys and source choice, never the LLM keys.
 // The window (also when hidden) holds the store, so it answers sync; main only passes it on.
-let linkReq = 0
-const pendingLink = new Map<number, (r: { ok: boolean; res?: unknown; error?: string }) => void>()
-ipcMain.on('link:reply', (_e, id, r) => {
-  pendingLink.get(id)?.(r)
-  pendingLink.delete(id)
+const windowCalls = createWindowCalls({
+  send: (m) => {
+    const win = BrowserWindow.getAllWindows()[0]
+    win?.webContents.send('link:request', m)
+    return !!win
+  },
+  blocked: () => importing
 })
+ipcMain.on('link:reply', (_e, id, r) => windowCalls.reply(id, r))
 // The phone's forecasts and analyses (Abschnitt 3) are answered here in main, where model and TradingAgents run.
 const remote = createRemoteOps({
   forecast: (series, groups) => forecast(series, groups, () => {}),
@@ -134,23 +141,7 @@ const remote = createRemoteOps({
 })
 configureLink({
   keys: () => ({ finnhub: finnhubKey(), alpaca: alpacaKeysFromDisk(), ...source }),
-  forward: (op, args, device) =>
-    new Promise((resolve, reject) => {
-      if (op !== 'sync') return remote(op, args, device).then(resolve, reject)
-      const win = BrowserWindow.getAllWindows()[0]
-      if (!win) return reject(new Error('unknown-op'))
-      const id = ++linkReq
-      const timer = setTimeout(() => {
-        pendingLink.delete(id)
-        reject(new Error('timeout'))
-      }, 10_000)
-      pendingLink.set(id, (r) => {
-        clearTimeout(timer)
-        if (r?.ok) resolve(r.res)
-        else reject(new Error(r?.error ?? 'failed'))
-      })
-      win.webContents.send('link:request', { id, op, args, device })
-    }),
+  forward: (op, args, device) => (op === 'sync' ? windowCalls.call(op, args, device) : remote(op, args, device)),
   onError: (message) => {
     // With the window in view, the settings show the error; hidden (in the tray, started at login) only this does.
     if (!BrowserWindow.getAllWindows()[0]?.isVisible()) notify(t('Handy-Kopplung funktioniert nicht'), message)
@@ -181,11 +172,17 @@ ipcMain.handle('link:set-vpn-host', (_e, host) => setVpnHost(host))
 ipcMain.handle('link:firewall', () => hasFirewallRule())
 ipcMain.handle('link:add-firewall', () => addFirewallRule())
 ipcMain.handle('link:other-firewalls', () => otherFirewalls())
+ipcMain.handle('link:linux-firewall', () => linuxFirewall())
+// Built here once more, never taken from the window: the user pastes it into a terminal.
+ipcMain.handle('link:copy-firewall', async () => {
+  const command = (await linuxFirewall())?.command
+  if (command) await clipboard.writeText(command)
+})
 ipcMain.handle('link:set-autostart', async (_e, on) => {
   await setAutostart(on)
   return linkStatus()
 })
-ipcMain.on('app:notify', (_e, title, body) => notify(title, body))
+ipcMain.on('app:notify', (_e, title, body, silent) => notify(title, body, silent))
 // Alpaca keys only go in; the window learns whether they are set.
 ipcMain.handle('alpaca:has-keys', () => alpacaHasKeys())
 ipcMain.handle('alpaca:set-keys', (_e, id, secret) => setAlpacaKeys(id, secret))
@@ -242,16 +239,19 @@ const readStore = (): string | null => {
 }
 ipcMain.handle('backup:export', async (e, opts) => {
   await writeQueue
-  return exportBackup(e.sender, readStore(), opts)
+  // Not readStore: a file held by another program or broken fails the export, a backup without content would look good.
+  return exportBackup(e.sender, existsSync(storeFile()) ? readFileSync(storeFile(), 'utf8') : null, opts)
 })
+ipcMain.handle('backup:exportList', (e, text, name) => exportList(e.sender, text, name))
 ipcMain.handle('backup:pick', (e) => pickBackup(e.sender))
 ipcMain.handle('backup:apply', async (e, password) => {
   let wrote = false
   try {
-    await applyBackup(password, async (store) => {
+    await applyBackup(password, async (build) => {
       importing = true
+      // The current store is read only after its last save: the import keeps its sync memory.
       await writeQueue
-      await writeFileAtomic(storeFile(), store)
+      await writeFileAtomic(storeFile(), build(readForImport(storeFile(), storeLocked)))
       wrote = true
     })
   } catch (err) {
@@ -267,7 +267,7 @@ ipcMain.handle('backup:apply', async (e, password) => {
   e.sender.once('did-finish-load', () => (importing = false))
   e.sender.reload()
 })
-ipcMain.handle('stocks:candles', (_e, symbol, tf, key, extended, older) => stockCandles(symbol, tf, key, extended, older))
+ipcMain.handle('stocks:candles', (_e, symbol, tf, key, extended, older, standIn) => stockCandles(symbol, tf, key, extended, older, standIn))
 ipcMain.handle('stocks:quotes', (_e, symbols) => stockQuotes(symbols))
 ipcMain.handle('symbols:search', (_e, query) => searchSymbols(query))
 ipcMain.on('symbols:warm', (_e, wkn) => warmSearch(wkn === true))

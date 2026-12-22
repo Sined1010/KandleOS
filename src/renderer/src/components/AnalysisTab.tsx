@@ -15,7 +15,7 @@ type Saved = Awaited<ReturnType<typeof window.api.agents.results>>
 type Job = Awaited<ReturnType<typeof window.api.agents.job>>
 
 /**
- * The forecast menu's "Analyse" tab: where TradingAgents stands for this value, and the way into its panel. Asks once
+ * The KI menu's "KI-Analyse" tab: where TradingAgents stands for this value, and the way into its panel. Asks once
  * when shown (and when the phone's link changes), never in a loop; an unpaired phone asks nothing.
  */
 export default function AnalysisTab({ symbol, onOpenAnalysis, onSetup, onClose }: {

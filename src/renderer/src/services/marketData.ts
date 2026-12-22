@@ -7,6 +7,7 @@ import {
   alpacaKnows,
   cryptoQuoteAsset,
   isCrypto,
+  stockRoute,
   TF_MONTHS,
   type Candle,
   type CandleData,
@@ -17,7 +18,7 @@ import {
 } from '../../../shared/types'
 import { ipcError } from '../lib/format'
 import { pollErrors } from '../lib/pollErrors'
-import { pollGroups } from '../lib/pollPace'
+import { createBatch, createTurn, inTurn, pollGroups } from '../lib/pollPace'
 import { BINANCE_WATCH, socket } from './socket'
 
 const BINANCE_WS = 'wss://stream.binance.com:9443'
@@ -63,11 +64,12 @@ export async function loadCandles(
   tf: Timeframe,
   finnhubKey: string,
   extended = false,
-  older?: OlderRequest
+  older?: OlderRequest,
+  standIn = false
 ): Promise<CandleData> {
-  if (!cache || older) return fetchCandles(symbol, tf, finnhubKey, extended, older)
+  if (!cache || older) return fetchCandles(symbol, tf, finnhubKey, extended, older, undefined, standIn)
   try {
-    const data = await fetchCandles(symbol, tf, finnhubKey, extended)
+    const data = await fetchCandles(symbol, tf, finnhubKey, extended, undefined, undefined, standIn)
     cache.put(slot(symbol, extended), tf, data).catch(() => {})
     return data
   } catch (e) {
@@ -78,16 +80,20 @@ export async function loadCandles(
   }
 }
 
-/** Straight from the source, without the stored copies (the alarm checks: they have no use for a stale copy). */
+/**
+ * Straight from the source, without the stored copies (the alarm checks: they have no use for a stale copy).
+ * `standIn`: Yahoo may send a stock's candles while Alpaca is down (`provider` tells); off unless asked for.
+ */
 export async function fetchCandles(
   symbol: string,
   tf: Timeframe,
   finnhubKey: string,
   extended = false,
   older?: OlderRequest,
-  from?: number
+  from?: number,
+  standIn = false
 ): Promise<CandleData> {
-  if (!isCrypto(symbol)) return window.api.stockCandles(symbol, tf, finnhubKey, extended, older)
+  if (!isCrypto(symbol)) return window.api.stockCandles(symbol, tf, finnhubKey, extended, older, standIn)
   // Sections before a time come from the bar size itself; month-based charts load all history at once. The alarm
   // catch-up reads on from its last check (`from`): the newest 1000 bars alone leave a gap after a few days away.
   const candles = await klines(symbol, BINANCE_TF[tf], 1000, older && older.before * 1000 - 1, from && from * 1000)
@@ -148,25 +154,51 @@ export interface FeedStatus {
   lastTrade?: number
 }
 
+/** Kept over changes of the watchlist, as a value of a long Yahoo list may wait minutes for its next turn. */
+let pollInTurn = createTurn()
+/** Latest polled quote per stock: the previous close for live changes, the regular price for extended hours. */
+let polled: Record<string, Quote> = {}
+/** Time of the latest Finnhub trade per stock: a slower poll must not put an older price over it. */
+let traded: Record<string, number> = {}
+let polledFrom = ''
+/** Outside the session a quote's own time is that of the regular price. */
+const shownTime = (q: Quote): number => Math.max(q.time, q.ext?.time ?? 0)
+/** Coins per connection: they all stand in its address (500 measured, 8,000 characters). */
+const COINS_PER_SOCKET = 500
+
 /**
  * Live quotes: Binance ticker for crypto; for stocks polling of the chosen source via IPC (Alpaca every 5 s,
  * its free real-time IEX prices; Yahoo every 15 s, slower for long lists: lib/pollPace.ts), plus Finnhub trades
  * with a valid key.
- * `onStatus` reports the Finnhub connection, `onStockError` why the stock source sent nothing, for the status badge.
+ * `onStatus` reports the Finnhub connection, `onStockError` why the stock source sent nothing, for the status badge;
+ * `onStandIn` why Yahoo stands in for Alpaca (null: it does not), `onGone` a value whose price has no source any more.
  */
 export function watchQuotes(
   symbols: string[],
+  /** The ones to ask for first: the open chart, the alarms. Read anew for each portion of a long list. */
+  first: () => string[],
   finnhubKey: string,
   source: StockSource | null,
   yahooExtra: boolean,
-  onQuote: (s: string, q: Quote) => void,
+  onQuotes: (quotes: Record<string, Quote>) => void,
   onStatus: (s: FeedStatus) => void,
-  onStockError: (e: string | null) => void
+  onStockError: (e: string | null) => void,
+  onStandIn: (reason: string | null) => void,
+  onGone: (symbol: string) => void
 ): () => void {
+  // They lead the list for every source: standing in for Alpaca, Yahoo starts with a few, and Finnhub's free stream may end early.
+  const known = new Set(symbols)
+  symbols = [...new Set([...first().filter((s) => known.has(s)), ...symbols])]
   const crypto = symbols.filter(isCrypto)
   // Without a stock source there are no stock prices; Finnhub trades need a polled quote to build on.
   const stocks = source === 'alpaca' || source === 'yahoo' ? symbols.filter((s) => !isCrypto(s)) : []
   if (!stocks.length) finnhubKey = ''
+  // A long Yahoo list runs in one turn of its own, whatever Finnhub does; the rest is polled as groups below.
+  const yahoo = stocks.filter((s) => stockRoute(source, yahooExtra, s) === 'yahoo')
+  const turn = inTurn(yahoo) ? yahoo : []
+  const polledStocks = turn.length ? stocks.filter((s) => stockRoute(source, yahooExtra, s) !== 'yahoo') : stocks
+  // No value of Alpaca's left to poll: nobody would take the notice off.
+  if (!stocks.some((s) => stockRoute(source, yahooExtra, s) === 'alpaca')) onStandIn(null)
   const cleanups: (() => void)[] = []
   let active = true
 
@@ -184,12 +216,15 @@ export function watchQuotes(
   }
   report()
 
-  if (crypto.length) {
-    const streams = crypto.map((s) => `${s.toLowerCase()}@ticker`).join('/')
+  // Each coin sends a price a second, and each store draws the list: 500 coins one by one kept the window busy for good.
+  const pace = Math.max(500, crypto.length)
+  const onCoin = createBatch<Quote>(onQuotes, pace, pace)
+  for (let i = 0; i < crypto.length; i += COINS_PER_SOCKET) {
+    const streams = crypto.slice(i, i + COINS_PER_SOCKET).map((s) => `${s.toLowerCase()}@ticker`).join('/')
     cleanups.push(
       socket(
         `${BINANCE_WS}/stream?streams=${streams}`,
-        ({ data: d }) => onQuote(d.s, { price: +d.c, changePct: +d.P, time: d.E / 1000 }),
+        ({ data: d }) => onCoin(d.s, { price: +d.c, changePct: +d.P, time: d.E / 1000 }),
         undefined,
         undefined,
         BINANCE_WATCH
@@ -197,25 +232,47 @@ export function watchQuotes(
     )
   }
 
-  // Latest polled quote per stock: the previous close for live changes, the regular price for extended hours.
-  const polled: Record<string, Quote> = {}
-  // Time of the latest Finnhub trade per stock: a slower poll must not put an older price over it.
-  const traded: Record<string, number> = {}
+  const from = `${source} ${yahooExtra} ${finnhubKey}`
+  // The prices of the old source are gone (wire.ts), so every value is new again.
+  if (from !== polledFrom) {
+    polled = {}
+    traded = {}
+    pollInTurn = createTurn()
+  }
+  polledFrom = from
   const stockError = pollErrors()
   let groups = 0
-  const poll = (list = stocks, group = 0) =>
+  /** Resolves to the values the source refused. */
+  const poll = (list = polledStocks, group = 0): Promise<string[]> =>
     window.api
       .stockQuotes(list)
-      .then(({ quotes, error: sourceError }) => {
-        if (!active) return
-        onStockError(stockError.report(group, sourceError))
-        for (const [s, q] of Object.entries(quotes)) {
-          polled[s] = q
-          if (!(traded[s] > q.time)) onQuote(s, q)
+      .then(({ quotes, error: sourceError, standIn, gone, refused }) => {
+        // After a change of the list only the prices still count, after one of the source nothing.
+        if (from !== polledFrom) return []
+        if (active) {
+          onStockError(stockError.report(group, sourceError))
+          // Undefined: a group without values of Alpaca's, which knows nothing about it.
+          if (standIn !== undefined) onStandIn(standIn)
         }
+        for (const s of gone ?? []) {
+          delete polled[s]
+          if (!traded[s]) onGone(s)
+        }
+        const fresh: Record<string, Quote> = {}
+        for (const [s, q] of Object.entries(quotes)) {
+          // The new list's own poll may have been faster.
+          if (!active && polled[s] && shownTime(polled[s]) > shownTime(q)) continue
+          polled[s] = q
+          if (!(traded[s] > shownTime(q))) fresh[s] = q
+        }
+        onQuotes(fresh)
+        return sourceError ? list : (refused ?? [])
       })
-      .catch((e) => active && onStockError(stockError.report(group, ipcError(e))))
-  const startPolling = (list = stocks, ms = source === 'alpaca' ? 5_000 : 15_000) => {
+      .catch((e) => {
+        if (active) onStockError(stockError.report(group, ipcError(e)))
+        return list
+      })
+  const startPolling = (list = polledStocks, ms = source === 'alpaca' ? 5_000 : 15_000) => {
     for (const g of pollGroups(list, ms, source, yahooExtra)) {
       const group = ++groups
       stockError.start(group)
@@ -238,7 +295,7 @@ export function watchQuotes(
             // E.g. too many symbols for the free plan: the US stocks go back to normal polling.
             if (!fellBack) {
               fellBack = true
-              startPolling(stocks.filter(alpacaKnows))
+              startPolling(polledStocks.filter(alpacaKnows))
             }
             return report()
           }
@@ -246,6 +303,7 @@ export function watchQuotes(
           // One message can carry hundreds of trades; only the latest per symbol matters.
           const latest: Record<string, { p: number; t: number }> = {}
           for (const t of msg.data) latest[t.s] = t
+          const fresh: Record<string, Quote> = {}
           for (const [s, t] of Object.entries(latest)) {
             const base = polled[s]
             const time = t.t / 1000
@@ -254,10 +312,11 @@ export function watchQuotes(
             // Trades outside the regular session update the extra pre-/after-market price, not the regular one.
             const phase = phaseAt(s, base.timezone ?? timeZoneForSymbol(s), time)
             if (phase === 'pre' || phase === 'post')
-              onQuote(s, { ...base, ext: { phase, price: t.p, changePct: (t.p / base.price - 1) * 100, time } })
+              fresh[s] = { ...base, ext: { phase, price: t.p, changePct: (t.p / base.price - 1) * 100, time } }
             else if (phase === 'open' || phase === null)
-              onQuote(s, { price: t.p, changePct: (t.p / base.prevClose - 1) * 100, time, prevClose: base.prevClose })
+              fresh[s] = { price: t.p, changePct: (t.p / base.prevClose - 1) * 100, time, prevClose: base.prevClose }
           }
+          onQuotes(fresh)
           lastTrade = Date.now() / 1000
           if (Date.now() - lastReport > 5000) report()
         },
@@ -274,7 +333,12 @@ export function watchQuotes(
       )
     )
 
-  if (stocks.length) poll()
+  if (polledStocks.length) poll()
+  if (turn.length) {
+    const group = ++groups
+    stockError.start(group)
+    cleanups.push(pollInTurn(turn, () => first().filter((s) => turn.includes(s)), (portion) => poll(portion, group)))
+  }
   if (!finnhubKey) {
     if (stocks.length) startPolling()
   } else {
@@ -291,10 +355,10 @@ export function watchQuotes(
         else {
           openFinnhub()
           // Finnhub's free stream has US listings only; other exchanges, indices and commodities keep being polled.
-          startPolling(stocks.filter((s) => !alpacaKnows(s)))
+          startPolling(polledStocks.filter((s) => !alpacaKnows(s)))
           // The trades build on the polled quote: a slow poll keeps its previous close current (the app left open
           // overnight) and covers stocks without trades and a dropped stream.
-          startPolling(stocks.filter(alpacaKnows), 60_000)
+          startPolling(polledStocks.filter(alpacaKnows), 60_000)
         }
       })
   }

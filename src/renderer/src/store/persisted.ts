@@ -4,10 +4,10 @@ import { MODEL_RE } from '../../../shared/agents.ts'
 
 export const PERSISTED = [
   'updateCheck', 'updateLatest', 'updateCheckedAt', 'stockSource', 'yahooExtra', 'language', 'agentsConfig', 'range',
-  'extendedHours', 'forecastView', 'forecastRun', 'disclaimerAccepted', 'tabHintSeen', 'eventFilters', 'flowBars', 'flowSupply',
+  'extendedHours', 'aiMode', 'forecastView', 'forecastRun', 'disclaimerAccepted', 'tabHintSeen', 'eventFilters', 'flowBars', 'flowSupply',
   'eventsOn', 'eventsSeen', 'alarmsSeen', 'replayHoldAi', 'replayHoldPatterns', 'names', 'symbol', 'timeframe', 'tabs',
   'activeTab', 'folders', 'pinned', 'watchlistView', 'watchlistSort', 'indicators', 'drawings', 'charts', 'alarms',
-  'instantAlarms', 'magnet', 'toolbarWide', 'toolbarAuto', 'toolLast', 'posCompact', 'posAccount', 'posCurrency', 'posRiskPct',
+  'instantAlarms', 'alarmSound', 'magnet', 'toolbarWide', 'toolbarAuto', 'toolLast', 'posCompact', 'posAccount', 'posCurrency', 'posRiskPct',
   'posFee', 'posSpread', 'posFractional', 'fxRates', 'fxManual', 'sync', 'phoneAi'
 ] as const
 

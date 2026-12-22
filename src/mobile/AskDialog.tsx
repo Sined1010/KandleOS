@@ -45,7 +45,7 @@ export default function AskDialog({ ask, onClose }: { ask: Ask; onClose(): void 
           className="w-full rounded-xl bg-bg px-3 py-3 text-base text-white outline-none ring-1 ring-line focus:ring-accent"
         />
         <div className="mt-4 flex flex-wrap justify-end gap-2">
-          <button type="button" onClick={onClose} className="min-h-11 rounded-xl px-4 py-2 text-base leading-tight text-muted active:bg-line">
+          <button type="button" onClick={onClose} className="min-h-11 rounded-xl px-4 py-2 text-base leading-tight text-muted">
             {t('Abbrechen')}
           </button>
           <button
