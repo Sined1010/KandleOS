@@ -2888,18 +2888,21 @@ test("a revision cut off at the length limit gets one second try on a local mode
   const run = async (provider: string, tries: (string | Error)[]) => {
     const a = answers(DRAFT, COUNTER, undefined, FINAL)
     let n = 0
+    const efforts: ChatRequest['effort'][] = []
     const chat = async (r: ChatRequest): Promise<ChatResult> => {
       if (!isRevise(r)) return a.chat(r)
+      efforts.push(r.effort)
       const x = tries[n++]
       if (x instanceof Error) throw x
       return { text: x, stop: x === FINAL ? 'end' : 'length', tokensIn: 1, tokensOut: 2 }
     }
     const r = await runAnalysis({ ...rating, provider }, deps({ chat }))
-    return { n, final: r.draftReport !== undefined, report: r.report }
+    return { n, efforts, final: r.draftReport !== undefined, report: r.report }
   }
   for (const first of [noText, 'Half a report']) {
     const ok = await run('lmstudio', [first, FINAL])
-    assert.deepEqual([ok.n, ok.final], [2, true])
+    // The second try thinks less: at full effort CAT ran into the limit again (22.12.).
+    assert.deepEqual([ok.n, ok.final, ok.efforts], [2, true, [undefined, 'low']])
     const cloud = await run('anthropic', [first, FINAL])
     assert.deepEqual([cloud.n, cloud.final], [1, false])
   }

@@ -382,7 +382,7 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
   }
   // The day of the run, also for a thesis review, so the saved list (sorted by name) keeps it among the newest.
   const id = `${asOfDay(Math.floor(createdAt / 1000))}_${createdAt}`
-  const ask = (messages: ChatMessage[]) => deps.chat({ provider: req.provider, model: req.model, messages, maxTokens: 16000, serverUrl: req.serverUrl })
+  const ask = (messages: ChatMessage[], effort?: 'low') => deps.chat({ provider: req.provider, model: req.model, messages, maxTokens: 16000, serverUrl: req.serverUrl, effort })
   const done = (asOf: number, sheet: FactSheet, answer: ChatResult, rest: Pick<NewAnalysis, 'report' | 'check'> & Partial<NewAnalysis>): NewAnalysis => ({
     format: 1,
     id,
@@ -595,12 +595,12 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
       else {
         step('revise')
         try {
-          // A local model may think until its limit and leave no or half a report (Qwen, 21.12.): one second try, it costs only time there.
+          // A local model may think until its limit and leave no or half a report (Qwen, 21.12.): one second try with less thinking, it costs only time there.
           a3 = await ask(messages).catch((e) => {
             if (local && e instanceof Error && e.message === t('Das Modell hat die Längengrenze erreicht, bevor es Text geschrieben hat')) return null
             throw e
           })
-          if (local && !deps.cancelled() && (!a3 || (a3.stop === 'length' && !readRating(a3.text).line))) a3 = await ask(messages)
+          if (local && !deps.cancelled() && (!a3 || (a3.stop === 'length' && !readRating(a3.text).line))) a3 = await ask(messages, 'low')
         } catch (e) {
           reviseNote = t('Überarbeitung fehlgeschlagen: {reason}', { reason: (e instanceof Error && e.message) || t('unbekannt') })
         }

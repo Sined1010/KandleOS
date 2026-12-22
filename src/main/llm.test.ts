@@ -43,6 +43,11 @@ test('local servers wait longer than cloud providers', () => {
   assert.equal(chatHttp(req('lmstudio'), null).init.timeoutMs, 1_800_000)
 })
 
+test('a local request asks for less thinking only when told to', () => {
+  assert.equal(body(chatHttp(req('lmstudio', { effort: 'low' }), null).init).reasoning_effort, 'low')
+  assert.ok(!('reasoning_effort' in body(chatHttp(req('lmstudio'), null).init)))
+})
+
 test('lmstudio url drops a trailing /v1', () => {
   assert.equal(chatHttp(req('lmstudio', { serverUrl: 'http://localhost:1234/v1' }), null).url, 'http://localhost:1234/v1/chat/completions')
 })

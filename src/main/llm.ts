@@ -16,6 +16,8 @@ export interface ChatRequest {
   messages: ChatMessage[]
   maxTokens: number
   serverUrl?: string
+  /** Less thinking, for the OpenAI-style servers only; documented by Ollama, measured with llama-server, unknown for LM Studio. */
+  effort?: 'low'
 }
 export interface ChatResult {
   text: string
@@ -67,7 +69,7 @@ export function chatHttp(req: ChatRequest, key: string | null): { url: string; i
     init: {
       method: 'POST',
       timeoutMs,
-      body: JSON.stringify({ model: req.model, messages: req.messages, ...limit }),
+      body: JSON.stringify({ model: req.model, messages: req.messages, ...limit, ...(req.effort && { reasoning_effort: req.effort }) }),
       headers: LOCAL(req.provider) ? json : { ...json, Authorization: `Bearer ${key ?? ''}` }
     }
   }
