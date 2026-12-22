@@ -5,12 +5,14 @@ import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.PermissionState;
+import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
 
 import android.Manifest;
 
+import androidx.activity.result.ActivityResult;
 import androidx.core.app.NotificationManagerCompat;
 
 import com.getcapacitor.JSArray;
@@ -202,6 +204,71 @@ public class KandleNativePlugin extends Plugin {
                 call.reject("no screen to read: " + e.getMessage());
             }
         });
+    }
+
+    /**
+     * Android's "Save as" for a file in the app's cache (src/mobile/backupFiles.ts): the user picks place and name, then
+     * the file is copied there. Resolves with saved = false when cancelled.
+     */
+    @PluginMethod
+    public void saveFile(PluginCall call) {
+        String name = call.getString("name");
+        if (name == null || cacheFile(call) == null) { call.reject("file missing"); return; }
+        android.content.Intent intent = new android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT)
+                .addCategory(android.content.Intent.CATEGORY_OPENABLE)
+                .setType("application/json")
+                .putExtra(android.content.Intent.EXTRA_TITLE, name);
+        try {
+            startActivityForResult(call, intent, "fileChosen");
+        } catch (android.content.ActivityNotFoundException e) {
+            call.reject("no app to pick a place", e);
+        }
+    }
+
+    /** The call's file, only as a plain name directly in the cache folder; null when it is not there. */
+    private java.io.File cacheFile(PluginCall call) {
+        String cache = call.getString("cache");
+        if (cache == null || cache.contains("/") || cache.contains("..")) return null;
+        java.io.File file = new java.io.File(getContext().getCacheDir(), cache);
+        return file.isFile() ? file : null;
+    }
+
+    @ActivityCallback
+    private void fileChosen(PluginCall call, ActivityResult result) {
+        // Null after Android closed the app behind the dialog: the page that asked is gone.
+        if (call == null) return;
+        android.net.Uri uri = result.getData() == null ? null : result.getData().getData();
+        if (result.getResultCode() != android.app.Activity.RESULT_OK || uri == null) {
+            JSObject ret = new JSObject();
+            ret.put("saved", false);
+            call.resolve(ret);
+            return;
+        }
+        // The place may be a cloud folder: off the main thread.
+        new Thread(() -> {
+            android.content.ContentResolver files = getContext().getContentResolver();
+            java.io.File file = cacheFile(call);
+            try {
+                if (file == null) throw new java.io.IOException("file missing");
+                // "wt": over an existing longer file nothing of it may stay behind the end.
+                try (java.io.InputStream in = new java.io.FileInputStream(file); java.io.OutputStream out = files.openOutputStream(uri, "wt")) {
+                    if (out == null) throw new java.io.IOException("place not writable");
+                    byte[] buf = new byte[65536];
+                    for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
+                }
+                JSObject ret = new JSObject();
+                ret.put("saved", true);
+                call.resolve(ret);
+            } catch (java.io.IOException | RuntimeException e) {
+                // A half file would look like a backup.
+                try {
+                    android.provider.DocumentsContract.deleteDocument(files, uri);
+                } catch (java.io.IOException | RuntimeException gone) {
+                    // Not every place can delete; the error below says that nothing was saved.
+                }
+                call.reject("could not write the file: " + e.getMessage(), e);
+            }
+        }).start();
     }
 
     /** Whether this is the debug APK; the phone's own analysis runs only there. */

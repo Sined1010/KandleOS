@@ -27,13 +27,15 @@ import { checkAgentsConfig } from '../shared/agents'
 import { t } from '../shared/i18n'
 import { checkAnalyses } from '../shared/savedAnalysis'
 import { FINNHUB_KEY_RE, SYMBOL_RE } from '../shared/types'
+import { createPhoneBackup } from './backup'
+import { pickText, saveAs } from './backupFiles'
 import { capHttp } from './capHttp'
 import { usePcStatus } from '../renderer/src/lib/pcStatus'
 import { tell } from './MessageBox'
 import { appFiles } from './files'
 import { secCache } from './secCache'
 import { KandleNative } from './native'
-import { readStore, writeAtomic } from './storeFile'
+import { createStoreSaver, readStore } from './storeFile'
 import { cancelsPc, chooseRoute, keptRoute, runPath, useAiRoute } from './aiRoute'
 import { ownAllowed } from './ownGate'
 import type { OwnStore } from './ownStore'
@@ -132,9 +134,10 @@ export async function createMobileApi(): Promise<Api> {
   // storeGet and keyGet are synchronous on the desktop (sendSync); here their values are read up front.
   // An unreadable store that could not be set aside: start empty, and save nothing over it this session.
   let locked = false
-  let store = await readStore(appFiles, Date.now(), () =>
+  const first = await readStore(appFiles, Date.now(), () =>
     tell(t('Die alte Datei liegt als Kopie im Datenordner; KandleOS startet leer.'), { title: t('Gespeicherte Daten waren beschädigt') })
   ).catch(() => ((locked = true), null))
+  const saver = createStoreSaver(appFiles, first)
   let storeWarned = false
   let finnhub = (await secret('finnhub')) ?? ''
   let alpaca: AlpacaKeys | null = null
@@ -202,16 +205,15 @@ export async function createMobileApi(): Promise<Api> {
     storeGet: () => {
       // Thrown, the store's load fails: it then saves nothing this session and says so (useStore.ts, notify below).
       if (locked) throw new Error('store locked')
-      return store
+      return saver.text()
     },
     storeSet: async (data) => {
       if (locked) return false
-      store = data
       // Every write holds the whole store, so the next one that works repairs the file; tell the user once meanwhile.
       try {
-        await writeAtomic(appFiles, data)
+        const saved = await saver.save(data)
         storeWarned = false
-        return true
+        return saved
       } catch (e) {
         if (!storeWarned) tell(t('Änderungen konnten nicht gespeichert werden ({error}). Ist der Speicher des Handys voll?', { error: (e as Error).message }))
         storeWarned = true
@@ -237,7 +239,16 @@ export async function createMobileApi(): Promise<Api> {
     symbolName: (symbol) => symbolName(symbol),
     companyInfo: (symbol, key) => companyInfo(symbol, key),
     events: (symbol, key) => symbolEvents(symbol, key),
-    backup: { export: notHere, pick: notHere, apply: notHere },
+    // An unreadable store cannot be exported, but a backup may replace it.
+    backup: createPhoneBackup({
+      store: saver.text,
+      replace: saver.replace,
+      saveAs,
+      pickText,
+      reload: () => window.location.reload(),
+      version: __APP_VERSION__,
+      now: () => new Date()
+    }),
     // The phone shows the license texts as a page of its own (MobileApp listens).
     openLicenses: async () => {
       window.dispatchEvent(new Event('kandleos:licenses'))
