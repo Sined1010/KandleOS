@@ -24,30 +24,50 @@ const NEXT_MS = 35_000
 /** Whether this many Yahoo values have to be asked in turn: 500 at once (an imported list) had Yahoo refuse, the chart's request too. */
 export const inTurn = (yahoo: string[]): boolean => yahoo.length > PORTION
 
+/** So long without a portion (the PC slept, the phone app was in the background): the prices shown are old. */
+const BREAK_MS = 180_000
+
 /**
  * Asks for long lists in portions, one at a time, over and over: always the values not asked for longest, new ones
  * first; quickly until each was asked once, then one value a second. It remembers that between lists, so a changed list
  * goes on where the old one was, and a change soon after a portion gets only the share of the time since.
- * `ask` tells whether the source answered; if not, the same values are asked again. Starting a list returns the function
- * that ends it.
+ * `first` (the open chart, the alarms) are in the list's first portion in any case. `ask` answers with the values the
+ * source refused: all of them are asked again, a few of them once more. Starting a list returns the function that ends it.
  */
-export function createTurn(): (list: string[], ask: (portion: string[]) => Promise<boolean>) => () => void {
+export function createTurn(): (list: string[], first: string[], ask: (portion: string[]) => Promise<string[]>) => () => void {
   const askedIn = new Map<string, number>()
+  const refusedOnce = new Set<string>()
   let count = 0
   let lastAt = -Infinity
-  return (list, ask) => {
+  return (list, first, ask) => {
     let on = true
+    let ahead = first
     let timer: ReturnType<typeof setTimeout> | undefined
     const next = async () => {
       const since = Date.now() - lastAt
+      if (since > BREAK_MS) {
+        askedIn.clear()
+        ahead = first
+      }
       // Below 0 the clock was set back.
       const n = since >= 0 && since < NEXT_MS ? Math.max(1, Math.floor((PORTION * since) / NEXT_MS)) : PORTION
-      const portion = [...list].sort((a, b) => (askedIn.get(a) ?? 0) - (askedIn.get(b) ?? 0)).slice(0, n)
+      const longest = [...list].sort((a, b) => (askedIn.get(a) ?? 0) - (askedIn.get(b) ?? 0))
+      const portion = [...new Set([...ahead, ...longest])].slice(0, n)
       lastAt = Date.now()
-      const ok = await ask(portion)
+      const refused = new Set(await ask(portion))
+      const down = refused.size === portion.length
+      // Also when the list changed meanwhile: the prices are used all the same (marketData.ts).
+      if (!down)
+        for (const s of portion) {
+          if (refused.has(s) && !refusedOnce.has(s)) refusedOnce.add(s)
+          else {
+            refusedOnce.delete(s)
+            askedIn.set(s, ++count)
+          }
+        }
       if (!on) return
-      if (ok) for (const s of portion) askedIn.set(s, ++count)
-      timer = setTimeout(next, !ok || list.some((s) => !askedIn.has(s)) ? NEXT_MS : Math.max(NEXT_MS, portion.length * YAHOO_MS_PER_VALUE))
+      if (!down) ahead = []
+      timer = setTimeout(next, down || list.some((s) => !askedIn.has(s)) ? NEXT_MS : Math.max(NEXT_MS, portion.length * YAHOO_MS_PER_VALUE))
     }
     void next()
     return () => {
@@ -79,11 +99,28 @@ export function createQueue(run: (item: string) => void, burst: number, ms: numb
   }
   return {
     add: (items) => {
-      waiting = [...items, ...waiting]
+      waiting = [...new Set([...items, ...waiting])]
       pump()
     },
     hurry: (item) => {
       if (waiting.includes(item)) waiting = [item, ...waiting.filter((x) => x !== item)]
     }
+  }
+}
+
+/** Collects names and stores them together, as each store draws the whole list: soon for the first, then every 3 s. */
+export function createBatch(save: (found: Record<string, string>) => void): (key: string, value: string) => void {
+  let found: Record<string, string> = {}
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let savedAt = -Infinity
+  return (key, value) => {
+    found[key] = value
+    timer ??= setTimeout(() => {
+      const now = found
+      found = {}
+      timer = undefined
+      savedAt = Date.now()
+      save(now)
+    }, Math.min(3_000, Math.max(250, savedAt + 3_000 - Date.now())))
   }
 }

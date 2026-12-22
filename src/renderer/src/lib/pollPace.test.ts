@@ -1,6 +1,6 @@
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { createQueue, createTurn, inTurn, pollGroups } from './pollPace.ts'
+import { createBatch, createQueue, createTurn, inTurn, pollGroups } from './pollPace.ts'
 
 const symbols = (n: number, suffix = '') => Array.from({ length: n }, (_, i) => `S${i}${suffix}`)
 
@@ -32,11 +32,17 @@ async function run(t: TestContext, seconds: number) {
 }
 const start = (t: TestContext) => t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1e12 })
 /** A turn whose requests are noted as [second, first value + how many]; `answer` says whether Yahoo answered. */
-function noted(answer: (s: number) => boolean = () => true) {
+function noted(answer: (s: number) => boolean = () => true, refusedAt0: string[] = []) {
   const asked: [number, string][] = []
   const turn = createTurn()
   const now = () => (Date.now() - 1e12) / 1000
-  return { asked, poll: (list: string[]) => turn(list, async (part) => (asked.push([now(), `${part[0]}+${part.length}`]), answer(now()))) }
+  const all: string[][] = []
+  const ask = async (part: string[]) => {
+    asked.push([now(), `${part[0]}+${part.length}`])
+    all.push(part)
+    return answer(now()) ? (now() ? [] : refusedAt0) : part
+  }
+  return { asked, all, poll: (list: string[], first: string[] = []) => turn(list, first, ask) }
 }
 
 test('a long Yahoo list is asked 100 at a time: soon after each other at first, then one value a second', async (t) => {
@@ -99,4 +105,75 @@ test('name lookups: the first 30 at once, then one a second; what comes later or
   assert.equal(got.length, 101)
   names.add(symbols(31, '.X'))
   assert.equal(got.length, 131)
+})
+
+test('after a long break (the PC slept) every value is new again: old prices must not stand for minutes', async (t) => {
+  start(t)
+  const { asked, poll } = noted()
+  poll(symbols(300))
+  await run(t, 100)
+  t.mock.timers.setTime(1e12 + 3 * 3_600_000)
+  asked.length = 0
+  await run(t, 180)
+  const first = asked[0][0]
+  assert.deepEqual(asked.slice(0, 3).map(([s, x]) => [s - first, x]), [[0, 'S0+100'], [35, 'S100+100'], [70, 'S200+100']])
+})
+
+test('the open chart and the alarms are in the first portion of each list, also when asked a while ago', async (t) => {
+  start(t)
+  const { all, poll } = noted()
+  const stop = poll(symbols(300), ['S7'])
+  await run(t, 60)
+  stop()
+  poll(symbols(300), ['S7', 'S8'])
+  await run(t, 1)
+  assert.deepEqual(all.at(-1)!.slice(0, 3), ['S7', 'S8', 'S200'])
+})
+
+test('a list changed while Yahoo is answering: what it asked for counts', async (t) => {
+  start(t)
+  const { all, poll } = noted()
+  poll(symbols(300))()
+  await run(t, 35)
+  poll(symbols(300))
+  await run(t, 1)
+  assert.equal(all[1][0], 'S100')
+})
+
+test('values refused on their own are asked once more with the next portion, then not before their turn', async (t) => {
+  start(t)
+  const turn = createTurn()
+  const all: string[][] = []
+  turn(symbols(300), [], async (part) => (all.push(part), part.filter((s) => s === 'S3' || s === 'S4')))
+  await run(t, 71)
+  assert.deepEqual(all.map((p) => p.includes('S3')), [true, true, false])
+})
+
+test('a value waiting for its name is not queued twice', async (t) => {
+  start(t)
+  const got: string[] = []
+  const names = createQueue((s) => got.push(s), 1, 1_000)
+  names.add(['A', 'B', 'C'])
+  names.add(['C', 'B'])
+  await run(t, 10)
+  assert.deepEqual(got, ['A', 'C', 'B'])
+})
+
+test('names are stored together: soon for the first, at most every 3 s while more come in', async (t) => {
+  start(t)
+  const stored: [number, string][] = []
+  const add = createBatch((x) => stored.push([Date.now() - 1e12, Object.keys(x).join()]))
+  add('A', 'Apple')
+  add('B', 'Boeing')
+  t.mock.timers.tick(250)
+  add('C', 'Citi')
+  t.mock.timers.tick(1_000)
+  add('D', 'Dell')
+  t.mock.timers.tick(2_000)
+  assert.deepEqual(stored, [[250, 'A,B'], [3250, 'C,D']])
+  // A clock set back must not hold a name up.
+  t.mock.timers.setTime(1e12 - 3_600_000)
+  add('E', 'Eaton')
+  t.mock.timers.tick(3_000)
+  assert.equal(stored.length, 3)
 })

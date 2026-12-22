@@ -73,6 +73,8 @@ export interface StockQuotes {
   error: string | null
   standIn?: string | null
   gone?: string[]
+  /** Values Yahoo refused or did not answer for (not those it does not know). */
+  refused?: string[]
 }
 
 /** Where stock prices come from: Alpaca (own key), Yahoo Finance (unofficial, opt-in) or none (crypto only). */

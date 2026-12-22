@@ -555,6 +555,7 @@ export async function stockQuotes(symbols: unknown): Promise<StockQuotes> {
   // With the Yahoo extra its symbols come in their own, slower poll group (renderer lib/pollPace.ts).
   const yahoo = yahooOn() ? symbols.filter((s) => !alpaca.includes(s)) : []
   let yahooError: string | undefined
+  const refused: string[] = []
   await Promise.all([
     // One failing source must not drop the other's prices.
     alpaca.length &&
@@ -570,13 +571,16 @@ export async function stockQuotes(symbols: unknown): Promise<StockQuotes> {
       } catch (e) {
         const err = e as Error
         console.warn(err.message)
-        if (yahooDown(err)) yahooError = err.message
+        if (yahooDown(err)) {
+          yahooError = err.message
+          refused.push(s as string)
+        }
       }
     })
   ])
   // Yahoo refusing every symbol (rate limit, down): say so, or the watchlist and alarms would freeze unnoticed.
   if (yahooError && yahoo.every((s) => !out[s as string])) error ??= yahooError
-  return { quotes: out, error, ...alpacaSide }
+  return { quotes: out, error, ...alpacaSide, ...(refused.length && { refused }) }
 }
 
 const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined)

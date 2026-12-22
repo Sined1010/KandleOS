@@ -134,11 +134,18 @@ test('many refused symbols: those on Alpaca\'s asset list get their prices at on
   assert.deepEqual(Object.keys(await alpacaQuotes([...bad, 'AAPL', 'BRK-B', 'GOOD'])), ['AAPL', 'BRK-B', 'GOOD'])
 })
 
-test('a long list goes out in requests of 250; one refused value does not cost the others their prices', async () => {
-  const many = Array.from({ length: 600 }, (_, i) => 'L' + String.fromCharCode(65 + Math.floor(i / 676), 65 + (Math.floor(i / 26) % 26), 65 + (i % 26)))
+test('a long list goes out in requests of 500; one that fails does not cost the others their prices', async () => {
+  const many = Array.from({ length: 1100 }, (_, i) => 'L' + String.fromCharCode(65 + Math.floor(i / 676), 65 + (Math.floor(i / 26) % 26), 65 + (i % 26)))
   const asked = picky([])
+  assert.equal(Object.keys(await alpacaQuotes(many)).length, 1100)
+  assert.deepEqual(asked.map((x) => x.length), [500, 500, 100])
+  const all = asked.flat()
+  setHttp(async (url) => {
+    const list = decodeURIComponent(/symbols=([^&]*)/.exec(url)![1]).split(',')
+    return list.includes(all[0]) ? { ...reply({}), status: 504, ok: false } : reply(Object.fromEntries(list.map((x) => [x, { latestTrade: { p: 1, t: '2026-12-21T16:00:00Z' } }])))
+  })
   assert.equal(Object.keys(await alpacaQuotes(many)).length, 600)
-  assert.deepEqual(asked.map((x) => x.length), [250, 250, 100])
+  await assert.rejects(alpacaQuotes(many.slice(0, 3)), /504/)
 })
 
 test('any other refusal stays an error and is asked once', async () => {

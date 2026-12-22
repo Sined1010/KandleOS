@@ -188,6 +188,8 @@ interface State extends PositionPrefs {
   setLanguage: (lang: Lang) => void
   /** An empty name removes it, so the automatic name is looked up again. */
   setName: (symbol: string, name: string) => void
+  /** Names looked up; one the user typed meanwhile wins. */
+  addNames: (found: Record<string, string>) => void
   addFolder: (name: string) => string
   /** Adds the values of a text list (shared/tvList.ts) to the folders named there; nothing is removed or moved. */
   importWatchlist: (sections: ListSection[]) => void
@@ -614,6 +616,7 @@ export const useStore = create<State>()(
           const { [symbol]: _, ...rest } = s.names
           return { names: name ? { ...rest, [symbol]: name } : rest }
         }),
+      addNames: (found) => set((s) => ({ names: { ...found, ...s.names } })),
       addFolder: (name) => {
         const f = folder(name, [])
         set((s) => ({ folders: [...s.folders, f] }))
@@ -1052,7 +1055,10 @@ export const setStandIn = (standIn: string | null): void => useQuotes.setState({
 export const dropQuote = (symbol: string): void => useQuotes.setState((s) => ({ quotes: Object.fromEntries(Object.entries(s.quotes).filter(([k]) => k !== symbol)) }))
 export const setFeedStatus = (feed: FeedStatus): void => useQuotes.setState({ feed })
 // Finnhub ticks name no exchange; keep the time zone an earlier Yahoo quote reported.
-export const setQuote = (symbol: string, q: Quote): void =>
-  useQuotes.setState((s) => ({
-    quotes: { ...s.quotes, [symbol]: { ...q, timezone: q.timezone ?? s.quotes[symbol]?.timezone } }
-  }))
+// All of an answer in one step: each step copies the prices and asks every row, which adds up in a long list.
+export const setQuotes = (quotes: Record<string, Quote>): void =>
+  useQuotes.setState((s) => {
+    const next = { ...s.quotes }
+    for (const [symbol, q] of Object.entries(quotes)) next[symbol] = { ...q, timezone: q.timezone ?? next[symbol]?.timezone }
+    return { quotes: next }
+  })

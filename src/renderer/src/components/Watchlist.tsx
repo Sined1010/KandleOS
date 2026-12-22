@@ -32,7 +32,7 @@ import { t } from '../../../shared/i18n'
 import { isCrypto, stockRoute, type Quote } from '../../../shared/types'
 import { formatChange, formatPrice } from '../lib/format'
 import { insertTarget, type WatchSort } from '../lib/watchlist'
-import { createQueue } from '../lib/pollPace'
+import { createBatch, createQueue } from '../lib/pollPace'
 import { Menu, type MenuEntry, type MenuRow } from './Menu'
 import { MAX_TABS, replayOf, useQuotes, useStore, type Folder } from '../store/useStore'
 import AlarmsModal from './AlarmsModal'
@@ -107,11 +107,14 @@ function FolderNameInput({ folder: f, onDone, className }: { folder: Folder; onD
   )
 }
 
+const foundName = createBatch((found) => useStore.getState().addNames(found))
 function lookUpName(s: string): void {
+  // Removed or named while it waited.
+  const { folders, tabs, names } = useStore.getState()
+  if (names[s] || !(folders.some((f) => f.symbols.includes(s)) || tabs.some((x) => x.symbol === s))) return
   window.api
     .symbolName(s)
-    // A name typed by the user while the lookup ran wins.
-    .then((n) => n && !useStore.getState().names[s] && useStore.getState().setName(s, n))
+    .then((n) => n && foundName(s, n))
     .catch(() => {})
 }
 /** Names from Yahoo one a second after the first 30: an imported list would otherwise ask for hundreds at once. */
@@ -128,7 +131,10 @@ export function useSymbolNames(): void {
   const looked = useRef(new Set<string>())
   useEffect(() => {
     const fromYahoo: string[] = []
-    for (const s of new Set([...folders.flatMap((f) => f.symbols), ...tabs.map((t) => t.symbol)])) {
+    const all = new Set([...folders.flatMap((f) => f.symbols), ...tabs.map((t) => t.symbol)])
+    // Removed: looked up again if it comes back.
+    for (const s of looked.current) if (!all.has(s)) looked.current.delete(s)
+    for (const s of all) {
       if (names[s]) {
         looked.current.delete(s)
         continue

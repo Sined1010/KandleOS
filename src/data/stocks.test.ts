@@ -50,6 +50,12 @@ test('one unknown symbol is no source error: only Yahoo refusing (429, 5xx) or n
   assert.ok((await stockQuotes(['AAPL'])).error)
 })
 
+test('values Yahoo refuses are named, so that a long list asks for them again; unknown ones are not', async () => {
+  setHttp(async (url) => reply(url.includes('AAPL') ? 503 : 404, {}))
+  setStockSource('yahoo')
+  assert.deepEqual((await stockQuotes(['AAPL', 'NOSUCH'])).refused, ['AAPL'])
+})
+
 test('the phone offline counts as a source error too (its native HTTP fails without an answer)', async () => {
   setHttp(async () => {
     throw netError('Unable to resolve host "query1.finance.yahoo.com"')

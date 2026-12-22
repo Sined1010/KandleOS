@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { watchQuotes } from './marketData'
-import { dropQuote, setFeedStatus, setQuote, setStandIn, setStockError, useStore } from '../store/useStore'
+import { dropQuote, setFeedStatus, setQuotes, setStandIn, setStockError, useStore } from '../store/useStore'
 import { isArmed } from '../../../shared/alarms'
 import { t } from '../../../shared/i18n'
 
@@ -31,6 +31,6 @@ export function useQuoteFeed(): void {
     const s = useStore.getState()
     const all = feed.split(',')
     const first = [s.symbol, ...s.alarms.filter(isArmed).map((a) => a.symbol)].filter((x) => all.includes(x))
-    return watchQuotes([...new Set([...first, ...all])], finnhubKey, stockSource, yahooExtra, setQuote, setFeedStatus, setStockError, setStandIn, dropQuote)
+    return watchQuotes(all, first, finnhubKey, stockSource, yahooExtra, setQuotes, setFeedStatus, setStockError, setStandIn, dropQuote)
   }, [feed, finnhubKey, stockSource, yahooExtra])
 }
