@@ -4,7 +4,6 @@ import { armedCount } from '../shared/alarms'
 import { t } from '../shared/i18n'
 import { tfLabel } from '../shared/types'
 import MarketBadge, { ExtIcon, extTitle } from '../renderer/src/components/MarketBadge'
-import { IndicatorMenu } from '../renderer/src/components/TopBar'
 import { formatChange, formatPrice } from '../renderer/src/lib/format'
 import { usePcStatus } from '../renderer/src/lib/pcStatus'
 import { standInText } from '../renderer/src/services/quoteFeed'
@@ -21,7 +20,6 @@ import WatchStar, { removeFromWatchlist } from '../renderer/src/components/Watch
 import { notice } from './Notice'
 import TabButton from './TabButton'
 import TimeframeGrid from './TimeframeGrid'
-import { useBack } from './useBack'
 
 /** Below the clicked element: where a popup under a header button starts. */
 const below = (e: MouseEvent<HTMLElement>) => e.currentTarget.getBoundingClientRect().bottom + 6
@@ -33,7 +31,7 @@ const look = (on: boolean) => `${cell} ${on ? ON : 'bg-bg text-muted'}`
  * The phone's header: tab button, name with star, market state and PC, price with currency, ⋮; below it six equal
  * buttons (candle size, drawing, indicators, alarms, full screen, and a cell the chart fills with its forecast button).
  */
-export default function MobileHeader(p: { drawing: boolean; onDraw(): void; onMenu(): void; onPc(): void; onAlarm(): void; onFull(): void }) {
+export default function MobileHeader(p: { drawing: boolean; indicatorsOpen: boolean; onIndicators(): void; onDraw(): void; onMenu(): void; onPc(): void; onAlarm(): void; onFull(): void }) {
   const symbol = useStore((s) => s.symbol)
   const timeframe = useStore((s) => s.timeframe)
   const names = useStore((s) => s.names)
@@ -50,10 +48,8 @@ export default function MobileHeader(p: { drawing: boolean; onDraw(): void; onMe
   const fired = useFiredCount()
   const indicatorCount = useStore((s) => indicatorsOn(s.indicators))
   const [grid, setGrid] = useState<number | null>(null)
-  const [indicators, setIndicators] = useState<number | null>(null)
   const [menu, setMenu] = useState<{ title: string; items: ActionItem[] } | null>(null)
   const [ask, setAsk] = useState<Ask | null>(null)
-  useBack('indicators', indicators !== null, () => setIndicators(null))
   const name = names[symbol] ?? symbol
   const inWatchlist = folders.some((f) => f.symbols.includes(symbol))
 
@@ -151,13 +147,9 @@ export default function MobileHeader(p: { drawing: boolean; onDraw(): void; onMe
           {p.drawing ? <Check size={18} /> : <Pencil size={18} />}
         </button>
         <button
-          onClick={(e) => {
-            // Read the position now: React calls the updater later, when the event no longer has its button.
-            const top = below(e)
-            setIndicators((o) => (o === null ? top : null))
-          }}
+          onClick={p.onIndicators}
           aria-label={indicatorCount ? `${t('Indikatoren')} (${indicatorCount})` : t('Indikatoren')}
-          aria-expanded={indicators !== null}
+          aria-expanded={p.indicatorsOpen}
           className={look(indicatorCount > 0)}
         >
           <SlidersHorizontal size={18} />
@@ -174,11 +166,6 @@ export default function MobileHeader(p: { drawing: boolean; onDraw(): void; onMe
         <div id="mobile-ki" className="h-10 min-w-0" />
       </div>
       {grid !== null && <TimeframeGrid top={grid} onClose={() => setGrid(null)} />}
-      {indicators !== null && (
-        <div className="fixed inset-x-2 z-40" style={{ top: indicators - 4 }}>
-          <IndicatorMenu onClose={() => setIndicators(null)} />
-        </div>
-      )}
       {menu && <ActionMenu title={menu.title} items={menu.items} onClose={() => setMenu(null)} />}
       {ask && <AskDialog ask={ask} onClose={() => setAsk(null)} />}
     </>

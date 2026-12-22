@@ -423,6 +423,9 @@ export const EN: Record<string, string> = {
   StdAbw: 'StdDev',
   'ATR-Periode': 'ATR period',
   Stufen: 'Rows',
+  '{n} an': '{n} on',
+  '{name} verringern': 'Decrease {name}',
+  '{name} erhöhen': 'Increase {name}',
   // Candlestick patterns
   Kerzenmuster: 'Candlestick patterns',
   'Kerzenmuster anzeigen': 'Show candlestick patterns',

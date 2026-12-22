@@ -333,7 +333,7 @@ function AddToWatchlist({ symbol }: { symbol: string }) {
 }
 
 // [field, label, step]; below: drawn in its own pane under the chart (ChartArea), which groups it in the menu.
-const ROWS: Record<Exclude<keyof Indicators, 'patterns'>, { label: string; params: [string, string, number?][]; below?: true }> = {
+export const ROWS: Record<Exclude<keyof Indicators, 'patterns'>, { label: string; params: [string, string, number?][]; below?: true }> = {
   sma: { label: 'SMA', params: [['period', msg('Periode')]] },
   ema: { label: 'EMA', params: [['period', msg('Periode')]] },
   ema3: { label: msg('3-fach EMA'), params: [['fast', msg('Kurz')], ['mid', msg('Mittel')], ['slow', msg('Lang')]] },
@@ -355,7 +355,7 @@ const SUBHEAD = 'px-1 pb-0.5 pt-1.5 text-xs font-medium text-slate-300'
  * A number field that may be empty or out of range while typing (so a value can be deleted and retyped); only valid
  * values reach the chart, and leaving the field shows the value in use again.
  */
-function NumberField(p: { label: string; title: string; min: number; max: number; step: number; value: number; onValue(v: number): void }) {
+export function NumberField(p: { label: string; title: string; min: number; max: number; step: number; value: number; onValue(v: number): void; onFocus?(): void; className?: string }) {
   const [draft, setDraft] = useState<string | null>(null)
   return (
     <input
@@ -373,17 +373,18 @@ function NumberField(p: { label: string; title: string; min: number; max: number
         const whole = !Number.isInteger(p.step) || Number.isInteger(v)
         if (e.target.value !== '' && whole && v >= p.min && v <= p.max) p.onValue(v)
       }}
+      onFocus={p.onFocus}
       onBlur={() => setDraft(null)}
-      className="w-12 rounded bg-bg px-1 py-0.5 text-right text-xs outline-none ring-1 ring-line focus:ring-accent"
+      className={p.className ?? 'w-12 rounded bg-bg px-1 py-0.5 text-right text-xs outline-none ring-1 ring-line focus:ring-accent'}
     />
   )
 }
 
-const PATTERNS_INFO = msg(
+export const PATTERNS_INFO = msg(
   'Zeigt bekannte Kerzenmuster (Hammer, Engulfing, Morning Star, Harami, Doji, Three White Soldiers und ihre Gegenstücke) an den letzten 3 fertigen Kerzen. Fahr über das Schild oder tippe es an, um die Erklärung zu sehen. „Im Rückblick richtig“ zählt, wie oft der Kurs bei diesem Wert 5 Kerzen nach dem Muster in die angedeutete Richtung lief (Bewegungen unter einem Viertel einer üblichen Kerzenlänge zählen nicht), „ohne Muster“ dasselbe nach jedem Rückgang oder Anstieg ohne dieses Muster. Erst der Abstand zeigt, ob das Muster etwas bringt: Kräht der Hahn, scheint in 70 % der Fälle die Sonne – im Sommer aber ohnehin an 70 % der Tage. Auch „bisher besser“ kann Zufall sein, etwa jedes 20. Muster zeigt das rein zufällig.'
 )
 
-export function IndicatorMenu({ onClose }: { onClose: () => void }) {
+function IndicatorMenu({ onClose }: { onClose: () => void }) {
   const indicators = useStore((s) => s.indicators)
   const setIndicator = useStore((s) => s.setIndicator)
   const setIndicators = useStore((s) => s.setIndicators)
@@ -408,7 +409,7 @@ export function IndicatorMenu({ onClose }: { onClose: () => void }) {
             onChange={(e) => setIndicator(name, { on: e.target.checked })}
             className="accent-accent"
           />
-          {/* Name and setup tag wrap under each other when a row with three fields is short of room (phone). */}
+          {/* Name and setup tag wrap under each other when a row with three fields is short of room. */}
           <span className="flex min-w-0 flex-wrap items-baseline gap-x-1.5">
             <span className="text-white">{t(ROWS[name].label)}</span>
             {of.map((s) => (
@@ -438,7 +439,7 @@ export function IndicatorMenu({ onClose }: { onClose: () => void }) {
   return (
     <>
       <div className="fixed inset-0 z-10" onClick={onClose} />
-      {/* Scrolls instead of running off a small window or phone screen; above the forecast button (z-30). */}
+      {/* Scrolls instead of running off a small window; above the forecast button (z-30). */}
       <div role="dialog" aria-label={t('Indikatoren')} data-esc className="absolute left-0 top-full z-40 mt-1 max-h-[calc(100dvh-7rem)] w-80 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-lg border border-line bg-panel/95 backdrop-blur p-2 shadow-2xl shadow-black/50">
         <div className={HEAD}>{t('Indikatoren')}</div>
         <div className={SUBHEAD}>{t('Setups')}</div>
