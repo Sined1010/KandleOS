@@ -2885,7 +2885,7 @@ test('revision without a rating line: the draft with the counter-review, its rat
 
 test("a revision cut off at the length limit gets one second try on a local model, none in the cloud", async () => {
   const noText = new Error(t('Das Modell hat die Längengrenze erreicht, bevor es Text geschrieben hat'))
-  const run = async (provider: string, tries: (string | Error)[]) => {
+  const run = async (provider: string, tries: (string | Error)[], model = rating.model) => {
     const a = answers(DRAFT, COUNTER, undefined, FINAL)
     let n = 0
     const efforts: ChatRequest['effort'][] = []
@@ -2896,7 +2896,7 @@ test("a revision cut off at the length limit gets one second try on a local mode
       if (x instanceof Error) throw x
       return { text: x, stop: x === FINAL ? 'end' : 'length', tokensIn: 1, tokensOut: 2 }
     }
-    const r = await runAnalysis({ ...rating, provider }, deps({ chat }))
+    const r = await runAnalysis({ ...rating, provider, model }, deps({ chat }))
     return { n, efforts, final: r.draftReport !== undefined, report: r.report }
   }
   for (const first of [noText, 'Half a report']) {
@@ -2905,13 +2905,16 @@ test("a revision cut off at the length limit gets one second try on a local mode
     assert.deepEqual([ok.n, ok.final, ok.efforts], [2, true, [undefined, 'low']])
     const cloud = await run('anthropic', [first, FINAL])
     assert.deepEqual([cloud.n, cloud.final], [1, false])
+    // Ollama's cloud models run on its servers and use up a quota.
+    assert.equal((await run('ollama', [first, FINAL], 'gpt-oss:120b-cloud')).n, 1)
+    assert.equal((await run('ollama', [first, FINAL], 'gpt-oss:20b')).n, 2)
   }
   const twice = await run('lmstudio', [noText, noText, FINAL])
   assert.deepEqual([twice.n, twice.final], [2, false])
   assert.match(twice.report, /(Überarbeitung fehlgeschlagen|Revision failed)/)
-  // The note names the real cause, also when the second try fails after half a report (CAT, 22.12.).
+  // The note names both causes when the second try fails: the limit made it necessary (CAT, 22.12.).
   const died = await run('lmstudio', ['Half a report', new Error('socket hang up')])
-  assert.match(died.report, /(Überarbeitung fehlgeschlagen|Revision failed): socket hang up/)
+  assert.match(died.report, /(Überarbeitung fehlgeschlagen: Längengrenze des Modells erreicht; zweiter Versuch: socket hang up|Revision failed: the model hit its length limit; second try: socket hang up)/)
   const cut = await run('lmstudio', ['Half a report', 'Half a report'])
   assert.match(cut.report, /(Überarbeitung fehlgeschlagen: Längengrenze des Modells erreicht|Revision failed: the model hit its length limit)/)
   // Any other error is not repeated: it may already have waited 30 minutes.

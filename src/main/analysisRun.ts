@@ -3,7 +3,7 @@
 // Everything it needs from outside comes in as RunDeps, so it runs in tests without network or Electron
 // (analysis.ts wires the real sources). The window or a phone sends the request: it is checked here.
 import { eventsAsOf } from '../data/analysisData.ts'
-import { isLocalContext, LOCAL_CONTEXT, MODEL_RE, PROVIDERS, RATINGS, SERVER_URL_RE, type ProviderId, type Rating } from '../shared/agents.ts'
+import { isLocalContext, LOCAL_CONTEXT, MODEL_RE, PROVIDERS, RATINGS, runsLocally, SERVER_URL_RE, type ProviderId, type Rating } from '../shared/agents.ts'
 import type { SummaryRow } from '../shared/archive.ts'
 import { asOfDay, isGap, type Daily, type Gap } from '../shared/analysis/asof.ts'
 import { BOOK_VERSION, giveUpAt, horizonsOf, settleBook, type BookData, type BookEntry, type BookKind } from '../shared/analysis/book.ts'
@@ -595,12 +595,16 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
       else {
         step('revise')
         try {
+          const retry = runsLocally(req.provider, req.model)
           // A local model may think until its limit and leave no or half a report (Qwen, 21.12.): one second try with less thinking, it costs only time there.
           a3 = await ask(messages).catch((e) => {
-            if (local && e instanceof Error && e.message === t('Das Modell hat die Längengrenze erreicht, bevor es Text geschrieben hat')) return null
+            if (retry && e instanceof Error && e.message === t('Das Modell hat die Längengrenze erreicht, bevor es Text geschrieben hat')) return null
             throw e
           })
-          if (local && !deps.cancelled() && (!a3 || (a3.stop === 'length' && !readRating(a3.text).line))) a3 = await ask(messages, 'low')
+          if (retry && !deps.cancelled() && (!a3 || (a3.stop === 'length' && !readRating(a3.text).line)))
+            a3 = await ask(messages, 'low').catch((e) => {
+              throw new Error(t('Längengrenze des Modells erreicht; zweiter Versuch: {reason}', { reason: (e instanceof Error && e.message) || t('unbekannt') }))
+            })
         } catch (e) {
           reviseNote = t('Überarbeitung fehlgeschlagen: {reason}', { reason: (e instanceof Error && e.message) || t('unbekannt') })
         }

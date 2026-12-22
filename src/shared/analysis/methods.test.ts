@@ -301,6 +301,31 @@ test('marks below and above the close come in the order the price reaches them (
   assert.doesNotMatch(above + below, /Bollinger/)
 })
 
+// Qwen, 22.12. (SAP.DE): "both marks lie within a normal day's move", the lower one was 10 % away; the code says which do.
+test('marks within one average daily range of the close are named by the sheet, or that there is none', () => {
+  const near = (closes: number[]) => {
+    const s = technicalSheet(daily('X', closes), asOf, 'en')
+    const value = (label: string) => s.facts.find((f) => f.label === label)?.value
+    const notes = s.notes.filter((n) => /within one average daily range/.test(n))
+    assert.equal(notes.length, 1)
+    const close = value('Close')!
+    const inside = ['SMA 20', 'SMA 50', 'SMA 200', '52-week high', '52-week low'].filter((m) => value(m) !== undefined && Math.abs(value(m)! - close) <= value('ATR 14')!)
+    return { note: notes[0], inside }
+  }
+  const prev = getLang()
+  setLang('en')
+  try {
+    // A calm rise to a high, then a calm fall: the close is far from every average, the high and the low.
+    const far = near([...Array.from({ length: 240 }, (_, i) => 100 + i), ...Array.from({ length: 70 }, (_, i) => 339 - i)])
+    assert.deepEqual(far, { note: 'No mark within one average daily range (ATR) of the close', inside: [] })
+    const close = near(wave(280))
+    assert.ok(close.inside.length > 0 && close.inside.length < 5, close.inside.join())
+    assert.deepEqual(close.note.split(': ')[1].split('; ').sort(), [...close.inside].sort())
+  } finally {
+    setLang(prev)
+  }
+})
+
 test('marks: a mark on the close counts as below; a missing SMA 200 is left out; English sheet in English', () => {
   const s = technicalSheet(daily('X', wave(80)), asOf, 'en')
   const all = s.notes.filter((n) => /^Marks (below|above) the close, nearest first: /.test(n)).join(' ')

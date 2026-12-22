@@ -51,7 +51,7 @@ test('counterMessages carries the draft', () => {
   assert.match(counterMessages(newSheet('rating', ['AAPL'], 0, 'en'), 'x')[0].content, /"Weighing"/)
   assert.match(rating, /KANDLEOS-RATING/)
   assert.match(rating, /give the rating, reason and risk lines again/)
-  assert.match(rating, /a forecast whose backtests or settled forecasts the sheet judges weak never carries the assessment most/)
+  assert.match(rating, /a forecast whose backtests the sheet judges weak or too few to judge, or whose settled forecasts it judges weak, never carries the assessment most/)
   assert.match(rating, /Neither sentence advises to buy, sell or hold/)
   assert.doesNotMatch(rating, /no buy or sell recommendation/)
 })
@@ -256,6 +256,9 @@ test('the rating guide: verdict first, what would change it, key figures, core r
   // Qwen, 21.12. (CAT): "confirmation is the 50-day average still falling" was true already.
   assert.match(TRIGGERS, /still to come after the price has crossed the mark/)
   assert.match(TRIGGERS, /, never a state the sheet already shows/)
+  // Qwen, 21.12. (JPM): the low 279.10 with a confirmation at 289.83, met before the mark; (SAP.DE): a mark 10 % away "within a normal day".
+  assert.match(TRIGGERS, /a price as confirmation lies beyond the mark, lower on the way down and higher on the way up/)
+  assert.match(TRIGGERS, /within an ordinary day's move only when the sheet's note on the average daily range names it/)
   // Qwen, 21.12. (CAT): two yields swapped by "respectively", ids collected at the end of the sentence.
   assert.ok(write.includes(ONE_BY_ONE))
   assert.match(ONE_BY_ONE, /respectively/)
@@ -336,7 +339,7 @@ test('the rating guide: forecast short when its record is weak, the most relevan
   // CAT and PFE, 21.12.: the opening leaned on the model, the weighing on the chart.
   assert.match(weighInWords('en'), /the part that carries it most also gives the main reason in the opening paragraph/)
   // Test run 21.12.: CAT and PFE leaned most on a forecast the sheet judged weak.
-  assert.match(weighInWords('en'), /a forecast whose backtests or settled forecasts the sheet judges weak is never that part/)
+  assert.match(weighInWords('en'), /a forecast whose backtests the sheet judges weak or too few to judge, or whose settled forecasts it judges weak, is never that part/)
   assert.match(NEWS_BRIEF, /never/)
   // Runde 3: "only when they carry the view" shrank the news to one sentence; headlines are named again.
   assert.doesNotMatch(NEWS_BRIEF, /only when/)

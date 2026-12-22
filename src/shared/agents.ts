@@ -76,6 +76,9 @@ export const PROVIDERS: Provider[] = [
   }
 ]
 
+/** Free and on this computer: Ollama passes models named "…-cloud" or "…:cloud" on to its own servers. */
+export const runsLocally = (provider: ProviderId, model: string): boolean => provider === 'lmstudio' || (provider === 'ollama' && !/[:-]cloud$/i.test(model))
+
 export const providerById = (id: ProviderId): Provider => PROVIDERS.find((p) => p.id === id) ?? PROVIDERS[0]
 
 /**

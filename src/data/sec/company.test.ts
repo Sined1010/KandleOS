@@ -1,6 +1,7 @@
 import { test, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { setHttp, fetchHttp } from '../http.ts'
+import { homeIsins } from '../isin.ts'
 import { isGap } from '../../shared/analysis/asof.ts'
 import type { SecCache, SecOpts } from './client.ts'
 import { CONCEPT_SIG, cikOf, companyFor, secCompany } from './company.ts'
@@ -204,6 +205,10 @@ test('companyFor: no ISIN → gap', async () => {
   assert.deepEqual(await companyFor('SAP.DE', o, async () => ['DE000BAD0001']), { what: 'Firmendaten', reason: 'Keine SEC-Meldung gefunden' })
   assert.ok(!urls.some((u) => u.includes('wikidata')))
   assert.deepEqual(await companyFor('SAP.DE', o, async () => Promise.reject(new Error('x'))), { what: 'Firmendaten', reason: 'Quelle hat nicht geantwortet' })
+  // Wikidata already silent at the first step, the ISIN of the listing: its own reason, too.
+  setHttp(async () => reply(503, {}))
+  assert.deepEqual(await companyFor('ASML.AS', o, (s) => homeIsins(s, { sleep: async () => {} })), { what: 'Firmendaten', reason: 'Wikidata hat nicht geantwortet' })
+  setHttp(sapServer(urls))
   assert.deepEqual(await companyFor('ZZZZ', o, async () => 'DE0007164600'), { what: 'Firmendaten', reason: 'Keine SEC-Meldung für dieses Symbol' })
 })
 

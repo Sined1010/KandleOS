@@ -414,6 +414,32 @@ test('a figure with decimals takes a fitting id up to 10 words on in the same cl
   assert.deepEqual(n('The share returned 17.18 % over the whole of the last year [12].', 'en'), [0, 1])
 })
 
+// Second review 22.12.: the bar for swapped levels hit right sentences about a distance, a change or an error, and missed other spellings.
+test('a far id: swapped levels are flagged in every spelling, distances, changes and errors are not', () => {
+  const named = (id: number, value: number, label: string, unit: 'pct' | 'price' | 'ratio' = 'pct') => ({ ...fact(id, value), label, unit })
+  const sheet = [named(2, 4.25, 'Zins 10 Jahre'), named(3, -17.74, 'Abstand Kurs zum 52-Wochen-Hoch'), named(4, 5.21, 'Price distance to SMA 50'), named(5, 17.4, 'Prognosefehler in Rückblick-Tests, kleiner als bei „Kurs bleibt gleich“ um'), named(6, 1.25, 'Beta zu ^GSPC', 'ratio'), named(7, 289.83, 'SMA 50', 'price'), named(9, 8.31, 'Umsatzwachstum zum Vorjahr'), named(10, 12.7, 'Growth implied by the price')]
+  const flags = (s: string, lang: 'de' | 'en') => { const r = checkNumbers(s, sheet, lang); return r.untagged + r.mismatched }
+  for (const [text, lang] of [
+    ['Die Cashflow-Rendite liegt mit **rund 4,25 %** über der Rendite der zehnjährigen Staatsanleihe [2].', 'de'],
+    ['Die Cashflow-Rendite liegt mit nur 4,25 % unter der Rendite der zehnjährigen Staatsanleihe [2].', 'de'],
+    ['Die Cashflow-Rendite beträgt derzeit **4,25 %** gegenüber der Rendite der zehnjährigen Staatsanleihe [2].', 'de'],
+    ['Der Umsatz stieg um 4,25 % bei einer Rendite der zehnjährigen Staatsanleihe [2].', 'de'],
+    ['The free cash flow yield of **about 4.25 %** exceeds the yield on the ten-year Treasury [2].', 'en'],
+    ['The free cash flow yield is currently 4.25 % relative to the yield on the ten-year Treasury [2].', 'en'],
+    ['The close is $289.83 versus the moving average of the last few months [7].', 'en'],
+    ['Revenue growth stands at 12.70 % below the growth the price implies for the future [10].', 'en']
+  ] as const) assert.equal(flags(text, lang), 1, text)
+  for (const [text, lang] of [
+    ['Der Kurs liegt mit **17,74 %** deutlich unter dem Hoch des vergangenen Jahres [3].', 'de'],
+    ['The price stands at roughly 5.21 % above its slowly rising average of recent weeks [4].', 'en'],
+    ['Der Fehler war 17,4 % kleiner im Vergleich zur Annahme eines gleichen Kurses [5].', 'de'],
+    ['Der Prognosefehler ist 17,4 % kleiner als **bei** der Annahme eines gleichen Kurses [5].', 'de'],
+    ['Das Beta beträgt 1,25 gegenüber dem breiten amerikanischen Aktienindex [6].', 'de'],
+    ['Der Umsatz wuchs um 8,31 % trotz der schwachen Nachfrage im letzten Geschäftsjahr [9].', 'de'],
+    ['Revenue was 8.31 % higher compared with the year before [9].', 'en']
+  ] as const) assert.equal(flags(text, lang), 0, text)
+})
+
 test('a period between the figure and its late id does not block it (SMA direction over 5 trading days)', () => {
   const sheet = [fact(7, -1.26), fact(10, -1.06)]
   for (const [text, lang] of [

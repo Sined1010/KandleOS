@@ -3,6 +3,7 @@ import { isGap, type Gap } from '../../shared/analysis/asof.ts'
 import { secHome } from '../../shared/analysis/coverage.ts'
 import { t } from '../../shared/i18n.ts'
 import { conceptTags } from '../../shared/sec/concepts.ts'
+import { WikidataDown } from '../isin.ts'
 import { COMPANY_MAX_AGE, secFetch, TICKERS_MAX_AGE, type SecOpts } from './client.ts'
 import { cikForIsin } from './foreign.ts'
 
@@ -186,8 +187,8 @@ export async function cikOf(symbol: string, o: SecOpts, isinOf: IsinOf): Promise
       return isGap(cik) ? cik : { cik }
     }
     isins = await keptIsins(symbol, o, isinOf)
-  } catch {
-    return { what: t('Firmendaten'), reason: t('Quelle hat nicht geantwortet') }
+  } catch (e) {
+    return { what: t('Firmendaten'), reason: e instanceof WikidataDown ? t('Wikidata hat nicht geantwortet') : t('Quelle hat nicht geantwortet') }
   }
   // One text for a home listing without a match, as cikForIsin gives it (no ISIN, only invalid ones, no name match).
   const none: Gap = { what: t('Firmendaten'), reason: t('Keine SEC-Meldung gefunden') }

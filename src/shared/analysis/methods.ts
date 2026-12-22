@@ -202,6 +202,10 @@ export function fillTechnical(s: FactSheet, d: Daily): void {
   const above = marks.filter(([, v]) => v > close).sort((x, y) => x[1] - y[1])
   if (below.length) s.notes.push(t('Marken unter dem Kurs, nächste zuerst: {order}', { order: names(below) }))
   if (above.length) s.notes.push(t('Marken über dem Kurs, nächste zuerst: {order}', { order: names(above) }))
+  // The code says which marks a normal day can reach: SAP.DE (21.12.) called one 10 % away "within a normal day's move".
+  const near = marks.filter(([, v]) => Math.abs(v - close) <= range)
+  if (Number.isFinite(range))
+    s.notes.push(near.length ? t('Marken innerhalb einer durchschnittlichen Tagesspanne (ATR) vom Kurs: {names}', { names: names(near) }) : t('Keine Marke innerhalb einer durchschnittlichen Tagesspanne (ATR) vom Kurs'))
 
   const volumes = c.slice(-20).map((x) => x.volume)
   const meanVolume = volumes.reduce((a, v) => a + v, 0) / volumes.length

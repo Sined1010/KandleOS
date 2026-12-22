@@ -213,6 +213,9 @@ export async function wikidataTwice(url: string, init: HttpInit, sleep: (ms: num
   return http(url, init)
 }
 
+/** Wikidata gave no usable answer; the message is for logs, the analysis names the source. */
+export class WikidataDown extends Error {}
+
 async function wikidataFound(ticker: string, suffix: string, ask: typeof http = http): Promise<string[]> {
   const ex = EXCHANGES[suffix]
   if (!ex) return []
@@ -240,5 +243,8 @@ export async function homeIsins(symbol: string, { xetra = true, sleep }: { xetra
     const x = (await xetraIds(base))?.isin
     if (x) return [x]
   }
-  return pickIsins(await wikidataFound(base, suffix, (url, init) => wikidataTwice(url, init, sleep)), suffix)
+  const found = await wikidataFound(base, suffix, (url, init) => wikidataTwice(url, init, sleep)).catch((e) => {
+    throw new WikidataDown(e instanceof Error ? e.message : String(e))
+  })
+  return pickIsins(found, suffix)
 }
