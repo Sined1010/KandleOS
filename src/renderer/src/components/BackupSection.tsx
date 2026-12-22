@@ -112,7 +112,7 @@ export default function BackupSection({ paired = false }: { paired?: boolean }) 
               onClick={() => show(v)}
               disabled={busy}
               aria-pressed={onlyList === v}
-              className={`rounded-md ${IS_MOBILE ? 'min-h-10 px-3 text-sm' : 'px-2 py-0.5 text-xs'} ${onlyList === v ? 'bg-brand text-white shadow-glow' : 'text-muted hover:text-white'}`}
+              className={`rounded-md ${IS_MOBILE ? 'min-h-11 px-3 text-sm' : 'px-2 py-0.5 text-xs'} ${onlyList === v ? 'bg-brand text-white shadow-glow' : 'text-muted hover:text-white'}`}
             >
               {v ? t('Nur Watchlist') : t('Alles')}
             </button>

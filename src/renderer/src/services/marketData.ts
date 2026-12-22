@@ -18,7 +18,7 @@ import {
 } from '../../../shared/types'
 import { ipcError } from '../lib/format'
 import { pollErrors } from '../lib/pollErrors'
-import { pollGroups } from '../lib/pollPace'
+import { inTurn, pollGroups, pollInTurn } from '../lib/pollPace'
 import { BINANCE_WATCH, socket } from './socket'
 
 const BINANCE_WS = 'wss://stream.binance.com:9443'
@@ -176,6 +176,10 @@ export function watchQuotes(
   // Without a stock source there are no stock prices; Finnhub trades need a polled quote to build on.
   const stocks = source === 'alpaca' || source === 'yahoo' ? symbols.filter((s) => !isCrypto(s)) : []
   if (!stocks.length) finnhubKey = ''
+  // A long Yahoo list runs in one turn of its own, whatever Finnhub does; the rest is polled as groups below.
+  const yahoo = stocks.filter((s) => stockRoute(source, yahooExtra, s) === 'yahoo')
+  const turn = inTurn(yahoo) ? yahoo : []
+  const polledStocks = turn.length ? stocks.filter((s) => stockRoute(source, yahooExtra, s) !== 'yahoo') : stocks
   // No value of Alpaca's left to poll: nobody would take the notice off.
   if (!stocks.some((s) => stockRoute(source, yahooExtra, s) === 'alpaca')) onStandIn(null)
   const cleanups: (() => void)[] = []
@@ -214,11 +218,12 @@ export function watchQuotes(
   const traded: Record<string, number> = {}
   const stockError = pollErrors()
   let groups = 0
-  const poll = (list = stocks, group = 0) =>
+  /** Resolves to whether the source answered. */
+  const poll = (list = polledStocks, group = 0): Promise<boolean> =>
     window.api
       .stockQuotes(list)
       .then(({ quotes, error: sourceError, standIn, gone }) => {
-        if (!active) return
+        if (!active) return true
         onStockError(stockError.report(group, sourceError))
         // Undefined: a group without values of Alpaca's, which knows nothing about it.
         if (standIn !== undefined) onStandIn(standIn)
@@ -230,25 +235,22 @@ export function watchQuotes(
           polled[s] = q
           if (!(traded[s] > q.time)) onQuote(s, q)
         }
+        return !sourceError
       })
-      .catch((e) => active && onStockError(stockError.report(group, ipcError(e))))
-  const startPolling = (list = stocks, ms = source === 'alpaca' ? 5_000 : 15_000) => {
+      .catch((e) => {
+        if (active) onStockError(stockError.report(group, ipcError(e)))
+        return false
+      })
+  const startPolling = (list = polledStocks, ms = source === 'alpaca' ? 5_000 : 15_000) => {
     for (const g of pollGroups(list, ms, source, yahooExtra)) {
       const group = ++groups
-      const start = () => {
-        stockError.start(group)
-        // The slow group once right away: until each group has answered, the first poll's error stays (pollErrors), and
-        // a minute is long for it. The fast ones answer within seconds; asking them now would ask every stock twice.
-        // By the pace asked for: a Yahoo group slowed for its length would ask every value twice at the start.
-        if (ms > 15_000 || g.wait) poll(g.list, group)
-        const id = setInterval(() => poll(g.list, group), g.ms)
-        cleanups.push(() => clearInterval(id))
-      }
-      if (!g.wait) start()
-      else {
-        const id = setTimeout(start, g.wait)
-        cleanups.push(() => clearTimeout(id))
-      }
+      stockError.start(group)
+      // The slow group once right away: until each group has answered, the first poll's error stays (pollErrors), and
+      // a minute is long for it. The fast ones answer within seconds; asking them now would ask every stock twice.
+      // By the pace asked for: a Yahoo group slowed for its length would ask every value twice at the start.
+      if (ms > 15_000) poll(g.list, group)
+      const id = setInterval(() => poll(g.list, group), g.ms)
+      cleanups.push(() => clearInterval(id))
     }
   }
   let fellBack = false
@@ -262,7 +264,7 @@ export function watchQuotes(
             // E.g. too many symbols for the free plan: the US stocks go back to normal polling.
             if (!fellBack) {
               fellBack = true
-              startPolling(stocks.filter(alpacaKnows))
+              startPolling(polledStocks.filter(alpacaKnows))
             }
             return report()
           }
@@ -298,8 +300,12 @@ export function watchQuotes(
       )
     )
 
-  // The later portions of a long Yahoo list are first asked by startPolling.
-  if (stocks.length) poll(pollGroups(stocks, 0, source, yahooExtra).flatMap((g) => (g.wait ? [] : g.list)))
+  if (polledStocks.length) poll()
+  if (turn.length) {
+    const group = ++groups
+    stockError.start(group)
+    cleanups.push(pollInTurn(turn, (portion) => poll(portion, group)))
+  }
   if (!finnhubKey) {
     if (stocks.length) startPolling()
   } else {
@@ -316,10 +322,10 @@ export function watchQuotes(
         else {
           openFinnhub()
           // Finnhub's free stream has US listings only; other exchanges, indices and commodities keep being polled.
-          startPolling(stocks.filter((s) => !alpacaKnows(s)))
+          startPolling(polledStocks.filter((s) => !alpacaKnows(s)))
           // The trades build on the polled quote: a slow poll keeps its previous close current (the app left open
           // overnight) and covers stocks without trades and a dropped stream.
-          startPolling(stocks.filter(alpacaKnows), 60_000)
+          startPolling(polledStocks.filter(alpacaKnows), 60_000)
         }
       })
   }
