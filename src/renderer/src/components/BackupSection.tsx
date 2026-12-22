@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { BackupSummary } from '../../../main/backup'
+import type { BackupSummary } from '../../../shared/backup'
 import { t } from '../../../shared/i18n'
 import { MIN_PASSWORD } from '../../../shared/types'
 import { ipcError } from '../lib/format'

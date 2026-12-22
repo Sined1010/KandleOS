@@ -257,10 +257,11 @@ ipcMain.handle('backup:pick', (e) => pickBackup(e.sender))
 ipcMain.handle('backup:apply', async (e, password) => {
   let wrote = false
   try {
-    await applyBackup(password, async (store) => {
+    await applyBackup(password, async (build) => {
       importing = true
+      // The current store is read only after its last save: the import keeps its sync memory.
       await writeQueue
-      await writeFileAtomic(storeFile(), store)
+      await writeFileAtomic(storeFile(), build(readStore()))
       wrote = true
     })
   } catch (err) {

@@ -11,7 +11,8 @@ import { allRuns, saveRunIfNew } from './analysisFiles'
 import { checkImported } from './analysisRun'
 import type { BookKind } from '../shared/analysis/book'
 import { practice } from './practice'
-import { keyNames, MAX_BACKUP_BYTES, MIN_PASSWORD, openKeys, parseBackup, sealKeys, type Backup, type BackupKeys } from './backupFormat'
+import { keyNames, MIN_PASSWORD, openKeys, sealKeys, type BackupKeys } from './backupFormat'
+import { backupName, importedStore, MAX_BACKUP_BYTES, parseBackup, summaryOf, type Backup, type BackupSummary } from '../shared/backup'
 import { alpacaKeysFromDisk, finnhubKey, keysUnreadable, saveFinnhubKey } from './keys'
 import { t } from '../shared/i18n'
 
@@ -60,24 +61,15 @@ export async function exportBackup(wc: WebContents, store: string | null, opts: 
   }
   // Import refuses bigger files, so a backup that would never load back is not written at all.
   if (Buffer.byteLength(json) > MAX_BACKUP_BYTES) throw new Error(t('Die Sicherung wäre größer als 50 MB (zu viele gespeicherte Analysen).'))
-  const day = backup.exportedAt.slice(0, 10)
   const { canceled, filePath } = await dialog.showSaveDialog(BrowserWindow.fromWebContents(wc)!, {
     title: t('Daten exportieren'),
-    defaultPath: `KandleOS-Sicherung-${day}.json`,
+    defaultPath: backupName(backup.exportedAt),
     filters: FILTERS
   })
   if (canceled || !filePath) return null
   // Over an older backup: a crash or a full disk midway must leave that one whole, not two broken files.
   await writeFileAtomic(filePath, json)
   return { path: filePath, keys: keyNames(keys ?? {}) }
-}
-
-export interface BackupSummary {
-  appVersion: string
-  exportedAt: string
-  symbols: number
-  analyses: number
-  hasKeys: boolean
 }
 
 // The file picked by pickBackup, waiting for the user to confirm (and enter the password) in applyBackup.
@@ -95,30 +87,20 @@ export async function pickBackup(wc: WebContents): Promise<BackupSummary | null>
   if ((await stat(filePaths[0])).size > MAX_BACKUP_BYTES) throw new Error(t('Keine gültige KandleOS-Sicherung'))
   const backup = parseBackup(await readFile(filePaths[0], 'utf8'))
   pending = backup
-  const folders = backup.store?.state.folders
-  const symbols = Array.isArray(folders)
-    ? new Set(folders.flatMap((f) => (Array.isArray(f?.symbols) ? f.symbols : []))).size
-    : 0
-  return {
-    appVersion: backup.appVersion,
-    exportedAt: backup.exportedAt,
-    symbols,
-    analyses: backup.analyses.length + (backup.aiAnalyses?.length ?? 0),
-    hasKeys: backup.keys !== null
-  }
+  return summaryOf(backup)
 }
 
 /**
- * Applies the picked backup: the store first (index.ts writes it), then keys (only with the right password; empty
+ * Applies the picked backup: the store first (index.ts writes it and hands in the current one), then keys (only with the right password; empty
  * skips them), analyses and the archive. Nothing is written if the password is wrong; a store that cannot be written
  * stops it before anything else changed.
  */
-export async function applyBackup(password: unknown, writeStore: (text: string) => Promise<void>): Promise<void> {
+export async function applyBackup(password: unknown, writeStore: (build: (own: string | null) => string) => Promise<void>): Promise<void> {
   const backup = pending
   if (!backup) throw new Error(t('Keine Sicherung ausgewählt'))
   const keys = backup.keys && typeof password === 'string' && password ? openKeys(backup.keys, password) : null
   pending = null
-  if (backup.store) await writeStore(JSON.stringify(backup.store))
+  if (backup.store) await writeStore((own) => importedStore(backup, own, 'pc')!)
   if (keys?.finnhub) await saveFinnhubKey(keys.finnhub)
   if (keys?.alpaca) await saveAlpacaKeys(keys.alpaca)
   if (keys?.agents) await writeKeys({ ...readKeys(), ...keys.agents })

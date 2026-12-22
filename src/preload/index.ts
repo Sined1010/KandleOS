@@ -3,7 +3,7 @@ import type { AgentsEnd, AgentsEvent, AgentsJob, AgentsRequest, AgentsStatus, Sa
 import type { NewAnalysis, RunRequest, Step } from '../main/analysisRun'
 import type { PeerPreview } from '../shared/analysis/peerList'
 import type { Gap } from '../shared/analysis/asof'
-import type { BackupSummary } from '../main/backup'
+import type { BackupSummary } from '../shared/backup'
 import type { LinuxFirewall } from '../main/firewall'
 import type { BookKind, BookView } from '../shared/analysis/book'
 import type { CoverageRow, MethodId } from '../shared/analysis/coverage'
