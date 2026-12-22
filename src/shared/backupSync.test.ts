@@ -105,7 +105,7 @@ function lostAnswers(times: number) {
   const file = backupOf(phone)
   phone.s.drawings['t1:BTC'] = state([], [['A', 1], ['N', 9]], '').drawings['t1:BTC']
   for (let i = 0; i < times; i++) sync(pc, phone, true)
-  assert.deepEqual(seen(pc).lines, ['A@1', 'N@9'])
+  assert.deepEqual(seen(pc).lines, times ? ['A@1', 'N@9'] : ['A@1', 'B@2'])
   return { pc, phone, file }
 }
 
@@ -129,4 +129,34 @@ test('an import whose first sync loses its answer too still counts on both', () 
   assert.deepEqual(seen(pc).lines, ['A@1', 'B@2'])
   sync(pc, phone)
   assert.deepEqual([seen(pc).lines, seen(phone).lines], [['A@1', 'B@2'], ['A@1', 'B@2']])
+})
+
+test('an import on the PC also counts where both had touched the same entry before the answer got lost', () => {
+  const lines = (l: [string, number][]) => state([], l, '').drawings['t1:BTC']
+  for (const onPhone of [[], [['A', 3]]] as [string, number][][]) {
+    const pc: Dev = { id: 'pc', kind: 'pc', s: state(['BTC'], [['A', 1]], 'al') }
+    const phone: Dev = { id: 'phone', kind: 'phone', s: structuredClone(pc.s) }
+    sync(pc, phone)
+    const file = backupOf(pc)
+    phone.s.drawings['t1:BTC'] = lines(onPhone)
+    stamp(phone, clock + 100)
+    pc.s.drawings['t1:BTC'] = lines([['A', 2]])
+    sync(pc, phone, true)
+    // The later change of the PC, or its change against a delete, won.
+    assert.deepEqual(seen(pc).lines, ['A@2'])
+    importInto(pc, file)
+    sync(pc, phone)
+    assert.deepEqual([seen(pc).lines, seen(phone).lines], [['A@1'], ['A@1']])
+  }
+})
+
+test('an import on the PC survives a second lost answer after the phone changed and then deleted the entry', () => {
+  const { pc, phone } = lostAnswers(0)
+  phone.s.drawings['t1:BTC'] = state([], [['A', 5]], '').drawings['t1:BTC']
+  sync(pc, phone, true)
+  phone.s.drawings['t1:BTC'] = []
+  const s = { ...pc.s, drawings: { 't1:BTC': state([], [['A', 1]], '').drawings['t1:BTC'] } }
+  importInto(pc, backupOf({ ...pc, s }))
+  for (let i = 0; i < 3; i++) sync(pc, phone, i === 0)
+  assert.deepEqual([seen(pc).lines, seen(phone).lines], [['A@1'], ['A@1']])
 })

@@ -38,14 +38,14 @@ export function writeFileAtomic(path: string, data: string | Uint8Array, mode = 
 }
 
 /**
- * The own store for an import, which keeps parts of it: held by another program, it must not count as missing (throws).
- * `locked`: the app could not read it at the start either; importing a backup is then the way out.
+ * The own store for a backup file or an import, which keeps parts of it: held by another program, it must not count as
+ * missing (throws). `replace`: the app could not read it at the start either; importing a backup is then the way out.
  */
-export function readForImport(path: string, locked: boolean, read?: (p: string) => string): string | null {
+export function readForBackup(path: string, replace: boolean, read?: (p: string) => string): string | null {
   try {
     return readOrSetAside(path, Date.now(), read)
   } catch (e) {
-    if (locked) return null
+    if (replace) return null
     throw e
   }
 }

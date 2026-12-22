@@ -404,8 +404,8 @@ export interface Base {
   id: string
   units: Units
   /**
-   * PC only: what the phone had in its last request on this base and the PC took over, where it differs from `units`
-   * (null: gone). If the phone names this base again, that answer got lost, and this is the newer common state.
+   * PC only: what the phone had in its last request on this base, where it differs from `units` (null: gone). If the
+   * phone names this base again, that answer got lost, and this is the newer common state: the PC has merged it.
    */
   sent?: { at: number; units: Record<UnitKey, string | null> }
 }
@@ -501,14 +501,10 @@ function baseFor(base: Base, req: SyncRequest): Units {
   return out
 }
 
-/** Notes on the base the phone named what of its request is in the merged result. */
-function noteSent(base: Base, req: SyncRequest, merged: Units): Base {
-  const units = { ...base.sent?.units }
-  for (const k of new Set([...Object.keys(base.units), ...Object.keys(req.units), ...Object.keys(units)])) {
-    if (req.units[k] !== merged[k]) continue
-    if (merged[k] === base.units[k]) delete units[k]
-    else units[k] = merged[k] ?? null
-  }
+/** Notes on the base the phone named what it had in this request. */
+function noteSent(base: Base, req: SyncRequest): Base {
+  const units: Record<UnitKey, string | null> = {}
+  for (const k of new Set([...Object.keys(base.units), ...Object.keys(req.units)])) if (req.units[k] !== base.units[k]) units[k] = req.units[k] ?? null
   return { ...base, sent: { at: req.phoneNow, units } }
 }
 
@@ -547,7 +543,7 @@ export function answerSync(
   const baseId = `${now}-${crypto.randomUUID().slice(0, 8)}`
   return {
     slice,
-    sync: { stamps: stampsOf(stamps, seen), seen, bases: { ...st.bases, [device]: [{ id: baseId, units: merged }, ...(base ? [noteSent(base, req, merged)] : []), ...older] } },
+    sync: { stamps: stampsOf(stamps, seen), seen, bases: { ...st.bases, [device]: [{ id: baseId, units: merged }, ...(base ? [noteSent(base, req)] : []), ...older] } },
     reply: { format: SYNC_FORMAT, units: merged, stamps: stampsOf(stamps, merged), pcNow: now, baseId }
   }
 }
