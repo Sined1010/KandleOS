@@ -32,7 +32,7 @@ import { t } from '../../../shared/i18n'
 import { isCrypto, stockRoute, type Quote } from '../../../shared/types'
 import { formatChange, formatPrice } from '../lib/format'
 import { insertTarget, type WatchSort } from '../lib/watchlist'
-import { createPace } from '../lib/pollPace'
+import { createQueue } from '../lib/pollPace'
 import { Menu, type MenuEntry, type MenuRow } from './Menu'
 import { MAX_TABS, replayOf, useQuotes, useStore, type Folder } from '../store/useStore'
 import AlarmsModal from './AlarmsModal'
@@ -107,39 +107,44 @@ function FolderNameInput({ folder: f, onDone, className }: { folder: Folder; onD
   )
 }
 
+function lookUpName(s: string): void {
+  window.api
+    .symbolName(s)
+    // A name typed by the user while the lookup ran wins.
+    .then((n) => n && !useStore.getState().names[s] && useStore.getState().setName(s, n))
+    .catch(() => {})
+}
+/** Names from Yahoo one a second after the first 30: an imported list would otherwise ask for hundreds at once. */
+const yahooNames = createQueue(lookUpName, 30, 1_000)
+
 /** Fills in readable names for symbols that have none yet (new symbols, or after a reset); shared with the phone.
  *  Also for the charts in the tabs: a value opened from the search is often in no folder. */
 export function useSymbolNames(): void {
   const folders = useStore((s) => s.folders)
   const tabs = useStore((s) => s.tabs)
   const names = useStore((s) => s.names)
-  const setName = useStore((s) => s.setName)
   // Symbols looked up this session without a name since, so a symbol Yahoo does not know is not asked for again.
   // One with a name leaves the set: cleared later (reset in the list, on the phone or the PC), it is looked up again.
   const looked = useRef(new Set<string>())
-  // Names from Yahoo one a second after the first 30: an imported list would otherwise ask for hundreds at once.
-  const pace = useRef(createPace(30, 1_000))
   useEffect(() => {
+    const fromYahoo: string[] = []
     for (const s of new Set([...folders.flatMap((f) => f.symbols), ...tabs.map((t) => t.symbol)])) {
       if (names[s]) {
         looked.current.delete(s)
         continue
       }
-      if (looked.current.has(s)) continue
+      if (looked.current.has(s)) {
+        // Opened while it still waits: its name shows in the tab.
+        if (tabs.some((x) => x.symbol === s)) yahooNames.hurry(s)
+        continue
+      }
       looked.current.add(s)
       const { stockSource, yahooExtra } = useStore.getState()
-      const fromYahoo = isCrypto(s) ? stockSource === 'yahoo' : stockRoute(stockSource, yahooExtra, s) === 'yahoo'
-      const look = () =>
-        window.api
-          .symbolName(s)
-          // A name typed by the user while the lookup ran wins.
-          .then((n) => n && !useStore.getState().names[s] && setName(s, n))
-          .catch(() => {})
-      const wait = fromYahoo ? pace.current(Date.now()) : 0
-      if (wait) setTimeout(look, wait)
-      else look()
+      if (isCrypto(s) ? stockSource === 'yahoo' : stockRoute(stockSource, yahooExtra, s) === 'yahoo') fromYahoo.push(s)
+      else lookUpName(s)
     }
-  }, [folders, tabs, names, setName])
+    if (fromYahoo.length) yahooNames.add(fromYahoo)
+  }, [folders, tabs, names])
 }
 
 export default function Watchlist() {

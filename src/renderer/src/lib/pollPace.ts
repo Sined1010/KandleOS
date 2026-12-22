@@ -18,44 +18,72 @@ export function pollGroups(list: string[], ms: number, source: StockSource | nul
 }
 
 const PORTION = 100
-/** Between two portions of the first round, and before asking again; longer than the pause after a 429 (data/http.ts). */
+/** Between two portions while some values have no price yet, and before asking again; longer than the pause after a 429 (data/http.ts). */
 const NEXT_MS = 35_000
 
 /** Whether this many Yahoo values have to be asked in turn: 500 at once (an imported list) had Yahoo refuse, the chart's request too. */
 export const inTurn = (yahoo: string[]): boolean => yahoo.length > PORTION
 
 /**
- * Asks for a long list in portions, one at a time, over and over: the first round quickly, then one value a second.
- * `ask` tells whether the source answered; if not, the same portion is asked again. Returns the function that ends it.
+ * Asks for long lists in portions, one at a time, over and over: always the values not asked for longest, new ones
+ * first; quickly until each was asked once, then one value a second. It remembers that between lists, so a changed list
+ * goes on where the old one was, and a change soon after a portion gets only the share of the time since.
+ * `ask` tells whether the source answered; if not, the same values are asked again. Starting a list returns the function
+ * that ends it.
  */
-export function pollInTurn(list: string[], ask: (portion: string[]) => Promise<boolean>): () => void {
-  let at = 0
-  let firstRound = true
-  let on = true
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const next = async () => {
-    const portion = list.slice(at, at + PORTION)
-    const ok = await ask(portion)
-    if (!on) return
-    if (ok) at += PORTION
-    if (at >= list.length) {
-      at = 0
-      firstRound = false
+export function createTurn(): (list: string[], ask: (portion: string[]) => Promise<boolean>) => () => void {
+  const askedIn = new Map<string, number>()
+  let count = 0
+  let lastAt = -Infinity
+  return (list, ask) => {
+    let on = true
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const next = async () => {
+      const since = Date.now() - lastAt
+      // Below 0 the clock was set back.
+      const n = since >= 0 && since < NEXT_MS ? Math.max(1, Math.floor((PORTION * since) / NEXT_MS)) : PORTION
+      const portion = [...list].sort((a, b) => (askedIn.get(a) ?? 0) - (askedIn.get(b) ?? 0)).slice(0, n)
+      lastAt = Date.now()
+      const ok = await ask(portion)
+      if (!on) return
+      if (ok) for (const s of portion) askedIn.set(s, ++count)
+      timer = setTimeout(next, !ok || list.some((s) => !askedIn.has(s)) ? NEXT_MS : Math.max(NEXT_MS, portion.length * YAHOO_MS_PER_VALUE))
     }
-    timer = setTimeout(next, firstRound || !ok ? NEXT_MS : Math.max(NEXT_MS, portion.length * YAHOO_MS_PER_VALUE))
-  }
-  void next()
-  return () => {
-    on = false
-    clearTimeout(timer)
+    void next()
+    return () => {
+      on = false
+      clearTimeout(timer)
+    }
   }
 }
 
-/** How long the next request has to wait: `burst` of them may go at once, then one every `ms`; unused time counts again. */
-export function createPace(burst: number, ms: number): (now: number) => number {
-  let until = 0
-  return (now) => {
-    until = Math.max(until, now) + ms
-    return Math.max(0, until - burst * ms - now)
+/**
+ * Runs `run` for each item: `burst` of them at once, then one every `ms`; quiet time gives the head start back. Items
+ * added later go before those still waiting, and `hurry` moves a waiting one to the front.
+ */
+export function createQueue(run: (item: string) => void, burst: number, ms: number): { add(items: string[]): void; hurry(item: string): void } {
+  let waiting: string[] = []
+  let left = burst
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const pump = () => {
+    while (left && waiting.length) {
+      left--
+      run(waiting.shift()!)
+    }
+    if (left < burst)
+      timer ??= setTimeout(() => {
+        timer = undefined
+        left++
+        pump()
+      }, ms)
+  }
+  return {
+    add: (items) => {
+      waiting = [...items, ...waiting]
+      pump()
+    },
+    hurry: (item) => {
+      if (waiting.includes(item)) waiting = [item, ...waiting.filter((x) => x !== item)]
+    }
   }
 }

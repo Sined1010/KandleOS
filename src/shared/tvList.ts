@@ -7,8 +7,8 @@ import { folderName, norm } from './sync.ts'
 import { alpacaKnows, isCrypto, SYMBOL_RE } from './types.ts'
 
 export const MAX_LIST_BYTES = 1024 * 1024
-/** Alpaca and Binance get all values in one address; Binance took 500 coins (8,000 characters, measured). */
-export const MAX_LIST_VALUES = 500
+/** Twice what TradingView allows in a list, so that the own export of any usual watchlist can be read back. */
+export const MAX_LIST_VALUES = 2000
 /** As long as a folder's name can be typed. */
 const MAX_NAME = 40
 
@@ -27,7 +27,8 @@ export interface ParsedList {
 export interface PlannedFolder {
   name: string
   isNew: boolean
-  add: number
+  /** The symbols that would be new there. */
+  add: string[]
   have: number
 }
 interface ListFolder {
@@ -69,6 +70,14 @@ const CURRENCY = 'EUR|USD|GBP|JPY|CHF|CAD|AUD|NZD|SEK|NOK|DKK|PLN'
 const FX_RE = new RegExp(`^(${CURRENCY})(${CURRENCY})$`)
 const COIN_EXCHANGES = ['BINANCE', 'COINBASE', 'BITSTAMP', 'KRAKEN', 'CRYPTO', 'BYBIT', 'OKX']
 
+/** A US share class typed by hand may be stored with a dot (BRK.B); search and lists write BRK-B. */
+const withDash = (symbol: string): string => (/^[A-Z]{1,5}\.[A-Z]$/.test(symbol) && alpacaKnows(symbol) ? symbol.replace('.', '-') : symbol)
+/** The symbols that are not in the folder yet. */
+const missing = (f: ListFolder | undefined, symbols: string[]): string[] => {
+  const own = new Set(f?.symbols.map(withDash))
+  return symbols.filter((s) => !own.has(s))
+}
+
 export type Translated = { symbol: string; viaBinance?: true } | { why: Reject }
 
 /** One entry of a list ("XETR:SAP") as a KandleOS symbol ("SAP.DE"), or why not. */
@@ -81,7 +90,7 @@ export function fromTv(entry: string): Translated {
   // No exchange: a symbol as KandleOS writes it.
   if (ticker === undefined) {
     if (!/[A-Z]/.test(e)) return no('form')
-    return checked(/^[A-Z]{1,5}\.[A-Z]$/.test(e) && alpacaKnows(e) ? e.replace('.', '-') : e)
+    return checked(withDash(e))
   }
   if (more.length || !ticker) return no('form')
   if (exchange === 'EURONEXT') return no('euronext')
@@ -166,8 +175,8 @@ const target = <F extends ListFolder>(folders: F[], name: string): F | undefined
 export function planList(folders: ListFolder[], sections: ListSection[]): PlannedFolder[] {
   return sections.map(({ name, symbols }) => {
     const f = target(folders, name)
-    const have = f ? symbols.filter((s) => f.symbols.includes(s)).length : 0
-    return { name: f?.name ?? name, isNew: !f, add: symbols.length - have, have }
+    const add = missing(f, symbols)
+    return { name: f?.name ?? name, isNew: !f, add, have: symbols.length - add.length }
   })
 }
 
@@ -176,8 +185,8 @@ export function applyList<F extends ListFolder>(folders: F[], sections: ListSect
   let out = folders
   for (const { name, symbols } of sections) {
     const f = target(out, name)
-    const add = f ? symbols.filter((s) => !f.symbols.includes(s)) : symbols
-    if (!f) out = [...out, make(name, [...add])]
+    const add = missing(f, symbols)
+    if (!f) out = [...out, make(name, add)]
     else if (add.length) out = out.map((x) => (x === f ? { ...f, symbols: [...f.symbols, ...add] } : x))
   }
   return out

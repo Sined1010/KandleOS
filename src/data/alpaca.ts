@@ -241,12 +241,22 @@ const dayOf = (t: number) => new Intl.DateTimeFormat('en-CA', { timeZone: ZONE }
 /** Tickers Alpaca refused in this session (a typo, a value it never had). */
 const refused = new Set<string>()
 const RETRIES = 5
+/** Tickers per request: they all stand in its address. */
+const PER_REQUEST = 250
+
+/** Snapshots by Alpaca's ticker. */
+async function snapshots(tickers: string[]): Promise<any> {
+  const parts: Promise<any>[] = []
+  for (let i = 0; i < tickers.length; i += PER_REQUEST) parts.push(snapshotsOf(tickers.slice(i, i + PER_REQUEST)))
+  return Object.assign({}, ...(await Promise.all(parts)))
+}
 
 /**
- * Snapshots by Alpaca's ticker. One ticker it does not accept refuses the whole list (HTTP 400, by design), so that one
- * is left out from then on and the rest asked again; with many of them the next poll goes on where this one gave up.
+ * One ticker Alpaca does not accept refuses the whole request (HTTP 400, by design), and it names only the first. That
+ * one is left out from then on and the rest asked again: first what is on its asset list, so that many bad ones (an
+ * imported list) do not hold up the good ones; the others go on with the next poll if there are too many.
  */
-async function snapshots(tickers: string[], retries = RETRIES): Promise<any> {
+async function snapshotsOf(tickers: string[], retries = RETRIES, sorted = false): Promise<any> {
   const ask = tickers.filter((x) => !refused.has(x))
   if (!ask.length) return {}
   try {
@@ -256,7 +266,14 @@ async function snapshots(tickers: string[], retries = RETRIES): Promise<any> {
     if (!bad || !ask.includes(bad)) throw e
     refused.add(bad)
     if (!retries) throw e
-    return snapshots(ask, retries - 1)
+    const listed = sorted ? null : await assetList().then((l) => new Set(l.map((x) => x.symbol)), () => null)
+    if (!listed) return snapshotsOf(ask, retries - 1, true)
+    const good = await snapshotsOf(ask.filter((x) => listed.has(x)), retries - 1, true)
+    const rest = await snapshotsOf(ask.filter((x) => !listed.has(x)), retries - 1, true).catch((err) => {
+      if (/invalid symbol/.test(String((err as Error).cause))) return {}
+      throw err
+    })
+    return { ...good, ...rest }
   }
 }
 

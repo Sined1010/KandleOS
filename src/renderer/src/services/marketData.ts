@@ -18,7 +18,7 @@ import {
 } from '../../../shared/types'
 import { ipcError } from '../lib/format'
 import { pollErrors } from '../lib/pollErrors'
-import { inTurn, pollGroups, pollInTurn } from '../lib/pollPace'
+import { createTurn, inTurn, pollGroups } from '../lib/pollPace'
 import { BINANCE_WATCH, socket } from './socket'
 
 const BINANCE_WS = 'wss://stream.binance.com:9443'
@@ -154,6 +154,13 @@ export interface FeedStatus {
   lastTrade?: number
 }
 
+/** Long Yahoo lists; kept over changes of the watchlist, like the quotes Finnhub's trades build on (a value may wait minutes for its next turn). */
+let pollInTurn = createTurn()
+let polled: Record<string, Quote> = {}
+let polledFrom = ''
+/** Coins per connection: they all stand in its address (500 measured, 8,000 characters). */
+const COINS_PER_SOCKET = 500
+
 /**
  * Live quotes: Binance ticker for crypto; for stocks polling of the chosen source via IPC (Alpaca every 5 s,
  * its free real-time IEX prices; Yahoo every 15 s, slower for long lists: lib/pollPace.ts), plus Finnhub trades
@@ -199,8 +206,8 @@ export function watchQuotes(
   }
   report()
 
-  if (crypto.length) {
-    const streams = crypto.map((s) => `${s.toLowerCase()}@ticker`).join('/')
+  for (let i = 0; i < crypto.length; i += COINS_PER_SOCKET) {
+    const streams = crypto.slice(i, i + COINS_PER_SOCKET).map((s) => `${s.toLowerCase()}@ticker`).join('/')
     cleanups.push(
       socket(
         `${BINANCE_WS}/stream?streams=${streams}`,
@@ -213,7 +220,13 @@ export function watchQuotes(
   }
 
   // Latest polled quote per stock: the previous close for live changes, the regular price for extended hours.
-  const polled: Record<string, Quote> = {}
+  const from = `${source} ${yahooExtra}`
+  // The prices of the old source are gone (wire.ts), so every value is new again.
+  if (from !== polledFrom) {
+    polled = {}
+    pollInTurn = createTurn()
+  }
+  polledFrom = from
   // Time of the latest Finnhub trade per stock: a slower poll must not put an older price over it.
   const traded: Record<string, number> = {}
   const stockError = pollErrors()

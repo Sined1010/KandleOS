@@ -88,9 +88,10 @@ test('outageText names the reason in short, never the raw error', () => {
 })
 
 /** Alpaca as it answers a snapshot request: one bad symbol refuses the whole list. Counts the requests. */
-function picky(bad: string[]) {
+function picky(bad: string[], assets: string[] = []) {
   const asked: string[][] = []
   setHttp(async (url) => {
+    if (url.includes('/v2/assets')) return assets.length ? reply(assets.map((symbol) => ({ symbol, name: symbol }))) : { ...reply({}), status: 500, ok: false }
     const symbols = decodeURIComponent(new URL(url).searchParams.get('symbols')!).split(',')
     asked.push(symbols)
     const hit = symbols.find((s) => bad.includes(s))
@@ -115,12 +116,29 @@ test('a refused share class is matched to its own symbol', async () => {
   assert.deepEqual(Object.keys(await alpacaQuotes(['QQX-B', 'AAPL'])), ['AAPL'])
 })
 
-test('many refused symbols: at most 6 requests at a time, the next round gets through', async () => {
-  const bad = ['BADA', 'BADB', 'BADC', 'BADD', 'BADE', 'BADF', 'BADG', 'BADH']
+test('without the asset list: at most 6 requests at a time, the next round gets through', async () => {
+  const bad = ['NIXA', 'NIXB', 'NIXC', 'NIXD', 'NIXE', 'NIXF', 'NIXG', 'NIXH']
   const asked = picky(bad)
   await assert.rejects(alpacaQuotes([...bad, 'AAPL']), /Alpaca HTTP 400/)
   assert.equal(asked.length, 6)
   assert.deepEqual(Object.keys(await alpacaQuotes([...bad, 'AAPL'])), ['AAPL'])
+})
+
+test('many refused symbols: those on Alpaca\'s asset list get their prices at once', async () => {
+  const bad = ['BADA', 'BADB', 'BADC', 'BADD', 'BADE', 'BADF', 'BADG', 'BADH']
+  const asked = picky(bad, ['AAPL', 'MSFT', 'BRK.B'])
+  assert.deepEqual(Object.keys(await alpacaQuotes([...bad, 'AAPL', 'BRK-B', 'GOOD'])), ['AAPL', 'BRK-B'])
+  // Once with all, once for the listed ones, then at most 5 for the rest.
+  assert.ok(asked.length <= 7, String(asked.length))
+  // Not on the list is no proof: such a value is only given up when Alpaca itself refuses it.
+  assert.deepEqual(Object.keys(await alpacaQuotes([...bad, 'AAPL', 'BRK-B', 'GOOD'])), ['AAPL', 'BRK-B', 'GOOD'])
+})
+
+test('a long list goes out in requests of 250; one refused value does not cost the others their prices', async () => {
+  const many = Array.from({ length: 600 }, (_, i) => 'L' + String.fromCharCode(65 + Math.floor(i / 676), 65 + (Math.floor(i / 26) % 26), 65 + (i % 26)))
+  const asked = picky([])
+  assert.equal(Object.keys(await alpacaQuotes(many)).length, 600)
+  assert.deepEqual(asked.map((x) => x.length), [250, 250, 100])
 })
 
 test('any other refusal stays an error and is asked once', async () => {

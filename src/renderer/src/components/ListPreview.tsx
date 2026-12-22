@@ -11,6 +11,8 @@ const WHY: Record<Reject, string> = {
 }
 /** Refused entries shown one by one; a file of another kind may bring hundreds. */
 const MAX_SHOWN = 50
+/** New symbols named per folder, enough to see what kind of list it is (two lines). */
+const MAX_NAMED = 40
 
 const size = IS_MOBILE ? 'min-h-11 rounded-lg px-4 py-2 text-sm' : 'rounded-lg px-3 py-1.5 text-xs'
 const intoView = (el: HTMLElement | null) => el?.scrollIntoView({ block: 'center' })
@@ -19,7 +21,7 @@ const intoView = (el: HTMLElement | null) => el?.scrollIntoView({ block: 'center
 export default function ListPreview({ name, list, onDone }: { name: string; list: ParsedList; onDone: (added: number) => void }) {
   const folders = useStore((s) => s.folders)
   const plan = planList(folders, list.sections)
-  const add = plan.reduce((n, f) => n + f.add, 0)
+  const add = plan.reduce((n, f) => n + f.add.length, 0)
   const have = plan.reduce((n, f) => n + f.have, 0)
   const more = list.rejected.length - MAX_SHOWN
   const apply = () => {
@@ -36,11 +38,14 @@ export default function ListPreview({ name, list, onDone }: { name: string; list
       </p>
       <ul className="mt-1">
         {plan.map((f) => (
-          <li key={f.name} className={row}>
-            <span className="min-w-0 truncate">{f.name}</span>
-            <span className="shrink-0 text-muted">
-              {[t('{n} neu', { n: f.add }), f.isNew ? t('neuer Ordner') : f.have > 0 && t('{n} schon da', { n: f.have })].filter(Boolean).join(' · ')}
-            </span>
+          <li key={f.name} className="py-0.5">
+            <div className="flex justify-between gap-3">
+              <span className="min-w-0 truncate">{f.name}</span>
+              <span className="shrink-0 text-muted">
+                {[t('{n} neu', { n: f.add.length }), f.isNew ? t('neuer Ordner') : f.have > 0 && t('{n} schon da', { n: f.have })].filter(Boolean).join(' · ')}
+              </span>
+            </div>
+            {f.add.length > 0 && <p className="line-clamp-2 break-words text-muted">{f.add.slice(0, MAX_NAMED).join(', ')}</p>}
           </li>
         ))}
       </ul>

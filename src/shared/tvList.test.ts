@@ -57,8 +57,8 @@ test('values without a section go to a folder named after the file; same names m
 
 test('too long, empty or no text: refused as a whole', () => {
   const many = (k: number) => Array.from({ length: k }, (_, i) => `TSE:${1000 + i}`).join(',')
-  assert.equal(parseList(many(500), 'a.txt').sections[0].symbols.length, 500)
-  assert.throws(() => parseList(many(501), 'a.txt'), /500/)
+  assert.equal(parseList(many(2000), 'a.txt').sections[0].symbols.length, 2000)
+  assert.throws(() => parseList(many(2001), 'a.txt'), /2000/)
   for (const bad of ['', '\uFEFF \r\n,', '###Nur ein Name', '\xFF\xD8\0\0JFIF']) assert.throws(() => parseList(bad, 'a.txt'), /weder eine KandleOS-Sicherung noch/)
 })
 
@@ -70,13 +70,13 @@ test('a backup is told from a list by its first sign', () => {
 test('importing only adds: known folders grow at the end, others stay as they are, twice changes nothing', () => {
   const before = [folder('Crypto', ['BTCUSDT']), folder('Depot', ['AAPL'])]
   const sections = [{ name: 'Krypto', symbols: ['BTCUSDT', 'ETHUSDT'] }, { name: 'Tech', symbols: ['AAPL', 'MSFT'] }]
-  assert.deepEqual(planList(before, sections), [{ name: 'Crypto', isNew: false, add: 1, have: 1 }, { name: 'Tech', isNew: true, add: 2, have: 0 }])
+  assert.deepEqual(planList(before, sections), [{ name: 'Crypto', isNew: false, add: ['ETHUSDT'], have: 1 }, { name: 'Tech', isNew: true, add: ['AAPL', 'MSFT'], have: 0 }])
   const after = applyList(before, sections, folder)
   assert.deepEqual(after.map((f) => [f.name, f.symbols]), [['Crypto', ['BTCUSDT', 'ETHUSDT']], ['Depot', ['AAPL']], ['Tech', ['AAPL', 'MSFT']]])
   assert.equal(after[1], before[1])
   assert.deepEqual(before[0].symbols, ['BTCUSDT'])
   assert.deepEqual(applyList(after, sections, () => assert.fail('no new folder')), after)
-  assert.deepEqual(planList(after, sections).map((p) => p.add), [0, 0])
+  assert.deepEqual(planList(after, sections).map((p) => p.add), [[], []])
 })
 
 test('a folder with exactly the name wins over one that only means the same', () => {
@@ -94,7 +94,14 @@ test('what KandleOS writes it reads back, with the exchange where that is clear'
 })
 
 test('a full import still syncs to the phone', () => {
-  const symbols = parseList(Array.from({ length: 500 }, (_, i) => `TSE:${1000 + i}`).join('\n'), 'a.txt').sections
+  const symbols = parseList(Array.from({ length: 2000 }, (_, i) => `TSE:${1000 + i}`).join('\n'), 'a.txt').sections
   const folders = applyList([], symbols, (name, list) => ({ ...folder(name, list), collapsed: false }))
   assert.equal(unitsOk(unitsOf({ folders, pinned: [], names: {}, tabs: [], drawings: {}, charts: [], indicators: {}, alarms: [] } as unknown as SyncSlice)), true)
+})
+
+test('a share class typed with a dot is the same value: reading the own export adds nothing', () => {
+  const own = [folder('Depot', ['BRK.B', 'MKC.V'])]
+  const { sections } = parseList(listText(own), 'x.txt')
+  assert.deepEqual(planList(own, sections), [{ name: 'Depot', isNew: false, add: [], have: 2 }])
+  assert.equal(applyList(own, sections, folder), own)
 })
