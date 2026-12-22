@@ -18,7 +18,7 @@ import {
 } from '../../../shared/types'
 import { ipcError } from '../lib/format'
 import { pollErrors } from '../lib/pollErrors'
-import { createTurn, inTurn, pollGroups } from '../lib/pollPace'
+import { createBatch, createTurn, inTurn, pollGroups } from '../lib/pollPace'
 import { BINANCE_WATCH, socket } from './socket'
 
 const BINANCE_WS = 'wss://stream.binance.com:9443'
@@ -211,12 +211,15 @@ export function watchQuotes(
   }
   report()
 
+  // Each coin sends a price a second, and each store draws the list: 500 coins one by one kept the window busy for good.
+  const pace = Math.max(500, crypto.length)
+  const onCoin = createBatch<Quote>(onQuotes, pace, pace)
   for (let i = 0; i < crypto.length; i += COINS_PER_SOCKET) {
     const streams = crypto.slice(i, i + COINS_PER_SOCKET).map((s) => `${s.toLowerCase()}@ticker`).join('/')
     cleanups.push(
       socket(
         `${BINANCE_WS}/stream?streams=${streams}`,
-        ({ data: d }) => onQuotes({ [d.s]: { price: +d.c, changePct: +d.P, time: d.E / 1000 } }),
+        ({ data: d }) => onCoin(d.s, { price: +d.c, changePct: +d.P, time: d.E / 1000 }),
         undefined,
         undefined,
         BINANCE_WATCH

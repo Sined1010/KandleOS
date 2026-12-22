@@ -162,7 +162,7 @@ test('a value waiting for its name is not queued twice', async (t) => {
 test('names are stored together: soon for the first, at most every 3 s while more come in', async (t) => {
   start(t)
   const stored: [number, string][] = []
-  const add = createBatch((x) => stored.push([Date.now() - 1e12, Object.keys(x).join()]))
+  const add = createBatch<string>((x) => stored.push([Date.now() - 1e12, Object.keys(x).join()]), 250, 3_000)
   add('A', 'Apple')
   add('B', 'Boeing')
   t.mock.timers.tick(250)
@@ -176,4 +176,16 @@ test('names are stored together: soon for the first, at most every 3 s while mor
   add('E', 'Eaton')
   t.mock.timers.tick(3_000)
   assert.equal(stored.length, 3)
+})
+
+test('live prices are stored together too: the latest of each value, at a steady pace', (t) => {
+  start(t)
+  const stored: Record<string, number>[] = []
+  const add = createBatch<number>((x) => stored.push(x), 500, 500)
+  for (let i = 1; i <= 10; i++) {
+    add('BTCUSDT', i)
+    add('ETHUSDT', i * 10)
+    t.mock.timers.tick(100)
+  }
+  assert.deepEqual(stored, [{ BTCUSDT: 5, ETHUSDT: 50 }, { BTCUSDT: 10, ETHUSDT: 100 }])
 })

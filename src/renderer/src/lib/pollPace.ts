@@ -108,9 +108,9 @@ export function createQueue(run: (item: string) => void, burst: number, ms: numb
   }
 }
 
-/** Collects names and stores them together, as each store draws the whole list: soon for the first, then every 3 s. */
-export function createBatch(save: (found: Record<string, string>) => void): (key: string, value: string) => void {
-  let found: Record<string, string> = {}
+/** Collects values and stores them together, as each store draws the whole list: the first after `soon` ms, then one store every `every` ms. */
+export function createBatch<T>(save: (found: Record<string, T>) => void, soon: number, every: number): (key: string, value: T) => void {
+  let found: Record<string, T> = {}
   let timer: ReturnType<typeof setTimeout> | undefined
   let savedAt = -Infinity
   return (key, value) => {
@@ -121,6 +121,6 @@ export function createBatch(save: (found: Record<string, string>) => void): (key
       timer = undefined
       savedAt = Date.now()
       save(now)
-    }, Math.min(3_000, Math.max(250, savedAt + 3_000 - Date.now())))
+    }, Math.min(every, Math.max(soon, savedAt + every - Date.now())))
   }
 }

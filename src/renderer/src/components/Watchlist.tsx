@@ -107,7 +107,7 @@ function FolderNameInput({ folder: f, onDone, className }: { folder: Folder; onD
   )
 }
 
-const foundName = createBatch((found) => useStore.getState().addNames(found))
+const foundName = createBatch<string>((found) => useStore.getState().addNames(found), 250, 3_000)
 function lookUpName(s: string): void {
   // Removed or named while it waited.
   const { folders, tabs, names } = useStore.getState()
