@@ -29,7 +29,7 @@ export interface KandleNativePlugin {
    * Android's "Save as": copies the file `cache` (a plain name in the app's cache) to the place the user picks, offered
    * as `name`. Never pass the text itself (backupFiles.ts).
    */
-  saveFile(o: { cache: string; name: string }): Promise<{ saved: boolean }>
+  saveFile(o: { cache: string; name: string; type?: 'text/plain' }): Promise<{ saved: boolean }>
   /** Whether this is the debug APK (BuildConfig.DEBUG); the phone's own analysis is allowed only there (ownGate.ts). */
   buildInfo(): Promise<{ debug: boolean }>
   /** Keeps the screen on during a cloud call: with the screen off the app has no internet and the call would die. */
@@ -90,10 +90,10 @@ class KandleNativeWeb extends WebPlugin implements KandleNativePlugin {
     return { debug: import.meta.env.DEV }
   }
   async keepScreenOn() {}
-  async saveFile({ cache, name }: { cache: string; name: string }) {
+  async saveFile({ cache, name, type }: { cache: string; name: string; type?: 'text/plain' }) {
     const { data } = await Filesystem.readFile({ path: cache, directory: Directory.Cache, encoding: Encoding.UTF8 })
     const a = document.createElement('a')
-    a.href = URL.createObjectURL(new Blob([data], { type: 'application/json' }))
+    a.href = URL.createObjectURL(new Blob([data], { type: type ?? 'application/json' }))
     a.download = name
     a.click()
     setTimeout(() => URL.revokeObjectURL(a.href), 10_000)

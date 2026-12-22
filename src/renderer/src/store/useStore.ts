@@ -11,6 +11,7 @@ import {
 import { drawingsKey, reloadDrawings, withoutAlarmEnds, type SavedChart } from '../lib/charts'
 import { rangeById, type RangeId } from '../lib/ranges'
 import { moveSymbolTo, type WatchSort } from '../lib/watchlist'
+import { applyList, type ListSection } from '../../../shared/tvList'
 import { LMSTUDIO_URL, LOCAL_CONTEXT, OLLAMA_URL, type AnalystId, type ProviderId } from '../../../shared/agents'
 import { t, type Lang } from '../../../shared/i18n'
 import { alarmClock, checkAlarm, dropAlarmsOf, dropAlarmsOfTab, isArmed, mergeTriggered, newLineAlarm, nextRound, restartLine, seenFired, seenOnLoad, type Alarm, type NativeTrigger } from '../../../shared/alarms'
@@ -188,6 +189,8 @@ interface State extends PositionPrefs {
   /** An empty name removes it, so the automatic name is looked up again. */
   setName: (symbol: string, name: string) => void
   addFolder: (name: string) => string
+  /** Adds the values of a text list (shared/tvList.ts) to the folders named there; nothing is removed or moved. */
+  importWatchlist: (sections: ListSection[]) => void
   renameFolder: (id: string, name: string) => void
   removeFolder: (id: string) => void
   toggleFolder: (id: string) => void
@@ -616,6 +619,7 @@ export const useStore = create<State>()(
         set((s) => ({ folders: [...s.folders, f] }))
         return f.id
       },
+      importWatchlist: (sections) => set((s) => ({ folders: applyList(s.folders, sections, folder) })),
       renameFolder: (id, name) => set((s) => mapFolder(s, id, (f) => ({ ...f, name }))),
       removeFolder: (id) => set((s) => keepPins(s.pinned, s.folders.filter((f) => f.id !== id))),
       toggleFolder: (id) => set((s) => mapFolder(s, id, (f) => ({ ...f, collapsed: !f.collapsed }))),

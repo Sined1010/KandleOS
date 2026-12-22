@@ -8,6 +8,7 @@ import { t } from './i18n.ts'
 import { checkAnalyses } from './savedAnalysis.ts'
 import { STORE_VERSION, storeShapeOk } from './storeShape.ts'
 import { markImported, unitsOf, unitsOk, type SyncSlice, type SyncState } from './sync.ts'
+import { isBackupText, MAX_LIST_BYTES } from './tvList.ts'
 import { isObj } from './types.ts'
 
 export const MAX_BACKUP_BYTES = 50 * 1024 * 1024
@@ -61,6 +62,12 @@ export interface BackupSummary {
   from: Device
 }
 
+/** The picked file is a text list (tvList.ts), not a backup: the window reads it and shows what it would add. */
+export interface PickedList {
+  list: string
+  name: string
+}
+
 const LOCAL_URL = /^https?:\/\/(localhost|127\.\d{1,3}\.\d{1,3}\.\d{1,3}|\[::1\])(:\d{1,5})?(\/|$)/i
 const str = (v: unknown, max: number): v is string => typeof v === 'string' && v.length <= max
 const fail = (): never => {
@@ -88,6 +95,13 @@ function syncable(s: Record<string, unknown>, version: number): boolean {
   } catch {
     return false
   }
+}
+
+/** What the user picked: a checked backup, or the text of a list. */
+export function readPicked(text: string, name: string): Backup | PickedList {
+  if (isBackupText(text)) return parseBackup(text)
+  if (text.length > MAX_LIST_BYTES) throw new Error(t('Die Datei ist weder eine KandleOS-Sicherung noch eine Textliste.'))
+  return { list: text, name }
 }
 
 /**

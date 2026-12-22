@@ -3,7 +3,7 @@ import type { AgentsEnd, AgentsEvent, AgentsJob, AgentsRequest, AgentsStatus, Sa
 import type { NewAnalysis, RunRequest, Step } from '../main/analysisRun'
 import type { PeerPreview } from '../shared/analysis/peerList'
 import type { Gap } from '../shared/analysis/asof'
-import type { BackupSummary } from '../shared/backup'
+import type { BackupSummary, PickedList } from '../shared/backup'
 import type { LinuxFirewall } from '../main/firewall'
 import type { BookKind, BookView } from '../shared/analysis/book'
 import type { CoverageRow, MethodId } from '../shared/analysis/coverage'
@@ -63,8 +63,10 @@ const api = {
     /** Resolves to the saved path and the names of the keys in the file, or null if the dialog was cancelled. */
     export: (withKeys: boolean, password: string): Promise<{ path: string; keys: string[] } | null> =>
       ipcRenderer.invoke('backup:export', { withKeys, password }),
-    /** Picks and checks a file; null if cancelled. */
-    pick: (): Promise<BackupSummary | null> => ipcRenderer.invoke('backup:pick'),
+    /** Saves the watchlist as a text list; its path (on the phone its name), or null if cancelled. */
+    exportList: (text: string, name: string): Promise<string | null> => ipcRenderer.invoke('backup:exportList', text, name),
+    /** Picks and checks a file, a backup or a text list; null if cancelled. */
+    pick: (): Promise<BackupSummary | PickedList | null> => ipcRenderer.invoke('backup:pick'),
     /** Imports the picked file (keys only with the right password; empty skips them), then the window reloads. */
     apply: (password: string): Promise<void> => ipcRenderer.invoke('backup:apply', password)
   },

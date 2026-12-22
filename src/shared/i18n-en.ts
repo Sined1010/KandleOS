@@ -712,6 +712,29 @@ export const EN: Record<string, string> = {
     'The file is neither a KandleOS backup nor a text list.',
   'Die Liste hat mehr als {max} Einträge.':
     'The list has more than {max} entries.',
+  'Nur Watchlist': 'Watchlist only',
+  'Die Werte deiner Watchlist als Textdatei (.txt). Liest auch Listen von TradingView. Beim Importieren kommen Werte nur dazu, nichts wird ersetzt.':
+    'The symbols of your watchlist as a text file (.txt). Also reads lists from TradingView. Importing only adds symbols, nothing is replaced.',
+  'Börse nicht bekannt': 'Unknown exchange',
+  'Börsenplatz nicht eindeutig': 'Exchange location unclear',
+  'Dauer-Kontrakt': 'Perpetual contract',
+  'Kein passendes Kürzel': 'Not a usable symbol',
+  '{n} neuer Wert': '{n} new symbol',
+  '{n} neue Werte': '{n} new symbols',
+  '{n} schon da': '{n} already there',
+  '{n} neu': '{n} new',
+  'neuer Ordner': 'new folder',
+  '1 Krypto-Wert von einer anderen Börse: Kurse kommen von Binance.': '1 coin from another exchange: prices come from Binance.',
+  '{n} Krypto-Werte von anderen Börsen: Kurse kommen von Binance.': '{n} coins from other exchanges: prices come from Binance.',
+  '1 Eintrag nicht erkannt': '1 entry not recognized',
+  '{n} Einträge nicht erkannt': '{n} entries not recognized',
+  'und {n} weitere': 'and {n} more',
+  '{n} Wert übernehmen': 'Add {n} symbol',
+  '{n} Werte übernehmen': 'Add {n} symbols',
+  '{n} Wert übernommen': '{n} symbol added',
+  '{n} Werte übernommen': '{n} symbols added',
+  'Watchlist exportieren':
+    'Export watchlist',
   'Daten exportieren':
     'Export data',
   'Daten importieren':

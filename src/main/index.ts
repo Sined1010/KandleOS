@@ -23,7 +23,7 @@ import { bookText, bookView, cancelRun, coverage, giveUp, importFromPhone, jobVi
 import { practice } from './practice'
 import { isBusy, readForImport, readOrSetAside, writeFileAtomic } from './atomicFile'
 import { checkName, checkRect, holdPicture, takePicture } from './chartImage'
-import { applyBackup, exportBackup, pickBackup } from './backup'
+import { applyBackup, exportBackup, exportList, pickBackup } from './backup'
 import { forecast, loadModel, modelReady } from './forecast'
 import { createRemoteOps } from './remoteOps'
 import { quietConsole } from './quietConsole'
@@ -242,6 +242,7 @@ ipcMain.handle('backup:export', async (e, opts) => {
   // Not readStore: a file held by another program or broken fails the export, a backup without content would look good.
   return exportBackup(e.sender, existsSync(storeFile()) ? readFileSync(storeFile(), 'utf8') : null, opts)
 })
+ipcMain.handle('backup:exportList', (e, text, name) => exportList(e.sender, text, name))
 ipcMain.handle('backup:pick', (e) => pickBackup(e.sender))
 ipcMain.handle('backup:apply', async (e, password) => {
   let wrote = false

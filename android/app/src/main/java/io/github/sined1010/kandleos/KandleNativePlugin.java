@@ -216,7 +216,8 @@ public class KandleNativePlugin extends Plugin {
         if (name == null || cacheFile(call) == null) { call.reject("file missing"); return; }
         android.content.Intent intent = new android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT)
                 .addCategory(android.content.Intent.CATEGORY_OPENABLE)
-                .setType("application/json")
+                // Android appends the ending that fits the type: a list named .txt would become .txt.json as JSON.
+                .setType("text/plain".equals(call.getString("type")) ? "text/plain" : "application/json")
                 .putExtra(android.content.Intent.EXTRA_TITLE, name);
         try {
             startActivityForResult(call, intent, "fileChosen");

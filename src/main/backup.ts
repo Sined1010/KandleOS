@@ -2,6 +2,7 @@
 // main shows the file dialogs, reads the keys itself and only reports a summary back.
 import { app, BrowserWindow, dialog, type WebContents } from 'electron'
 import { readFile, stat } from 'node:fs/promises'
+import { basename } from 'node:path'
 import { writeFileAtomic } from './atomicFile'
 import { allAnalyses, readKeys, saveAnalysis, writeKeys } from './agents'
 import { saveAlpacaKeys } from '../data/alpaca'
@@ -12,12 +13,14 @@ import { checkImported } from './analysisRun'
 import type { BookKind } from '../shared/analysis/book'
 import { practice } from './practice'
 import { keyNames, MIN_PASSWORD, openKeys, sealKeys, type BackupKeys } from './backupFormat'
-import { backupName, importedStore, MAX_BACKUP_BYTES, parseBackup, summaryOf, type Backup, type BackupSummary } from '../shared/backup'
+import { backupName, importedStore, MAX_BACKUP_BYTES, readPicked, summaryOf, type Backup, type BackupSummary, type PickedList } from '../shared/backup'
 import { alpacaKeysFromDisk, finnhubKey, keysUnreadable, saveFinnhubKey } from './keys'
 import { t } from '../shared/i18n'
+import { MAX_LIST_BYTES } from '../shared/tvList'
 
 const KINDS: BookKind[] = ['live', 'replay', 'test']
 const FILTERS = [{ name: 'KandleOS', extensions: ['json'] }]
+const LIST_NAME = /^kandleos-watchlist-[\d-]{1,20}\.txt$/
 
 function currentKeys(): BackupKeys {
   const keys: BackupKeys = {}
@@ -75,17 +78,31 @@ export async function exportBackup(wc: WebContents, store: string | null, opts: 
 // The file picked by pickBackup, waiting for the user to confirm (and enter the password) in applyBackup.
 let pending: Backup | null = null
 
-/** Lets the user pick a backup, checks it and returns what it contains; null if the dialog was cancelled. */
-export async function pickBackup(wc: WebContents): Promise<BackupSummary | null> {
+/** Writes the watchlist as a text list (the window makes the text) where the user picks; its path, or null if cancelled. */
+export async function exportList(wc: WebContents, text: unknown, name: unknown): Promise<string | null> {
+  if (typeof text !== 'string' || text.length > MAX_LIST_BYTES || typeof name !== 'string' || !LIST_NAME.test(name)) throw new Error('invalid list')
+  const { canceled, filePath } = await dialog.showSaveDialog(BrowserWindow.fromWebContents(wc)!, {
+    title: t('Watchlist exportieren'),
+    defaultPath: name,
+    filters: [{ name: 'Text', extensions: ['txt'] }]
+  })
+  if (canceled || !filePath) return null
+  await writeFileAtomic(filePath, text)
+  return filePath
+}
+
+/** Lets the user pick a backup or a text list; a backup is checked, what it contains is returned. Null if the dialog was cancelled. */
+export async function pickBackup(wc: WebContents): Promise<BackupSummary | PickedList | null> {
   pending = null
   const { canceled, filePaths } = await dialog.showOpenDialog(BrowserWindow.fromWebContents(wc)!, {
     title: t('Daten importieren'),
-    filters: FILTERS,
+    filters: [{ name: 'KandleOS, TXT', extensions: ['json', 'txt'] }],
     properties: ['openFile']
   })
   if (canceled || !filePaths[0]) return null
   if ((await stat(filePaths[0])).size > MAX_BACKUP_BYTES) throw new Error(t('Keine gültige KandleOS-Sicherung'))
-  const backup = parseBackup(await readFile(filePaths[0], 'utf8'))
+  const backup = readPicked(await readFile(filePaths[0], 'utf8'), basename(filePaths[0]))
+  if ('list' in backup) return backup
   pending = backup
   return summaryOf(backup)
 }

@@ -7,7 +7,7 @@ const storeText = (state: Record<string, unknown>) => JSON.stringify({ state, ve
 
 /** A phone with its store in memory; `file` is what the user picks. */
 function phone(over: Partial<PhoneBackupDeps> = {}) {
-  const p = { store: storeText({ folders }) as string | null, file: null as string | null, saved: [] as [string, string][], reloads: 0, paused: false }
+  const p = { store: storeText({ folders }) as string | null, file: null as string | null, saved: [] as [string, string, string?][], reloads: 0, paused: false }
   const api = createPhoneBackup({
     store: () => p.store,
     replace: async (build) => void (p.store = build(p.store)),
@@ -15,11 +15,11 @@ function phone(over: Partial<PhoneBackupDeps> = {}) {
       p.paused = true
       return () => void (p.paused = false)
     },
-    saveAs: async (name, text) => {
-      p.saved.push([name, text])
+    saveAs: async (name, text, type) => {
+      p.saved.push(type ? [name, text, type] : [name, text])
       return true
     },
-    pickText: async () => p.file,
+    pickText: async () => (p.file === null ? null : { text: p.file, name: 'Datei.txt' }),
     reload: () => void p.reloads++,
     version: '1.2.0',
     now: () => new Date('2026-12-22T10:00:00Z'),
@@ -55,7 +55,7 @@ test('a file that is no backup, or one without a store, is refused and an earlie
   await api.export(false, '')
   p.file = p.saved[0][1]
   await api.pick()
-  for (const bad of ['nope', JSON.stringify({ app: 'KandleOS', format: 1, appVersion: '1', exportedAt: '', store: null, analyses: [], keys: null })]) {
+  for (const bad of ['{nope', JSON.stringify({ app: 'KandleOS', format: 1, appVersion: '1', exportedAt: '', store: null, analyses: [], keys: null })]) {
     p.file = bad
     await assert.rejects(api.pick(), /Keine gültige|Not a valid/)
   }
@@ -68,7 +68,8 @@ test('a PC file with sealed keys is taken without them', async () => {
   const { p, api } = phone()
   const keys = { kdf: 'scrypt', n: 2 ** 15, r: 8, p: 1, salt: b64, iv: b64, tag: b64, data: b64 }
   p.file = JSON.stringify({ app: 'KandleOS', format: 1, appVersion: '1.1.0', exportedAt: '', store: { state: { folders: [], posAccount: 5 }, version: 8 }, analyses: [], keys })
-  assert.equal((await api.pick())!.hasKeys, true)
+  const picked = await api.pick()
+  assert.equal(picked && 'hasKeys' in picked && picked.hasKeys, true)
   await api.apply('')
   assert.deepEqual(JSON.parse(p.store!).state, { folders: [] })
 })
@@ -125,4 +126,24 @@ test('an import takes the store only after a running sync has saved its answer, 
   await api.apply('')
   assert.equal(JSON.parse(p.store!).state.sync.bases.pc, 'from the answer')
   assert.equal(p.paused, true)
+})
+
+test('a text list is handed over as it is; it is no backup to import, and forgets one picked before', async () => {
+  const { p, api } = phone()
+  await api.export(false, '')
+  p.file = p.saved[0][1]
+  await api.pick()
+  p.file = '###Tech,NASDAQ:AAPL'
+  assert.deepEqual(await api.pick(), { list: p.file, name: 'Datei.txt' })
+  await assert.rejects(api.apply(''), /Keine Sicherung|No backup/)
+  assert.equal(p.reloads, 0)
+  p.file = 'x'.repeat(1024 * 1024 + 1)
+  await assert.rejects(api.pick(), /weder|neither/)
+})
+
+test('the watchlist is saved as plain text; null when cancelled', async () => {
+  const { p, api } = phone()
+  assert.equal(await api.exportList('###A,AAPL', 'kandleos-watchlist-2026-12-22.txt'), 'kandleos-watchlist-2026-12-22.txt')
+  assert.deepEqual(p.saved, [['kandleos-watchlist-2026-12-22.txt', '###A,AAPL', 'text/plain']])
+  assert.equal(await phone({ saveAs: async () => false }).api.exportList('x', 'y.txt'), null)
 })
