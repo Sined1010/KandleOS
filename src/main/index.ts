@@ -21,7 +21,7 @@ import { VERSION_RE } from '../shared/version'
 import { archive } from './archive'
 import { bookText, bookView, cancelRun, coverage, giveUp, importFromPhone, jobView, list, listFolder, peers, registerAnalysisIpc, settleView, startRun } from './analysis'
 import { practice } from './practice'
-import { isBusy, readForBackup, readOrSetAside, writeFileAtomic } from './atomicFile'
+import { isBusy, readForImport, readOrSetAside, writeFileAtomic } from './atomicFile'
 import { checkName, checkRect, holdPicture, takePicture } from './chartImage'
 import { applyBackup, exportBackup, pickBackup } from './backup'
 import { forecast, loadModel, modelReady } from './forecast'
@@ -239,11 +239,8 @@ const readStore = (): string | null => {
 }
 ipcMain.handle('backup:export', async (e, opts) => {
   await writeQueue
-  const had = existsSync(storeFile())
-  const store = readForBackup(storeFile(), false)
-  // Broken and set aside just now: a backup without content would look like a good one.
-  if (had && store === null) throw new Error(t('Gespeicherte Daten waren beschädigt'))
-  return exportBackup(e.sender, store, opts)
+  // Not readStore: a file held by another program or broken fails the export, a backup without content would look good.
+  return exportBackup(e.sender, existsSync(storeFile()) ? readFileSync(storeFile(), 'utf8') : null, opts)
 })
 ipcMain.handle('backup:pick', (e) => pickBackup(e.sender))
 ipcMain.handle('backup:apply', async (e, password) => {
@@ -253,7 +250,7 @@ ipcMain.handle('backup:apply', async (e, password) => {
       importing = true
       // The current store is read only after its last save: the import keeps its sync memory.
       await writeQueue
-      await writeFileAtomic(storeFile(), build(readForBackup(storeFile(), storeLocked)))
+      await writeFileAtomic(storeFile(), build(readForImport(storeFile(), storeLocked)))
       wrote = true
     })
   } catch (err) {

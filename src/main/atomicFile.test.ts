@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, readdir, readFile, rmdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { readForBackup, readOrSetAside, writeFileAtomic } from './atomicFile.ts'
+import { readForImport, readOrSetAside, writeFileAtomic } from './atomicFile.ts'
 
 test('writeFileAtomic replaces the file in one step and leaves no temp file behind', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'kandleos-atomic-'))
@@ -83,9 +83,9 @@ test('an import does not take a store held by another program for a missing one,
   const held = () => {
     throw Object.assign(new Error('held'), { code: 'EBUSY' })
   }
-  assert.throws(() => readForBackup('x.json', false, held), /held/)
+  assert.throws(() => readForImport('x.json', false, held), /held/)
   // Unreadable since the start: importing a backup is the way out.
-  assert.equal(readForBackup('x.json', true, held), null)
+  assert.equal(readForImport('x.json', true, held), null)
   // Readable again meanwhile: its settings and sync memory count.
-  assert.equal(readForBackup('x.json', true, () => '{"state":{}}'), '{"state":{}}')
+  assert.equal(readForImport('x.json', true, () => '{"state":{}}'), '{"state":{}}')
 })

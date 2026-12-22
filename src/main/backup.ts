@@ -44,7 +44,7 @@ export async function exportBackup(wc: WebContents, store: string | null, opts: 
     format: 1,
     appVersion: app.getVersion(),
     exportedAt: new Date().toISOString(),
-    store: store ? JSON.parse(store) : null,
+    store: store === null ? null : JSON.parse(store),
     analyses: (await allAnalyses()) as Backup['analyses'],
     keys: keys && Object.keys(keys).length ? sealKeys(keys, password as string) : null,
     archive: await archive().exportData(),

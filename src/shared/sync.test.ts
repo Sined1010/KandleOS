@@ -646,6 +646,24 @@ test('one device moves a line, the other recolours it later and wins: the alarm 
   }
 })
 
+test('a box moved on both devices: target and stop both come from the device whose box won', () => {
+  const at = (target: number, stop: number, armed: number) => {
+    const alarm = (part: 'target' | 'stop') => ({
+      id: part, symbol: 'BTCUSDT', op: part === 'target' ? ('above' as const) : ('below' as const), price: part === 'target' ? target : stop, createdAt: armed,
+      line: { key: 't1:BTCUSDT', drawing: 'bx', part }, box: { entry: 100, wait: false }
+    })
+    return unitsOf(slice({
+      drawings: { 't1:BTCUSDT': [{ id: 'bx', type: 'long', points: [{ time: 1, price: 100 }, { time: 1, price: target }, { time: 1, price: stop }, { time: 9, price: 100 }] }] },
+      alarms: [alarm('target'), alarm('stop')]
+    }))
+  }
+  const key = 'drawing:t1:BTCUSDT:bx'
+  // Armed later but its box lost (an import on the other device): nothing of its pair stays.
+  const [base, won, lost] = [at(120, 90, 10), at(115, 95, 15), at(140, 80, 20)]
+  for (const m of [mergeUnits(base, won, lost, { [key]: 2 }, { [key]: 1 }, 0), mergeUnits(base, lost, won, { [key]: 1 }, { [key]: 2 }, 0)])
+    assert.deepEqual([m[key], m['alarm:target'], m['alarm:stop']], [won[key], won['alarm:target'], won['alarm:stop']])
+})
+
 test('a line alarm whose drawing is gone after the merge goes too (PC deleted the box, phone noted its entry)', () => {
   const line = { key: 't1:BTCUSDT', drawing: 'bx', part: 'target' }
   const pts = [{ time: 1, price: 100 }, { time: 1, price: 110 }, { time: 1, price: 95 }, { time: 9, price: 100 }]
