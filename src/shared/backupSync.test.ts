@@ -237,3 +237,24 @@ test('an import on one phone or the PC also beats what a second phone deleted be
     assert.deepEqual([pc, p1, p2].map((d) => seen(d).lines), [['A@1'], ['A@1'], ['A@1']], target)
   }
 })
+
+test('an import on the PC brings back what a phone had sent, lost the answer to and deleted again', () => {
+  const { pc, phone } = lostAnswers(1)
+  const file = backupOf(pc)
+  phone.s.drawings['t1:BTC'] = state([], [['A', 1]], '').drawings['t1:BTC']
+  stamp(phone, clock + 100)
+  importInto(pc, file)
+  sync(pc, phone)
+  assert.deepEqual([seen(pc).lines, seen(phone).lines], [['A@1', 'N@9'], ['A@1', 'N@9']])
+})
+
+test('an import on the PC counts once, also when the first answer after it got lost', () => {
+  const pc: Dev = { id: 'pc', kind: 'pc', s: state(['BTC'], [['A', 1]], 'al') }
+  const phone: Dev = { id: 'phone', kind: 'phone', s: structuredClone(pc.s) }
+  sync(pc, phone)
+  importInto(pc, backupOf(pc))
+  sync(pc, phone, true)
+  phone.s.drawings['t1:BTC'] = []
+  sync(pc, phone)
+  assert.deepEqual([seen(pc).lines, seen(phone).lines], [[], []])
+})
