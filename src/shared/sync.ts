@@ -403,6 +403,11 @@ export interface SyncState {
 export interface Base {
   id: string
   units: Units
+  /**
+   * PC only: what the phone had in its last request on this base and the PC took over, where it differs from `units`
+   * (null: gone). If the phone names this base again, that answer got lost, and this is the newer common state.
+   */
+  sent?: { at: number; units: Record<UnitKey, string | null> }
 }
 export const emptySync = (): SyncState => ({ stamps: {}, seen: {}, bases: {} })
 /** Stamps of units that are gone: never compared again (a delete never beats a change), so they are dropped. */
@@ -481,9 +486,36 @@ export function checkSyncReply(v: unknown): SyncReply | null {
 }
 
 /**
+ * The base to merge a request against. After a lost answer the phone still names the old one: an entry it deleted, sent
+ * and then got back (an import) would look untouched and be deleted again. The newer state counts per unit, and where
+ * the phone now has something else, only if it changed that unit since: a phone that could not save (full disk) comes
+ * back with old data and must not undo on the PC what it had sent.
+ */
+function baseFor(base: Base, req: SyncRequest): Units {
+  const out = { ...base.units }
+  for (const [k, v] of Object.entries(base.sent?.units ?? {})) {
+    if (req.units[k] !== (v ?? undefined) && !(req.stamps[k] > base.sent!.at)) continue
+    if (v === null) delete out[k]
+    else out[k] = v
+  }
+  return out
+}
+
+/** Notes on the base the phone named what of its request is in the merged result. */
+function noteSent(base: Base, req: SyncRequest, merged: Units): Base {
+  const units = { ...base.sent?.units }
+  for (const k of new Set([...Object.keys(base.units), ...Object.keys(req.units), ...Object.keys(units)])) {
+    if (req.units[k] !== merged[k]) continue
+    if (merged[k] === base.units[k]) delete units[k]
+    else units[k] = merged[k] ?? null
+  }
+  return { ...base, sent: { at: req.phoneNow, units } }
+}
+
+/**
  * PC side of one sync with a phone: merge against the base the phone names, keep at most three tabs, and answer
  * with the result and its stamps in the PC's clock. Both sides then store the result as their common base.
- * Without a known base (first sync, or answers lost more often than bases are kept) firstMerge joins both sides
+ * Without a known base (first sync) firstMerge joins both sides
  * and deletes nothing: a unit missing on one side is never read as "deleted" without a base that shows it.
  */
 export function answerSync(
@@ -502,7 +534,7 @@ export function answerSync(
   const known = Array.isArray(st.bases[device]) ? st.bases[device] : []
   const base = req.baseId === null ? undefined : known.find((b) => b.id === req.baseId)
   const mergedSlice = base
-    ? sliceOf(mergeUnits(base.units, pcUnits, req.units, pcStamps, req.stamps, offset), pc)
+    ? sliceOf(mergeUnits(baseFor(base, req), pcUnits, req.units, pcStamps, req.stamps, offset), pc)
     : firstMerge(pc, sliceOf(req.units, pc), labels.fromPhone, labels.clash).slice
   const merged = unitsOf(capTabs(mergedSlice, MAX_TABS, labels.fromPhone))
   const stamps: Stamps = { ...pcStamps }
@@ -510,10 +542,12 @@ export function answerSync(
   for (const k of Object.keys(merged)) stamps[k] ??= now
   const slice = applyUnits(pc, pcUnits, merged)
   const seen = unitsOf(slice)
+  // The base the phone holds stays, however many answers get lost.
+  const older = known.filter((b) => b !== base).slice(0, KEEP_BASES - (base ? 2 : 1))
   const baseId = `${now}-${crypto.randomUUID().slice(0, 8)}`
   return {
     slice,
-    sync: { stamps: stampsOf(stamps, seen), seen, bases: { ...st.bases, [device]: [{ id: baseId, units: merged }, ...known].slice(0, KEEP_BASES) } },
+    sync: { stamps: stampsOf(stamps, seen), seen, bases: { ...st.bases, [device]: [{ id: baseId, units: merged }, ...(base ? [noteSent(base, req, merged)] : []), ...older] } },
     reply: { format: SYNC_FORMAT, units: merged, stamps: stampsOf(stamps, merged), pcNow: now, baseId }
   }
 }

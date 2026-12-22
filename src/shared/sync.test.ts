@@ -444,6 +444,58 @@ test('a lost reply does not delete what the PC added meanwhile (retry merges aga
   assert.ok(phone.drawings['t1:BTCUSDT'].some((d) => d.id === 'D'), 'phone gets D')
 })
 
+/** After one good round the phone draws N; the PC (after `pcEdit`) takes it over, but its answer gets lost. */
+function lostRound(pcEdit: (d: SyncSlice['drawings'][string]) => SyncSlice['drawings'][string] = (d) => d) {
+  const draw = (s: SyncSlice, edit: typeof pcEdit): SyncSlice => ({ ...s, drawings: { 't1:BTCUSDT': edit(s.drawings['t1:BTCUSDT']) } })
+  const stamped = (s: SyncSlice, st: ReturnType<typeof emptySync>, now: number) => ({ ...st, stamps: stampChanges(st.seen, unitsOf(s), st.stamps, now), seen: unitsOf(s) })
+  const ask = (now: number) => {
+    w.phoneSync = stamped(w.phone, w.phoneSync, now)
+    const sent = unitsOf(w.phone)
+    const a = answerSync(w.pc, w.pcSync, 'dev', { format: SYNC_FORMAT, units: sent, stamps: w.phoneSync.stamps, phoneNow: now, baseId: w.phoneSync.bases.pc?.[0]?.id ?? null }, now, labels)
+    w.pc = a.slice
+    w.pcSync = a.sync
+    return () => {
+      const r = receiveSync(w.phone, w.phoneSync, 'pc', sent, a.reply, now)
+      w.phone = r.slice
+      w.phoneSync = r.sync
+    }
+  }
+  const w = { pc: slice(), phone: slice(), pcSync: emptySync(), phoneSync: emptySync() }
+  ask(10)()
+  const saved = { phone: w.phone, phoneSync: w.phoneSync }
+  w.phone = draw(w.phone, (d) => [...d, { id: 'N', type: 'hline', price: 9 }])
+  w.pc = draw(w.pc, pcEdit)
+  ask(20)
+  const ids = (s: SyncSlice) => s.drawings['t1:BTCUSDT'].map((d) => ('price' in d ? `${d.id}@${d.price}` : d.id)).sort()
+  return { w, saved, draw, sync: (now: number) => ask(now)(), both: () => [ids(w.pc), ids(w.phone)] }
+}
+
+test('a phone that lost its last save (full disk) and restarts does not delete on the PC what it had sent there', () => {
+  const { w, saved, sync, both } = lostRound()
+  Object.assign(w, saved)
+  sync(30)
+  assert.deepEqual(both(), [['N@9', 'd1@100', 'd2'], ['N@9', 'd1@100', 'd2']])
+})
+
+test('after a lost reply the phone cannot delete a change of the PC it never saw', () => {
+  const { w, draw, sync, both } = lostRound((d) => d.map((x) => (x.id === 'd1' ? { id: 'd1', type: 'hline', price: 111 } : x)))
+  w.phone = draw(w.phone, (d) => d.filter((x) => x.id !== 'd1'))
+  sync(30)
+  assert.deepEqual(both(), [['N@9', 'd1@111', 'd2'], ['N@9', 'd1@111', 'd2']])
+})
+
+test('after a lost reply the PC changes or deletes what the phone had sent: the phone sending it again undoes neither', () => {
+  for (const [edit, want] of [
+    [{ id: 'N', type: 'hline' as const, price: 10 }, ['N@10', 'd1@100', 'd2']],
+    [null, ['d1@100', 'd2']]
+  ] as const) {
+    const { w, draw, sync, both } = lostRound()
+    w.pc = draw(w.pc, (d) => [...d.filter((x) => x.id !== 'N'), ...(edit ? [edit] : [])])
+    sync(30)
+    assert.deepEqual(both(), [want, want])
+  }
+})
+
 test('a first sync retried after a lost reply does not save the phone tabs twice', () => {
   let pc = slice()
   const phone = slice({ tabs: [{ id: 'p1', symbol: 'ETHUSDT', timeframe: '1h', range: null }], drawings: { 'p1:ETHUSDT': [{ id: 'q', type: 'hline', price: 1 }] } })

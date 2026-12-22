@@ -27,7 +27,8 @@ const stamp = (d: Dev, now: number) => {
   const units = unitsOf(d.s)
   d.s.sync = { ...d.s.sync, stamps: stampChanges(d.s.sync.seen, units, d.s.sync.stamps, now), seen: units }
 }
-function sync(pc: Dev, phone: Dev): void {
+/** `lost`: the PC merged and answered, but the answer never reached the phone. */
+function sync(pc: Dev, phone: Dev, lost = false): void {
   const now = (clock += 1000)
   stamp(pc, now)
   stamp(phone, now)
@@ -35,6 +36,7 @@ function sync(pc: Dev, phone: Dev): void {
   const req = { format: SYNC_FORMAT, units: sent, stamps: phone.s.sync.stamps, phoneNow: now, baseId: phone.s.sync.bases.pc?.[0]?.id ?? null }
   const a = answerSync(pc.s, pc.s.sync, phone.id, req, now, { fromPhone: 'Tab vom Handy', clash: ' (Handy)' })
   pc.s = { ...a.slice, sync: a.sync }
+  if (lost) return
   const r = receiveSync(phone.s, phone.s.sync, 'pc', sent, a.reply, now)
   phone.s = { ...r.slice, sync: r.sync }
 }
@@ -93,4 +95,38 @@ test('an import on the PC reaches two paired phones', () => {
   importInto(pc, files.pc)
   for (const p of phones) sync(pc, p)
   assert.deepEqual([pc, ...phones].map(seen), [only(OLD()), only(OLD()), only(OLD())])
+})
+
+// Both hold line A and B; on the phone B is deleted and N drawn, and the PC takes that over, but its answers get lost.
+function lostAnswers(times: number) {
+  const pc: Dev = { id: 'pc', kind: 'pc', s: state(['BTC'], [['A', 1], ['B', 2]], 'al') }
+  const phone: Dev = { id: 'phone', kind: 'phone', s: structuredClone(pc.s) }
+  sync(pc, phone)
+  const file = backupOf(phone)
+  phone.s.drawings['t1:BTC'] = state([], [['A', 1], ['N', 9]], '').drawings['t1:BTC']
+  for (let i = 0; i < times; i++) sync(pc, phone, true)
+  assert.deepEqual(seen(pc).lines, ['A@1', 'N@9'])
+  return { pc, phone, file }
+}
+
+for (const target of ['phone', 'pc'] as const)
+  test(`an import on the ${target} also counts on both after answers of the PC got lost`, () => {
+    // Five: more than the PC keeps bases.
+    for (const times of [1, 2, 5]) {
+      const { pc, phone, file } = lostAnswers(times)
+      importInto(target === 'pc' ? pc : phone, file)
+      for (const round of [1, 2]) {
+        sync(pc, phone)
+        assert.deepEqual([seen(pc).lines, seen(phone).lines], [['A@1', 'B@2'], ['A@1', 'B@2']], `${times} lost, round ${round}`)
+      }
+    }
+  })
+
+test('an import whose first sync loses its answer too still counts on both', () => {
+  const { pc, phone, file } = lostAnswers(1)
+  importInto(phone, file)
+  sync(pc, phone, true)
+  assert.deepEqual(seen(pc).lines, ['A@1', 'B@2'])
+  sync(pc, phone)
+  assert.deepEqual([seen(pc).lines, seen(phone).lines], [['A@1', 'B@2'], ['A@1', 'B@2']])
 })
