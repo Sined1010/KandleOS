@@ -31,28 +31,24 @@ const BREAK_MS = 180_000
  * Asks for long lists in portions, one at a time, over and over: always the values not asked for longest, new ones
  * first; quickly until each was asked once, then one value a second. It remembers that between lists, so a changed list
  * goes on where the old one was, and a change soon after a portion gets only the share of the time since.
- * `first` (the open chart, the alarms) are in the list's first portion in any case. `ask` answers with the values the
+ * `first` (the open chart, the alarms) are in every portion, with at most half of its places. `ask` answers with the values the
  * source refused: all of them are asked again, a few of them once more. Starting a list returns the function that ends it.
  */
-export function createTurn(): (list: string[], first: string[], ask: (portion: string[]) => Promise<string[]>) => () => void {
+export function createTurn(): (list: string[], first: () => string[], ask: (portion: string[]) => Promise<string[]>) => () => void {
   const askedIn = new Map<string, number>()
   const refusedOnce = new Set<string>()
   let count = 0
   let lastAt = -Infinity
   return (list, first, ask) => {
     let on = true
-    let ahead = first
     let timer: ReturnType<typeof setTimeout> | undefined
     const next = async () => {
       const since = Date.now() - lastAt
-      if (since > BREAK_MS) {
-        askedIn.clear()
-        ahead = first
-      }
+      if (since > BREAK_MS) askedIn.clear()
       // Below 0 the clock was set back.
       const n = since >= 0 && since < NEXT_MS ? Math.max(1, Math.floor((PORTION * since) / NEXT_MS)) : PORTION
       const longest = [...list].sort((a, b) => (askedIn.get(a) ?? 0) - (askedIn.get(b) ?? 0))
-      const portion = [...new Set([...ahead, ...longest])].slice(0, n)
+      const portion = [...new Set([...first().slice(0, PORTION / 2), ...longest])].slice(0, n)
       lastAt = Date.now()
       const refused = new Set(await ask(portion))
       const down = refused.size === portion.length
@@ -66,7 +62,6 @@ export function createTurn(): (list: string[], first: string[], ask: (portion: s
           }
         }
       if (!on) return
-      if (!down) ahead = []
       timer = setTimeout(next, down || list.some((s) => !askedIn.has(s)) ? NEXT_MS : Math.max(NEXT_MS, portion.length * YAHOO_MS_PER_VALUE))
     }
     void next()

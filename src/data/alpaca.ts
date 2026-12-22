@@ -244,13 +244,11 @@ const RETRIES = 5
 /** Tickers per request: they all stand in its address. */
 const PER_REQUEST = 500
 
-/** Snapshots by Alpaca's ticker; fails only if every request did. */
+/** Snapshots by Alpaca's ticker. One failed request fails them all: only so does the user hear of it and Yahoo step in (standIn.ts). */
 async function snapshots(tickers: string[]): Promise<any> {
   const parts: Promise<any>[] = []
   for (let i = 0; i < tickers.length; i += PER_REQUEST) parts.push(snapshotsOf(tickers.slice(i, i + PER_REQUEST)))
-  const got = await Promise.allSettled(parts)
-  if (got.every((r) => r.status === 'rejected')) return parts[0]
-  return Object.assign({}, ...got.map((r) => (r.status === 'fulfilled' ? r.value : console.warn((r.reason as Error).message))))
+  return Object.assign({}, ...(await Promise.all(parts)))
 }
 
 /**

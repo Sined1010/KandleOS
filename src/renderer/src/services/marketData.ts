@@ -161,6 +161,8 @@ let polled: Record<string, Quote> = {}
 /** Time of the latest Finnhub trade per stock: a slower poll must not put an older price over it. */
 let traded: Record<string, number> = {}
 let polledFrom = ''
+/** Outside the session a quote's own time is that of the regular price. */
+const shownTime = (q: Quote): number => Math.max(q.time, q.ext?.time ?? 0)
 /** Coins per connection: they all stand in its address (500 measured, 8,000 characters). */
 const COINS_PER_SOCKET = 500
 
@@ -173,8 +175,8 @@ const COINS_PER_SOCKET = 500
  */
 export function watchQuotes(
   symbols: string[],
-  /** Of these, the ones to ask for first: the open chart, the alarms. */
-  first: string[],
+  /** The ones to ask for first: the open chart, the alarms. Read anew for each portion of a long list. */
+  first: () => string[],
   finnhubKey: string,
   source: StockSource | null,
   yahooExtra: boolean,
@@ -184,6 +186,9 @@ export function watchQuotes(
   onStandIn: (reason: string | null) => void,
   onGone: (symbol: string) => void
 ): () => void {
+  // They lead the list for every source: standing in for Alpaca, Yahoo starts with a few, and Finnhub's free stream may end early.
+  const known = new Set(symbols)
+  symbols = [...new Set([...first().filter((s) => known.has(s)), ...symbols])]
   const crypto = symbols.filter(isCrypto)
   // Without a stock source there are no stock prices; Finnhub trades need a polled quote to build on.
   const stocks = source === 'alpaca' || source === 'yahoo' ? symbols.filter((s) => !isCrypto(s)) : []
@@ -255,8 +260,10 @@ export function watchQuotes(
         }
         const fresh: Record<string, Quote> = {}
         for (const [s, q] of Object.entries(quotes)) {
+          // The new list's own poll may have been faster.
+          if (!active && polled[s] && shownTime(polled[s]) > shownTime(q)) continue
           polled[s] = q
-          if (!(traded[s] > q.time)) fresh[s] = q
+          if (!(traded[s] > shownTime(q))) fresh[s] = q
         }
         onQuotes(fresh)
         return sourceError ? list : (refused ?? [])
@@ -330,7 +337,7 @@ export function watchQuotes(
   if (turn.length) {
     const group = ++groups
     stockError.start(group)
-    cleanups.push(pollInTurn(turn, first.filter((s) => turn.includes(s)), (portion) => poll(portion, group)))
+    cleanups.push(pollInTurn(turn, () => first().filter((s) => turn.includes(s)), (portion) => poll(portion, group)))
   }
   if (!finnhubKey) {
     if (stocks.length) startPolling()

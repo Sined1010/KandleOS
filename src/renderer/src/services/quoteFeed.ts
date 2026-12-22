@@ -27,10 +27,11 @@ export function useQuoteFeed(): void {
   useEffect(() => {
     // A new source starts without the old error; the next poll tells.
     setStockError(null)
-    // A long Yahoo list is asked in portions (lib/pollPace.ts): the open chart and the alarms come first.
-    const s = useStore.getState()
-    const all = feed.split(',')
-    const first = [s.symbol, ...s.alarms.filter(isArmed).map((a) => a.symbol)].filter((x) => all.includes(x))
-    return watchQuotes(all, first, finnhubKey, stockSource, yahooExtra, setQuotes, setFeedStatus, setStockError, setStandIn, dropQuote)
+    // The open chart and the alarms come first; a chart opened from the list later on does not start a new feed.
+    const first = () => {
+      const s = useStore.getState()
+      return [s.symbol, ...s.alarms.filter(isArmed).map((a) => a.symbol)]
+    }
+    return watchQuotes(feed.split(','), first, finnhubKey, stockSource, yahooExtra, setQuotes, setFeedStatus, setStockError, setStandIn, dropQuote)
   }, [feed, finnhubKey, stockSource, yahooExtra])
 }

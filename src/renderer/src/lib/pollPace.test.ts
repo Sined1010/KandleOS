@@ -42,7 +42,7 @@ function noted(answer: (s: number) => boolean = () => true, refusedAt0: string[]
     all.push(part)
     return answer(now()) ? (now() ? [] : refusedAt0) : part
   }
-  return { asked, all, poll: (list: string[], first: string[] = []) => turn(list, first, ask) }
+  return { asked, all, poll: (list: string[], first: string[] = []) => turn(list, () => first, ask) }
 }
 
 test('a long Yahoo list is asked 100 at a time: soon after each other at first, then one value a second', async (t) => {
@@ -119,7 +119,7 @@ test('after a long break (the PC slept) every value is new again: old prices mus
   assert.deepEqual(asked.slice(0, 3).map(([s, x]) => [s - first, x]), [[0, 'S0+100'], [35, 'S100+100'], [70, 'S200+100']])
 })
 
-test('the open chart and the alarms are in the first portion of each list, also when asked a while ago', async (t) => {
+test('the open chart and the alarms are in every portion, but take at most half of it', async (t) => {
   start(t)
   const { all, poll } = noted()
   const stop = poll(symbols(300), ['S7'])
@@ -127,7 +127,12 @@ test('the open chart and the alarms are in the first portion of each list, also 
   stop()
   poll(symbols(300), ['S7', 'S8'])
   await run(t, 1)
-  assert.deepEqual(all.at(-1)!.slice(0, 3), ['S7', 'S8', 'S200'])
+  assert.deepEqual(all.at(-1)!.slice(0, 3), ['S7', 'S8', 'S199'])
+  const alarms = noted()
+  alarms.poll(symbols(300), symbols(80))
+  await run(t, 36)
+  // Second portion: 50 of the 80 again, the rest are values not asked yet.
+  assert.equal(alarms.all[1].filter((s) => alarms.all[0].includes(s)).length, 50)
 })
 
 test('a list changed while Yahoo is answering: what it asked for counts', async (t) => {
@@ -144,7 +149,7 @@ test('values refused on their own are asked once more with the next portion, the
   start(t)
   const turn = createTurn()
   const all: string[][] = []
-  turn(symbols(300), [], async (part) => (all.push(part), part.filter((s) => s === 'S3' || s === 'S4')))
+  turn(symbols(300), () => [], async (part) => (all.push(part), part.filter((s) => s === 'S3' || s === 'S4')))
   await run(t, 71)
   assert.deepEqual(all.map((p) => p.includes('S3')), [true, true, false])
 })
