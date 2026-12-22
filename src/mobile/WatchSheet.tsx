@@ -34,9 +34,10 @@ import type { SheetPos } from './sheetSnap'
 import { useBack } from './useBack'
 import { useLongPress } from './useLongPress'
 
-// quiet: opened by a long press, which already buzzed (useLongPress).
 /** A tapped row stays this long before the sheet folds, else its wave would be gone at once; the chart loads right away. */
 const WAVE_MS = 120
+
+// quiet: opened by a long press, which already buzzed (useLongPress).
 type Menu = { title: string; items: ActionItem[]; quiet?: boolean }
 /** Where a dragged row would land: before `before` in folder `folder` (null = at the end). */
 type Drop = { folder: string; before: string | null }

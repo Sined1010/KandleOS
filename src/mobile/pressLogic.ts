@@ -78,6 +78,27 @@ export function createPress(o: {
 }
 
 /**
+ * After a long press: the browser may still send a click on lifting the finger (Android with a longer touch-and-hold
+ * delay), and it would hit what the press opened under the finger, e.g. a menu item. Swallows that one click; the next
+ * touch ends the wait. Clicks without a pointer (detail 0: keyboard, TalkBack) pass.
+ */
+export function swallowClick(doc: EventTarget): void {
+  const capture = { capture: true }
+  const done = () => {
+    doc.removeEventListener('click', onClick, capture)
+    doc.removeEventListener('pointerdown', done, capture)
+  }
+  const onClick = (e: Event) => {
+    if ((e as MouseEvent).detail === 0) return
+    e.stopPropagation()
+    e.preventDefault()
+    done()
+  }
+  doc.addEventListener('click', onClick, capture)
+  doc.addEventListener('pointerdown', done, capture)
+}
+
+/**
  * A backdrop (message, menu) closes only on a click whose press began on it. A tap fires on lifting the finger and
  * may open the backdrop right there; Android's click for that same tap then lands on it and would close it at once.
  */
