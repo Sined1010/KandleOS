@@ -235,13 +235,20 @@ export function watchQuotes(
   const startPolling = (list = stocks, ms = source === 'alpaca' ? 5_000 : 15_000) => {
     for (const g of pollGroups(list, ms, source, yahooExtra)) {
       const group = ++groups
-      stockError.start(group)
-      // The slow group once right away: until each group has answered, the first poll's error stays (pollErrors), and
-      // a minute is long for it. The fast ones answer within seconds; asking them now would ask every stock twice.
-      // By the pace asked for: a Yahoo group slowed for its length would ask every value twice at the start.
-      if (ms > 15_000) poll(g.list, group)
-      const id = setInterval(() => poll(g.list, group), g.ms)
-      cleanups.push(() => clearInterval(id))
+      const start = () => {
+        stockError.start(group)
+        // The slow group once right away: until each group has answered, the first poll's error stays (pollErrors), and
+        // a minute is long for it. The fast ones answer within seconds; asking them now would ask every stock twice.
+        // By the pace asked for: a Yahoo group slowed for its length would ask every value twice at the start.
+        if (ms > 15_000 || g.wait) poll(g.list, group)
+        const id = setInterval(() => poll(g.list, group), g.ms)
+        cleanups.push(() => clearInterval(id))
+      }
+      if (!g.wait) start()
+      else {
+        const id = setTimeout(start, g.wait)
+        cleanups.push(() => clearTimeout(id))
+      }
     }
   }
   let fellBack = false
@@ -291,7 +298,8 @@ export function watchQuotes(
       )
     )
 
-  if (stocks.length) poll()
+  // The later portions of a long Yahoo list are first asked by startPolling.
+  if (stocks.length) poll(pollGroups(stocks, 0, source, yahooExtra).flatMap((g) => (g.wait ? [] : g.list)))
   if (!finnhubKey) {
     if (stocks.length) startPolling()
   } else {

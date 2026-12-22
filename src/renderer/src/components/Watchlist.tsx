@@ -29,9 +29,10 @@ import {
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { t } from '../../../shared/i18n'
-import { isCrypto, type Quote } from '../../../shared/types'
+import { isCrypto, stockRoute, type Quote } from '../../../shared/types'
 import { formatChange, formatPrice } from '../lib/format'
 import { insertTarget, type WatchSort } from '../lib/watchlist'
+import { createPace } from '../lib/pollPace'
 import { Menu, type MenuEntry, type MenuRow } from './Menu'
 import { MAX_TABS, replayOf, useQuotes, useStore, type Folder } from '../store/useStore'
 import AlarmsModal from './AlarmsModal'
@@ -116,6 +117,8 @@ export function useSymbolNames(): void {
   // Symbols looked up this session without a name since, so a symbol Yahoo does not know is not asked for again.
   // One with a name leaves the set: cleared later (reset in the list, on the phone or the PC), it is looked up again.
   const looked = useRef(new Set<string>())
+  // Names from Yahoo one a second after the first 30: an imported list would otherwise ask for hundreds at once.
+  const pace = useRef(createPace(30, 1_000))
   useEffect(() => {
     for (const s of new Set([...folders.flatMap((f) => f.symbols), ...tabs.map((t) => t.symbol)])) {
       if (names[s]) {
@@ -124,11 +127,17 @@ export function useSymbolNames(): void {
       }
       if (looked.current.has(s)) continue
       looked.current.add(s)
-      window.api
-        .symbolName(s)
-        // A name typed by the user while the lookup ran wins.
-        .then((n) => n && !useStore.getState().names[s] && setName(s, n))
-        .catch(() => {})
+      const { stockSource, yahooExtra } = useStore.getState()
+      const fromYahoo = isCrypto(s) ? stockSource === 'yahoo' : stockRoute(stockSource, yahooExtra, s) === 'yahoo'
+      const look = () =>
+        window.api
+          .symbolName(s)
+          // A name typed by the user while the lookup ran wins.
+          .then((n) => n && !useStore.getState().names[s] && setName(s, n))
+          .catch(() => {})
+      const wait = fromYahoo ? pace.current(Date.now()) : 0
+      if (wait) setTimeout(look, wait)
+      else look()
     }
   }, [folders, tabs, names, setName])
 }
