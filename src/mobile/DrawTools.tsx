@@ -88,14 +88,16 @@ export default function DrawTools() {
       )}
       {/* Low it is the same 96 px as the watchlist's sheet, so the chart above keeps its size. */}
       <Sheet
-        bar="draw-tools"
+        // Open: border, grip and the row with undo; the tools' own row folds away, the panel shows them all.
+        bar={52}
+        className="draw-tools"
         pos={pos}
         // No half height: from below it opens fully, from above it closes.
         onPos={(p) => setPos(p === 'half' ? (pos === 'low' ? 'full' : 'low') : p)}
         head={
           <div className="px-2">
-            {group ? (
-              <div className="flex gap-px pb-0.5" role="group" aria-label={t(group.label)}>
+            {group && pos === 'low' ? (
+              <div className="flex gap-px" role="group" aria-label={t(group.label)}>
                 {group.tools.map((id) => {
                   const { Icon } = ICON[id]
                   return (
@@ -105,7 +107,7 @@ export default function DrawTools() {
                       on={tool === id}
                       onTap={() => pick(id, group.id)}
                       onHold={() => id !== 'cursor' && show(fullName(id))}
-                      className={`flex h-11 min-w-11 flex-auto flex-col items-center justify-center gap-[3px] rounded-lg px-0.5 text-[11px] leading-tight ${tool === id ? ON : 'text-slate-300'}`}
+                      className={`flex h-11 min-w-11 flex-auto flex-col items-center justify-center gap-[3px] rounded-lg bg-clip-content px-0.5 py-0.5 text-[11px] leading-tight ${tool === id ? ON : 'text-slate-300'}`}
                     >
                       <Icon size={18} aria-hidden />
                       <span className="max-w-full truncate">{t(SHORT[id] ?? BAR_NAME[id] ?? NAME[id])}</span>
@@ -114,7 +116,7 @@ export default function DrawTools() {
                 })}
               </div>
             ) : (
-              <div className="flex items-center justify-end gap-1 px-1 pb-0.5">
+              <div className="flex items-center justify-end gap-1 px-1">
                 <BarButton
                   label={t('Alle Werkzeuge')}
                   expanded={pos === 'full'}
@@ -155,7 +157,12 @@ export default function DrawTools() {
                 </BarButton>
               </div>
             )}
-            <div className="flex gap-1.5" role="toolbar" aria-label={t('Zeichenwerkzeuge')}>
+            <div
+              className={`flex gap-1.5 transition-[height,opacity] duration-200 ease-out ${pos === 'full' ? 'h-0 overflow-hidden opacity-0' : 'h-11'}`}
+              inert={pos === 'full'}
+              role="toolbar"
+              aria-label={t('Zeichenwerkzeuge')}
+            >
               {PHONE_BAR.map((s) => {
                 const g = 'group' in s ? GROUPS.find((x) => x.id === s.group)! : undefined
                 const id = 'group' in s ? shownTool(s.group, last) : s.tool
@@ -194,7 +201,7 @@ export default function DrawTools() {
                       on={tool === id}
                       onTap={() => pick(id)}
                       onHold={() => id !== 'cursor' && show(fullName(id))}
-                      className={`flex h-14 min-w-0 flex-col items-center justify-center gap-1 rounded-xl px-1 text-center text-[11px] leading-tight ${tool === id ? ON : 'bg-bg text-slate-300'}`}
+                      className={`flex min-h-14 min-w-0 flex-col items-center justify-center gap-1 rounded-xl px-1 text-center text-[11px] leading-tight ${tool === id ? ON : 'bg-bg text-slate-300'}`}
                     >
                       <Icon size={19} aria-hidden />
                       <span className="line-clamp-2 max-w-full">{t(BAR_NAME[id] ?? NAME[id])}</span>

@@ -1,14 +1,15 @@
 import { Haptics, ImpactStyle } from '@capacitor/haptics'
-import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react'
 import { sheetHeights, snapTo, type SheetPos } from './sheetSnap'
 import { useBack } from './useBack'
 
 /**
  * A panel pulled up from the bottom edge (like map apps). Dragged by its head, and by the list when half open
  * or when pulled down from the list's top; moved with transform only, so it follows the finger smoothly.
- * `bar`: the head is a row of buttons (class name for the sheet): a thinner grip, and a pull may start on a button.
+ * `bar`: the head is made of buttons, this many px high (with the grip) while the sheet is open. A pull may start on a
+ * button, the grip has less room around it, and the sheet opens only as high as its content.
  */
-export default function Sheet({ pos, onPos, head, bar, children }: { pos: SheetPos; onPos(p: SheetPos): void; head: ReactNode; bar?: string; children: ReactNode }) {
+export default function Sheet({ pos, onPos, head, bar, className = '', children }: { pos: SheetPos; onPos(p: SheetPos): void; head: ReactNode; bar?: number; className?: string; children: ReactNode }) {
   const [vh, setVh] = useState(window.innerHeight)
   const [drag, setDrag] = useState<number | null>(null) // visible height while dragging
   const start = useRef({ y: 0, h: 0, t: 0 })
@@ -20,16 +21,28 @@ export default function Sheet({ pos, onPos, head, bar, children }: { pos: SheetP
     window.addEventListener('resize', on)
     return () => window.removeEventListener('resize', on)
   }, [])
-  // The keyboard resizes the app: a bar stays at the bottom edge instead of gliding there.
-  const lastVh = useRef(vh)
-  const resized = !!bar && lastVh.current !== vh
-  useEffect(() => {
-    lastVh.current = vh
-  }, [vh])
   useBack('sheet', pos !== 'low', () => onPos('low'))
 
-  const heights = sheetHeights(vh)
+  const list = useRef<HTMLDivElement>(null)
+  const [listHeight, setListHeight] = useState(0)
+  useLayoutEffect(() => {
+    if (!bar) return
+    // 0 while hidden (landscape): the last height stays.
+    const measure = () => setListHeight((h) => list.current!.offsetHeight || h)
+    measure()
+    const seen = new ResizeObserver(measure)
+    seen.observe(list.current!)
+    return () => seen.disconnect()
+  }, [bar])
+  const content = bar && bar + listHeight
+  const heights = sheetHeights(vh, content)
   const full = heights.full
+  // The keyboard resizes the app: a bar stays at the bottom edge instead of gliding there.
+  const lastFull = useRef(full)
+  const resized = !!bar && lastFull.current !== full
+  useEffect(() => {
+    lastFull.current = full
+  }, [full])
   const shown = drag ?? heights[pos]
   const settle = (p: SheetPos) => {
     if (p !== pos) void Haptics.impact({ style: ImpactStyle.Light }).catch(() => {})
@@ -61,13 +74,14 @@ export default function Sheet({ pos, onPos, head, bar, children }: { pos: SheetP
     },
     onPointerUp: (e: PointerEvent<HTMLElement>) => {
       pending.current = 0
-      if (drag === null) return
+      // The move that starts a pull may not be drawn yet: without the reset it would hold the sheet after the finger left.
+      if (drag === null) return setDrag(null)
       const s = start.current
       // Average speed of the whole drag (px/ms, up positive).
       const v = e.timeStamp > s.t ? (s.y - e.clientY) / (e.timeStamp - s.t) : 0
       // A tap on the head toggles between low and half (a bar's pull never is one: pulled back, it stays).
       if (!bar && Math.abs(s.y - e.clientY) < 6) settle(pos === 'low' ? 'half' : 'low')
-      else settle(snapTo(drag, v, vh))
+      else settle(snapTo(drag, v, vh, content))
       setDrag(null)
     },
     onPointerCancel: () => {
@@ -78,11 +92,11 @@ export default function Sheet({ pos, onPos, head, bar, children }: { pos: SheetP
 
   return (
     <div
-      className={`mobile-chrome fixed inset-x-0 bottom-0 z-30 flex flex-col rounded-t-2xl border-t border-line bg-panel shadow-[0_-8px_24px_rgba(0,0,0,0.5)] ${bar ?? ''}`}
+      className={`mobile-chrome fixed inset-x-0 bottom-0 z-30 flex flex-col rounded-t-2xl border-t border-line bg-panel shadow-[0_-8px_24px_rgba(0,0,0,0.5)] ${className}`}
       style={{
-        height: full,
-        // Raised by the gesture bar, so the low sheet starts right where the chart ends.
-        transform: `translateY(calc(${full - shown}px - var(--sab, 0px)))`,
+        // Taller by the gesture bar: low, the sheet starts right where the chart ends; open, it reaches the bottom edge.
+        height: `calc(${full}px + var(--sab, 0px))`,
+        transform: `translateY(${full - shown}px)`,
         transition: drag === null && !resized ? 'transform 220ms cubic-bezier(.2,.8,.2,1)' : 'none',
         paddingBottom: 'var(--sab, 0px)'
       }}
@@ -100,7 +114,7 @@ export default function Sheet({ pos, onPos, head, bar, children }: { pos: SheetP
         }}
         {...follow}
       >
-        <div className={`mx-auto w-14 rounded-full bg-brand shadow-[0_0_10px_-2px_var(--color-brand-to)] ${bar ? 'mt-0.5 h-[3px]' : 'mb-1 mt-2 h-[5px]'}`} />
+        <div className={`mx-auto h-[5px] w-14 rounded-full bg-brand shadow-[0_0_10px_-2px_var(--color-brand-to)] ${bar ? 'my-px' : 'mb-1 mt-2'}`} />
         {head}
       </div>
       <div
@@ -121,7 +135,7 @@ export default function Sheet({ pos, onPos, head, bar, children }: { pos: SheetP
         }}
         {...follow}
       >
-        {children}
+        <div ref={list}>{children}</div>
       </div>
     </div>
   )
