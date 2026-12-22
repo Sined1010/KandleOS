@@ -26,6 +26,7 @@ import { addForecast, patchForecast, revealForecasts, settleAtEnd, type Forecast
 import { cleanIndicators, emptySync, MAX_TABS, type SyncState } from '../../../shared/sync'
 import { STORE_VERSION, storeShapeOk } from '../../../shared/storeShape'
 import { checkPhoneAi, PERSISTED, persistedOnly } from './persisted'
+import { aiModeOf, type AiMode } from '../lib/kiButton'
 import type { CloudProvider } from '../../../mobile/aiRoute'
 import type { FeedStatus } from '../services/marketData'
 import { DEFAULT_INDICATORS } from '../lib/indicatorDefaults'
@@ -169,6 +170,9 @@ interface State extends PositionPrefs {
   /** Intraday stock charts include pre-market and after-hours candles. */
   extendedHours: boolean
   toggleExtendedHours: () => void
+  /** What the KI button stands for (lib/kiButton.ts). Per device, not synced. */
+  aiMode: AiMode
+  setAiMode: (mode: AiMode) => void
   forecastView: ForecastView
   setForecastView: (patch: Partial<ForecastView>) => void
   forecastRun: ForecastRun
@@ -581,6 +585,8 @@ export const useStore = create<State>()(
         }),
       extendedHours: false,
       toggleExtendedHours: () => set((s) => ({ extendedHours: !s.extendedHours, ...dropForecasts(s.replay, Object.keys(s.replay), sameBars) })),
+      aiMode: 'forecast',
+      setAiMode: (aiMode) => set({ aiMode }),
       forecastView: { style: 'candles', band50: true, band80: true, band90: true, hover: true },
       setForecastView: (patch) => set((s) => ({ forecastView: { ...s.forecastView, ...patch } })),
       forecastRun: { horizon: 'auto', backtestRuns: 30, calibrate: false, autoUpdate: false, archive: true },
@@ -988,6 +994,7 @@ export const useStore = create<State>()(
           ...current,
           ...p,
           indicators: cleanIndicators(current.indicators, p.indicators),
+          aiMode: aiModeOf(p.aiMode),
           forecastView: { ...current.forecastView, ...view },
           // The backtest used to be a display switch of its own; switched off, it now means depth 0.
           forecastRun: { ...current.forecastRun, ...(backtest === false && { backtestRuns: 0 as const }), ...p.forecastRun },

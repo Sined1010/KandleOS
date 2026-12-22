@@ -15,7 +15,7 @@ import {
   type Time,
   type UTCTimestamp
 } from 'lightweight-charts'
-import { Moon, SlidersHorizontal, Sparkles, Sunrise, X } from 'lucide-react'
+import { BrainCircuit, ChevronDown, Moon, Sparkles, Sunrise, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { barZone, futureTimes, wall } from '../../../shared/calendar'
@@ -29,6 +29,7 @@ import { locale, msg, t } from '../../../shared/i18n'
 import { phaseAt } from '../../../shared/market'
 import { barsKey, regularBars, regularTail, RESULT_TAIL, settledAt, type PatternResult } from '../../../shared/patterns'
 import { entryContext } from '../lib/entryContext'
+import { kiButton } from '../lib/kiButton'
 import { setSnapChart, snapAiNote } from '../lib/chartSnap'
 import { pageUse, tickTime, wantsAlpaca } from '../lib/chartSource'
 import {
@@ -97,6 +98,9 @@ const FLOW_OUT = '#818cf8'
 const SESSION_TITLE = { pre: msg('Vorbörse'), post: msg('Nachbörse'), close: msg('Schluss') }
 // Line and tag colours: orange (sunrise) before, indigo (moon) after the session, grey for the regular close.
 const SESSION_TAG = { pre: { color: '#fb923c', ink: '#0a0c16' }, post: { color: '#a5b4fc', ink: '#0a0c16' }, close: { color: '#5d6375', ink: '#fff' } }
+/** The KI button's two labels: stacked in one grid cell, the chosen one rolls in from below or above. */
+const KI_ROLL = 'col-start-1 row-start-1 inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition duration-[420ms] ease-[cubic-bezier(.34,1.45,.64,1)] motion-reduce:transition-none'
+
 const FORECAST = '#ffd54f'
 const ALARM = '#a78bfa'
 // Bars left of the view at which the section before the oldest bar is loaded.
@@ -186,6 +190,7 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
   const replayPick = useStore((s) => !IS_MOBILE && s.replayPick)
   const quote = useQuotes((s) => s.quotes[symbol])
   const forecastView = useStore((s) => s.forecastView)
+  const aiMode = useStore((s) => s.aiMode)
   const forecastRun = useStore((s) => s.forecastRun)
   const maxSteps = forecastRun.horizon === 'auto' ? 64 : forecastRun.horizon
   const containerRef = useRef<HTMLDivElement>(null)
@@ -1854,17 +1859,22 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
           'Statistische Prognose der nächsten {n} Kerzen mit Chronos-2, lokal berechnet: Median (gestrichelt) mit Fächer aus 50/80/90 %-Bereichen, Werte beim Überfahren, dazu ein Rückblick auf die Treffsicherheit. Keine Anlageberatung.',
           { n: forecastSteps(timeframe, data.length, maxSteps) }
         ) + (fc.state === 'idle' ? ' ' + t('Beim ersten Mal wird das Modell geladen (ca. 480 MB).') : '')
+  const openAnalysis = () => {
+    if (replayOn) return notice(t('Im Replay nicht verfügbar'))
+    setQualityOpen(false)
+    setAiOpen(false)
+    setAgentsOpen(true)
+  }
+  const ki = kiButton(aiMode, fc.state, data.length < FORECAST_MIN_BARS)
+  const kiLabel = aiMode === 'analysis' ? t('KI-Analyse') : fcLabel
+  const kiDetail = aiMode === 'analysis' ? t('Öffnet das Analyse-Fenster. Die Analyse startet erst dort.') : fcDetail
   const settingsMenu = fcMenu && (
     <ForecastSettings
       symbol={symbol}
+      onForecastOff={fc.state === 'shown' ? () => void toggleForecast() : undefined}
       onSetup={() => setAgentsSetup(true)}
       onClose={() => setFcMenu(false)}
-      onOpenAnalysis={() => {
-        if (replayOn) return notice(t('Im Replay nicht verfügbar'))
-        setQualityOpen(false)
-        setAiOpen(false)
-        setAgentsOpen(true)
-      }}
+      onOpenAnalysis={openAnalysis}
     />
   )
   const summary = fc.result && (
@@ -1880,12 +1890,7 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
         setAiOpen(false)
         setQualityOpen(true)
       }}
-      onOpenAnalysis={() => {
-        if (replayOn) return notice(t('Im Replay nicht verfügbar'))
-        setQualityOpen(false)
-        setAiOpen(false)
-        setAgentsOpen(true)
-      }}
+      onOpenAnalysis={openAnalysis}
     />
   )
   return (
@@ -2023,36 +2028,47 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
           {summary}
           <div className="snap-hide relative flex">
             <button
-              onClick={toggleForecast}
-              aria-label={fcLabel}
-              disabled={fc.state === 'loading' || data.length < FORECAST_MIN_BARS}
-              data-hint={fcLabel}
-              data-hint-detail={fcDetail}
-              aria-description={fcDetail}
-              className={`inline-flex items-center gap-1.5 rounded-l-lg px-3 py-1.5 text-sm font-semibold transition disabled:opacity-40 ${
-                fc.state === 'shown'
+              onClick={() => (ki.tap === 'analysis' ? openAnalysis() : void toggleForecast())}
+              aria-label={kiLabel}
+              disabled={ki.tap === null}
+              data-hint={kiLabel}
+              data-hint-detail={kiDetail}
+              aria-description={kiDetail}
+              // Both labels share one grid cell: the button keeps its width while they roll past each other.
+              className={`grid overflow-hidden rounded-l-lg px-3 py-1.5 text-sm font-semibold transition disabled:opacity-40 ${
+                ki.shown
                   ? 'bg-panel/90 text-slate-200 ring-1 ring-accent/60 backdrop-blur hover:bg-line'
                   : 'bg-brand text-white shadow-glow enabled:hover:brightness-110'
-              } ${fc.state === 'loading' ? 'animate-pulse disabled:cursor-wait disabled:opacity-90' : 'disabled:cursor-not-allowed'} ${pcOff && fc.state !== 'shown' ? 'opacity-40 grayscale' : ''}`}
+              } ${ki.loading ? 'animate-pulse disabled:cursor-wait disabled:opacity-90' : 'disabled:cursor-not-allowed'}`}
             >
-              {fc.state === 'shown' ? <X size={15} /> : <Sparkles size={15} className="text-amber-200" />}
-              {fcLabel}
+              <span aria-hidden={aiMode !== 'forecast'} className={`${KI_ROLL} ${aiMode === 'forecast' ? '' : '-translate-y-[180%] opacity-0'}`}>
+                {fc.state === 'shown' ? <X size={15} /> : <Sparkles size={15} className="text-amber-200" />}
+                {fcLabel}
+              </span>
+              <span aria-hidden={aiMode !== 'analysis'} className={`${KI_ROLL} ${aiMode === 'analysis' ? '' : 'translate-y-[180%] opacity-0'}`}>
+                <BrainCircuit size={15} />
+                {t('KI-Analyse')}
+              </span>
             </button>
             <button
-              onClick={() => setFcMenu((o) => !o)}
+              onClick={() => {
+                // The shortcut overview would close together with the menu on Esc.
+                setHelp(false)
+                setFcMenu((o) => !o)
+              }}
               aria-expanded={fcMenu}
               aria-haspopup="dialog"
-              data-hint={t('Prognose-Anzeige einstellen')}
-              data-hint-detail={t('Prognose-Anzeige: Linie oder Kerzen, Bereiche, Rückblick – und die umfassende Analyse mit TradingAgents')}
-              aria-description={t('Prognose-Anzeige: Linie oder Kerzen, Bereiche, Rückblick – und die umfassende Analyse mit TradingAgents')}
-              aria-label={t('Prognose-Anzeige einstellen')}
-              className={`rounded-r-lg border-l border-white/20 px-2 transition ${
-                fc.state === 'shown'
+              data-hint={t('KI-Funktion wählen')}
+              data-hint-detail={t('KI-Prognose oder KI-Analyse für diesen Knopf, dazu die Einstellungen der Prognose')}
+              aria-description={t('KI-Prognose oder KI-Analyse für diesen Knopf, dazu die Einstellungen der Prognose')}
+              aria-label={t('KI-Funktion wählen')}
+              className={`rounded-r-lg border-l border-white/20 px-3.5 transition ${
+                ki.shown
                   ? 'bg-panel/90 text-slate-200 ring-1 ring-accent/60 backdrop-blur hover:bg-line'
                   : 'bg-brand text-white shadow-glow hover:brightness-110'
               }`}
             >
-              <SlidersHorizontal size={15} />
+              <ChevronDown size={18} className={`transition-transform motion-reduce:transition-none ${fcMenu ? 'rotate-180' : ''}`} />
             </button>
             {settingsMenu}
           </div>
@@ -2063,11 +2079,11 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
           kiSlot &&
           createPortal(
             <MobileKiButton
-              state={fc.state}
+              ki={ki}
               pct={fc.pct}
-              disabled={data.length < FORECAST_MIN_BARS}
               pcOff={pcOff}
               onToggle={() => void toggleForecast()}
+              onAnalysis={openAnalysis}
               onSettings={() => setFcMenu(true)}
               settings={settingsMenu}
             />,

@@ -239,9 +239,10 @@ export const EN: Record<string, string> = {
   'Prognose aus': 'Forecast off',
   'Lade Modell {pct} %': 'Downloading model {pct} %',
   'Rechne …': 'Computing …',
-  'Prognose-Anzeige: Linie oder Kerzen, Bereiche, Rückblick – und die umfassende Analyse mit TradingAgents':
-    'Forecast display: line or candles, ranges, backtest and the comprehensive analysis with TradingAgents',
-  'Prognose-Anzeige einstellen': 'Forecast display settings',
+  'KI-Funktion wählen': 'Choose AI function',
+  'KI-Prognose oder KI-Analyse für diesen Knopf, dazu die Einstellungen der Prognose':
+    'AI forecast or AI analysis for this button, plus the forecast settings',
+  'Öffnet das Analyse-Fenster. Die Analyse startet erst dort.': 'Opens the analysis panel. The analysis only starts there.',
   Zeitraum: 'Time range',
   '{title} ({tf}-Kerzen)': '{title} ({tf} candles)',
   'Vorbörse und Nachbörse (US-Aktien, 10:00–15:30 und 22:00–02:00 deutscher Zeit) als Kerzen zeigen, grau hinterlegt':
@@ -326,7 +327,6 @@ export const EN: Record<string, string> = {
   'wo der Kurs am wahrscheinlichsten liegt': 'where the price is most likely',
   'übliche Schwankung': 'typical swing',
   'auch seltene Ausschläge': 'including rare spikes',
-  'Prognose-Anzeige': 'Forecast display',
   Darstellung: 'Style',
   'Linie (Median)': 'Line (median)',
   Kerzen: 'Candles',
@@ -1381,10 +1381,9 @@ export const EN: Record<string, string> = {
   'Bitte KandleOS aktualisieren. Änderungen werden in dieser Sitzung nicht gespeichert.': 'Please update KandleOS. Changes are not saved in this session.',
   'Teilen hat nicht geklappt: {error}': 'Sharing did not work: {error}',
   'Chronos-2 · statistische Prognose aus dem Kursverlauf, lokal berechnet. Keine Anlageberatung.': 'Chronos-2 · statistical forecast from the price history, computed locally. Not investment advice.',
-  Analyse: 'Analysis',
   Stand: 'Status',
   'Mehrere KI-Agenten werten Nachrichten, Unternehmenszahlen und Stimmung aus und wägen ab. Dauert einige Minuten.': 'Several AI agents evaluate news, company figures and sentiment and weigh them up. Takes a few minutes.',
-  'Einrichten geht nur am PC: Prognose-Menü → Reiter „Analyse“ → Einrichten.': 'Setup is only possible on the PC: forecast menu → “Analysis” tab → Set up.',
+  'Einrichten geht nur am PC: Pfeil am KI-Knopf → Reiter „KI-Analyse“ → Einrichten.': 'Setup is only possible on the PC: arrow on the AI button → “AI analysis” tab → Set up.',
   'Die Analyse rechnet dein PC. Dafür das Handy einmal mit dem PC koppeln.': 'Your PC runs the analysis. Pair the phone with the PC once for this.',
   Koppeln: 'Pair',
   'PC nicht erreichbar – ist er an und im selben WLAN oder VPN?': 'PC not reachable. Is it on and on the same Wi-Fi or VPN?',

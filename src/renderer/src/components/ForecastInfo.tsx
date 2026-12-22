@@ -1,5 +1,5 @@
 import { ArrowUp, BrainCircuit, ChevronDown, ChevronRight, Gauge, Info, Sparkles, TriangleAlert, X } from 'lucide-react'
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { forecastCandles, probabilityAbove, Q, trend, type BacktestResult } from '../../../shared/forecast'
 import { locale, msg, t } from '../../../shared/i18n'
@@ -415,15 +415,19 @@ function ForecastHelp({ onClose }: { onClose: () => void }) {
 }
 
 /** What a forecast shows and how it is computed; display changes only redraw, the others recompute. */
-export function ForecastSettings({ symbol, onClose, onOpenAnalysis, onSetup }: {
+export function ForecastSettings({ symbol, onForecastOff, onClose, onOpenAnalysis, onSetup }: {
   symbol: string
+  /** Switches the shown forecast off; undefined while none is shown. */
+  onForecastOff?: () => void
   onClose: () => void
   onOpenAnalysis: () => void
   onSetup: () => void
 }) {
-  const [tab, setTab] = useState<'forecast' | 'analysis'>('forecast')
+  // The chosen tab is also what the KI button stands for.
+  const tab = useStore((s) => s.aiMode)
+  const setTab = useStore((s) => s.setAiMode)
   const ids = useId()
-  // "KI-Prognose" wears the KI button's look, so the menu reads as that button's; "Analyse" stays calmer.
+  // The chosen tab wears the KI button's look, so the menu reads as that button's.
   // Tabs as screen readers and keyboards expect them: only the chosen one is a tab stop, arrow keys switch.
   const tabButton = (id: 'forecast' | 'analysis') => (
     <button
@@ -441,15 +445,11 @@ export function ForecastSettings({ symbol, onClose, onOpenAnalysis, onSetup }: {
         document.getElementById(`${ids}-${other}`)?.focus()
       }}
       className={`flex flex-1 items-center justify-center gap-1.5 rounded-md px-2 font-semibold ${IS_MOBILE ? 'min-h-11' : 'py-1.5'} ${
-        tab !== id
-          ? 'text-muted hover:text-white'
-          : id === 'forecast'
-            ? 'bg-brand text-white shadow-glow'
-            : 'bg-indigo-950/70 text-indigo-100 ring-1 ring-indigo-300/35'
+        tab === id ? 'bg-brand text-white shadow-glow' : 'text-muted hover:text-white'
       }`}
     >
       {id === 'forecast' ? <Sparkles size={14} className="text-amber-200" /> : <BrainCircuit size={14} />}
-      {id === 'forecast' ? t('KI-Prognose') : t('Analyse')}
+      {id === 'forecast' ? t('KI-Prognose') : t('KI-Analyse')}
     </button>
   )
   const view = useStore((s) => s.forecastView)
@@ -481,6 +481,32 @@ export function ForecastSettings({ symbol, onClose, onOpenAnalysis, onSetup }: {
   )
   const heading = 'px-1 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-wider text-muted'
   const [help, setHelp] = useState(false)
+  const close = useRef(onClose)
+  close.current = onClose
+  const opener = useRef<Element | null>(null)
+  // The focus goes back to the button that opened the menu, not to the page's start.
+  const closeToOpener = () => {
+    if (opener.current instanceof HTMLElement) opener.current.focus()
+    close.current()
+  }
+  // Stays (greyed out) while a changed setting recomputes the forecast, so the settings below do not jump.
+  const offShown = useRef(false)
+  if (onForecastOff) offShown.current = true
+  useEffect(() => {
+    opener.current = document.activeElement
+    const onKey = (e: KeyboardEvent) => {
+      // The help or a question on top of the menu takes Esc first.
+      if (e.key !== 'Escape' || document.querySelector('[aria-modal="true"]')) return
+      // Closes only the menu: not also the full screen, a drawing or the replay.
+      e.stopPropagation()
+      // A held Esc that just closed the help must not go on to close the menu.
+      if (!e.repeat) closeToOpener()
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+    // Uses refs only, so the first render's functions stay right.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
   return (
     <>
       {help && <ForecastHelp onClose={() => setHelp(false)} />}
@@ -489,20 +515,34 @@ export function ForecastSettings({ symbol, onClose, onOpenAnalysis, onSetup }: {
       <div className={`fixed inset-0 ${IS_MOBILE ? 'z-[35]' : 'z-20'}`} onClick={onClose} />
       <div
         role="dialog"
-        aria-label={t('Prognose-Anzeige')}
+        aria-label={t('KI-Funktion wählen')}
         onPointerDown={(e) => e.stopPropagation()}
         // On the phone the watchlist sheet covers the bottom of the screen; the menu must end above it. On the PC it ends
         // 16 px above the time-range footer (menu top 128 px + footer 32 px + 16 px).
         // shortcut: fixed to today's top bar and footer heights, measure the chart box if those change.
         className={`absolute right-0 top-full ${IS_MOBILE ? 'z-40' : 'z-30'} mt-2 ${IS_MOBILE ? 'max-h-[calc(100dvh-20rem)]' : 'max-h-[calc(100vh-11rem)]'} flex w-64 flex-col rounded-xl border border-line bg-panel/95 text-xs shadow-2xl shadow-black/50 backdrop-blur`}
       >
-        {/* Points up at the button that opened the menu: the slider button on the PC, the KI button on the phone. */}
-        <div className={`absolute -top-1.5 ${IS_MOBILE ? 'right-[19px]' : 'right-3'} h-3 w-3 rotate-45 border-l border-t border-indigo-300/60 bg-panel`} />
-        {/* The tabs stay put while the content scrolls; the menu always opens on the forecast. */}
+        {/* Points up at the button that opened the menu: the arrow button on the PC, the KI button on the phone. */}
+        <div className={`absolute -top-1.5 ${IS_MOBILE ? 'right-[19px]' : 'right-[17px]'} h-3 w-3 rotate-45 border-l border-t border-indigo-300/60 bg-panel`} />
+        {/* The tabs stay put while the content scrolls. */}
         <div role="tablist" className="relative mx-2 mt-2 flex gap-0.5 rounded-lg bg-bg p-0.5 ring-1 ring-line">
           {tabButton('forecast')}
           {tabButton('analysis')}
         </div>
+        {/* In both tabs: with the button set to the analysis this is the only way to switch the forecast off. */}
+        {offShown.current && (
+          <button
+            disabled={!onForecastOff}
+            onClick={() => {
+              onForecastOff?.()
+              closeToOpener()
+            }}
+            className={`mx-2 mt-2 flex items-center justify-center gap-1.5 rounded-lg font-semibold text-slate-200 ring-1 ring-line enabled:hover:bg-line enabled:hover:text-white disabled:opacity-40 ${IS_MOBILE ? 'min-h-11' : 'py-1.5'}`}
+          >
+            <X size={14} />
+            {t('Prognose aus')}
+          </button>
+        )}
         <div role="tabpanel" id={`${ids}-panel`} aria-labelledby={`${ids}-${tab}`} className="min-h-0 flex-1 overflow-y-auto p-2">
           {tab === 'analysis' ? (
             <AnalysisTab
