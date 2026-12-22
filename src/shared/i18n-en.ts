@@ -708,6 +708,10 @@ export const EN: Record<string, string> = {
     'Wrong password',
   'Keine gültige KandleOS-Sicherung':
     'Not a valid KandleOS backup',
+  'Die Datei ist weder eine KandleOS-Sicherung noch eine Textliste.':
+    'The file is neither a KandleOS backup nor a text list.',
+  'Die Liste hat mehr als {max} Einträge.':
+    'The list has more than {max} entries.',
   'Daten exportieren':
     'Export data',
   'Daten importieren':

@@ -215,7 +215,7 @@ function normalize(out: Units, sources: Units[]): Units {
 export const norm = (s: string): string => s.trim().toLocaleLowerCase()
 // The start folders carry the language of the install (an older PC has "Krypto", a new phone "Crypto"): one folder.
 const SAME_FOLDER: Record<string, string> = { krypto: 'crypto', aktien: 'stocks' }
-const folderName = (s: string) => SAME_FOLDER[norm(s)] ?? norm(s)
+export const folderName = (s: string) => SAME_FOLDER[norm(s)] ?? norm(s)
 
 // The id follows from tab and symbol, so a retried first sync recognizes the chart it already made.
 const chartFromTab = (s: SyncSlice, tab: ChartTab, drawings: Drawing[], name: string): SavedChart => ({
