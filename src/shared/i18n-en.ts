@@ -578,6 +578,8 @@ export const EN: Record<string, string> = {
   'Alpaca: Anfragelimit erreicht, gleich erneut versuchen': 'Alpaca: rate limit reached, try again shortly',
   'Alpaca nicht erreichbar': 'Alpaca unreachable',
   'Alpaca: Anfragelimit erreicht': 'Alpaca: rate limit reached',
+  'Störung bei Alpaca, Fehler {status}': 'Alpaca outage, error {status}',
+  'Alpaca hat mit einem Fehler geantwortet': 'Alpaca answered with an error',
   '{symbol} gibt es bei Alpaca nicht: Alpaca liefert nur US-Aktien und ETFs. Indizes, Rohstoffe und ausländische Börsen lassen sich in den Einstellungen über Yahoo Finance ergänzen.':
     '{symbol} is not available on Alpaca: Alpaca only serves US stocks and ETFs. Indices, commodities and foreign exchanges can be added via Yahoo Finance in the settings.',
   'Indizes, Rohstoffe und Börsen außerhalb der USA über Yahoo Finance, bei einem Alpaca-Ausfall auch US-Aktien (nur für private Zwecke).':

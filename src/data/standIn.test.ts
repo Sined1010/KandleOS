@@ -51,7 +51,7 @@ function setup(alpaca: (list: string[]) => Promise<Record<string, Quote>>, yahoo
 const settle = () => new Promise((r) => setImmediate(r))
 
 test('an outage: Yahoo stands in and the reason is named', async () => {
-  for (const [answer, reason] of [[netError('timeout'), 'Alpaca nicht erreichbar'], [429, 'Alpaca: Anfragelimit erreicht'], [503, 'Alpaca HTTP 503']] as const) {
+  for (const [answer, reason] of [[netError('timeout'), 'Alpaca nicht erreichbar'], [429, 'Alpaca: Anfragelimit erreicht'], [503, 'Störung bei Alpaca, Fehler 503']] as const) {
     const e = await alpacaError(answer)
     const { s } = setup(() => Promise.reject(e))
     assert.deepEqual(await s.quotes(['AAPL']), { quotes: { AAPL: quote(100) }, error: null, standIn: reason, gone: [] })
@@ -62,7 +62,7 @@ test('never Yahoo without consent, also when it is withdrawn while Alpaca hangs'
   const e = await alpacaError(503)
   const a = setup(() => Promise.reject(e))
   a.src.allowed = false
-  assert.equal((await a.s.quotes(['AAPL'])).error, 'Alpaca HTTP 503')
+  assert.equal((await a.s.quotes(['AAPL'])).error, 'Störung bei Alpaca, Fehler 503')
   let fail = (_: Error) => {}
   const b = setup(() => new Promise((_, no) => (fail = no)))
   const asking = b.s.quotes(['AAPL'])
@@ -89,7 +89,7 @@ test('both down, or a value Yahoo does not know either: Alpaca\'s error, and no 
   for (const y of [netError('timeout'), new Error('Symbol nicht gefunden')]) {
     const { s } = setup(() => Promise.reject(e), () => Promise.reject(y))
     const r = await s.quotes(['AAPL'])
-    assert.equal(r.error, 'Alpaca HTTP 503')
+    assert.equal(r.error, 'Störung bei Alpaca, Fehler 503')
     assert.equal(s.reason(), null)
   }
 })
@@ -100,11 +100,11 @@ test('Yahoo failing during the outage: the reason as an error; one unknown value
   await s.quotes(['AAPL'])
   now += 5000
   src.yahoo = () => Promise.reject(new Error('query1.finance.yahoo.com HTTP 429'))
-  assert.deepEqual(await s.quotes(['AAPL']), { quotes: {}, error: 'Alpaca HTTP 503', standIn: null, gone: [] })
+  assert.deepEqual(await s.quotes(['AAPL']), { quotes: {}, error: 'Störung bei Alpaca, Fehler 503', standIn: null, gone: [] })
   assert.equal(s.reason(), 503)
   now += 5000
   src.yahoo = () => Promise.reject(new Error('Symbol nicht gefunden'))
-  assert.equal((await s.quotes(['AAPL'])).standIn, 'Alpaca HTTP 503')
+  assert.equal((await s.quotes(['AAPL'])).standIn, 'Störung bei Alpaca, Fehler 503')
 })
 
 test('asks Alpaca again once a minute, one at a time, without holding up Yahoo\'s prices', async () => {
@@ -119,7 +119,7 @@ test('asks Alpaca again once a minute, one at a time, without holding up Yahoo\'
   let answer = (_: Record<string, Quote>) => {}
   src.alpaca = () => new Promise((ok) => (answer = ok))
   now = START + 60_000
-  assert.equal((await s.quotes(['AAPL'])).standIn, 'Alpaca HTTP 503')
+  assert.equal((await s.quotes(['AAPL'])).standIn, 'Störung bei Alpaca, Fehler 503')
   now = START + 125_000
   await s.quotes(['AAPL'])
   assert.equal(asked.alpaca, 2)
@@ -288,7 +288,7 @@ test('an answer from before the outage that comes during it does not take the no
   src.alpaca = () => Promise.reject(e)
   await s.quotes(['AAPL'])
   slow({ AAPL: quote(1) })
-  assert.deepEqual(await early, { quotes: {}, error: null, standIn: 'Alpaca HTTP 503', gone: [] })
+  assert.deepEqual(await early, { quotes: {}, error: null, standIn: 'Störung bei Alpaca, Fehler 503', gone: [] })
 })
 
 test('after the close Yahoo\'s closing price fires nothing, also when Alpaca had no after-hours trade', async () => {

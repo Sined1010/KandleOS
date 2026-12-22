@@ -61,9 +61,18 @@ export const outageOf = (e: unknown): OutageKind | 'unknown' | null => (e instan
 
 /** The outage in a few words; the raw error may be English, or blame the user's own connection. */
 export const outageText = (k: OutageKind): string =>
-  k === 'down' ? t('Alpaca nicht erreichbar') : k === 'limit' ? t('Alpaca: Anfragelimit erreicht') : `Alpaca HTTP ${k}`
+  k === 'down' ? t('Alpaca nicht erreichbar') : k === 'limit' ? t('Alpaca: Anfragelimit erreicht') : t('Störung bei Alpaca, Fehler {status}', { status: k })
 
 const unanswered = (e: unknown): boolean => ['TimeoutError', 'TypeError', 'AbortError'].includes((e as Error)?.name)
+
+/**
+ * A request without a usable answer, in plain words; the raw error stays in `cause`. The phone names being offline
+ * itself (netError): that is not Alpaca's doing.
+ */
+const failed = (e: Error, kind: 'down' | 'unknown'): Error => {
+  const text = kind === 'unknown' ? t('Alpaca hat mit einem Fehler geantwortet') : e.message === t('Keine Internetverbindung') ? e.message : outageText(kind)
+  return marked(new Error(text, { cause: e }), kind)
+}
 
 async function request(url: string, k: Keys | null = keys()): Promise<any> {
   if (!k) throw new Error(t('Kein Alpaca-Key hinterlegt. In den Einstellungen eintragen.'))
@@ -73,17 +82,15 @@ async function request(url: string, k: Keys | null = keys()): Promise<any> {
     redirect: 'manual',
     timeoutMs: 15_000
   }).catch((e: Error) => {
-    throw marked(e, unanswered(e) ? 'down' : 'unknown')
+    throw failed(e, unanswered(e) ? 'down' : 'unknown')
   })
   if (res.status === 401 || res.status === 403) throw new Error(t('Alpaca: API-Key ungültig'))
   if (res.status === 429) throw marked(new Error(t('Alpaca: Anfragelimit erreicht, gleich erneut versuchen')), 'limit')
-  if (!res.ok) {
-    const e = new Error(`Alpaca HTTP ${res.status}`)
-    throw res.status >= 500 ? marked(e, res.status) : e
-  }
+  if (res.status >= 500) throw marked(new Error(outageText(res.status)), res.status)
+  if (!res.ok) throw new Error(`Alpaca HTTP ${res.status}`)
   return res.json().catch((e: Error) => {
     // The connection broke while reading; text that is no JSON is an answer.
-    throw unanswered(e) ? marked(e, 'down') : e
+    throw unanswered(e) ? failed(e, 'down') : new Error(t('Alpaca hat mit einem Fehler geantwortet'), { cause: e })
   })
 }
 
@@ -99,7 +106,7 @@ export async function setAlpacaKeys(idArg: unknown, secretArg: unknown): Promise
   try {
     await request(`${DATA}/stocks/snapshots?symbols=AAPL&feed=iex`, { id, secret })
   } catch (e) {
-    return (e as Error).name === 'TimeoutError' ? t('Alpaca nicht erreichbar') : (e as Error).message
+    return (e as Error).message
   }
   await saveAlpacaKeys({ id, secret })
   return null

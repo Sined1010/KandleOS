@@ -1,7 +1,6 @@
 // Yahoo standing in for Alpaca's prices while Alpaca is down (stocks.ts stockQuotes). Only with the Yahoo extra ticked;
 // candles are decided per request in stocks.ts and never start or end this.
 import { outageOf, outageText, type OutageKind } from './alpaca.ts'
-import { t } from '../shared/i18n.ts'
 import { phaseAt } from '../shared/market.ts'
 import type { Quote } from '../shared/types.ts'
 
@@ -154,7 +153,7 @@ export function createStandIn(deps: StandInDeps) {
       } catch (e) {
         if (asked !== epoch) return nothing()
         const kind = outageOf(e)
-        const error = (e as Error).name === 'TimeoutError' ? t('Alpaca nicht erreichbar') : (e as Error).message
+        const error = (e as Error).message
         if (kind === null || kind === 'unknown' || !deps.allowed()) return { quotes: {}, error, standIn: null, gone: [] }
         const { quotes } = await fromYahoo(symbols)
         if (asked !== epoch || !deps.allowed()) return nothing()

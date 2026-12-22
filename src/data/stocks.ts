@@ -15,7 +15,7 @@ import { asOfDay, type Gap } from '../shared/analysis/asof.ts'
 import { isinFromCusip, looksLikeWkn, warmXetra, xetraOfWkn, wikidataIsin, wknOf, xetraIds } from './isin.ts'
 import { matchCoins, mergeHits, withPrices } from '../shared/search.ts'
 import { periodIndex, timeZoneForSymbol } from '../shared/calendar.ts'
-import { t } from '../shared/i18n.ts'
+import { getLang, t, type Lang } from '../shared/i18n.ts'
 import { phaseAt, sessionOpen } from '../shared/market.ts'
 import { aggregate, aggregateMonths, snapLast } from '../shared/candles.ts'
 import { firstWhole, sectionWindow } from '../shared/history.ts'
@@ -64,7 +64,7 @@ const viaAlpaca = (symbol: string) => stockRoute(source, yahooExtra, symbol) ===
 /** Yahoo standing in for Alpaca's prices; candles are decided per request (candlesOrYahoo). */
 const standIn = createStandIn({ allowed: () => yahooExtra, alpaca: alpacaQuotes, yahoo: (s) => yahooQuote(s) })
 /** Alpaca's last failure to send candles: for a minute the next chart goes to Yahoo without waiting for it again. */
-let candlesDown: { at: number; error: Error } | null = null
+let candlesDown: { at: number; error: Error; lang: Lang } | null = null
 const CANDLES_DOWN_MS = 60_000
 
 /** Yahoo writes US share classes with a dash (BRK-B; BRK.B is not found); other suffixes are exchanges. */
@@ -370,7 +370,8 @@ function closeInSession(symbol: string, d: CandleData): CandleData {
 async function candlesOrYahoo(symbol: string, tf: Timeframe, extended: boolean): Promise<CandleData> {
   const down = standIn.reason()
   // A clock set back would keep the pause for long: only a failure within the last minute counts.
-  const age = candlesDown ? Date.now() - candlesDown.at : -1
+  // Its text is in the language of then: after a change Alpaca is asked again.
+  const age = candlesDown?.lang === getLang() ? Date.now() - candlesDown.at : -1
   let error = age >= 0 && age < CANDLES_DOWN_MS ? candlesDown!.error : down !== null ? new Error(outageText(down)) : null
   if (!error) {
     try {
@@ -383,7 +384,7 @@ async function candlesOrYahoo(symbol: string, tf: Timeframe, extended: boolean):
       error = e as Error
       // Asked again after waiting for Alpaca: the user may have unticked Yahoo meanwhile.
       if (!yahooExtra || !viaAlpaca(symbol)) throw e
-      candlesDown = { at: Date.now(), error }
+      candlesDown = { at: Date.now(), error, lang: getLang() }
     }
   }
   try {

@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { useAlpacaKeyStore } from './alpaca.ts'
 import { netError, setHttp, type HttpRes } from './http.ts'
-import { t } from '../shared/i18n.ts'
+import { setLang, t } from '../shared/i18n.ts'
 import { finnhubCheck, setStockSource, splitFactorFor, splitFactorOf, stockCandles, stockQuotes, yahooDescription, yahooSplitFactor } from './stocks.ts'
 
 const KEY = 'abcdefghij1234567890'
@@ -154,9 +154,9 @@ test('with Alpaca down the poll answers from Yahoo, but only with the extra tick
     sources({})
     const r = await stockQuotes(['AAPL'])
     assert.equal(r.quotes.AAPL.price, 100)
-    assert.deepEqual([r.error, r.standIn], [null, 'Alpaca HTTP 503'])
+    assert.deepEqual([r.error, r.standIn], [null, 'Alpaca outage, error 503'])
     const off = sources({ extra: false })
-    assert.equal((await stockQuotes(['AAPL'])).error, 'Alpaca HTTP 503')
+    assert.equal((await stockQuotes(['AAPL'])).error, 'Alpaca outage, error 503')
     assert.equal(off.yahoo(), 0)
   })
 })
@@ -199,11 +199,11 @@ test('candles come from Yahoo only where that is allowed: the AI analysis and th
     const s = sources({})
     await stockQuotes(['AAPL'])
     const before = s.yahoo()
-    await assert.rejects(stockCandles('AAPL', '1D', ''), /Alpaca HTTP 503/)
+    await assert.rejects(stockCandles('AAPL', '1D', ''), /Alpaca outage, error 503/)
     assert.equal(s.yahoo(), before)
     assert.equal((await stockCandles('AAPL', '1D', '', false, undefined, true)).provider, 'yahoo')
     const off = sources({ extra: false })
-    await assert.rejects(stockCandles('AAPL', '1D', '', false, undefined, true), /Alpaca HTTP 503/)
+    await assert.rejects(stockCandles('AAPL', '1D', '', false, undefined, true), /Alpaca outage, error 503/)
     assert.equal(off.yahoo(), 0)
   })
 })
@@ -235,11 +235,21 @@ test('only the candles down: the quotes stay with Alpaca, and it is asked for ca
 test('candles with both down: Alpaca\'s error, not Yahoo\'s', async () => {
   await at(IN_SESSION, async () => {
     sources({ yahoo: () => reply(404, {}) })
-    await assert.rejects(stockCandles('AAPL', '1D', '', false, undefined, true), /Alpaca HTTP 503/)
+    await assert.rejects(stockCandles('AAPL', '1D', '', false, undefined, true), /Alpaca outage, error 503/)
     const s = sources({})
     await stockQuotes(['AAPL'])
     s.now.yahoo = () => reply(404, {})
-    await assert.rejects(stockCandles('AAPL', '1D', '', false, undefined, true), /Alpaca HTTP 503/)
+    await assert.rejects(stockCandles('AAPL', '1D', '', false, undefined, true), /Alpaca outage, error 503/)
+  })
+})
+
+test('candles with both down: after a change of language the error comes in the new one', async () => {
+  await at(IN_SESSION, async () => {
+    sources({ yahoo: () => reply(404, {}) })
+    const load = () => stockCandles('AAPL', '1D', '', false, undefined, true)
+    await assert.rejects(load(), /Alpaca outage, error 503/)
+    setLang('de')
+    await assert.rejects(load(), /Störung bei Alpaca, Fehler 503/).finally(() => setLang('en'))
   })
 })
 
@@ -250,7 +260,7 @@ test('Yahoo unticked while Alpaca hangs: no candles are asked from it', async ()
     const asking = stockCandles('AAPL', '1D', '', false, undefined, true)
     setStockSource('alpaca', false)
     answer(reply(503, {}))
-    await assert.rejects(asking, /Alpaca HTTP 503/)
+    await assert.rejects(asking, /Alpaca outage, error 503/)
     assert.equal(s.yahoo(), 0)
   })
 })
