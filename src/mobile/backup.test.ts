@@ -7,10 +7,14 @@ const storeText = (state: Record<string, unknown>) => JSON.stringify({ state, ve
 
 /** A phone with its store in memory; `file` is what the user picks. */
 function phone(over: Partial<PhoneBackupDeps> = {}) {
-  const p = { store: storeText({ folders }) as string | null, file: null as string | null, saved: [] as [string, string][], reloads: 0 }
+  const p = { store: storeText({ folders }) as string | null, file: null as string | null, saved: [] as [string, string][], reloads: 0, paused: false }
   const api = createPhoneBackup({
     store: () => p.store,
     replace: async (build) => void (p.store = build(p.store)),
+    pauseSync: async () => {
+      p.paused = true
+      return () => void (p.paused = false)
+    },
     saveAs: async (name, text) => {
       p.saved.push([name, text])
       return true
@@ -96,4 +100,29 @@ test('an unreadable own store cannot be backed up, but a backup can be imported 
   await api.pick()
   await api.apply('')
   assert.deepEqual(JSON.parse(p.store!).state, { folders })
+})
+
+test('an import takes the store only after a running sync has saved its answer, and syncs again if it fails', async () => {
+  let full = true
+  const { p, api } = phone({
+    pauseSync: async () => {
+      await new Promise((r) => setTimeout(r, 5))
+      p.store = storeText({ folders: [], sync: { stamps: {}, seen: {}, bases: { pc: 'from the answer' } } })
+      p.paused = true
+      return () => void (p.paused = false)
+    },
+    replace: async (build) => {
+      if (full) throw new Error('ENOSPC')
+      p.store = build(p.store)
+    }
+  })
+  await api.export(false, '')
+  p.file = p.saved[0][1]
+  await api.pick()
+  await assert.rejects(api.apply(''), /ENOSPC/)
+  assert.equal(p.paused, false)
+  full = false
+  await api.apply('')
+  assert.equal(JSON.parse(p.store!).state.sync.bases.pc, 'from the answer')
+  assert.equal(p.paused, true)
 })

@@ -38,6 +38,19 @@ export function writeFileAtomic(path: string, data: string | Uint8Array, mode = 
 }
 
 /**
+ * The own store for an import, which keeps parts of it: held by another program, it must not count as missing (throws).
+ * `locked`: the app could not read it at the start either; importing a backup is then the way out.
+ */
+export function readForImport(path: string, locked: boolean, read?: (p: string) => string): string | null {
+  try {
+    return readOrSetAside(path, Date.now(), read)
+  } catch (e) {
+    if (locked) return null
+    throw e
+  }
+}
+
+/**
  * A JSON file's text, or null when there is none. An empty or cut-off file is renamed to `<name>.broken-<now>.json`
  * first: the app then starts with its defaults, and its first save must not overwrite the only copy of the user's data.
  * A file that is there but cannot be read (held by another program) or set aside throws: the caller must not save.

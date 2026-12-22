@@ -21,7 +21,7 @@ import { VERSION_RE } from '../shared/version'
 import { archive } from './archive'
 import { bookText, bookView, cancelRun, coverage, giveUp, importFromPhone, jobView, list, listFolder, peers, registerAnalysisIpc, settleView, startRun } from './analysis'
 import { practice } from './practice'
-import { isBusy, readOrSetAside, writeFileAtomic } from './atomicFile'
+import { isBusy, readForImport, readOrSetAside, writeFileAtomic } from './atomicFile'
 import { checkName, checkRect, holdPicture, takePicture } from './chartImage'
 import { applyBackup, exportBackup, pickBackup } from './backup'
 import { forecast, loadModel, modelReady } from './forecast'
@@ -249,7 +249,7 @@ ipcMain.handle('backup:apply', async (e, password) => {
       importing = true
       // The current store is read only after its last save: the import keeps its sync memory.
       await writeQueue
-      await writeFileAtomic(storeFile(), build(readStore()))
+      await writeFileAtomic(storeFile(), build(readForImport(storeFile(), storeLocked)))
       wrote = true
     })
   } catch (err) {

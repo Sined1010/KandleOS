@@ -235,7 +235,7 @@ public class KandleNativePlugin extends Plugin {
 
     @ActivityCallback
     private void fileChosen(PluginCall call, ActivityResult result) {
-        // Null after Android closed the app behind the dialog: the page that asked is gone.
+        // Null when Android closed the app behind the dialog and Capacitor could not bring the call back.
         if (call == null) return;
         android.net.Uri uri = result.getData() == null ? null : result.getData().getData();
         if (result.getResultCode() != android.app.Activity.RESULT_OK || uri == null) {
@@ -248,11 +248,13 @@ public class KandleNativePlugin extends Plugin {
         new Thread(() -> {
             android.content.ContentResolver files = getContext().getContentResolver();
             java.io.File file = cacheFile(call);
+            boolean started = false;
             try {
                 if (file == null) throw new java.io.IOException("file missing");
                 // "wt": over an existing longer file nothing of it may stay behind the end.
                 try (java.io.InputStream in = new java.io.FileInputStream(file); java.io.OutputStream out = files.openOutputStream(uri, "wt")) {
                     if (out == null) throw new java.io.IOException("place not writable");
+                    started = true;
                     byte[] buf = new byte[65536];
                     for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
                 }
@@ -260,9 +262,9 @@ public class KandleNativePlugin extends Plugin {
                 ret.put("saved", true);
                 call.resolve(ret);
             } catch (java.io.IOException | RuntimeException e) {
-                // A half file would look like a backup.
+                // A half file would look like a backup. Before the first byte it may still be a good older one.
                 try {
-                    android.provider.DocumentsContract.deleteDocument(files, uri);
+                    if (started) android.provider.DocumentsContract.deleteDocument(files, uri);
                 } catch (java.io.IOException | RuntimeException gone) {
                     // Not every place can delete; the error below says that nothing was saved.
                 }

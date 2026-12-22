@@ -219,3 +219,15 @@ test('the summary names what is in the file; an unknown origin counts as the PC'
   assert.deepEqual(s, { appVersion: '0.1.0', exportedAt: '2026-10-23T10:00:00.000Z', symbols: 1, analyses: 2, hasKeys: false, from: 'pc' })
   assert.equal(summaryOf(parseBackup(file({}, { from: 'phone' }))).from, 'phone')
 })
+
+test('a phone file never brings what only the PC keeps, even if someone wrote it in', () => {
+  const b64 = 'AAAA'
+  const b = parseBackup(
+    JSON.stringify({
+      app: 'KandleOS', format: 1, from: 'phone', appVersion: '1.2.0', exportedAt: '', store: { state: { folders: [] }, version: 8 }, analyses: [],
+      keys: { kdf: 'scrypt', n: 2 ** 15, r: 8, p: 1, salt: b64, iv: b64, tag: b64, data: b64 },
+      archive: { archive: '', summary: {} }, practice: '', aiAnalyses: [], decisions: { live: '' }
+    })
+  )
+  assert.deepEqual(b, { app: 'KandleOS', format: 1, from: 'phone', appVersion: '1.2.0', exportedAt: '', store: { state: { folders: [] }, version: 8 }, analyses: [], keys: null })
+})

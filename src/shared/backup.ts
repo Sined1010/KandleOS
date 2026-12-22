@@ -131,13 +131,11 @@ export function parseBackup(text: string): Backup {
     }
     cleanStore = { state, version: cleanStore.version }
   }
+  const head = { app: 'KandleOS' as const, format: 1 as const, appVersion: str(v.appVersion, 40) ? v.appVersion : '', exportedAt: str(v.exportedAt, 40) ? v.exportedAt : '', store: cleanStore }
+  // The rest lives on the PC only: in a phone file it is foreign and would replace the archive and practice account.
+  if (v.from === 'phone') return { ...head, from: 'phone', analyses: [], keys: null }
   return {
-    app: 'KandleOS',
-    format: 1,
-    ...(v.from === 'phone' && { from: 'phone' as const }),
-    appVersion: str(v.appVersion, 40) ? v.appVersion : '',
-    exportedAt: str(v.exportedAt, 40) ? v.exportedAt : '',
-    store: cleanStore,
+    ...head,
     analyses: checkAnalyses(v.analyses),
     keys: keys as SealedKeys | null,
     ...(isObj(v.archive) && typeof v.archive.archive === 'string' && { archive: { archive: v.archive.archive, summary: v.archive.summary } }),

@@ -243,6 +243,7 @@ export async function createMobileApi(): Promise<Api> {
     backup: createPhoneBackup({
       store: saver.text,
       replace: saver.replace,
+      pauseSync: async () => (await import('../renderer/src/services/sync')).pauseSync(),
       saveAs,
       pickText,
       reload: () => window.location.reload(),

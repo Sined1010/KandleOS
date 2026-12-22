@@ -9,6 +9,8 @@ export interface PhoneBackupDeps {
   store(): string | null
   /** Writes the store; nothing is saved over it until the reload (storeFile.ts createStoreSaver). */
   replace(build: (own: string | null) => string): Promise<void>
+  /** Ends a running sync first and starts no new one; the returned function lets them start again (services/syncGate.ts). */
+  pauseSync(): Promise<() => void>
   /** False when the user cancelled. */
   saveAs(name: string, text: string): Promise<boolean>
   /** Text of the file the user picked; null when cancelled. */
@@ -40,7 +42,13 @@ export function createPhoneBackup(d: PhoneBackupDeps): Api['backup'] {
     apply: async () => {
       const b = picked
       if (!b) throw new Error(t('Keine Sicherung ausgewählt'))
-      await d.replace((own) => importedStore(b, own, 'phone')!)
+      const resumeSync = await d.pauseSync()
+      try {
+        await d.replace((own) => importedStore(b, own, 'phone')!)
+      } catch (e) {
+        resumeSync()
+        throw e
+      }
       picked = null
       d.reload()
     }

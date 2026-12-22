@@ -155,7 +155,7 @@ export default function BackupSection({ paired = false }: { paired?: boolean }) 
             </p>
           ))}
           <div className="mt-2 flex justify-end gap-2">
-            <button type="button" onClick={() => setPicked(null)} className={`${size} text-muted hover:bg-line hover:text-white`}>
+            <button type="button" onClick={() => setPicked(null)} disabled={busy} className={`${size} text-muted hover:bg-line hover:text-white disabled:opacity-40`}>
               {t('Abbrechen')}
             </button>
             <button type="button" onClick={apply} disabled={busy} className={`${size} bg-down text-white disabled:opacity-40`}>
