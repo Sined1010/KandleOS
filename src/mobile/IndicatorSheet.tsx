@@ -1,16 +1,22 @@
 import { Haptics, ImpactStyle } from '@capacitor/haptics'
 import { ChevronDown, Info, Minus, Plus, X } from 'lucide-react'
-import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ComponentProps, type ReactNode, type TouchEvent } from 'react'
 import { t } from '../shared/i18n'
 import { PATTERN_NAME } from '../shared/patterns'
 import { NumberField, PATTERNS_INFO, ROWS } from '../renderer/src/components/TopBar'
 import { decimal } from '../renderer/src/lib/format'
 import { indicatorsOn, SETUPS, setupOn, setupPatch, setupsOf } from '../renderer/src/lib/setups'
+import { useEventsUi } from '../renderer/src/store/eventsUi'
 import { usePatternsUi } from '../renderer/src/store/patternsUi'
 import { useStore } from '../renderer/src/store/useStore'
 import Sheet from './Sheet'
 import { stepValue } from './stepValue'
 import { useLongPress } from './useLongPress'
+
+/** No click after the tap: it would hit what has moved or come to light under the finger by then. */
+const noClick = (e: TouchEvent) => {
+  if (e.cancelable) e.preventDefault()
+}
 
 type Name = keyof typeof ROWS
 const NAMES = Object.keys(ROWS) as Name[]
@@ -82,6 +88,15 @@ export default function IndicatorSheet({ onClose }: { onClose(): void }) {
   const [open, setOpen] = useState<string | null>(null)
   const toggle = (id: string) => setOpen((o) => (o === id ? null : id))
   useEffect(() => void Haptics.impact({ style: ImpactStyle.Light }).catch(() => {}), [])
+  // A tap on a pattern, an event or a drawing opens its card or bar at the bottom of the chart, behind this sheet.
+  useEffect(() => {
+    const off = [
+      usePatternsUi.subscribe((s, old) => s.open && s.open !== old.open && onClose()),
+      useEventsUi.subscribe((s, old) => s.selected && s.selected !== old.selected && onClose()),
+      useStore.subscribe((s, old) => s.selectedId && s.selectedId !== old.selectedId && onClose())
+    ]
+    return () => off.forEach((f) => f())
+  }, [])
 
   const row = (name: Name) => {
     const { label, params } = ROWS[name]
@@ -94,8 +109,8 @@ export default function IndicatorSheet({ onClose }: { onClose(): void }) {
           <Tap
             {...(params.length ? { 'aria-expanded': isOpen } : { 'aria-hidden': true, tabIndex: -1 })}
             onTap={params.length ? () => toggle(name) : flip}
-            // No click after the tap: the rows move up when another one folds, and it would land in a number field.
-            onTouchEnd={(e) => e.cancelable && e.preventDefault()}
+            // Folding another row moves these up: the click would land in a number field. A plain name needs it to end typing.
+            onTouchEnd={params.length ? noClick : undefined}
             className="flex min-h-12 min-w-0 flex-1 flex-wrap content-center items-baseline gap-x-2 text-left"
           >
             <span className="text-[15px] text-white">{t(label)}</span>
@@ -166,7 +181,8 @@ export default function IndicatorSheet({ onClose }: { onClose(): void }) {
         <div className="flex items-center gap-2 pl-4 pr-1">
           <h2 className="text-[15px] font-semibold text-white">{t('Indikatoren')}</h2>
           <span className="flex-1 text-[13px] text-muted">{t('{n} an', { n: indicatorsOn(indicators) })}</span>
-          <Tap aria-label={t('Schließen')} onTap={onClose} className="flex h-11 w-14 items-center justify-center rounded-lg text-muted">
+          {/* Closing a moment later: gone at once, the button could not stop the click, and it would hit the header's ⋮ below. */}
+          <Tap aria-label={t('Schließen')} onTap={() => setTimeout(onClose)} onTouchEnd={noClick} className="flex h-11 w-14 items-center justify-center rounded-lg text-muted">
             <X size={18} />
           </Tap>
         </div>
