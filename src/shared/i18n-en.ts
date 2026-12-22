@@ -747,6 +747,24 @@ export const EN: Record<string, string> = {
     'Password for the API keys',
   'Ersetzt Watchlist, Zeichnungen, Chart-Stände, Alarme, Einstellungen, das Prognose-Archiv und das Übungskonto auf diesem Rechner; gespeicherte Analysen kommen dazu. KandleOS lädt danach neu.':
     'Replaces the watchlist, drawings, saved charts, alarms, settings, forecast archive and practice account on this computer; saved analyses are added. KandleOS then reloads.',
+  'Ersetzt Watchlist, Chart-Tabs, Zeichnungen, Chart-Stände, Indikatoren und Alarme auf diesem Rechner. Einstellungen, Analysen, Prognose-Archiv und Übungskonto bleiben. KandleOS lädt danach neu.':
+    'Replaces the watchlist, chart tabs, drawings, saved charts, indicators and alarms on this computer. Settings, analyses, forecast archive and practice account stay. KandleOS then reloads.',
+  'Ersetzt Watchlist, Chart-Tabs, Zeichnungen, Chart-Stände, Indikatoren, Alarme und Einstellungen auf diesem Handy; die Kursquelle bleibt. KandleOS lädt danach neu.':
+    'Replaces the watchlist, chart tabs, drawings, saved charts, indicators, alarms and settings on this phone; the price source stays. KandleOS then reloads.',
+  'Ersetzt Watchlist, Chart-Tabs, Zeichnungen, Chart-Stände, Indikatoren und Alarme auf diesem Handy. Einstellungen bleiben; Analysen, Prognose-Archiv, Übungskonto und API-Keys aus der Datei werden nicht übernommen. KandleOS lädt danach neu.':
+    'Replaces the watchlist, chart tabs, drawings, saved charts, indicators and alarms on this phone. Settings stay; analyses, forecast archive, practice account and API keys in the file are not imported. KandleOS then reloads.',
+  'Beim nächsten Abgleich wird auch der Stand auf deinem PC ersetzt. Tipp: Sichere ihn vorher am PC unter Einstellungen → „Daten sichern“.':
+    'The next sync also replaces the data on your PC. Tip: back it up there first under Settings → “Back up data”.',
+  'Beim nächsten Abgleich wird auch der Stand auf dem gekoppelten Handy ersetzt.':
+    'The next sync also replaces the data on the paired phone.',
+  'Alarme aus der Datei, deren Marke inzwischen erreicht wurde, melden sich danach.':
+    'Alarms in the file whose level has been reached meanwhile will then go off.',
+  'Watchlist, Zeichnungen, Chart-Stände, Alarme, Indikatoren, Chart-Tabs und Einstellungen als Datei sichern, z. B. für ein neues Handy. Die Datei passt auch am PC. API-Keys sind nicht enthalten.':
+    'Save the watchlist, drawings, saved charts, alarms, indicators, chart tabs and settings to a file, e.g. for a new phone. The file also works on the PC. API keys are not included.',
+  'Sicherung vom {date} (KandleOS {version}): {symbols} Werte in der Watchlist.':
+    'Backup from {date} (KandleOS {version}): {symbols} symbols in the watchlist.',
+  'Gespeichert':
+    'Saved',
   'Bereiche anpassen':
     'Adjust ranges',
   'Bereiche so breit machen, wie sie im Rückblick hätten sein müssen; der Median bleibt gleich. Mit 30 Rückblicken am verlässlichsten.':
@@ -1434,7 +1452,7 @@ export const EN: Record<string, string> = {
   'Risiko reicht nicht für 1 Stück': 'Risk is not enough for 1 unit',
   'Kapital reicht nicht für 1 Stück': 'Capital too small for 1 unit',
   'Bleibt auf diesem Gerät (und in „Daten sichern“). Wird nicht mit dem Handy abgeglichen und nicht in Chart-Stände gespeichert.': 'Stays on this device (and in “Back up data”). Not synced with the phone and not saved in chart snapshots.',
-  'Bleibt auf diesem Gerät. Wird nicht mit dem PC abgeglichen und nicht in Chart-Stände gespeichert.': 'Stays on this device. Not synced with the PC and not saved in chart snapshots.',
+  'Bleibt auf diesem Gerät (und in „Daten sichern“). Wird nicht mit dem PC abgeglichen und nicht in Chart-Stände gespeichert.': 'Stays on this device (and in “Back up data”). Not synced with the PC and not saved in chart snapshots.',
 
   // Bar replay (PC)
   Replay: 'Replay',

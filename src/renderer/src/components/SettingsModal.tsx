@@ -175,7 +175,7 @@ export default function SettingsModal({ onClose, linkSection, keysFromPc = false
         </fieldset>
 
         {!IS_MOBILE && <PhoneAccess />}
-        {!IS_MOBILE && <BackupSection />}
+        <BackupSection paired={keysFromPc} />
         {onOpenAbout && (
           <button
             type="button"

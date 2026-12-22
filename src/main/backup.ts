@@ -99,8 +99,9 @@ export async function applyBackup(password: unknown, writeStore: (build: (own: s
   const backup = pending
   if (!backup) throw new Error(t('Keine Sicherung ausgewählt'))
   const keys = backup.keys && typeof password === 'string' && password ? openKeys(backup.keys, password) : null
-  pending = null
   if (backup.store) await writeStore((own) => importedStore(backup, own, 'pc')!)
+  // Only now: after a full disk the same file can be tried again.
+  pending = null
   if (keys?.finnhub) await saveFinnhubKey(keys.finnhub)
   if (keys?.alpaca) await saveAlpacaKeys(keys.alpaca)
   if (keys?.agents) await writeKeys({ ...readKeys(), ...keys.agents })

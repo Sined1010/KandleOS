@@ -107,9 +107,8 @@ export default function PositionSettings() {
         <span>{t('Bruchstücke erlaubt')}</span>
       </label>
       <p className="text-xs text-muted">
-        {/* The phone has no backup of its own and is the one side of the sync. */}
         {IS_MOBILE
-          ? t('Bleibt auf diesem Gerät. Wird nicht mit dem PC abgeglichen und nicht in Chart-Stände gespeichert.')
+          ? t('Bleibt auf diesem Gerät (und in „Daten sichern“). Wird nicht mit dem PC abgeglichen und nicht in Chart-Stände gespeichert.')
           : t('Bleibt auf diesem Gerät (und in „Daten sichern“). Wird nicht mit dem Handy abgeglichen und nicht in Chart-Stände gespeichert.')}
       </p>
     </>
