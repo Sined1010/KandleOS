@@ -25,7 +25,7 @@ export default function TimeframeGrid({ onClose, top }: { onClose(): void; top: 
               useStore.getState().setTimeframe(tf)
               onClose()
             }}
-            className={`min-h-11 rounded-lg text-sm font-medium ${tf === timeframe ? 'bg-brand text-white' : 'text-slate-200 active:bg-line'}`}
+            className={`min-h-11 rounded-lg text-sm font-medium ${tf === timeframe ? 'bg-brand text-white' : 'text-slate-200'}`}
           >
             {tfLabel(tf)}
           </button>

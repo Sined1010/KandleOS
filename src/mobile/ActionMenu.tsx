@@ -92,7 +92,7 @@ export default function ActionMenu({ title, aside, items, quiet, onClose }: { ti
                 onClose()
                 item.onPick()
               }}
-              className={`flex min-h-12 min-w-0 flex-1 items-center gap-3 px-5 text-left text-base active:bg-bg disabled:opacity-40 ${
+              className={`flex min-h-12 min-w-0 flex-1 items-center gap-3 px-5 text-left text-base disabled:opacity-40 ${
                 item.danger ? 'text-down' : 'text-white'
               }`}
             >
@@ -103,7 +103,7 @@ export default function ActionMenu({ title, aside, items, quiet, onClose }: { ti
               <button
                 onClick={() => item.onRemove!()}
                 aria-label={t('{name} schließen', { name: item.label })}
-                className="mr-2 flex h-12 w-12 shrink-0 items-center justify-center text-muted active:bg-bg active:text-white"
+                className="mr-2 flex h-12 w-12 shrink-0 items-center justify-center text-muted active:text-white"
               >
                 <X size={18} />
               </button>

@@ -9,7 +9,7 @@ import { ask } from './MessageBox'
 import { Offline, type Miss } from './linkClient'
 import { qrReader } from './qrReader'
 
-const button = 'rounded-lg px-4 py-3 text-sm text-white ring-1 ring-line active:bg-line disabled:opacity-40'
+const button = 'rounded-lg px-4 py-3 text-sm text-white ring-1 ring-line disabled:opacity-40'
 
 const WHY: Record<Miss['why'], string> = {
   silent: msg('keine Antwort'),

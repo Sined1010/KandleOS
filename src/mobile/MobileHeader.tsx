@@ -23,7 +23,7 @@ import TimeframeGrid from './TimeframeGrid'
 
 /** Below the clicked element: where a popup under a header button starts. */
 const below = (e: MouseEvent<HTMLElement>) => e.currentTarget.getBoundingClientRect().bottom + 6
-const cell = 'relative flex h-10 min-w-0 items-center justify-center gap-1 rounded-[10px] ring-1 ring-line active:bg-line active:text-white'
+const cell = 'relative flex h-10 min-w-0 items-center justify-center gap-1 rounded-[10px] ring-1 ring-line active:text-white'
 /** A cell's look: on (indicators on, alarms set) like the PC bar, else quiet. Never both, they would fight. */
 const look = (on: boolean) => `${cell} ${on ? ON : 'bg-bg text-muted'}`
 
@@ -176,7 +176,7 @@ export default function MobileHeader(p: { drawing: boolean; indicatorsOpen: bool
 export function FullscreenBar({ drawing, onDraw, onExit }: { drawing: boolean; onDraw(): void; onExit(): void }) {
   const timeframe = useStore((s) => s.timeframe)
   const [grid, setGrid] = useState<number | null>(null)
-  const small = 'flex h-9 items-center justify-center gap-0.5 rounded-[10px] bg-panel/70 text-slate-200 ring-1 ring-line backdrop-blur active:bg-line'
+  const small = 'flex h-9 items-center justify-center gap-0.5 rounded-[10px] bg-panel/70 text-slate-200 ring-1 ring-line backdrop-blur'
   return (
     <>
       <div className="fixed z-30 flex gap-1.5" style={{ top: 'calc(max(env(safe-area-inset-top), var(--safe-area-inset-top, 0px)) + 8px)', right: 'calc(var(--axis-w, 56px) + 8px)' }}>

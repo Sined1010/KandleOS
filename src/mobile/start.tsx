@@ -6,10 +6,12 @@ import { createRoot } from 'react-dom/client'
 import { handleBack } from './backStack'
 import ChartBoundary from '../renderer/src/components/ChartBoundary'
 import MobileApp from './MobileApp'
+import { watchTaps } from './ripple'
 import { watchStatusBar } from './statusBar'
 import './mobile.css'
 
 export function start(): void {
+  watchTaps(document)
   // Last net: one broken piece outside the chart shows a note instead of a blank screen.
   createRoot(document.getElementById('root')!).render(
     <ChartBoundary whole>

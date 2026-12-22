@@ -35,6 +35,8 @@ import { useBack } from './useBack'
 import { useLongPress } from './useLongPress'
 
 // quiet: opened by a long press, which already buzzed (useLongPress).
+/** A tapped row stays this long before the sheet folds, else its wave would be gone at once; the chart loads right away. */
+const WAVE_MS = 120
 type Menu = { title: string; items: ActionItem[]; quiet?: boolean }
 /** Where a dragged row would land: before `before` in folder `folder` (null = at the end). */
 type Drop = { folder: string; before: string | null }
@@ -88,6 +90,10 @@ export default function WatchSheet({ pos, onPos, extraItems }: { pos: SheetPos; 
   const open = (symbol: string) => {
     s.setSymbol(symbol)
     onPos('low')
+  }
+  const openRow = (symbol: string) => {
+    s.setSymbol(symbol)
+    setTimeout(() => onPos('low'), WAVE_MS)
   }
 
   /** pinned: opened from the pinned rows, where deleting means the whole watchlist (the symbol may sit in two folders). */
@@ -240,7 +246,7 @@ export default function WatchSheet({ pos, onPos, extraItems }: { pos: SheetPos; 
         <div ref={listRef} className="pb-4">
           {view === 'list' && (
             <>
-              {!ordering && <PinnedRows shown={pos !== 'low'} onOpen={open} onMenu={(sym) => setMenu(rowMenu(sym, folderOf(sym), true))} />}
+              {!ordering && <PinnedRows shown={pos !== 'low'} onOpen={openRow} onMenu={(sym) => setMenu(rowMenu(sym, folderOf(sym), true))} />}
               {folders.map((f) => (
                 <FolderRows
                   shown={pos !== 'low'}
@@ -250,7 +256,7 @@ export default function WatchSheet({ pos, onPos, extraItems }: { pos: SheetPos; 
                   drop={drag?.drop?.folder === f.id ? drag.drop.before : undefined}
                   onToggle={() => s.toggleFolder(f.id)}
                   onFolderMenu={() => setMenu(folderMenu(f.id, f.name))}
-                  onOpen={open}
+                  onOpen={openRow}
                   onMenu={(sym) => setMenu(rowMenu(sym, f.id))}
                   onGrip={(sym, e) => {
                     setDrag({ symbol: sym, from: f.id, drop: null })
@@ -274,7 +280,7 @@ export default function WatchSheet({ pos, onPos, extraItems }: { pos: SheetPos; 
             </>
           )}
           {view === 'folders' && !openFolder && (
-            <PinnedTiles shown={pos !== 'low'} onOpen={open} onMenu={(sym) => setMenu(rowMenu(sym, folderOf(sym), true))} />
+            <PinnedTiles shown={pos !== 'low'} onOpen={openRow} onMenu={(sym) => setMenu(rowMenu(sym, folderOf(sym), true))} />
           )}
           {view === 'folders' && !openFolder && (
             <div className="grid grid-cols-3 gap-1.5 px-3 pt-1">
@@ -283,7 +289,7 @@ export default function WatchSheet({ pos, onPos, extraItems }: { pos: SheetPos; 
               ))}
               <button
                 onClick={() => newFolder()}
-                className="flex min-h-[92px] flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-line text-xs text-muted active:bg-line/40 active:text-white"
+                className="flex min-h-[92px] flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-line text-xs text-muted active:text-white"
               >
                 <Plus size={20} />
                 {t('Neuer Ordner')}
@@ -294,7 +300,7 @@ export default function WatchSheet({ pos, onPos, extraItems }: { pos: SheetPos; 
             <>
               <button
                 onClick={() => setOpenId(null)}
-                className="flex min-h-11 w-full items-center gap-2 border-y border-line px-3 text-left font-semibold text-white active:bg-line/40"
+                className="flex min-h-11 w-full items-center gap-2 border-y border-line px-3 text-left font-semibold text-white"
               >
                 <ArrowLeft size={18} className="shrink-0 text-muted" />
                 <span className="sr-only">{t('Zurück zu den Ordnern')}</span>
@@ -302,7 +308,7 @@ export default function WatchSheet({ pos, onPos, extraItems }: { pos: SheetPos; 
                 <span className="shrink-0 text-xs font-normal text-muted">· {openFolder.symbols.length}</span>
                 <FolderAvg symbols={openFolder.symbols} className="ml-auto pl-2 text-xs" />
               </button>
-              <FolderTiles shown={pos !== 'low'} folder={openFolder} onOpen={open} onMenu={(sym) => setMenu(rowMenu(sym, openFolder.id))} />
+              <FolderTiles shown={pos !== 'low'} folder={openFolder} onOpen={openRow} onMenu={(sym) => setMenu(rowMenu(sym, openFolder.id))} />
             </>
           )}
         </div>
@@ -379,7 +385,7 @@ function FolderHead(p: { folder: Folder; onToggle(): void; onMenu(): void }) {
   const press = useLongPress(p.onMenu, p.onToggle)
   const f = p.folder
   return (
-    <div {...press} className="flex min-h-11 items-center gap-1 bg-bg/60 px-3 text-xs uppercase tracking-wider text-muted active:bg-line/40">
+    <div {...press} data-tap className="flex min-h-11 items-center gap-1 bg-bg/60 px-3 text-xs uppercase tracking-wider text-muted">
       {f.collapsed ? <ChevronRight size={14} className="shrink-0" /> : <ChevronDown size={14} className="shrink-0" />}
       <span className="min-w-0 truncate font-semibold">{f.name}</span>
       <span className="shrink-0">· {f.symbols.length}</span>
@@ -499,9 +505,10 @@ function Row(p: {
     <div
       data-row={p.symbol}
       data-folder={p.folder}
-      className={`flex min-h-[62px] items-stretch border-b border-line/50 pl-3 active:bg-line/40 ${p.ordering ? '' : 'pr-3'} ${p.marked ? 'border-t-2 border-t-accent' : ''}`}
+      data-tap
+      className={`flex min-h-[62px] items-stretch border-b border-line/50 has-[[data-grip]:active]:bg-line/40 ${p.marked ? 'border-t-2 border-t-accent' : ''}`}
     >
-      <div {...press} className="flex min-w-0 flex-1 items-center gap-2.5 py-1.5">
+      <div {...press} className={`flex min-w-0 flex-1 items-center gap-2.5 py-1.5 pl-3 ${p.ordering ? '' : 'pr-3'}`}>
         <Names symbol={p.symbol} big />
         <div className="flex shrink-0 flex-col items-end">
           <span className="text-base font-semibold tabular-nums text-white">{q ? formatPrice(q.price) : '—'}</span>
@@ -533,9 +540,10 @@ function FolderTile(p: { folder: Folder; onOpen(): void; onMenu(): void }) {
   return (
     <div
       {...press}
+      data-tap
       role="button"
       aria-label={t('{name} öffnen', { name: f.name })}
-      className="flex min-w-0 flex-col items-center gap-1 rounded-xl px-1 pb-2 pt-2.5 active:bg-line/40"
+      className="flex min-w-0 flex-col items-center gap-1 rounded-xl px-1 pb-2 pt-2.5"
     >
       <span className="relative block h-10 w-[52px]">
         <span className="absolute left-0 top-0 h-2 w-5 rounded-t-sm bg-brand-from/80" />
@@ -565,7 +573,7 @@ function ValueTile(p: { symbol: string; onOpen(): void; onMenu(): void }) {
   const q = useQuotes((s) => s.quotes[p.symbol])
   const press = useLongPress(p.onMenu, p.onOpen)
   return (
-    <div {...press} className="flex min-w-0 rounded-xl bg-bg px-2.5 py-2 ring-1 ring-line active:bg-line/40">
+    <div {...press} data-tap className="flex min-w-0 rounded-xl bg-bg px-2.5 py-2 ring-1 ring-line">
       <div className="flex min-w-0 flex-1 flex-col">
         <Names symbol={p.symbol} />
         {/* A long price pushes the pill to the next line rather than being cut. */}

@@ -52,7 +52,6 @@ textarea {
   color: var(--color-muted);
 }
 .mobile-icon:active {
-  background: var(--color-line);
   color: white;
 }
 /* Landscape: the chart alone. */
@@ -106,32 +105,49 @@ textarea {
 .mobile-page label {
   padding-block: 4px;
 }
-/* A tapped button flashes grey and fades out (the WebView's own tap flash is off, see above). Every button, also those in
-   windows mounted on the body (this file is phone-only). A button whose look is a smaller chip inside a finger-sized tap
-   area marks the chip with data-flash: the chip flashes, not the bigger box. In the base layer, so a button's own
-   position class (absolute, fixed) still wins over the relative here. */
+/* What is tapped shows a grey wave from the finger (ripple.ts starts it; the WebView's own tap flash is off, see above):
+   every button, also those in windows mounted on the body (this file is phone-only), and what is marked with data-tap
+   (watchlist rows, folders, tiles). A button whose look is a smaller chip inside a finger-sized tap area marks the chip
+   with data-flash: the chip waves, not the bigger box. In the base layer, so a button's own position class (absolute,
+   fixed) still wins over the relative here. */
+@property --wave {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
 @layer base {
   button,
+  [data-tap],
   [data-flash] {
     position: relative;
   }
   button::after,
+  [data-tap]::after,
   [data-flash]::after {
     content: '';
     position: absolute;
     inset: 0;
     border-radius: inherit;
-    background: rgb(255 255 255 / 0.12);
+    background: radial-gradient(circle var(--wave) at var(--tap-x, 50%) var(--tap-y, 50%), rgb(255 255 255 / 0.16) 99%, transparent);
     opacity: 0;
     pointer-events: none;
-    transition: opacity 350ms ease-out;
   }
   button:has(> [data-flash])::after {
     display: none;
   }
-  button:active:not(:disabled):not([aria-disabled='true'])::after,
-  button:active:not(:disabled):not([aria-disabled='true']) > [data-flash]::after {
-    opacity: 1;
-    transition: none;
+  /* "Reduce motion": a short flash instead of the wave. */
+  @media (prefers-reduced-motion: reduce) {
+    button::after,
+    [data-tap]::after,
+    [data-flash]::after {
+      background: rgb(255 255 255 / 0.12);
+      transition: opacity 350ms ease-out;
+    }
+    button:active:not(:disabled):not([aria-disabled='true'])::after,
+    button:active:not(:disabled):not([aria-disabled='true']) > [data-flash]::after,
+    [data-tap]:active::after {
+      opacity: 1;
+      transition: none;
+    }
   }
 }

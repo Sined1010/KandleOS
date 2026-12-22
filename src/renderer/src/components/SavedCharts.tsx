@@ -79,7 +79,7 @@ export function SavedChartsPanel({ onDone, onSaveAs }: { onDone: () => void; onS
   const saveChart = useStore((s) => s.saveChart)
   const linked = tab && linkedChart(tab, charts)
   // Finger-sized rows on the phone, compact in the desktop popover.
-  const item = `flex w-full items-center justify-between gap-2 rounded px-2 text-left hover:bg-line ${IS_MOBILE ? 'min-h-12 text-base active:bg-line' : 'py-1.5'}`
+  const item = `flex w-full items-center justify-between gap-2 rounded px-2 text-left hover:bg-line ${IS_MOBILE ? 'min-h-12 text-base' : 'py-1.5'}`
   return (
     <>
             {linked && (
@@ -246,7 +246,7 @@ function ChartList({ onDone }: { onDone: () => void }) {
                     <span className={`${IS_MOBILE ? 'flex' : 'hidden'} gap-1 group-focus-within/row:flex group-hover/row:flex`}>
                       <button
                         onClick={() => setRenaming(c.id)}
-                        className={`rounded text-muted hover:text-white ${IS_MOBILE ? 'flex h-11 w-11 items-center justify-center active:bg-line' : 'p-0.5'}`}
+                        className={`rounded text-muted hover:text-white ${IS_MOBILE ? 'flex h-11 w-11 items-center justify-center' : 'p-0.5'}`}
                         data-hint={t('Umbenennen')}
                         aria-label={t('{name} umbenennen', { name: c.name })}
                       >
@@ -256,7 +256,7 @@ function ChartList({ onDone }: { onDone: () => void }) {
                         onClick={async () =>
                           (await ask(t('Chart-Stand „{name}“ löschen?', { name: c.name }), t('Löschen'), { danger: true })) && deleteChart(c.id)
                         }
-                        className={`rounded text-muted hover:text-down ${IS_MOBILE ? 'flex h-11 w-11 items-center justify-center active:bg-line' : 'p-0.5'}`}
+                        className={`rounded text-muted hover:text-down ${IS_MOBILE ? 'flex h-11 w-11 items-center justify-center' : 'p-0.5'}`}
                         data-hint={t('Löschen')}
                         aria-label={t('{name} löschen', { name: c.name })}
                       >

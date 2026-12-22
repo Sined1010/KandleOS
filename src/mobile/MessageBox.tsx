@@ -2,6 +2,7 @@ import { Sparkles } from 'lucide-react'
 import { useState } from 'react'
 import { create } from 'zustand'
 import { t } from '../shared/i18n'
+import { IS_MOBILE } from '../renderer/src/lib/platform'
 import { createBackdrop } from './pressLogic'
 import { useBack } from './useBack'
 
@@ -62,7 +63,7 @@ export default function MessageBox() {
         <p className={`leading-relaxed ${box.title ? 'text-sm text-slate-300' : 'text-base text-white'}`}>{box.text}</p>
         <div className="mt-5 flex flex-wrap justify-end gap-2">
           {box.ok && (
-            <button type="button" onClick={() => close(false)} className="min-h-11 rounded-xl px-4 py-2 text-base leading-tight text-muted active:bg-line">
+            <button type="button" onClick={() => close(false)} className={`min-h-11 rounded-xl px-4 py-2 text-base leading-tight text-muted ${IS_MOBILE ? '' : 'active:bg-line'}`}>
               {t('Abbrechen')}
             </button>
           )}
