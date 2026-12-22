@@ -48,7 +48,7 @@ export function createTurn(): (list: string[], first: () => string[], ask: (port
       // Below 0 the clock was set back.
       const n = since >= 0 && since < NEXT_MS ? Math.max(1, Math.floor((PORTION * since) / NEXT_MS)) : PORTION
       const longest = [...list].sort((a, b) => (askedIn.get(a) ?? 0) - (askedIn.get(b) ?? 0))
-      const portion = [...new Set([...first().slice(0, PORTION / 2), ...longest])].slice(0, n)
+      const portion = [...new Set([...[...new Set(first())].slice(0, PORTION / 2), ...longest])].slice(0, n)
       lastAt = Date.now()
       const refused = new Set(await ask(portion))
       const down = refused.size === portion.length

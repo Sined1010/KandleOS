@@ -52,6 +52,8 @@ export function createStandIn(deps: StandInDeps) {
     outage = null
     epoch++
     roundAt = undefined
+    // The next outage starts with the first of the list again: the open chart, the alarms.
+    askedIn.clear()
   }
 
   /** The quote to show, given what the other source sent before. */
@@ -167,7 +169,6 @@ export function createStandIn(deps: StandInDeps) {
     /** The user changed the source. */
     reset(): void {
       end()
-      askedIn.clear()
       last.clear()
       barrier.clear()
     }

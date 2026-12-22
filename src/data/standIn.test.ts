@@ -374,3 +374,19 @@ test('a slow round of Yahoo\'s that comes after the end changes nothing', async 
   slow(quote(4))
   assert.deepEqual(await late, { quotes: {}, error: null, standIn: null, gone: [] })
 })
+
+test('each outage starts with the first of the list (the open chart, the alarms), not where the last one stopped', async () => {
+  const e = await alpacaError(503)
+  const list = Array.from({ length: 40 }, (_, i) => `V${i}`)
+  const { src, asked, s } = setup(() => Promise.reject(e))
+  await s.quotes(list)
+  src.alpaca = async () => Object.fromEntries(list.map((x) => [x, quote(100)]))
+  now += 60_000
+  await s.quotes(list)
+  await settle()
+  assert.equal(s.reason(), null)
+  src.alpaca = () => Promise.reject(e)
+  asked.yahoo.length = 0
+  await s.quotes(list)
+  assert.deepEqual(asked.yahoo, list.slice(0, 10))
+})

@@ -194,3 +194,13 @@ test('live prices are stored together too: the latest of each value, at a steady
   }
   assert.deepEqual(stored, [{ BTCUSDT: 5, ETHUSDT: 50 }, { BTCUSDT: 10, ETHUSDT: 100 }])
 })
+
+test('several alarms on one value take one place, not several', async (t) => {
+  start(t)
+  const { all, poll } = noted()
+  // 30 values with a target and a stop each.
+  const alarms = symbols(300).slice(200, 230).flatMap((s) => [s, s])
+  poll(symbols(300), alarms)
+  await run(t, 1)
+  assert.equal(all[0].filter((s) => alarms.includes(s)).length, 30)
+})
