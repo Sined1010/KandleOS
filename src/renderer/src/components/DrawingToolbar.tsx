@@ -71,7 +71,7 @@ export const TOOLS: [Tool, LucideIcon, string][] = [
   ['text', Type, msg('Text (1 Klick, dann tippen · Doppelklick bearbeitet)')]
 ]
 /** Short names for the group lists and the bar with names; TOOLS keeps the full hint. */
-const NAME: Record<Tool, string> = {
+export const NAME: Record<Tool, string> = {
   cursor: msg('Auswahl'),
   trend: msg('Trendlinie'),
   ray: msg('Strahl'),
@@ -96,8 +96,8 @@ const NAME: Record<Tool, string> = {
   text: msg('Text')
 }
 /** Shorter names where the full one does not fit the bar with names; the list keeps the full name. */
-const BAR_NAME: Partial<Record<Tool, string>> = { abc: msg('Elliott ABC'), wxy: msg('W-X-Y'), wxyxz: msg('W-X-Y-X-Z') }
-const ICON = Object.fromEntries(TOOLS.map(([id, Icon, label]) => [id, { Icon, label }])) as Record<Tool, { Icon: LucideIcon; label: string }>
+export const BAR_NAME: Partial<Record<Tool, string>> = { abc: msg('Elliott ABC'), wxy: msg('W-X-Y'), wxyxz: msg('W-X-Y-X-Z') }
+export const ICON = Object.fromEntries(TOOLS.map(([id, Icon, label]) => [id, { Icon, label }])) as Record<Tool, { Icon: LucideIcon; label: string }>
 /** The bar's modes in its menu, with the icon its button shows. */
 const MODES: [BarMode, LucideIcon, string][] = [
   ['closed', PanelLeftClose, msg('Immer zu')],
