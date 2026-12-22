@@ -8,22 +8,32 @@ import { useBack } from './useBack'
  * or when pulled down from the list's top; moved with transform only, so it follows the finger smoothly.
  * `bar`: the head is made of buttons, this many px high (with the grip) while the sheet is open. A pull may start on a
  * button, the grip has less room around it, and the sheet opens only as high as its content.
+ * `panel`: a sheet that comes and goes (`low` tells the caller to close it). Its list scrolls half open too, so the
+ * chart stays in sight, and a tap on the head does nothing.
  */
-export default function Sheet({ pos, onPos, head, bar, className = '', children }: { pos: SheetPos; onPos(p: SheetPos): void; head: ReactNode; bar?: number; className?: string; children: ReactNode }) {
+export default function Sheet({ pos, onPos, head, bar, panel, className = '', children }: { pos: SheetPos; onPos(p: SheetPos): void; head: ReactNode; bar?: number; panel?: boolean; className?: string; children: ReactNode }) {
   const [vh, setVh] = useState(window.innerHeight)
   const [drag, setDrag] = useState<number | null>(null) // visible height while dragging
   const start = useRef({ y: 0, h: 0, t: 0 })
   const pending = useRef(0) // px the finger must move before the sheet follows (0: following or idle)
   const pendingDown = useRef(false)
   const [atTop, setAtTop] = useState(true) // list scrolled to its start
+  const roll = useRef({ t: 0, y: 0, fastAt: -1000 }) // the list's last scroll event (ms, position), and the last one of a fast roll
   useEffect(() => {
     const on = () => setVh(window.innerHeight)
     window.addEventListener('resize', on)
     return () => window.removeEventListener('resize', on)
   }, [])
-  useBack('sheet', pos !== 'low', () => onPos('low'))
+  // Its own id: a panel opens on top of another open sheet, which keeps its back entry.
+  useBack(panel ? 'panel' : 'sheet', pos !== 'low', () => onPos('low'))
+  const scrolls = pos === 'full' || (!!panel && pos === 'half')
 
   const list = useRef<HTMLDivElement>(null)
+  // The keyboard makes the app lower: once the panel has its new height, the field being typed in moves above the keyboard.
+  useEffect(() => {
+    const field = document.activeElement
+    if (panel && field instanceof HTMLInputElement && list.current!.contains(field)) void field.scrollIntoView({ block: 'nearest' })
+  }, [vh])
   const [listHeight, setListHeight] = useState(0)
   useLayoutEffect(() => {
     if (!bar) return
@@ -80,7 +90,7 @@ export default function Sheet({ pos, onPos, head, bar, className = '', children 
       // Average speed of the whole drag (px/ms, up positive).
       const v = e.timeStamp > s.t ? (s.y - e.clientY) / (e.timeStamp - s.t) : 0
       // A tap on the head toggles between low and half (a bar's pull never is one: pulled back, it stays).
-      if (!bar && Math.abs(s.y - e.clientY) < 6) settle(pos === 'low' ? 'half' : 'low')
+      if (!bar && !panel && Math.abs(s.y - e.clientY) < 6) settle(pos === 'low' ? 'half' : 'low')
       else settle(snapTo(drag, v, vh, content))
       setDrag(null)
     },
@@ -122,16 +132,27 @@ export default function Sheet({ pos, onPos, head, bar, className = '', children 
         // Half open, the list moves the whole sheet (up: fully open). Fully open it scrolls; scrolled to the
         // top, only scrolling down stays with the list (pan-down), so a pull downwards moves the sheet.
         style={{
-          touchAction: pos === 'half' ? 'none' : pos === 'full' && atTop ? 'pan-down' : undefined,
+          touchAction: scrolls ? (atTop ? 'pan-down' : undefined) : pos === 'half' ? 'none' : undefined,
+          // Half open, a panel's lower part lies below the screen: room to scroll its last rows up, also for scrollIntoView.
+          ...(panel && { paddingBottom: full - heights[pos], scrollPaddingBottom: full - heights[pos] }),
           // Folded, the gesture bar's strip would show the first folder; the list appears once the sheet moves.
           visibility: pos === 'low' && drag === null ? 'hidden' : undefined
         }}
-        onScroll={(e) => setAtTop(e.currentTarget.scrollTop <= 0)}
+        onScroll={(e) => {
+          const y = e.currentTarget.scrollTop
+          const { t, y: from, fastAt } = roll.current
+          const fast = Math.abs(y - from) > 0.4 * (e.timeStamp - t) // px per ms
+          roll.current = { t: e.timeStamp, y, fastAt: fast ? e.timeStamp : fastAt }
+          setAtTop(y <= 0)
+        }}
+        // A finger that stops a panel's fast rolling list is no tap: what it lands on would switch. While the list rolls out
+        // slowly, the finger aims already and the tap counts.
+        onPointerDownCapture={(e) => panel && e.timeStamp - roll.current.fastAt < 50 && e.stopPropagation()}
         onPointerDown={(e) => {
           if ((e.target as HTMLElement).closest('[data-grip]')) return
           // 12 px: rows cancel their tap and long press after 10 px, before the sheet takes the finger.
-          if (pos === 'half') down(e, 12)
-          else if (pos === 'full' && atTop) down(e, 12, true)
+          if (scrolls) atTop && down(e, 12, true)
+          else if (pos === 'half') down(e, 12)
         }}
         {...follow}
       >
