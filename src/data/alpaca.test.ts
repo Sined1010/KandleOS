@@ -86,3 +86,48 @@ test('a missing key is no outage', async () => {
 test('outageText names the reason in short, never the raw error', () => {
   assert.deepEqual([outageText('down'), outageText('limit'), outageText(502)], ['Alpaca nicht erreichbar', 'Alpaca: Anfragelimit erreicht', 'Störung bei Alpaca, Fehler 502'])
 })
+
+/** Alpaca as it answers a snapshot request: one bad symbol refuses the whole list. Counts the requests. */
+function picky(bad: string[]) {
+  const asked: string[][] = []
+  setHttp(async (url) => {
+    const symbols = decodeURIComponent(new URL(url).searchParams.get('symbols')!).split(',')
+    asked.push(symbols)
+    const hit = symbols.find((s) => bad.includes(s))
+    if (hit) return { ...reply({ message: `code=400, message=invalid symbol: ${hit}` }), status: 400, ok: false }
+    return reply(Object.fromEntries(symbols.map((s) => [s, { latestTrade: { p: 10, t: '2026-12-22T16:00:00Z' } }])))
+  })
+  return asked
+}
+
+test('a symbol Alpaca refuses costs only its own price, and is not asked for again', async () => {
+  const asked = picky(['GMEA'])
+  assert.deepEqual(Object.keys(await alpacaQuotes(['AAPL', 'GMEA', 'MSFT'])), ['AAPL', 'MSFT'])
+  assert.equal(asked.length, 2)
+  assert.deepEqual(Object.keys(await alpacaQuotes(['AAPL', 'GMEA', 'MSFT'])), ['AAPL', 'MSFT'])
+  assert.deepEqual(asked[2], ['AAPL', 'MSFT'])
+  assert.deepEqual(await alpacaQuotes(['GMEA']), {})
+  assert.equal(asked.length, 3)
+})
+
+test('a refused share class is matched to its own symbol', async () => {
+  picky(['QQX.B'])
+  assert.deepEqual(Object.keys(await alpacaQuotes(['QQX-B', 'AAPL'])), ['AAPL'])
+})
+
+test('many refused symbols: at most 6 requests at a time, the next round gets through', async () => {
+  const bad = ['BADA', 'BADB', 'BADC', 'BADD', 'BADE', 'BADF', 'BADG', 'BADH']
+  const asked = picky(bad)
+  await assert.rejects(alpacaQuotes([...bad, 'AAPL']), /Alpaca HTTP 400/)
+  assert.equal(asked.length, 6)
+  assert.deepEqual(Object.keys(await alpacaQuotes([...bad, 'AAPL'])), ['AAPL'])
+})
+
+test('any other refusal stays an error and is asked once', async () => {
+  for (const message of ['code=400, message=invalid feed', 'code=400, message=invalid symbol: ELSE']) {
+    let asked = 0
+    setHttp(async () => (asked++, { ...reply({ message }), status: 400, ok: false }))
+    await assert.rejects(alpacaQuotes(['AAPL']), /^Error: Alpaca HTTP 400$/)
+    assert.equal(asked, 1)
+  }
+})

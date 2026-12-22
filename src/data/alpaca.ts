@@ -87,7 +87,8 @@ async function request(url: string, k: Keys | null = keys()): Promise<any> {
   if (res.status === 401 || res.status === 403) throw new Error(t('Alpaca: API-Key ungültig'))
   if (res.status === 429) throw marked(new Error(t('Alpaca: Anfragelimit erreicht, gleich erneut versuchen')), 'limit')
   if (res.status >= 500) throw marked(new Error(outageText(res.status)), res.status)
-  if (!res.ok) throw new Error(`Alpaca HTTP ${res.status}`)
+  // Its reason stays in `cause`: a refused symbol is named there (snapshots).
+  if (!res.ok) throw new Error(`Alpaca HTTP ${res.status}`, { cause: (await res.json().catch(() => null))?.message })
   return res.json().catch((e: Error) => {
     // The connection broke while reading; text that is no JSON is an answer.
     throw unanswered(e) ? failed(e, 'down') : new Error(t('Alpaca hat mit einem Fehler geantwortet'), { cause: e })
@@ -237,11 +238,33 @@ function build(halfHours: Candle[], tf: Timeframe): Candle[] {
 
 const dayOf = (t: number) => new Intl.DateTimeFormat('en-CA', { timeZone: ZONE }).format(new Date(t * 1000))
 
+/** Tickers Alpaca refused in this session (a typo, a value it never had). */
+const refused = new Set<string>()
+const RETRIES = 5
+
+/**
+ * Snapshots by Alpaca's ticker. One ticker it does not accept refuses the whole list (HTTP 400, by design), so that one
+ * is left out from then on and the rest asked again; with many of them the next poll goes on where this one gave up.
+ */
+async function snapshots(tickers: string[], retries = RETRIES): Promise<any> {
+  const ask = tickers.filter((x) => !refused.has(x))
+  if (!ask.length) return {}
+  try {
+    return await request(`${DATA}/stocks/snapshots?symbols=${ask.map(encodeURIComponent).join(',')}&feed=iex`)
+  } catch (e) {
+    const bad = /invalid symbol: ([A-Z0-9.^=-]+)/.exec(String((e as Error).cause))?.[1]
+    if (!bad || !ask.includes(bad)) throw e
+    refused.add(bad)
+    if (!retries) throw e
+    return snapshots(ask, retries - 1)
+  }
+}
+
 /** Latest prices from IEX (real time on the free plan) with the change against the previous close. */
 export async function alpacaQuotes(symbols: string[]): Promise<Record<string, Quote>> {
   const listed = symbols.filter(alpacaKnows)
   if (!listed.length) return {}
-  const d = await request(`${DATA}/stocks/snapshots?symbols=${listed.map(ticker).map(encodeURIComponent).join(',')}&feed=iex`)
+  const d = await snapshots(listed.map(ticker))
   const out: Record<string, Quote> = {}
   for (const symbol of listed) {
     const snap = d[ticker(symbol)]
