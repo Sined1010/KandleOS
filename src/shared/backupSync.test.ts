@@ -3,7 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { DEFAULT_INDICATORS } from '../renderer/src/lib/indicatorDefaults.ts'
 import { importedStore, parseBackup, phoneBackup, type Device } from './backup.ts'
-import { answerSync, emptySync, receiveSync, stampChanges, SYNC_FORMAT, unitsOf, type SyncSlice, type SyncState } from './sync.ts'
+import { answerSync, checkSyncRequest, emptySync, receiveSync, stampChanges, syncRequest, unitsOf, type SyncSlice, type SyncState } from './sync.ts'
 
 type State = SyncSlice & { sync: SyncState }
 type Dev = { id: string; kind: Device; s: State }
@@ -33,7 +33,7 @@ function sync(pc: Dev, phone: Dev, lost = false): void {
   stamp(pc, now)
   stamp(phone, now)
   const sent = unitsOf(phone.s)
-  const req = { format: SYNC_FORMAT, units: sent, stamps: phone.s.sync.stamps, phoneNow: now, baseId: phone.s.sync.bases.pc?.[0]?.id ?? null }
+  const req = checkSyncRequest(syncRequest(sent, phone.s.sync, 'pc', now))!
   const a = answerSync(pc.s, pc.s.sync, phone.id, req, now, { fromPhone: 'Tab vom Handy', clash: ' (Handy)' })
   pc.s = { ...a.slice, sync: a.sync }
   if (lost) return
@@ -159,4 +159,81 @@ test('an import on the PC survives a second lost answer after the phone changed 
   importInto(pc, backupOf({ ...pc, s }))
   for (let i = 0; i < 3; i++) sync(pc, phone, i === 0)
   assert.deepEqual([seen(pc).lines, seen(phone).lines], [['A@1'], ['A@1']])
+})
+
+// What one device did to line A since the last sync (null: deleted), unseen by the other one, which imports a file that
+// still has A as at that sync.
+for (const target of ['phone', 'pc'] as const)
+  test(`an import on the ${target} brings back what the other device deleted or changed meanwhile`, () => {
+    for (const edit of [null, 5])
+      for (const from of ['pc', 'phone'] as const) {
+        const pc: Dev = { id: 'pc', kind: 'pc', s: state(['BTC', 'ALT'], [['A', 1], ['B', 2]], 'al') }
+        const phone: Dev = { id: 'phone', kind: 'phone', s: structuredClone(pc.s) }
+        sync(pc, phone)
+        const file = backupOf(from === 'pc' ? pc : phone)
+        const [here, other] = target === 'pc' ? [pc, phone] : [phone, pc]
+        other.s.drawings['t1:BTC'] = state([], [...(edit ? [['A', edit]] : []), ['B', 2], ['Neu', 3]] as [string, number][], '').drawings['t1:BTC']
+        if (!edit) other.s.folders[0].symbols = ['BTC']
+        stamp(other, clock + 100)
+        importInto(here, file)
+        stamp(here, clock + 200)
+        for (const round of [1, 2]) {
+          sync(pc, phone)
+          for (const d of [pc, phone]) assert.deepEqual([seen(d).lines, seen(d).symbols], [['A@1', 'B@2', 'Neu@3'], [['BTC', 'ALT']]], `${d.id}, file from ${from}, ${edit}, round ${round}`)
+        }
+      }
+  })
+
+/** The phone imports line A, which the PC had deleted; the PC takes it, but `lost` answers get lost. */
+function importedOverDelete() {
+  const pc: Dev = { id: 'pc', kind: 'pc', s: state(['BTC'], [['A', 1]], 'al') }
+  const phone: Dev = { id: 'phone', kind: 'phone', s: structuredClone(pc.s) }
+  sync(pc, phone)
+  const file = backupOf(phone)
+  pc.s.drawings['t1:BTC'] = []
+  importInto(phone, file)
+  sync(pc, phone, true)
+  assert.deepEqual(seen(pc).lines, ['A@1'])
+  pc.s.drawings['t1:BTC'] = []
+  return { pc, phone, file }
+}
+
+test('the phone asking again after a lost answer does not bring back what the PC deleted after the import', () => {
+  const { pc, phone } = importedOverDelete()
+  sync(pc, phone)
+  assert.deepEqual([seen(pc).lines, seen(phone).lines], [[], []])
+})
+
+test('a second import after a lost answer counts again', () => {
+  const { pc, phone, file } = importedOverDelete()
+  clock += 1000
+  importInto(phone, file)
+  sync(pc, phone)
+  assert.deepEqual([seen(pc).lines, seen(phone).lines], [['A@1'], ['A@1']])
+})
+
+test('an import counts once: what is deleted after the next sync stays deleted', () => {
+  for (const target of ['phone', 'pc'] as const) {
+    const pc: Dev = { id: 'pc', kind: 'pc', s: state(['BTC'], [['A', 1]], 'al') }
+    const phone: Dev = { id: 'phone', kind: 'phone', s: structuredClone(pc.s) }
+    sync(pc, phone)
+    importInto(target === 'pc' ? pc : phone, backupOf(phone))
+    sync(pc, phone)
+    ;(target === 'pc' ? phone : pc).s.drawings['t1:BTC'] = []
+    sync(pc, phone)
+    assert.deepEqual([seen(pc).lines, seen(phone).lines], [[], []], target)
+  }
+})
+
+test('an import on one phone or the PC also beats what a second phone deleted before it synced', () => {
+  for (const target of ['p1', 'pc']) {
+    const pc: Dev = { id: 'pc', kind: 'pc', s: state(['BTC'], [['A', 1]], 'al') }
+    const [p1, p2] = ['p1', 'p2'].map((id): Dev => ({ id, kind: 'phone', s: structuredClone(pc.s) }))
+    for (const p of [p1, p2]) sync(pc, p)
+    const file = backupOf(p1)
+    p2.s.drawings['t1:BTC'] = []
+    importInto(target === 'pc' ? pc : p1, file)
+    for (const p of [p1, p2, p1]) sync(pc, p)
+    assert.deepEqual([pc, p1, p2].map((d) => seen(d).lines), [['A@1'], ['A@1'], ['A@1']], target)
+  }
 })

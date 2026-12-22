@@ -7,7 +7,7 @@ import type { BookKind } from './analysis/book.ts'
 import { t } from './i18n.ts'
 import { checkAnalyses } from './savedAnalysis.ts'
 import { STORE_VERSION, storeShapeOk } from './storeShape.ts'
-import { unitsOf, unitsOk, type SyncSlice } from './sync.ts'
+import { markImported, unitsOf, unitsOk, type SyncSlice, type SyncState } from './sync.ts'
 import { isObj } from './types.ts'
 
 export const MAX_BACKUP_BYTES = 50 * 1024 * 1024
@@ -204,6 +204,7 @@ export function importedStore(b: Backup, own: string | null, on: Device): string
     if (Object.hasOwn(mine, k)) state[k] = mine[k]
     else delete state[k]
   }
+  if (isObj(state.sync)) state.sync = markImported(state.sync as unknown as SyncState)
   // The file's version, so migrate converts old content. shortcut: an older file (version < 8) also switches
   // the own forecast view from line to candles once.
   return JSON.stringify({ state, version: b.store.version })
