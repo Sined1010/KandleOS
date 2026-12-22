@@ -33,6 +33,7 @@ import { linuxFirewall, addFirewallRule, hasFirewallRule, otherFirewalls } from 
 import { cancelPairing, configureLink, isCurrentPairing, linkStatus, removeDevice, resumeLink, setLinkEnabled, setVpnHost, startPairing } from './link'
 import { decodePairing } from '../shared/link'
 import { hiddenStart, keepRunning, notify, setAutostart, showWindow, syncTray } from './tray'
+import { createWindowCalls } from './windowCalls'
 import {
   companyInfo,
   finnhubCheck,
@@ -72,12 +73,15 @@ ipcMain.on('app:stock-source', (_e, s, yahooExtra) => {
 })
 // Phone access (link.ts). The phone gets the stock keys and source choice, never the LLM keys.
 // The window (also when hidden) holds the store, so it answers sync; main only passes it on.
-let linkReq = 0
-const pendingLink = new Map<number, (r: { ok: boolean; res?: unknown; error?: string }) => void>()
-ipcMain.on('link:reply', (_e, id, r) => {
-  pendingLink.get(id)?.(r)
-  pendingLink.delete(id)
+const windowCalls = createWindowCalls({
+  send: (m) => {
+    const win = BrowserWindow.getAllWindows()[0]
+    win?.webContents.send('link:request', m)
+    return !!win
+  },
+  blocked: () => importing
 })
+ipcMain.on('link:reply', (_e, id, r) => windowCalls.reply(id, r))
 // The phone's forecasts and analyses (Abschnitt 3) are answered here in main, where model and TradingAgents run.
 const remote = createRemoteOps({
   forecast: (series, groups) => forecast(series, groups, () => {}),
@@ -137,23 +141,7 @@ const remote = createRemoteOps({
 })
 configureLink({
   keys: () => ({ finnhub: finnhubKey(), alpaca: alpacaKeysFromDisk(), ...source }),
-  forward: (op, args, device) =>
-    new Promise((resolve, reject) => {
-      if (op !== 'sync') return remote(op, args, device).then(resolve, reject)
-      const win = BrowserWindow.getAllWindows()[0]
-      if (!win) return reject(new Error('unknown-op'))
-      const id = ++linkReq
-      const timer = setTimeout(() => {
-        pendingLink.delete(id)
-        reject(new Error('timeout'))
-      }, 10_000)
-      pendingLink.set(id, (r) => {
-        clearTimeout(timer)
-        if (r?.ok) resolve(r.res)
-        else reject(new Error(r?.error ?? 'failed'))
-      })
-      win.webContents.send('link:request', { id, op, args, device })
-    }),
+  forward: (op, args, device) => (op === 'sync' ? windowCalls.call(op, args, device) : remote(op, args, device)),
   onError: (message) => {
     // With the window in view, the settings show the error; hidden (in the tray, started at login) only this does.
     if (!BrowserWindow.getAllWindows()[0]?.isVisible()) notify(t('Handy-Kopplung funktioniert nicht'), message)
