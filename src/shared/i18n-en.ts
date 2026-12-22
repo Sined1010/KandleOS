@@ -1836,6 +1836,7 @@ export const EN: Record<string, string> = {
   'Richtung laut Modell: keine klare Richtung': 'Direction per the model: no clear direction',
   'Rückblick-Tests': 'Backtests',
   'Anteil echter Schlusskurse im Band bei Rückblick-Tests': 'Share of real closes inside the band in backtests',
+  'Anteil echter Schlusskurse im Band in der neueren Hälfte der Rückblick-Tests': 'Share of real closes inside the band in the newer half of the backtests',
   'Prognosefehler in Rückblick-Tests, kleiner als bei „Kurs bleibt gleich“ um': 'Forecast error in backtests, smaller than with “price stays the same” by',
   'Prognosefehler in Rückblick-Tests, größer als bei „Kurs bleibt gleich“ um': 'Forecast error in backtests, larger than with “price stays the same” by',
   'Prognosefehler gegenüber „Kurs bleibt gleich“': 'Forecast error against “price stays the same”',

@@ -120,7 +120,10 @@ test('the verdict on the backtests: good, weak or too few, never from missing se
   }
   assert.deepEqual(verdict(0.6, 1), ['Verdict on the backtests: good'])
   assert.deepEqual(verdict(0.6, 0.0001), ['Verdict on the backtests: weak'], 'band too narrow')
-  assert.deepEqual(verdict(0.6, 0.0001, undefined, true), ['Verdict on the backtests: good'], 'the stretched band is the one shown, so it is the one judged')
+  assert.deepEqual(verdict(0.6, 0.0001, 512 + 64 * 20, true), ['Verdict on the backtests: good'], 'the stretched band is the one shown, so it is the one judged')
+  // The stretched band is tried on the newer half of the tests only, so that half must reach the minimum.
+  assert.deepEqual(verdict(0.6, 0.0001, 512 + 64 * 19, true), ['Verdict on the backtests: too few to judge'], 'only 9 of 19 tests tried the stretched band')
+  assert.deepEqual(verdict(-0.25, 5, undefined, true), ['Verdict on the backtests: weak'], 'the error is measured on all 11 tests, stretched band or not')
   assert.deepEqual(verdict(0.02, 5), ['Verdict on the backtests: mixed'], 'a wide band and hardly better than unchanged')
   assert.deepEqual(verdict(-0.25, 5), ['Verdict on the backtests: weak'], 'larger error than unchanged')
   assert.deepEqual(verdict(0.6, 1, 512 + 64 * 9), ['Verdict on the backtests: too few to judge'])
@@ -157,6 +160,14 @@ test('calibration widens too narrow bands', () =>
     assert.ok(cal.span > raw.span)
     assert.ok(!raw.s.facts.some((x) => x.label === t('Band-Faktor aus Rückblick-Tests')))
   }))
+
+// Review 22.12.: "20 tests" beside a share that only the newer 10 gave.
+test('the share of a stretched band names the newer half it comes from', () => inLang('en', () => {
+  const share = (calibrate: boolean, bars: number) => run(daily(bars), 0, null, calibrate, 0.0001).s.facts.map((f) => f.label).filter((l) => /^Share of real closes/.test(l))
+  assert.deepEqual(share(true, 512 + 64 * 20), ['Share of real closes inside the band in the newer half of the backtests'])
+  assert.deepEqual(share(false, 512 + 64 * 20), ['Share of real closes inside the band in backtests'])
+  assert.deepEqual(share(true, 512 + 64 * 9), ['Share of real closes inside the band in backtests'], 'below 10 tests the share comes from all of them')
+}))
 
 test('direction note comes from trend()', () =>
   inLang('en', () => {

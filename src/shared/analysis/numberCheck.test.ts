@@ -392,6 +392,24 @@ test('a figure with decimals takes a fitting id up to 10 words on in the same cl
     ['Revenue grew 4.81 % while the price stays below its average [9].', 'en'],
     ['The share gained 17.18 % although volatility was lower than before [12].', 'en']
   ] as const) assert.ok(n(text, lang)[0] + n(text, lang)[1] >= 1, text)
+  // Review 22.12.: bold, a filler word or another verb let swapped yields through (the figure is the other yield's, [9] the cited one).
+  for (const [text, lang] of [
+    ['Die Cashflow-Rendite liegt mit **4,81 %** über der Rendite der zehnjährigen Staatsanleihe [9].', 'de'],
+    ['Die Cashflow-Rendite liegt mit rund 4,81 % über der Rendite der zehnjährigen Staatsanleihe [9].', 'de'],
+    ['Die Cashflow-Rendite beträgt 4,81 % gegenüber der Rendite der zehnjährigen Staatsanleihe [9].', 'de'],
+    ['Die Cashflow-Rendite ist **4,81 %** im Vergleich zur Rendite der zehnjährigen Staatsanleihe [9].', 'de'],
+    ['Der Umsatz stieg um 4,81 % bei einer Rendite der zehnjährigen Staatsanleihe [9].', 'de'],
+    ['The free cash flow yield of about **4.81 %** is higher than the 10-year yield [9].', 'en'],
+    ['The free cash flow yield stands at roughly 4.81 % above the yield on the ten-year Treasury [9].', 'en'],
+    ['The free cash flow yield is 4.81 % versus the yield on the ten-year Treasury [9].', 'en'],
+    ['The free cash flow yield is 4.81 % compared with the yield on the ten-year Treasury [9].', 'en']
+  ] as const) assert.equal(n(text, lang)[0], 1, text)
+  // A change against an earlier value is one statement, its far id stays right.
+  for (const [text, lang] of [
+    ['Der Umsatz stieg um 0,60 % gegenüber dem gleichen Quartal des Vorjahres [65].', 'de'],
+    ['Der Fehler war 0,60 % kleiner als bei der Annahme eines gleichen Kurses [65].', 'de'],
+    ['Revenue rose **0.60 %** compared with the same quarter of last year [65].', 'en']
+  ] as const) assert.deepEqual(n(text, lang), [0, 0], text)
   // A falling return still needs its direction, also with a far id.
   assert.deepEqual(n('The share returned 17.18 % over the whole of the last year [12].', 'en'), [0, 1])
 })

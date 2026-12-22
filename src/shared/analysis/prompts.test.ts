@@ -51,7 +51,7 @@ test('counterMessages carries the draft', () => {
   assert.match(counterMessages(newSheet('rating', ['AAPL'], 0, 'en'), 'x')[0].content, /"Weighing"/)
   assert.match(rating, /KANDLEOS-RATING/)
   assert.match(rating, /give the rating, reason and risk lines again/)
-  assert.match(rating, /a forecast whose backtests the sheet judges weak never carries the assessment most/)
+  assert.match(rating, /a forecast whose backtests or settled forecasts the sheet judges weak never carries the assessment most/)
   assert.match(rating, /Neither sentence advises to buy, sell or hold/)
   assert.doesNotMatch(rating, /no buy or sell recommendation/)
 })
@@ -336,7 +336,7 @@ test('the rating guide: forecast short when its record is weak, the most relevan
   // CAT and PFE, 21.12.: the opening leaned on the model, the weighing on the chart.
   assert.match(weighInWords('en'), /the part that carries it most also gives the main reason in the opening paragraph/)
   // Test run 21.12.: CAT and PFE leaned most on a forecast the sheet judged weak.
-  assert.match(weighInWords('en'), /a forecast whose backtests the sheet judges weak is never that part/)
+  assert.match(weighInWords('en'), /a forecast whose backtests or settled forecasts the sheet judges weak is never that part/)
   assert.match(NEWS_BRIEF, /never/)
   // Runde 3: "only when they carry the view" shrank the news to one sentence; headlines are named again.
   assert.doesNotMatch(NEWS_BRIEF, /only when/)

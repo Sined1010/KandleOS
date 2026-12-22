@@ -71,7 +71,7 @@ export const SHORT_FORECAST =
 export const NEWS_BRIEF =
   'When the sheet has headlines, name the most relevant ones, a few at most, word for word in quotation marks, and say in one sentence whether together they point in a direction; never say what lies behind them or what they mean for the business.'
 const WEIGH_IN_WORDS =
-  'Add a section headed "{weighing}" that says in words which part (chart, risk, forecast, company figures) carries the assessment most and why, which weakens it most, and what lowers the confidence; the part that carries it most also gives the main reason in the opening paragraph, and when the parts cancel each other out, both places say so; a forecast whose backtests the sheet judges weak is never that part; no percentage weights, no scenarios of your own, no computation.'
+  'Add a section headed "{weighing}" that says in words which part (chart, risk, forecast, company figures) carries the assessment most and why, which weakens it most, and what lowers the confidence; the part that carries it most also gives the main reason in the opening paragraph, and when the parts cancel each other out, both places say so; a forecast whose backtests or settled forecasts the sheet judges weak is never that part; no percentage weights, no scenarios of your own, no computation.'
 /** The weighing rule with its heading in the report's language. */
 export const weighInWords = (lang: 'de' | 'en'): string => WEIGH_IN_WORDS.replace('{weighing}', WEIGHING[lang])
 export const LESS_DETAIL =
@@ -253,7 +253,7 @@ export function counterMessages(sheet: FactSheet, draft: string, company = hasCo
     ...(places ? ['', withExamples(PEER_READING, sheet.lang)] : []),
     ...(hasInsider(sheet) ? ['', withExamples(INSIDER_READING, sheet.lang)] : []),
     ...(sheet.method === 'rating'
-      ? ['', ...(company ? [COMPANY_READING, COMPANY_NO_MATH] : []), `Then add a section headed "${WEIGHING[sheet.lang]}" that weighs the draft against the case against it; a forecast whose backtests the sheet judges weak never carries the assessment most, neither for the draft nor against it. After it, give the rating, reason and risk lines again, unchanged or changed.`, RATING_LINE]
+      ? ['', ...(company ? [COMPANY_READING, COMPANY_NO_MATH] : []), `Then add a section headed "${WEIGHING[sheet.lang]}" that weighs the draft against the case against it; a forecast whose backtests or settled forecasts the sheet judges weak never carries the assessment most, neither for the draft nor against it. After it, give the rating, reason and risk lines again, unchanged or changed.`, RATING_LINE]
       : [])
   ].join('\n')
   return [

@@ -48,9 +48,12 @@ export function scenarioPlan(d: Daily, asOf: number): ScenarioPlan | Gap {
 }
 
 // The verdict comes from code: models called good backtests weak because nothing had been settled yet.
-function verdict(runs: number, inside: number, skill: number): string {
+// `insideRuns`: the runs behind `inside`; a larger error over enough runs stays weak even when these are too few.
+function verdict(runs: number, inside: number, skill: number, insideRuns = runs): string {
   if (runs < MIN_RUNS) return t('zu wenige für ein Urteil')
-  if (inside < MIN_INSIDE || skill < 0) return t('schwach')
+  if (skill < 0) return t('schwach')
+  if (insideRuns < MIN_RUNS) return t('zu wenige für ein Urteil')
+  if (inside < MIN_INSIDE) return t('schwach')
   return skill >= MIN_SKILL ? t('gut') : t('gemischt')
 }
 
@@ -97,15 +100,18 @@ export function fillScenarios(
 
   if (check) {
     // With stretched bands their own check counts: the factor from the older half of the tests, tried on the newer half.
-    const inside = (factor !== null ? check.calibration?.calibrated : undefined) ?? check.inside80
+    const own = factor !== null ? check.calibration : null
+    const inside = own?.calibrated ?? check.inside80
+    const insideRuns = own ? Math.floor(check.runs / 2) : check.runs
     addFact(s, { label: t('Rückblick-Tests'), value: check.runs, unit: 'count', ...at })
-    addFact(s, { label: t('Anteil echter Schlusskurse im Band bei Rückblick-Tests'), value: inside * 100, unit: 'pct', digits: 0, ...at })
+    const share = own ? t('Anteil echter Schlusskurse im Band in der neueren Hälfte der Rückblick-Tests') : t('Anteil echter Schlusskurse im Band bei Rückblick-Tests')
+    addFact(s, { label: share, value: inside * 100, unit: 'pct', digits: 0, ...at })
     // The label carries the direction: a bare "accuracy 17.4 %" was read as a hit rate. One decimal, so 0.49 % does not read "0 %".
     const larger = check.error > check.naiveError
     const label = larger ? t('Prognosefehler in Rückblick-Tests, größer als bei „Kurs bleibt gleich“ um') : t('Prognosefehler in Rückblick-Tests, kleiner als bei „Kurs bleibt gleich“ um')
     if (check.naiveError > 0) {
       addFact(s, { label, value: Math.abs(1 - check.error / check.naiveError) * 100, unit: 'pct', digits: 1, ...at })
-      s.notes.push(t('Urteil zu den Rückblick-Tests: {verdict}', { verdict: verdict(check.runs, inside, 1 - check.error / check.naiveError) }))
+      s.notes.push(t('Urteil zu den Rückblick-Tests: {verdict}', { verdict: verdict(check.runs, inside, 1 - check.error / check.naiveError, insideRuns) }))
     } else s.gaps.push({ what: t('Prognosefehler gegenüber „Kurs bleibt gleich“'), reason: t('Kurs in den Rückblick-Tests unverändert') })
   } else s.gaps.push({ what: t('Rückblick-Tests'), reason: t('Zu wenig Kursgeschichte für Rückblick-Tests') })
 

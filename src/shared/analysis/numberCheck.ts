@@ -87,8 +87,13 @@ const PERIOD_LIST = new RegExp(
 // Up to 3 words, 10 for a figure with decimals (checked where it is used) – but not past a second statement, whose id it
 // is then ("wuchs um 4,81 % und der Kurs liegt unter dem Schnitt [8]"), nor for a level that is compared with the cited one
 // ("liegt mit 4,10 % über der Rendite der Staatsanleihe [2]").
-const NEW_STATEMENT = /(?<!\p{L})(?:und|oder|aber|doch|während|obwohl|wobei|passt|ist|sind|war|waren|and|or|but|while|although|though|whereas|is|are|was|were)(?!\p{L})|\s[-–—]\s/iu
-const LEVEL_BEFORE = /(?<!\p{L})(?:mit|bei|von|with|at|of)\s+$/iu
+const NEW_STATEMENT = /(?<!\p{L})(?:und|oder|aber|doch|während|obwohl|wobei|passt|ist|sind|war|waren|and|or|but|while|although|though|whereas|is|are|was|were|trotz|despite|(?<!als )bei)(?!\p{L})|\s[-–—]\s/iu
+// Up to the figure, past a filler word and bold or italics ("mit rund **4,10 %**").
+const TO_FIGURE = '\\s+(?:(?:rund|etwa|circa|ca\\.|knapp|gut|fast|about|around|roughly|nearly|almost|approximately)\\s+)?[*_≈~]*\\s*$'
+const LEVEL_BEFORE = new RegExp(`(?<!\\p{L})(?:mit|bei|von|with|at|of)${TO_FIGURE}`, 'iu')
+// "beträgt 4,10 % gegenüber der Rendite … [2]" compares two levels; "stieg um 3 % gegenüber dem Vorjahr [4]" is one statement.
+const IS_BEFORE = new RegExp(`(?<!\\p{L})(?:ist|war|beträgt|betrug|erreicht|erreichte|is|was|reaches|reached)${TO_FIGURE}`, 'iu')
+const COMPARED = /(?<!\p{L})(?:gegenüber|gegen|vergleich|verglichen|versus|vs|against|compared|comparison)(?!\p{L})/iu
 const LATE_TAG = /^([^\d[\]().,;:!?|\n]{1,80}?)(\[\d+(?:\s*[,-]\s*\d+)*\])/
 // One period between a figure and its late id ("fiel um 1,26 % über 5 Handelstage [7]") is skipped, so its digits do not
 // block the id and its words do not count; the id must still fit the figure's value and must not cite the period itself.
@@ -438,7 +443,7 @@ export function checkNumbers(
     const rest = after.slice(unit.length)
     const period = LATE_PERIOD.exec(rest.split('[')[0])
     const lateTag = LATE_TAG.exec(period ? rest.replace(LATE_PERIOD, '') : rest)
-    if (lateTag && wordCount(lateTag[1]) <= (parsed.decimals && !NEW_STATEMENT.test(lateTag[1]) && !LEVEL_BEFORE.test(before) ? 10 : 3)) {
+    if (lateTag && wordCount(lateTag[1]) <= (parsed.decimals && !NEW_STATEMENT.test(lateTag[1]) && !LEVEL_BEFORE.test(before) && !(IS_BEFORE.test(before) && COMPARED.test(lateTag[1])) ? 10 : 3)) {
       const cited = citedBy(lateTag[2])
       // "5 % über 5 Handelstage [2]" with the horizon 5 at [2]: the id cites the period, the figure has none.
       const citesPeriod = !!period && cited.some((f) => f?.value === periodValue(period[1]))
