@@ -632,6 +632,20 @@ test('a box moved on the PC (armed again) beats an entry the phone noted on the 
   assert.equal(a.createdAt, 100)
 })
 
+test('one device moves a line, the other recolours it later and wins: the alarm stays with the line that is there', () => {
+  const at = (price: number, armed: number, color?: string) =>
+    unitsOf(slice({
+      drawings: { 't1:BTCUSDT': [{ id: 'L', type: 'hline', price, ...(color && { color }) }] },
+      alarms: [{ id: 'la', symbol: 'BTCUSDT', op: price > 100 ? 'above' : 'below', price, createdAt: armed, line: { key: 't1:BTCUSDT', drawing: 'L', part: 'main' } }]
+    }))
+  const key = 'drawing:t1:BTCUSDT:L'
+  const [base, moved, coloured] = [at(95, 10), at(130, 20), at(95, 10, '#fff')]
+  for (const [mine, theirs, mineAt, theirsAt] of [[moved, coloured, 1, 2], [coloured, moved, 2, 1]] as const) {
+    const m = mergeUnits(base, mine, theirs, { [key]: mineAt }, { [key]: theirsAt }, 0)
+    assert.deepEqual([m[key], m['alarm:la']], [coloured[key], coloured['alarm:la']])
+  }
+})
+
 test('a line alarm whose drawing is gone after the merge goes too (PC deleted the box, phone noted its entry)', () => {
   const line = { key: 't1:BTCUSDT', drawing: 'bx', part: 'target' }
   const pts = [{ time: 1, price: 100 }, { time: 1, price: 110 }, { time: 1, price: 95 }, { time: 9, price: 100 }]

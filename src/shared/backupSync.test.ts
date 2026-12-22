@@ -258,3 +258,62 @@ test('an import on the PC counts once, also when the first answer after it got l
   sync(pc, phone)
   assert.deepEqual([seen(pc).lines, seen(phone).lines], [[], []])
 })
+
+test('a name the phone changes back to an old value after the import on the PC stays changed back', () => {
+  const pc: Dev = { id: 'pc', kind: 'pc', s: { ...OLD(), names: { BTC: 'x' } } }
+  const phone: Dev = { id: 'phone', kind: 'phone', s: structuredClone(pc.s) }
+  sync(pc, phone)
+  phone.s.names = { BTC: 'n5' }
+  sync(pc, phone, true)
+  importInto(pc, backupOf(pc))
+  stamp(pc, clock + 100)
+  phone.s.names = { BTC: 'x' }
+  sync(pc, phone)
+  assert.deepEqual([pc.s.names, phone.s.names], [{ BTC: 'x' }, { BTC: 'x' }])
+})
+
+// A line at 95 with its alarm, moved to 130 on one device (which arms it again) or only armed again there.
+const line = (price: number, armed: number, color?: string) => ({
+  drawings: { 't1:BTC': [{ id: 'L', type: 'hline' as const, price, ...(color && { color }) }] },
+  alarms: [{ id: 'a', symbol: 'BTC', op: price > 100 ? ('above' as const) : ('below' as const), price, createdAt: armed, line: { key: 't1:BTC', drawing: 'L', part: 'main' } }]
+})
+const lineOf = (d: Dev) => [d.s.drawings['t1:BTC'], d.s.alarms.map((a) => [a.op, a.price, a.createdAt])]
+
+test('after an import the alarm of a moved line goes with the line that won', () => {
+  for (const target of ['phone', 'pc'] as const)
+    for (const older of [false, true]) {
+      const pc: Dev = { id: 'pc', kind: 'pc', s: { ...OLD(), ...line(95, 10) } }
+      const phone: Dev = { id: 'phone', kind: 'phone', s: structuredClone(pc.s) }
+      sync(pc, phone)
+      const file = backupOf(pc)
+      if (older) {
+        Object.assign(pc.s, line(97, 15))
+        sync(pc, phone)
+      }
+      const [here, other] = target === 'pc' ? [pc, phone] : [phone, pc]
+      Object.assign(other.s, line(130, 20))
+      stamp(other, clock + 100)
+      importInto(here, file)
+      sync(pc, phone)
+      const want = [line(95, 10).drawings['t1:BTC'], [['below', 95, 10]]]
+      assert.deepEqual([lineOf(pc), lineOf(phone)], [want, want], `${target}, older file ${older}`)
+    }
+})
+
+test('a line alarm armed again where the line stayed keeps the later arming, also if the other device recoloured the line', () => {
+  for (const imported of [false, true]) {
+    const pc: Dev = { id: 'pc', kind: 'pc', s: { ...OLD(), ...line(95, 10) } }
+    const phone: Dev = { id: 'phone', kind: 'phone', s: structuredClone(pc.s) }
+    sync(pc, phone)
+    const file = backupOf(pc)
+    phone.s.alarms = line(95, 20).alarms
+    if (imported) importInto(pc, file)
+    else {
+      pc.s.drawings = line(95, 10, '#fff').drawings
+      pc.s.alarms = [{ ...line(95, 10).alarms[0], triggeredAt: 12, triggeredPrice: 95 }]
+    }
+    sync(pc, phone)
+    const want = [line(95, 10, imported ? undefined : '#fff').drawings['t1:BTC'], [['below', 95, 20]]]
+    assert.deepEqual([lineOf(pc), lineOf(phone)], [want, want], String(imported))
+  }
+})

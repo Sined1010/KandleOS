@@ -239,7 +239,11 @@ const readStore = (): string | null => {
 }
 ipcMain.handle('backup:export', async (e, opts) => {
   await writeQueue
-  return exportBackup(e.sender, readForBackup(storeFile(), false), opts)
+  const had = existsSync(storeFile())
+  const store = readForBackup(storeFile(), false)
+  // Broken and set aside just now: a backup without content would look like a good one.
+  if (had && store === null) throw new Error(t('Gespeicherte Daten waren beschädigt'))
+  return exportBackup(e.sender, store, opts)
 })
 ipcMain.handle('backup:pick', (e) => pickBackup(e.sender))
 ipcMain.handle('backup:apply', async (e, password) => {

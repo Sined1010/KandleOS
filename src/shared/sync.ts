@@ -5,6 +5,7 @@
 import { checkAlarm, type Alarm } from './alarms.ts'
 import { settlePairs } from './boxAlarm.ts'
 import { checkDrawing } from './drawings.ts'
+import { lineMoved } from './lineAlarm.ts'
 import { isObj, TIMEFRAMES, type Timeframe } from './types.ts'
 import type { ChartTab, Drawing, Folder, Indicators } from '../renderer/src/store/useStore.ts'
 import type { SavedChart } from '../renderer/src/lib/charts.ts'
@@ -135,6 +136,16 @@ export function mergeUnits(base: Units, mine: Units, theirs: Units, stampsMine: 
       if (k.startsWith('alarm:')) v = mergeAlarm(v, m, t)
     }
     if (v !== undefined) out[k] = v
+  }
+  // With the line in different places its alarm goes with the line that won: armed for the other place it would ring at
+  // once or miss the line.
+  for (const k of Object.keys(out)) {
+    if (!k.startsWith('alarm:') || mine[k] === theirs[k] || mine[k] === undefined || theirs[k] === undefined) continue
+    const line = parse<Partial<Alarm> | null>(mine[k], null)?.line
+    if (!isObj(line)) continue
+    const d = `drawing:${line.key}:${line.drawing}`
+    const [a, b, won] = [mine[d], theirs[d], out[d]].map((u) => checkDrawing(parse<unknown>(u, null)))
+    if (a && b && won && lineMoved(a, b)) out[k] = lineMoved(a, won) ? theirs[k] : mine[k]
   }
   return normalize(out, [mine, theirs, base])
 }
@@ -526,9 +537,8 @@ function baseFor(base: Base, req: SyncRequest, mine: Units): { units: Units; kep
   for (const [k, v] of Object.entries(base.sent?.units ?? {})) {
     const changed = req.stamps[k] > base.sent!.at
     if (theirs[k] !== (v ?? undefined) && !changed) continue
-    if (v !== null && base.imported && mine[k] === v) continue
     // Not changed since: the same request again after a lost answer, no second import.
-    if (v === null || (req.imported && changed && theirs[k] === v)) delete units[k]
+    if (v === null || (base.imported && mine[k] === v) || (req.imported && changed && theirs[k] === v)) delete units[k]
     else units[k] = v
   }
   const sent: Record<UnitKey, string | null> = {}
