@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { setLang } from '../i18n.ts'
 import type { NewAnalysis } from '../../main/analysisRun.ts'
-import { costText, durationText, startLine } from './cost.ts'
+import { providerById } from '../agents.ts'
+import { costText, durationText, PRICES, startLine } from './cost.ts'
 
 const run = (createdAt: number, tokens: { in: number; out: number }, model = 'claude-sonnet-5', durationSec = 60): NewAnalysis =>
   ({ method: 'risk', provider: 'anthropic', model, createdAt, tokens, durationSec }) as NewAnalysis
@@ -25,6 +26,8 @@ test('unknown model', () => {
 test('no earlier run', () => {
   setLang('de')
   assert.equal(costText('anthropic', 'claude-sonnet-5', [], 'risk'), 'Kosten nicht bekannt (noch kein Lauf)')
+  // Every Claude model the app offers for the analysis has a price.
+  for (const m of providerById('anthropic').deep) assert.ok(PRICES[`anthropic/${m}`], m)
   const other = [{ ...run(1, { in: 1, out: 1 }), method: 'compare' } as NewAnalysis, run(2, { in: NaN, out: 1 })]
   assert.equal(costText('anthropic', 'claude-sonnet-5', other, 'risk'), 'Kosten nicht bekannt (noch kein Lauf)')
   setLang('en')

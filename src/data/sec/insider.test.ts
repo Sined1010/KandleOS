@@ -16,13 +16,14 @@ const asOf = Date.parse('2026-12-15T21:00:00Z') / 1000
 const ago = (n: number): string => new Date((asOf - n * DAY) * 1000).toISOString().slice(0, 10)
 
 const TICKERS = { 0: { cik_str: 111, ticker: 'AAA', title: 'ALPHA' }, 1: { cik_str: 222, ticker: 'BBB', title: 'BETA' } }
-type F = { filed: string; form?: string; nr?: string; doc?: string; issuer?: number; owner?: number; amends?: string; side?: 'P' | 'S' }
+type F = { filed: string; form?: string; nr?: string; doc?: string; issuer?: number; owner?: number; amends?: string; side?: 'P' | 'S'; /** day of the trade, else the filing day */ day?: string }
 const xml = (f: F): string => `<?xml version="1.0"?><ownershipDocument><documentType>${f.form ?? '4'}</documentType>
   ${f.amends ? `<dateOfOriginalSubmission>${f.amends}</dateOfOriginalSubmission>` : ''}
   <issuer><issuerCik>${f.issuer ?? 111}</issuerCik></issuer>
   <reportingOwner><reportingOwnerId><rptOwnerCik>${f.owner ?? 1}</rptOwnerCik><rptOwnerName>Muster Max</rptOwnerName></reportingOwnerId>
   <reportingOwnerRelationship><isDirector>1</isDirector></reportingOwnerRelationship></reportingOwner><aff10b5One>0</aff10b5One>
   <nonDerivativeTable><nonDerivativeTransaction><transactionCoding><transactionCode>${f.side ?? 'S'}</transactionCode></transactionCoding>
+  <transactionDate><value>${f.day ?? f.filed}</value></transactionDate>
   <transactionAmounts><transactionShares><value>10</value></transactionShares><transactionPricePerShare><value>2</value></transactionPricePerShare></transactionAmounts>
   </nonDerivativeTransaction></nonDerivativeTable></ownershipDocument>`
 
@@ -82,11 +83,21 @@ const people = (r: Awaited<ReturnType<typeof secInsider>>) => {
 test('only filings of the 90 days before the cut-off count', async () => {
   const s = setup([{ filed: ago(0) }, { filed: ago(1), side: 'P' }, { filed: ago(89) }, { filed: ago(90) }, { filed: ago(91) }])
   const r = await s.run()
-  assert.deepEqual(r, { buyers: 1, sellers: 1, planOnly: 0, bought: 20, sold: 20, program: false, planBuys: false, holders: false, foreign: false })
+  assert.deepEqual(r, { buyers: 1, sellers: 1, planOnly: 0, bought: 20, sold: 20, lastBuy: ago(1), lastSell: ago(89), program: false, planBuys: false, holders: false, foreign: false })
   assert.equal(s.loaded(), 2)
   // No name reaches the cache, and no company figures are loaded.
   assert.ok(![...s.store.values()].some((v) => v.body.includes('Muster')))
   assert.ok(!s.asked.some((u) => u.includes('companyfacts')))
+})
+
+test('a trade reported late is never named as the latest one: a later one may stand in a filing before the window', async () => {
+  const s = setup([{ filed: ago(5), side: 'P', day: ago(400) }, { filed: ago(95), side: 'P', day: ago(97) }, { filed: ago(3), day: ago(4) }])
+  const r = await s.run()
+  assert.ok(!isGap(r))
+  assert.deepEqual([r.buyers, r.lastBuy, r.lastSell], [1, null, ago(4)])
+  const edge = await setup([{ filed: ago(5), day: ago(90) }, { filed: ago(5), side: 'P', day: ago(89) }]).run()
+  assert.ok(!isGap(edge))
+  assert.deepEqual([edge.lastBuy, edge.lastSell], [ago(89), null])
 })
 
 test('the days are those of New York, also after midnight UTC', async () => {
@@ -252,7 +263,7 @@ test('a damaged cached filing is loaded again', async () => {
   const key = [...s.store.keys()].find((k) => k.startsWith('f4-'))!
   const good = s.store.get(key)!.body
   const row = JSON.parse(good)
-  for (const body of ['{"rows":[', 'null', '{}', JSON.stringify({ ...row, rows: [{ ...row.rows[0], shares: '10' }] }), JSON.stringify({ ...row, rows: [null] })]) {
+  for (const body of ['{"rows":[', 'null', '{}', JSON.stringify({ ...row, rows: [{ ...row.rows[0], shares: '10' }] }), JSON.stringify({ ...row, rows: [null] }), JSON.stringify({ ...row, rows: [{ ...row.rows[0], day: undefined }] })]) {
     s.store.set(key, { savedAt: asOf * 1000, body })
     const before = s.loaded()
     assert.deepEqual(people(await s.run()), [0, 1], body)

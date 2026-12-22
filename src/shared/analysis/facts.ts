@@ -105,6 +105,16 @@ export function sheetBlock(sheet: FactSheet): string {
   ].join('\n')
 }
 
+/**
+ * The sheet for choosing follow-ups, sent again with every step: each source once above its facts, and no excerpts
+ * (only the filing method's tool refers to them). The report and its counter-review get the full sheet.
+ */
+export function shortBlock(sheet: FactSheet): string {
+  const from = (f: Fact) => `${f.source}, ${f.date}:`
+  const facts = sheet.facts.flatMap((f, i, all) => [...(i && from(all[i - 1]) === from(f) ? [] : [from(f)]), `[${f.id}] ${f.label}: ${f.text}`])
+  return facts.join('\n') + '\n' + sheetBlock({ ...sheet, facts: [], ...(sheet.method !== 'filing' && { reading: undefined }) })
+}
+
 /** Foreign text as one framed line: frame marks defused, control characters gone, cut with a mark when over `max`. */
 export function readingText(text: string, max: number): string {
   // Invisible format characters (U+200B, U+FEFF ...) go first so they cannot hide a frame mark.

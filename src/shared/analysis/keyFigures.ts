@@ -53,7 +53,7 @@ export function fillKeyFigures(s: FactSheet, f: Fundamentals, cap: MarketCap | G
       const eps = x('epsDiluted')?.value
       const ni = x('netIncome')?.value
       if (!cap.approx && cap.factor === 1 && !cap.fx && priceUnit(d.currency).div === 1 && eps && ni && Math.abs((cap.shares * eps) / ni - 1) <= 0.1)
-        limitNote(s, `${pe}: ${t('Börsenwert mit der neuesten Aktienzahl zum Jahresgewinn; kann etwas von Kurs geteilt durch Gewinn je Aktie abweichen, der mit der durchschnittlichen verwässerten Aktienzahl des Jahres rechnet')}`)
+        limitNote(s, `${pe}: ${t('zählt die zuletzt gemeldeten Aktien, der Gewinn je Aktie dagegen den Jahresdurchschnitt (verwässert); Kurs geteilt durch Gewinn je Aktie kann deshalb abweichen')}`)
     } else gap(pe, fig.pe === 'negative' ? t('negativer Gewinn') : t('nicht gemeldet'))
     if (!finance) {
       if (typeof fig.evSales === 'number') put(evSales, fig.evSales, 'ratio', ['revenue', 'longTermDebt', 'shortTermDebt', 'cash', 'securities'], { onCap: true })

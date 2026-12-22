@@ -105,7 +105,7 @@ test('a missing BaFin answer is always named beside the SEC: no answer, a window
     // Only the note names BaFin here (src/data/events/index.ts leaves the source open).
     [{ ...none, notes: [{ part: 'insider', state: 'no-isin', source: 'BaFin' }] }, 0, 'Keine ISIN gefunden']
   ]
-  const sec = { buyers: 0, sellers: 2, planOnly: 1, bought: 0, sold: 1e6, program: false, planBuys: false, holders: false, foreign: false }
+  const sec = { buyers: 0, sellers: 2, planOnly: 1, bought: 0, sold: 1e6, lastBuy: null, lastSell: '2026-03-02', program: false, planBuys: false, holders: false, foreign: false }
   setLang('de')
   try {
     for (const [r, days, reason] of cases) {

@@ -25,7 +25,7 @@ export const PROVIDERS: Provider[] = [
     keyEnv: 'ANTHROPIC_API_KEY',
     keyUrl: 'https://console.anthropic.com/settings/keys',
     quick: ['claude-sonnet-5', 'claude-haiku-4-5'],
-    deep: ['claude-opus-5-5', 'claude-fable-5-1', 'claude-sonnet-5']
+    deep: ['claude-opus-5-5', 'claude-fable-5-1', 'claude-sonnet-5-5', 'claude-sonnet-5']
   },
   {
     id: 'openai',

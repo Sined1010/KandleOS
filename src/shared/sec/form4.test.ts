@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { parseForm4, sumForm4, type Form4, type Form4Row } from './form4.ts'
 
-interface Tx { code?: string; held?: string[]; nature?: string[]; date?: string[]; shares?: string; price?: string; notes?: string[]; derivative?: boolean }
+interface Tx { code?: string; day?: string; held?: string[]; nature?: string[]; date?: string[]; shares?: string; price?: string; notes?: string[]; derivative?: boolean }
 interface Doc { type?: string; orig?: string; issuer?: string; owner?: string; plan?: string; remarks?: string; rel?: string; tx?: Tx[]; footnotes?: Record<string, string> }
 
 const tx = (t: Tx) => {
@@ -10,7 +10,7 @@ const tx = (t: Tx) => {
   const ids = (a?: string[]) => (a ?? []).map((n) => `<footnoteId id="${n}"/>`).join('')
   const notes = ids(t.notes)
   return `<${tag}><transactionCoding><transactionCode>${t.code ?? 'S'}</transactionCode></transactionCoding>
-<transactionDate><value>2026-03-09</value>${ids(t.date)}</transactionDate>
+<transactionDate><value>${t.day ?? '2026-03-09'}</value>${ids(t.date)}</transactionDate>
 <transactionAmounts><transactionShares><value>${t.shares ?? '100'}</value>${notes}</transactionShares>
 <transactionPricePerShare><value>${t.price ?? '10'}</value></transactionPricePerShare></transactionAmounts><postTransactionAmounts><sharesOwnedFollowingTransaction><value>5</value>${ids(t.held)}</sharesOwnedFollowingTransaction></postTransactionAmounts><ownershipNature><directOrIndirectOwnership><value>D</value>${ids(t.nature)}</directOrIndirectOwnership></ownershipNature></${tag}>`
 }
@@ -33,11 +33,11 @@ const parse = (d: Doc = {}, filed = '2026-03-10') => {
 }
 const f4 = (owner: string, rows: Partial<Form4Row>[], extra: Partial<Form4> = {}): Form4 => ({
   filed: '2026-03-10', owner, holder: false, plan: false,
-  rows: rows.map((r) => ({ side: 'sell', shares: 100, price: 10, program: false, ...r })), ...extra,
+  rows: rows.map((r) => ({ side: 'sell', day: '2026-03-09', shares: 100, price: 10, program: false, ...r })), ...extra,
 })
 
 test('a sale under a plan', () => {
-  const want = [{ side: 'sell', shares: 100, price: 10, program: false }]
+  const want = [{ side: 'sell', day: '2026-03-09', shares: 100, price: 10, program: false }]
   for (const plan of ['1', 'true']) {
     const r = parse({ plan })
     assert.deepEqual(r.rows, want)
@@ -139,7 +139,7 @@ test('only a note on the purchase itself makes a programme row', () => {
   const cutOff = doc({ tx: [{ code: 'P', date: ['F1'] }], footnotes }).replace('</postTransactionAmounts>', '')
   const r = parseForm4(cutOff, '1234', '2026-03-10')
   assert.ok(r && r !== 'other')
-  assert.deepEqual(r.rows, [{ side: 'buy', shares: 100, price: 10, program: true }])
+  assert.deepEqual(r.rows, [{ side: 'buy', day: '2026-03-09', shares: 100, price: 10, program: true }])
 })
 
 test('broken text of 5 MB returns fast', () => {
@@ -184,6 +184,18 @@ test('a correction of a sale leaves the people and drops the sum', () => {
   assert.equal(s.sellers, 1)
   assert.equal(s.sold, null)
   assert.equal(s.bought, 1000)
+})
+
+test('the latest trade of each side: by day, not by order; unknown as soon as one filing leaves it open', () => {
+  const last = (l: Form4[]) => { const s = sumForm4(l, false); return [s.lastBuy, s.lastSell] }
+  const day = (d: string | null, side: 'buy' | 'sell' = 'sell') => ({ side, day: d })
+  assert.deepEqual(last([f4('1', [day('2026-03-05'), day('2026-02-01', 'buy')]), f4('2', [day('2026-03-02')])]), ['2026-02-01', '2026-03-05'])
+  assert.deepEqual(last([f4('1', [day('2026-03-05')]), f4('2', [day(null)])]), [null, null])
+  assert.deepEqual(last([f4('1', [day('2026-03-05')]), f4('1', [day('2026-03-04')], { amends: '2026-03-10' })]), [null, null])
+  // a programme purchase is no purchase here either
+  assert.deepEqual(last([f4('1', [{ ...day('2026-03-05', 'buy'), program: true }])]), [null, null])
+  // a day that is missing, broken or after the filing is unknown; the filing itself stays readable
+  assert.deepEqual(parse({ tx: [{ day: '' }, { day: '2026-13-01' }, { day: '2026-03-11' }, { day: '2026-03-10' }] }).rows.map((r) => r.day), [null, null, null, '2026-03-10'])
 })
 
 test('programme purchases are left out and named', () => {

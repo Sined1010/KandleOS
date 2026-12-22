@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { getLang, setLang, t } from '../i18n.ts'
-import { addFact, addIfFits, contextBudget, estimateTokens, fitsContext, newSheet, readingText, sheetBlock, sourceList } from './facts.ts'
+import { addFact, addIfFits, contextBudget, estimateTokens, fitsContext, newSheet, readingText, shortBlock, sheetBlock, sourceList } from './facts.ts'
 
 const base = { source: 'Binance', date: '2026-12-10' }
 
@@ -9,6 +9,24 @@ test('ids count from 1', () => {
   const s = newSheet('technical', ['BTCUSDT'], 0, 'en')
   assert.equal(addFact(s, { label: 'a', value: 1, unit: 'ratio', ...base })?.id, 1)
   assert.equal(addFact(s, { label: 'b', value: 2, unit: 'ratio', ...base })?.id, 2)
+})
+
+// The sheet went along in full with every follow-up step: 43 % of a run's input tokens (20.12.).
+test('the short sheet for the follow-up names each source once and leaves the excerpts out, except for the filing method', () => {
+  const s = newSheet('rating', ['AAPL'], 0, 'en')
+  addFact(s, { label: 'a', value: 1, unit: 'ratio', ...base })
+  addFact(s, { label: 'b', value: 2, unit: 'ratio', ...base })
+  addFact(s, { label: 'c', value: 3, unit: 'ratio', source: 'SEC (10-Q)', date: '2026-11-04' })
+  s.notes.push('a note')
+  s.gaps.push({ what: 'd', reason: 'none' })
+  s.about = { text: 'Makes phones.', source: 'Yahoo Finance', date: '2026-12-10' }
+  s.reading = [{ title: 'Risks', text: 'R1 long text', source: 'SEC', date: '2026-10-31' }]
+  const short = shortBlock(s)
+  assert.ok(short.startsWith('Binance, 2026-12-10:\n[1] a: 1.00\n[2] b: 2.00\nSEC (10-Q), 2026-11-04:\n[3] c: 3.00\n\n- a note'), short)
+  assert.ok(short.includes('d – none') && short.includes('Makes phones.'), short)
+  assert.ok(!short.includes('R1 long text'))
+  assert.ok(shortBlock({ ...s, method: 'filing' }).includes('R1 long text'), 'its tool asks by the risk number in the excerpt')
+  assert.ok(sheetBlock(s).includes('R1 long text'), 'the sheet itself is unchanged')
 })
 
 test('NaN becomes a gap, not a fact', () => {

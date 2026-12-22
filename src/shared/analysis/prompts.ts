@@ -5,7 +5,7 @@
 // Research, Apache-2.0), rewritten and shortened by KandleOS for figures that come from a fact sheet.
 import type { ChatMessage } from '../../main/llm.ts'
 import type { MethodId } from './coverage.ts'
-import { sheetBlock, type FactSheet } from './facts.ts'
+import { sheetBlock, shortBlock, type FactSheet } from './facts.ts'
 import { INSIDER_SOURCE } from './methods.ts'
 import { FOLLOW_UP } from './tools.ts'
 
@@ -41,45 +41,55 @@ const withExamples = (text: string, lang: 'de' | 'en'): string => text.replace('
 
 /** How to read the SEC's insider figures (methods.ts, fillInsider); `{people}` is filled like `{rank}`. */
 export const INSIDER_READING =
-  'Insider figures from the SEC count people, not trades: write them as people, never as a number of sales, with the id right after the noun, for example "{people}". Sales under a fixed plan were decided earlier and say little about the present view; sales are common because managers are paid in shares, so they weigh less than purchases. No purchases is the normal case, not a warning. Never give motives or names.'
+  'Insider figures from the SEC count people, not trades: write them as people, never as a number of sales, with the id right after the noun, for example "{people}". Sales under a fixed plan were decided earlier and say little about the present view; sales are common because managers are paid in shares, so they weigh less than purchases. No purchases is the normal case, not a warning. When the notes give the day of the latest purchase or sale, state it next to the people; when they give none, do not mention the day. Never give motives or names.'
 
 const RATES_READING =
   'When the sheet has the interest-rate situation (yields, their change, inflation, policy rate) and the index\'s market state, describe them as the setting of the value; never forecast rates, never derive a price from them, and never compute spreads or differences between rates yourself – use only the changes the sheet gives.'
+/** Testtag/Astra 20.12.: the rates stood in the report without any tie to the company. The rating only. */
+export const RATES_COMPANY =
+  'When the sheet has both the free cash flow yield and the 10-year yield, say in one sentence which of the two is higher, each with its id right after it; never the distance as a figure, never that the share is cheap or expensive because of it. When it has financial debt, say in words that higher rates weigh more the more debt has to be refinanced.'
 
 // The rating's report (draft and final report, not the counter-review): what a reader needs first and what would change it.
 export const VERDICT_FIRST =
   'Begin with one short paragraph that states the assessment as the expected direction of the price, in everyday words, the main reason for it with the one figure from the sheet that carries it most (with its id), and the strongest point against it; no advice to buy, hold or sell, and no rating word (Buy, Overweight, Hold, Underweight, Sell).'
 export const TRIGGERS =
-  'Add a short section on what would change the assessment: exactly one trigger per direction, each a mark from the sheet with its id together with one observable confirmation (a second value from the sheet with its id, or an event without a figure). Take the nearest mark in that direction from the sheet\'s notes on marks below and above the close, and keep their order whenever you name several marks. When the notes name no mark in a direction, the trigger is an event without a figure. Say whether the price already lies beyond a mark or still has to cross it. Never a threshold of your own, no value per share, no price target.'
+  'Add a short section on what would change the assessment: exactly one trigger per direction, each a mark from the sheet with its id together with one observable confirmation (a second value from the sheet with its id, or an event without a figure). The confirmation is a change still to come after the price has crossed the mark, never a state the sheet already shows (an average that is falling already). Take the nearest mark in that direction from the sheet\'s notes on marks below and above the close, and keep their order whenever you name several marks. When the notes name no mark in a direction, the trigger is an event without a figure. Say whether the price already lies beyond a mark or still has to cross it. Never a threshold of your own, no value per share, no price target.'
 export const KEY_FIGURES =
-  'When the sheet has key figures (P/E, growth, free cash flow, payout, cash and debt), use them to describe the valuation and the business, only where they carry the assessment; compare them only with earlier years and the market reference on the sheet, and compute nothing from them.'
+  'When the sheet has key figures (P/E, growth, free cash flow, payout, cash and debt), use them to describe the valuation and the business, only where they carry the assessment; compare them only with earlier years and the market reference on the sheet (the free cash flow yield also with the 10-year yield), and compute nothing from them.'
 export const CORE_RISKS =
   'When the sheet has the main risks with their core sentences or their concrete sentences, name the most important ones and what they are about as the excerpt states them (courts, laws, authorities, countries, partners); never judge how likely or how large a risk is, add nothing that is not in the excerpt (no outcome, no court, no date of your own), and quote word for word only in quotation marks. An amount or other figure from the excerpt appears only inside such a word-for-word quote.'
 /** Technical terms only with the sheet's own explanation (terms.ts), never with one from the model's knowledge. */
 export const TERMS_RULE =
   'Name a technical term (a score or ratio such as Piotroski, Altman, Beneish, Sharpe, Sortino, Calmar, %B, value at risk) only together with its explanation from the sheet\'s notes, in everyday words, or leave the name out and say only what it shows; never explain a term from your own knowledge.'
-/** Round 2: a long forecast section with little yield; the sheet's own notes say when its record is weak. */
+/** The counter-review gets it too: it called the record weak and the final report took that over. */
+export const RECORD =
+  'Take the verdicts on the backtests and on settled forecasts from the sheet\'s notes, neither better nor worse; no settled forecasts yet and bands that are not calibrated are open points, not a weak track record.'
+/** Round 2: a long forecast section with little yield; the sheet's notes judge its backtests (scenarios.ts). */
 export const SHORT_FORECAST =
-  'When the sheet says the bands are not calibrated or there are no settled forecasts yet, or the share of closes inside the band is below what the model claims, give the price scenarios in two or three sentences at most, with no table of your own, and say that the track record is weak; only with a good track record give them more room.'
+  'When the sheet has price scenarios, give them in two or three sentences at most, with no table of your own; only settled forecasts judged good give them more room. Always say with them, in everyday words, that the forecast rests only on past closing prices and knows no news and no company figures. ' + RECORD
 /** Round 3: naming headlines only when they carry the view left one sentence; reading more into them would be the model's own knowledge. */
 export const NEWS_BRIEF =
   'When the sheet has headlines, name the most relevant ones, a few at most, word for word in quotation marks, and say in one sentence whether together they point in a direction; never say what lies behind them or what they mean for the business.'
 const WEIGH_IN_WORDS =
-  'Add a section headed "{weighing}" that says in words which part (chart, risk, forecast, company figures) carries the assessment most and why, which weakens it most, and what lowers the confidence; no percentage weights, no scenarios of your own, no computation.'
+  'Add a section headed "{weighing}" that says in words which part (chart, risk, forecast, company figures) carries the assessment most and why, which weakens it most, and what lowers the confidence; the part that carries it most also gives the main reason in the opening paragraph, and when the parts cancel each other out, both places say so; a forecast whose backtests the sheet judges weak is never that part; no percentage weights, no scenarios of your own, no computation.'
 /** The weighing rule with its heading in the report's language. */
 export const weighInWords = (lang: 'de' | 'en'): string => WEIGH_IN_WORDS.replace('{weighing}', WEIGHING[lang])
 export const LESS_DETAIL =
   'Name a technical value, risk ratio or score only when it carries the assessment; leave the others out, also from lists; round figures to sensible places.'
 
+/** Qwen, 21.12.: two yields swapped by "respectively", ids collected at the end of the sentence. */
+export const ONE_BY_ONE =
+  'Write each figure next to its own name with its own id right after it: no ids collected at the end of a sentence, no "respectively".'
+
 /** The third step of the rating: the final report from the draft and its counter-review. */
 const REVISE = [
   'Write one final report, not a comparison of the two texts and not a reply to them.',
-  'Correct the errors the counter-review shows with the sheet; work in its justified points, as open points or a lower confidence where it is right; leave unjustified points out.',
+  'Correct the errors the counter-review shows with the sheet; work in its justified points, as open points or a lower confidence where it is right; leave unjustified points out. Check every statement of the counter-review against the sheet, also one without a figure (a trend, a date, a cause): what the sheet does not show stays out.',
   'The reader sees only the final report: never mention the draft, the counter-review or your own working steps, and never say which points were accepted or rejected.',
   'Invent nothing: take every figure from the sheet with its id, never from the draft or the counter-review without finding it on the sheet; never quote the draft or the counter-review in quotation marks.',
   // Length test 21.12.: without this every revision grew by 7–47 %; a fixed word limit was not kept.
   'The final report is no longer than the draft: justified points of the counter-review replace text, they add no sections. To make room, cut technical values, ratios and scores that do not carry the assessment first, then repetition; never cut a justified point of the counter-review or the naming of what is missing.',
-  'When the sheet has price scenarios, the final report always gives the bear and bull values at the end of the forecast horizon, with their ids, even when the draft leaves them out.',
+  'When the sheet has price scenarios, the final report always gives the bear and bull values at the end of the forecast horizon, with their ids, and says that the forecast rests only on past closing prices, even when the draft leaves them out.',
   'Treat each subject in one place only: never repeat a figure, a risk or a gap that is already given elsewhere in the report, except in the opening paragraph, the weighing, the triggers with their confirmation and the last three lines.',
   'Keep naming what is missing, and end with the rating, reason and risk lines as above.'
 ].join('\n')
@@ -117,7 +127,7 @@ const GUIDE: Record<MethodId, string> = {
   scenarios: [
     'Method: price scenarios of one value from the forecast model Chronos-2.',
     'Bear and bull are the edges of a statistical model\'s band, base is its middle: none of them is an event, so never give them causes or stories.',
-    'Always state the track record (backtests and settled forecasts in the archive) with the scenarios; where it is weak or missing, give the scenarios less weight and say so.',
+    'Always state the track record (backtests and settled forecasts in the archive) with the scenarios; where it is weak, give the scenarios less weight and say so. ' + RECORD,
     'The scenarios are no price targets.'
   ].join('\n'),
   rating: [
@@ -135,6 +145,7 @@ const GUIDE: Record<MethodId, string> = {
     CORE_RISKS,
     KEY_FIGURES,
     LESS_DETAIL,
+    ONE_BY_ONE,
     TERMS_RULE,
     TRIGGERS,
     COMPANY_READING,
@@ -144,12 +155,14 @@ const GUIDE: Record<MethodId, string> = {
     PEER_READING,
     INSIDER_READING,
     RATES_READING,
+    RATES_COMPANY,
     RATING_LINE
   ].join('\n'),
   thesis: [
     'Method: counter-review of the draft analysis that follows the fact sheet.',
     'Make the strongest case against the draft. Run a pre-mortem: assume the analysis proved wrong after 20 trading days; why?',
-    'Name what would break its thesis and which gaps (missing data, a weak track record) it covers over. Where it holds up, say so briefly instead of repeating it.'
+    'Name what would break its thesis and which gaps (missing data, a track record the sheet calls weak) it covers over. Where it holds up, say so briefly instead of repeating it.',
+    RECORD
   ].join('\n'),
   balance: [
     'Method: balance-sheet check of one company from its SEC filings: Piotroski F-Score, Altman Z-Score, Beneish M-Score and ratios of debt, liquidity and interest cover.',
@@ -240,7 +253,7 @@ export function counterMessages(sheet: FactSheet, draft: string, company = hasCo
     ...(places ? ['', withExamples(PEER_READING, sheet.lang)] : []),
     ...(hasInsider(sheet) ? ['', withExamples(INSIDER_READING, sheet.lang)] : []),
     ...(sheet.method === 'rating'
-      ? ['', ...(company ? [COMPANY_READING, COMPANY_NO_MATH] : []), `Then add a section headed "${WEIGHING[sheet.lang]}" that weighs the draft against the case against it. After it, give the rating, reason and risk lines again, unchanged or changed.`, RATING_LINE]
+      ? ['', ...(company ? [COMPANY_READING, COMPANY_NO_MATH] : []), `Then add a section headed "${WEIGHING[sheet.lang]}" that weighs the draft against the case against it; a forecast whose backtests the sheet judges weak never carries the assessment most, neither for the draft nor against it. After it, give the rating, reason and risk lines again, unchanged or changed.`, RATING_LINE]
       : [])
   ].join('\n')
   return [
@@ -278,7 +291,7 @@ export function followUpMessages(sheet: FactSheet, asked: string): ChatMessage[]
   return [
     { role: 'system', content: rules },
     // One user turn: strict local chat templates reject two user messages in a row.
-    { role: 'user', content: sheetBlock(sheet) + '\n\nAlready asked:\n' + (asked || '- nothing yet') }
+    { role: 'user', content: shortBlock(sheet) + '\n\nAlready asked:\n' + (asked || '- nothing yet') }
   ]
 }
 

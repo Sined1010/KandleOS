@@ -1,8 +1,7 @@
 // A home-listed symbol (SAP.DE) has no entry in the SEC ticker list: ISIN -> Wikidata -> CIK, valid only when a name matches.
 import type { Gap } from '../../shared/analysis/asof.ts'
 import { t } from '../../shared/i18n.ts'
-import { http } from '../http.ts'
-import { isinValid } from '../isin.ts'
+import { isinValid, wikidataTwice } from '../isin.ts'
 import { COMPANY_MAX_AGE, secFetch, type SecOpts } from './client.ts'
 
 const LEGAL = new Set('se ag nv n v sa s a plc ltd limited inc incorporated corp corporation co company holding holdings group asa ab oyj spa kgaa as kk'.split(' '))
@@ -34,11 +33,7 @@ async function wikidataCandidates(isin: string, o: SecOpts): Promise<Map<string,
   const url = 'https://query.wikidata.org/sparql?format=json&query=' + encodeURIComponent(query(isin))
   // Wikidata refused the SEC's contact address, so it gets the project's own name (as in isin.ts).
   const init = { headers: { 'User-Agent': 'KandleOS (https://github.com/Sined1010/kandleos)', Accept: 'application/sparql-results+json' }, timeoutMs: 15_000 }
-  let res = await http(url, init)
-  if (res.status === 502) {
-    await (o.sleep ?? ((ms) => new Promise<void>((r) => setTimeout(r, ms))))(1500)
-    res = await http(url, init)
-  }
+  const res = await wikidataTwice(url, init, o.sleep)
   if (!res.ok) throw new Error(`Wikidata HTTP ${res.status}`)
   const rows: unknown[] = (await res.json())?.results?.bindings ?? []
   const out = new Map<string, Set<string>>()
@@ -73,8 +68,10 @@ export async function cikForIsin(isin: string, o: SecOpts): Promise<string | Gap
       // a damaged cache file: ask again
     }
   }
+  const names = await wikidataCandidates(isin, o).catch(() => null)
+  if (!names) return gap(t('Wikidata hat nicht geantwortet'))
   try {
-    const cands = [...(await wikidataCandidates(isin, o))].sort(([a], [b]) => a.localeCompare(b)).slice(0, MAX_CANDIDATES)
+    const cands = [...names].sort(([a], [b]) => a.localeCompare(b)).slice(0, MAX_CANDIDATES)
     let found: string | null = null
     // A "no match" made only of SEC 404s may be passing, so it is not kept; no candidate at all or a real name is.
     let named = !cands.length

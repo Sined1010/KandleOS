@@ -1,4 +1,4 @@
-import { http } from './http.ts'
+import { http, pauseLeft, type HttpInit, type HttpRes } from './http.ts'
 
 // Securities numbers for the info panel, from open or officially offered sources only: Alpaca's CUSIP for US
 // stocks (computed into an ISIN), Deutsche Börse's public list of Xetra instruments, and Wikidata (CC0).
@@ -200,13 +200,26 @@ export async function wikidataIsin(ticker: string, suffix: string): Promise<stri
   return pickIsin(await wikidataFound(ticker, suffix), suffix)
 }
 
-async function wikidataFound(ticker: string, suffix: string): Promise<string[]> {
+/** The first pause http() makes after a 429 is 30 s; a longer one is not worth holding an analysis up. */
+const MAX_WAIT = 31_000
+const pause = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
+
+/** For the analysis: asks Wikidata once more after a 502 or a 429. During its pause http() answers 429 itself, so that is waited out. */
+export async function wikidataTwice(url: string, init: HttpInit, sleep: (ms: number) => Promise<void> = pause): Promise<HttpRes> {
+  const res = await http(url, init)
+  const left = pauseLeft(url)
+  if (res.status !== 502 && (res.status !== 429 || left >= MAX_WAIT)) return res
+  await sleep(Math.max(1500, left + 100))
+  return http(url, init)
+}
+
+async function wikidataFound(ticker: string, suffix: string, ask: typeof http = http): Promise<string[]> {
   const ex = EXCHANGES[suffix]
   if (!ex) return []
   const q = `SELECT DISTINCT ?isin WHERE { VALUES ?ex { ${ex.map((e) => 'wd:' + e).join(' ')} }
     ?item p:P414 ?s . ?s pq:P249 ?t ; ps:P414 ?ex . VALUES ?t { ${tickerVariants(ticker, suffix).map((v) => JSON.stringify(v)).join(' ')} } . ?item wdt:P946 ?isin
     FILTER NOT EXISTS { ?s pq:P582 [] } }` // a listing with an end date is over; its ticker may belong to another company now
-  const res = await http('https://query.wikidata.org/sparql?format=json&query=' + encodeURIComponent(q), {
+  const res = await ask('https://query.wikidata.org/sparql?format=json&query=' + encodeURIComponent(q), {
     // Wikidata asks every client to name itself.
     headers: { 'User-Agent': 'KandleOS (https://github.com/Sined1010/kandleos)', Accept: 'application/sparql-results+json' },
     timeoutMs: 10_000
@@ -220,12 +233,12 @@ async function wikidataFound(ticker: string, suffix: string): Promise<string[]> 
  * The ISINs of a home listing for the SEC lookup: .DE/.F from the Xetra list (one ISIN), others from Wikidata
  * (several allowed); `xetra: false` skips the list. Throws when a source fails.
  */
-export async function homeIsins(symbol: string, { xetra = true }: { xetra?: boolean } = {}): Promise<string[]> {
+export async function homeIsins(symbol: string, { xetra = true, sleep }: { xetra?: boolean; sleep?(ms: number): Promise<void> } = {}): Promise<string[]> {
   const [, base, suffix] = /^(.+)\.([A-Z]{1,2})$/.exec(symbol) ?? []
   if (!base) return []
   if (xetra && (suffix === 'DE' || suffix === 'F')) {
     const x = (await xetraIds(base))?.isin
     if (x) return [x]
   }
-  return pickIsins(await wikidataFound(base, suffix), suffix)
+  return pickIsins(await wikidataFound(base, suffix, (url, init) => wikidataTwice(url, init, sleep)), suffix)
 }

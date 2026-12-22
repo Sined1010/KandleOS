@@ -53,7 +53,7 @@ const unique = (l: Entry[]): Entry[] => [...new Map(l.map((e) => [e.accn, e])).v
 
 const positive = (v: unknown): boolean => typeof v === 'number' && Number.isFinite(v) && v > 0
 const isRow = (r: unknown): boolean =>
-  isObj(r) && (r.side === 'buy' || r.side === 'sell') && positive(r.shares) && (r.price === null || positive(r.price)) && typeof r.program === 'boolean'
+  isObj(r) && (r.side === 'buy' || r.side === 'sell') && (r.day === null || isDay(r.day)) && positive(r.shares) && (r.price === null || positive(r.price)) && typeof r.program === 'boolean'
 /** A cached filing is foreign input too: the file may be damaged or edited. */
 const isFiling = (v: unknown, filed: string): v is Form4 | 'other' =>
   v === 'other' ||
@@ -66,7 +66,7 @@ async function loadOne(e: Entry, cik: string, o: SecOpts): Promise<Form4 | 'othe
   if (typeof e.accn !== 'string' || !/^\d{10}-\d{2}-\d{6}$/.test(e.accn) || !/^[\w.-]+\.xml$/.test(doc)) throw new Error('SEC list')
   const nr = e.accn.replace(/-/g, '')
   const get = (maxAge: number): Promise<unknown> =>
-    // The firm is part of the key: one filing stands in the lists of two firms and is 'other' for only one of them. Cached filings never expire, so a change of parseForm4's rules needs a new key prefix.
+    // The firm is part of the key: one filing stands in the lists of two firms and is 'other' for only one of them. Cached filings never expire, so a change of parseForm4's rules needs a new key prefix (a new field that isRow asks for does not: older ones are loaded again).
     secFetch(`f4-${cik}-${nr}`, `https://www.sec.gov/Archives/edgar/data/${Number(cik)}/${nr}/${doc}`, maxAge, o, (xml) => {
       const f = parseForm4(xml as string, cik, e.filed)
       if (f === null) throw new Error('SEC filing')
@@ -123,7 +123,10 @@ export async function secInsider(symbol: string, asOf: number, o: SecOpts, isinO
     const annual = annualFilings(sub).find((r) => knownAt(r.filed, asOf))
     const usd = !!annual?.form.startsWith('10-K')
     // A correction of a filing from before the window is about a deal from before it.
-    return { ...sumForm4(own.filter((f) => !f.amends || f.amends > from), usd), foreign: !!annual && !usd }
+    const sum = sumForm4(own.filter((f) => !f.amends || f.amends > from), usd)
+    // A trade reported late may be older than the window; a later one could then stand in a filing not loaded here.
+    const inWindow = (day: string | null): string | null => (day && day > from ? day : null)
+    return { ...sum, lastBuy: inWindow(sum.lastBuy), lastSell: inWindow(sum.lastSell), foreign: !!annual && !usd }
   } catch {
     return gap(t('Quelle hat nicht geantwortet'))
   }

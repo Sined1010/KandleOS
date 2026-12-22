@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { getLang, setLang, t } from '../i18n.ts'
 import { isGap, type Daily } from './asof.ts'
-import { newSheet, sheetBlock } from './facts.ts'
+import { limitList, newSheet, sheetBlock } from './facts.ts'
 import { fillScenarios, scenarioPlan } from './scenarios.ts'
 
 const START = Date.UTC(2023, 0, 1) / 1000
@@ -106,6 +106,37 @@ test('the error against "unchanged" says smaller or larger in its label and has 
   assert.ok(!/NaN|Infinity/.test(sheetBlock(r.s)))
 }))
 
+// JPM, 21.12.: good backtests were called weak because nothing had been settled yet; the code gives the verdict, not the model.
+test('the verdict on the backtests: good, weak or too few, never from missing settled forecasts', () => inLang('en', () => {
+  const verdict = (share: number, spread: number, bars = 512 + 64 * 11, calibrate = false) => {
+    const d = daily(bars)
+    const plan = scenarioPlan(d, asOfAfter(bars))
+    assert.ok(!isGap(plan))
+    const past = plan.cutoffs.map((c) => Array.from({ length: plan.steps }, (_, i) => Array.from({ length: 21 }, (_, k) => plan.closes[c - 1] + share * (plan.closes[c + i] - plan.closes[c - 1]) + (k - 10) * spread)))
+    const s = newSheet('technical', [d.symbol], asOfAfter(bars), 'en')
+    fillScenarios(s, d, plan, [fake(plan.closes.at(-1)!, plan.steps), ...past], { calibrate, record: null })
+    assert.ok(s.notes.includes('No settled forecasts in the archive yet'))
+    return s.notes.filter((n) => /^Verdict on the backtests/.test(n))
+  }
+  assert.deepEqual(verdict(0.6, 1), ['Verdict on the backtests: good'])
+  assert.deepEqual(verdict(0.6, 0.0001), ['Verdict on the backtests: weak'], 'band too narrow')
+  assert.deepEqual(verdict(0.6, 0.0001, undefined, true), ['Verdict on the backtests: good'], 'the stretched band is the one shown, so it is the one judged')
+  assert.deepEqual(verdict(0.02, 5), ['Verdict on the backtests: mixed'], 'a wide band and hardly better than unchanged')
+  assert.deepEqual(verdict(-0.25, 5), ['Verdict on the backtests: weak'], 'larger error than unchanged')
+  assert.deepEqual(verdict(0.6, 1, 512 + 64 * 9), ['Verdict on the backtests: too few to judge'])
+  const flat: Daily = { ...daily(1300), candles: daily(1300).candles.map((c) => ({ ...c, open: 100, high: 100, low: 100, close: 100 })) }
+  assert.ok(!run(flat, 0).s.notes.some((n) => /^Verdict on the backtests/.test(n)), 'nothing to compare with')
+}))
+
+test('that the forecast rests only on past closes is printed under the report by code', () => {
+  for (const [lang, line] of [['en', 'The forecast (Chronos-2) rests only on past closing prices, not on news or company data'], ['de', 'Die Prognose (Chronos-2) beruht nur auf früheren Schlusskursen, nicht auf Nachrichten oder Firmendaten']] as const)
+    inLang(lang, () => {
+      const { s } = run(daily(600), 0)
+      assert.ok(s.notes.includes(line))
+      assert.ok(limitList(s)?.includes('- ' + line), String(limitList(s)))
+    })
+})
+
 test('backtest series end at the close before their cutoff', () => {
   const plan = scenarioPlan(daily(600), asOfAfter(600))
   assert.ok(!isGap(plan))
@@ -141,6 +172,11 @@ test('an archive record gives its count and band share', () =>
     const by = (label: string) => s.facts.find((x) => x.label === t(label))
     assert.equal(by('Abgerechnete Prognosen im Archiv')?.value, 8)
     assert.equal(by('Anteil echter Schlusskurse im Band (Archiv)')?.value, 75)
+    assert.ok(s.notes.includes('Verdict on the settled forecasts: too few to judge'))
+    const settled = (n: number, in80: number, err: number) => run(daily(600), 0, { ...record, settled: n, independent: n, sum: { ...record.sum, err, naive: 1, shown: bands(in80) } }).s.notes.find((x) => /^Verdict on the settled/.test(x))
+    assert.equal(settled(12, 10, 0.8), 'Verdict on the settled forecasts: good')
+    assert.equal(settled(12, 5, 0.8), 'Verdict on the settled forecasts: weak')
+    assert.equal(settled(12, 10, 1.2), 'Verdict on the settled forecasts: weak')
     assert.ok(!s.notes.some((n) => /No settled forecasts/.test(n)))
   }))
 

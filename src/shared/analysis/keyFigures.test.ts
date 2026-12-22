@@ -123,7 +123,7 @@ test('fillKeyFigures: a substitute or unclear SEC value is named in a note', () 
   // The way of the debt caveat the model left out (round 3b): both notes are printed under the report.
   for (const head of ['Finanzschulden', 'Ausschüttung an Aktionäre']) assert.ok(limitList(s)?.includes('- ' + head), String(limitList(s)))
   // Exact tags need no note but the P/E's way of counting.
-  assert.deepEqual(sheet(firm(TAGS)).notes.filter((n) => !n.startsWith('Kurs-Gewinn-Verhältnis (letztes Geschäftsjahr): Börsenwert mit')), [])
+  assert.deepEqual(sheet(firm(TAGS)).notes.filter((n) => !n.startsWith('Kurs-Gewinn-Verhältnis (letztes Geschäftsjahr): zählt die zuletzt')), [])
 })
 
 test('fillKeyFigures: the P/E names its share count under the report, without digits; no P/E, no line', () => {
@@ -131,7 +131,7 @@ test('fillKeyFigures: the P/E names its share count under the report, without di
   const s = sheet(firm(TAGS))
   value(s, 'Kurs-Gewinn-Verhältnis (letztes Geschäftsjahr)')
   const line = limitList(s)?.split('\n').find((l) => l.startsWith('- Kurs-Gewinn-Verhältnis (letztes Geschäftsjahr): '))
-  assert.ok(line?.includes('neuesten Aktienzahl') && line.includes('Gewinn je Aktie'), String(limitList(s)))
+  assert.ok(line?.includes('zuletzt gemeldeten Aktien') && line.includes('Gewinn je Aktie'), String(limitList(s)))
   assert.doesNotMatch(line!, /\d/)
   const loss = sheet(firm({ ...TAGS, NetIncomeLoss: bn(-1, 15) }))
   assert.equal(gapOf(loss, 'Kurs-Gewinn-Verhältnis')?.reason, 'negativer Gewinn')
@@ -150,13 +150,13 @@ test('fillKeyFigures: the P/E names its share count under the report, without di
     ['price in a hundredth of the currency', sheet(firm(TAGS), cap, false, { ...d, currency: 'GBp' })]
   ] as const) {
     value(s2, 'Kurs-Gewinn-Verhältnis (letztes Geschäftsjahr)')
-    assert.ok(!s2.notes.some((n) => n.includes('neuesten Aktienzahl')), why)
+    assert.ok(!s2.notes.some((n) => n.includes('zuletzt gemeldeten Aktien')), why)
   }
   // the 10 % edge: share count × EPS 5 % off the profit keeps the line, 15 % off drops it, either way
   for (const [shares, line] of [[10.5e9, true], [9.5e9, true], [11.5e9, false], [8.5e9, false]] as const)
-    assert.equal(sheet(firm(TAGS), { ...cap, shares }).notes.some((n) => n.includes('neuesten Aktienzahl')), line, String(shares))
+    assert.equal(sheet(firm(TAGS), { ...cap, shares }).notes.some((n) => n.includes('zuletzt gemeldeten Aktien')), line, String(shares))
   setLang('en')
-  assert.match(String(limitList(sheet(firm(TAGS)))), /^- Price-earnings ratio \(last fiscal year\): market cap with the newest share count/m)
+  assert.match(String(limitList(sheet(firm(TAGS)))), /^- Price-earnings ratio \(last fiscal year\): counts the shares last reported/m)
 })
 
 test('fillKeyFigures: what cannot be computed is a gap, never left out', () => {

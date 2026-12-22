@@ -102,6 +102,29 @@ test('Wikidata 502 is tried once more', async () => {
   assert.equal(await cikForIsin('DE0007164600', o), '0001000184')
 })
 
+// SAP.DE, 20.12.: a 429 took all company data from the report. http() itself answers 429 during its pause, so the retry waits it out.
+test('Wikidata 429 is tried once more after the pause; a second one names Wikidata as the reason', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 })
+  const wait: SecOpts = { ...o, sleep: async (ms) => t.mock.timers.tick(ms) }
+  reset()
+  let n = 0
+  const ok = fake([row('1000184', 'SAP')], { '0001000184': 'SAP SE' })
+  setHttp(async (u, i) => (u.includes('wikidata') && n++ === 0 ? reply(429, {}) : ok(u, i)))
+  assert.equal(await cikForIsin('DE0007164600', wait), '0001000184')
+  reset()
+  let asked = 0
+  setHttp(async () => (asked++, reply(429, {})))
+  const g = await cikForIsin('DE0007164600', wait)
+  assert.ok(isGap(g))
+  assert.equal(g.reason, 'Wikidata hat nicht geantwortet')
+  assert.equal(asked, 2)
+  assert.equal(writes.length, 0)
+  // A longer pause than the first step (it was refused before) is not waited for.
+  const before = Date.now()
+  assert.ok(isGap(await cikForIsin('DE0007164600', wait)))
+  assert.deepEqual([asked, Date.now()], [2, before])
+})
+
 test('at most three candidates are checked', async () => {
   reset()
   const seen: string[] = []

@@ -388,7 +388,7 @@ test('riskSheet: a missing rate answer is one gap, with the note; a missing 3-mo
 // ---- Insider dealings from the SEC (plan 2-4a) ----
 
 const CUT = START + 200 * 86400 // 2025-07-20
-const ins = (over: Partial<SecInsider> = {}): SecInsider => ({ buyers: 1, sellers: 2, planOnly: 1, bought: 250_000, sold: 169_600_000, program: false, planBuys: false, holders: false, foreign: false, ...over })
+const ins = (over: Partial<SecInsider> = {}): SecInsider => ({ buyers: 1, sellers: 2, planOnly: 1, bought: 250_000, sold: 169_600_000, lastBuy: '2025-06-02', lastSell: '2025-07-14', program: false, planBuys: false, holders: false, foreign: false, ...over })
 const dealsOf = (source: InsiderDeal['source'], n: number): InsiderDeal[] => Array.from({ length: n }, (_, i) => ({ source, person: 'P' + i, side: 'sell', date: '2025-07-01', published: '2025-07-01' }))
 const finnhub: Events = { deals: dealsOf('Finnhub', 5), filings: [{ date: '2025-07-10' } as Events['filings'][number]], news: [], gaps: [], missing: [], source: 'Finnhub' }
 const noKey: Events = { ...noEvents, gaps: ['Insider', '8-K', 'Nachrichten'].map((what) => ({ what, reason: 'kein Schlüssel' })), missing: ['insider', 'filings', 'news'] }
@@ -451,8 +451,8 @@ test('failed events with SEC insiders keep two gaps', () => {
 
 test('no sale: no plan fact and no sum; nobody at all is a count of 0', () => {
   const of = (over: Partial<SecInsider>) => insiderSheet(german(() => withInsider(noKey, ins(over))))
-  assert.deepEqual(of({ sellers: 0, planOnly: 0, sold: 0 }).text, [PEOPLE[0], [PEOPLE[1][0], '0'], PEOPLE[3]])
-  const none = of({ buyers: 0, sellers: 0, planOnly: 0, bought: 0, sold: 0 })
+  assert.deepEqual(of({ sellers: 0, planOnly: 0, sold: 0, lastSell: null }).text, [PEOPLE[0], [PEOPLE[1][0], '0'], PEOPLE[3]])
+  const none = of({ buyers: 0, sellers: 0, planOnly: 0, bought: 0, sold: 0, lastBuy: null, lastSell: null })
   assert.deepEqual(none.text, [[PEOPLE[0][0], '0'], [PEOPLE[1][0], '0']])
   assert.deepEqual(none.s.gaps.filter((g) => g.what.startsWith('Insider')), [])
   // A small purchase never reads as a sum of nothing.
@@ -462,13 +462,18 @@ test('no sale: no plan fact and no sum; nobody at all is a count of 0', () => {
 })
 
 test('planOnly null is a gap, not zero; a sum that cannot be had neither', () => {
-  const { s, text } = insiderSheet(german(() => withInsider(noKey, ins({ planOnly: null, bought: null, sold: null }))))
+  const { s, text } = insiderSheet(german(() => withInsider(noKey, ins({ planOnly: null, bought: null, sold: null, lastBuy: null, lastSell: null }))))
   assert.deepEqual(text, PEOPLE.slice(0, 2))
   assert.deepEqual(s.gaps.filter((g) => g.what.startsWith('Insider')), [
     { what: 'Insider laut SEC: Personen, die nur nach festem Verkaufsplan verkauft haben', reason: 'in den Meldungen nicht eindeutig angegeben' },
     { what: 'Insider laut SEC: Kaufsumme (Mio. USD)', reason: 'nicht eindeutig zu berechnen' },
-    { what: 'Insider laut SEC: Verkaufssumme (Mio. USD)', reason: 'nicht eindeutig zu berechnen' }
+    { what: 'Insider laut SEC: Verkaufssumme (Mio. USD)', reason: 'nicht eindeutig zu berechnen' },
+    { what: 'Insider laut SEC: Tag des letzten Kaufs', reason: 'kein eindeutiger Tag in diesem Zeitraum' },
+    { what: 'Insider laut SEC: Tag des letzten Verkaufs', reason: 'kein eindeutiger Tag in diesem Zeitraum' }
   ])
+  assert.ok(!s.notes.some((n) => n.startsWith('Insider laut SEC')))
+  const days = insiderSheet(german(() => withInsider(noKey, ins()))).s.notes.filter((n) => n.startsWith('Insider laut SEC'))
+  assert.deepEqual(days, ['Insider laut SEC: letzter Kauf am 2025-06-02', 'Insider laut SEC: letzter Verkauf am 2025-07-14'])
 })
 
 test('the three notes on insiders come only when they are true', () => {

@@ -181,7 +181,7 @@ test('companyFor: a source that did not answer for one ISIN is not hidden behind
     if (u.includes('wikidata')) return reply(200, { results: { bindings: [] } })
     return sapServer([])(url)
   })
-  assert.deepEqual(await companyFor('SAP.DE', o, async () => ['DE0007164600', 'DE0007236101']), { what: 'Firmendaten', reason: 'Quelle hat nicht geantwortet' })
+  assert.deepEqual(await companyFor('SAP.DE', o, async () => ['DE0007164600', 'DE0007236101']), { what: 'Firmendaten', reason: 'Wikidata hat nicht geantwortet' })
 })
 
 test('companyFor: a home listing mapped through a US ISIN (a depositary-receipt line) is marked', async () => {

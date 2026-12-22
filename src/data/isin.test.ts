@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { isinFromCusip, isinValid, looksLikeWkn, parseXetra, pickAdr, pickIsin, pickIsins, tickerVariants, wknOf, xetraListOf, xetraPath } from './isin.ts'
+import { homeIsins, isinFromCusip, isinValid, looksLikeWkn, parseXetra, pickAdr, pickIsin, pickIsins, tickerVariants, wikidataIsin, wknOf, xetraListOf, xetraPath } from './isin.ts'
+import { fetchHttp, setHttp } from './http.ts'
 
 test('a WKN is six letters or digits with at least one digit', () => {
   for (const q of ['716460', 'A0RPWH']) assert.equal(looksLikeWkn(q), true, q)
@@ -88,6 +89,20 @@ test('pickIsins keeps every home ISIN (at most 3, sorted), pickIsin still refuse
   assert.deepEqual(pickIsins(['GB00B03MM408', 'GB00B03MLX29', 'US7802593050'], 'L'), ['GB00B03MLX29', 'GB00B03MM408'])
   assert.equal(pickIsin(['GB00B03MM408', 'GB00B03MLX29'], 'L'), undefined)
   assert.deepEqual(pickIsins(['US0378331005'], ''), ['US0378331005'])
+})
+
+test('homeIsins asks Wikidata once more after a 429, when the pause of http() is over; the info panel does not wait', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 })
+  t.after(() => setHttp(fetchHttp))
+  let n = 0
+  const reply = (status: number, isins: string[]) => ({ status, ok: status < 300, json: async () => ({ results: { bindings: isins.map((v) => ({ isin: { value: v } })) } }), text: async () => '', setCookies: [] })
+  setHttp(async () => (n++ === 0 ? reply(429, []) : reply(200, ['NL0010273215'])))
+  assert.deepEqual(await homeIsins('ASML.AS', { sleep: async (ms) => t.mock.timers.tick(ms) }), ['NL0010273215'])
+  assert.equal(n, 2)
+  setHttp(async () => (n++, reply(429, [])))
+  n = 0
+  await assert.rejects(wikidataIsin('ASML', 'AS'), /Wikidata HTTP 429/)
+  assert.equal(n, 1)
 })
 
 test('xetraListOf: a page without instruments is an error, never an empty list', () => {

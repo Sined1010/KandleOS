@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { addFact, newSheet } from './facts.ts'
 import { INSIDER_SOURCE } from './methods.ts'
-import { COMPANY_READING, CORE_RISKS, counterMessages, followUpMessages, IMPLIED_MEANING, INSIDER_READING, KEY_FIGURES, LESS_DETAIL, methodGuide, reviseMessages, NEWS_BRIEF, SHORT_FORECAST, TERMS_RULE, TRIGGERS, VERDICT_FIRST, WEIGHING, weighInWords, writeMessages } from './prompts.ts'
+import { COMPANY_READING, CORE_RISKS, counterMessages, followUpMessages, IMPLIED_MEANING, INSIDER_READING, KEY_FIGURES, LESS_DETAIL, methodGuide, ONE_BY_ONE, RATES_COMPANY, RECORD, reviseMessages, NEWS_BRIEF, SHORT_FORECAST, TERMS_RULE, TRIGGERS, VERDICT_FIRST, WEIGHING, weighInWords, writeMessages } from './prompts.ts'
 
 test('each method has its own guide', () => {
   assert.notEqual(methodGuide('technical'), methodGuide('risk'))
@@ -51,6 +51,7 @@ test('counterMessages carries the draft', () => {
   assert.match(counterMessages(newSheet('rating', ['AAPL'], 0, 'en'), 'x')[0].content, /"Weighing"/)
   assert.match(rating, /KANDLEOS-RATING/)
   assert.match(rating, /give the rating, reason and risk lines again/)
+  assert.match(rating, /a forecast whose backtests the sheet judges weak never carries the assessment most/)
   assert.match(rating, /Neither sentence advises to buy, sell or hold/)
   assert.doesNotMatch(rating, /no buy or sell recommendation/)
 })
@@ -252,6 +253,16 @@ test('the rating guide: verdict first, what would change it, key figures, core r
   assert.match(TRIGGERS, /keep their order/)
   assert.match(TRIGGERS, /already lies beyond a mark or still has to cross it/)
   assert.match(LESS_DETAIL, /leave the others out/)
+  // Qwen, 21.12. (CAT): "confirmation is the 50-day average still falling" was true already.
+  assert.match(TRIGGERS, /still to come after the price has crossed the mark/)
+  assert.match(TRIGGERS, /, never a state the sheet already shows/)
+  // Qwen, 21.12. (CAT): two yields swapped by "respectively", ids collected at the end of the sentence.
+  assert.ok(write.includes(ONE_BY_ONE))
+  assert.match(ONE_BY_ONE, /respectively/)
+  // Testtag/Astra 20.12.: rates stood in the report without any tie to the company; only the rating relates them.
+  assert.ok(write.includes(RATES_COMPANY) && !methodGuide('risk').includes(RATES_COMPANY))
+  assert.match(RATES_COMPANY, /never the distance as a figure/)
+  assert.match(RATES_COMPANY, /^When the sheet has both/)
   assert.match(methodGuide('rating'), /against their zones, only where they carry the assessment/)
 })
 
@@ -273,6 +284,10 @@ test('reviseMessages: one system and one user turn with sheet, draft and counter
   assert.match(system, /never cut a justified point of the counter-review or the naming of what is missing/)
   // Claude, 21.12.: the shortened JPM and CAT reports lost the only figures on how far the price may go within the horizon.
   assert.match(system, /always gives the bear and bull values at the end of the forecast horizon/)
+  // User, 21.12.: it must stay clear that the forecast rests on price figures only.
+  assert.match(system, /and says that the forecast rests only on past closing prices, even when the draft leaves them out/)
+  // Qwen, 21.12.: "the sector is soft" (two peers on the sheet) stood in 3 of 3 JPM revisions without this sentence, in 0 of 3 with it.
+  assert.match(system, /Check every statement of the counter-review against the sheet, also one without a figure/)
   // Review 21.12.: the triggers' confirmation, the weighing and the last lines are asked for and may name a figure or risk again.
   assert.match(system, /never repeat .* except in the opening paragraph, the weighing, the triggers with their confirmation and the last three lines/)
   for (const other of [writeMessages(s), counterMessages(s, 'draft')]) assert.doesNotMatch(other[0].content, /no longer than the draft/)
@@ -311,6 +326,17 @@ test('the rating guide: forecast short when its record is weak, the most relevan
   }
   assert.match(SHORT_FORECAST, /two or three sentences/)
   assert.match(SHORT_FORECAST, /no table/)
+  // User, 21.12.: nothing settled yet is no weak record; the sheet's note judges the backtests.
+  for (const g of [SHORT_FORECAST, methodGuide('scenarios'), counterMessages(newSheet('rating', ['X'], 0, 'en'), 'draft')[0].content]) assert.ok(g.includes(RECORD), g)
+  assert.match(RECORD, /verdicts on the backtests and on settled forecasts from the sheet's notes/)
+  // Without a forecast on the sheet the rule must not ask for scenarios.
+  assert.match(SHORT_FORECAST, /^When the sheet has price scenarios,/)
+  assert.match(SHORT_FORECAST, /open points, not a weak track record/)
+  assert.match(SHORT_FORECAST, /rests only on past closing prices/)
+  // CAT and PFE, 21.12.: the opening leaned on the model, the weighing on the chart.
+  assert.match(weighInWords('en'), /the part that carries it most also gives the main reason in the opening paragraph/)
+  // Test run 21.12.: CAT and PFE leaned most on a forecast the sheet judged weak.
+  assert.match(weighInWords('en'), /a forecast whose backtests the sheet judges weak is never that part/)
   assert.match(NEWS_BRIEF, /never/)
   // Runde 3: "only when they carry the view" shrank the news to one sentence; headlines are named again.
   assert.doesNotMatch(NEWS_BRIEF, /only when/)

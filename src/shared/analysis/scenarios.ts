@@ -5,10 +5,16 @@ import { summaryKey, type SummaryRow } from '../archive.ts'
 import { t } from '../i18n.ts'
 import { FORECAST_MIN_BARS, forecastSteps } from '../types.ts'
 import { finishedDaily, type Daily, type Gap } from './asof.ts'
-import { addFact, type FactSheet } from './facts.ts'
+import { addFact, limitNote, type FactSheet } from './facts.ts'
 
 /** Backtests behind the scenarios, as many as the history allows. */
 export const SCENARIO_RUNS = 30
+/** Fewer forecasts give no verdict (the forecast window calls fewer than 10 too few, too). */
+const MIN_RUNS = 10
+/** Good from this share of closes inside the band: the model claims 80 %, but about ten tests scatter widely around that. */
+const MIN_INSIDE = 0.7
+/** Good only with an error at least this much smaller than with "price stays the same". */
+const MIN_SKILL = 0.05
 /** The model reads at most this much history. */
 export const CONTEXT = 2048
 
@@ -39,6 +45,13 @@ export function scenarioPlan(d: Daily, asOf: number): ScenarioPlan | Gap {
     groups: [0, ...cutoffs.map((_, k) => k + 1)],
     key: summaryKey({ symbol: d.symbol, timeframe: '1D', steps: new Array(steps) })
   }
+}
+
+// The verdict comes from code: models called good backtests weak because nothing had been settled yet.
+function verdict(runs: number, inside: number, skill: number): string {
+  if (runs < MIN_RUNS) return t('zu wenige für ein Urteil')
+  if (inside < MIN_INSIDE || skill < 0) return t('schwach')
+  return skill >= MIN_SKILL ? t('gut') : t('gemischt')
 }
 
 export function fillScenarios(
@@ -83,18 +96,25 @@ export function fillScenarios(
   s.notes.push(dir === 'up' ? t('Richtung laut Modell: eher steigend') : dir === 'down' ? t('Richtung laut Modell: eher fallend') : t('Richtung laut Modell: keine klare Richtung'))
 
   if (check) {
+    // With stretched bands their own check counts: the factor from the older half of the tests, tried on the newer half.
+    const inside = (factor !== null ? check.calibration?.calibrated : undefined) ?? check.inside80
     addFact(s, { label: t('Rückblick-Tests'), value: check.runs, unit: 'count', ...at })
-    addFact(s, { label: t('Anteil echter Schlusskurse im Band bei Rückblick-Tests'), value: check.inside80 * 100, unit: 'pct', digits: 0, ...at })
+    addFact(s, { label: t('Anteil echter Schlusskurse im Band bei Rückblick-Tests'), value: inside * 100, unit: 'pct', digits: 0, ...at })
     // The label carries the direction: a bare "accuracy 17.4 %" was read as a hit rate. One decimal, so 0.49 % does not read "0 %".
     const larger = check.error > check.naiveError
     const label = larger ? t('Prognosefehler in Rückblick-Tests, größer als bei „Kurs bleibt gleich“ um') : t('Prognosefehler in Rückblick-Tests, kleiner als bei „Kurs bleibt gleich“ um')
-    if (check.naiveError > 0) addFact(s, { label, value: Math.abs(1 - check.error / check.naiveError) * 100, unit: 'pct', digits: 1, ...at })
-    else s.gaps.push({ what: t('Prognosefehler gegenüber „Kurs bleibt gleich“'), reason: t('Kurs in den Rückblick-Tests unverändert') })
+    if (check.naiveError > 0) {
+      addFact(s, { label, value: Math.abs(1 - check.error / check.naiveError) * 100, unit: 'pct', digits: 1, ...at })
+      s.notes.push(t('Urteil zu den Rückblick-Tests: {verdict}', { verdict: verdict(check.runs, inside, 1 - check.error / check.naiveError) }))
+    } else s.gaps.push({ what: t('Prognosefehler gegenüber „Kurs bleibt gleich“'), reason: t('Kurs in den Rückblick-Tests unverändert') })
   } else s.gaps.push({ what: t('Rückblick-Tests'), reason: t('Zu wenig Kursgeschichte für Rückblick-Tests') })
 
   if (opts.record) {
-    addFact(s, { label: t('Abgerechnete Prognosen im Archiv'), value: opts.record.settled, unit: 'count', ...at })
-    addFact(s, { label: t('Anteil echter Schlusskurse im Band (Archiv)'), value: (opts.record.sum.shown.in80 / opts.record.settled) * 100, unit: 'pct', digits: 0, ...at })
+    const { settled, independent, sum } = opts.record
+    addFact(s, { label: t('Abgerechnete Prognosen im Archiv'), value: settled, unit: 'count', ...at })
+    addFact(s, { label: t('Anteil echter Schlusskurse im Band (Archiv)'), value: (sum.shown.in80 / settled) * 100, unit: 'pct', digits: 0, ...at })
+    s.notes.push(t('Urteil zu den abgerechneten Prognosen: {verdict}', { verdict: verdict(independent, sum.shown.in80 / settled, sum.naive > 0 ? 1 - sum.err / sum.naive : 0) }))
   } else s.notes.push(t('Noch keine abgerechneten Prognosen im Archiv'))
-  s.notes.push(t('Chronos-2 kennt nur frühere Schlusskurse, keine Nachrichten oder Firmendaten'))
+  // Printed under the report by code, too: a reader must know it even when the model leaves it out.
+  limitNote(s, t('Die Prognose (Chronos-2) beruht nur auf früheren Schlusskursen, nicht auf Nachrichten oder Firmendaten'))
 }

@@ -2447,7 +2447,7 @@ test('a tight budget loads no similar firms', async () => {
 
 // ---- Plan 2-4a: insider dealings from the SEC ----
 
-const PEOPLE: SecInsider = { buyers: 0, sellers: 8, planOnly: 7, bought: 0, sold: 169_600_000, program: true, planBuys: true, holders: true, foreign: false }
+const PEOPLE: SecInsider = { buyers: 0, sellers: 8, planOnly: 7, bought: 0, sold: 169_600_000, lastBuy: null, lastSell: '2026-03-02', program: true, planBuys: true, holders: true, foreign: false }
 const insiderFacts = (r: NewAnalysis) => r.sheet.facts.filter((f) => f.source === 'SEC (Insider)')
 const noKeyEvents = async (): Promise<EventsResult> => ({ deals: [], filings: [], news: [], notes: (['insider', 'filings', 'news'] as const).map((part) => ({ part, state: 'no-key' })), fetchedAt: 0 })
 
@@ -2517,11 +2517,11 @@ test('no digit in the new notes and gaps; the counter-review reads the insiders 
         return runAnalysis(msftRating, usDeps({ insider, events: noKeyEvents, chat: a.chat })).then((r) => ({ r, asked: a.asked }))
       }
       const none = (await run(async () => ({ what: t('Insider'), reason: 'off' }))).r
-      const { r, asked } = await run(async () => ({ ...PEOPLE, buyers: 1, planOnly: null, bought: null, sold: null }))
+      const { r, asked } = await run(async () => ({ ...PEOPLE, buyers: 1, planOnly: null, bought: null, sold: null, lastSell: null }))
       const notes = r.sheet.notes.filter((n) => !none.sheet.notes.includes(n))
       const old = new Set(none.sheet.gaps.map((g) => g.what + g.reason))
       const gaps = r.sheet.gaps.filter((g) => !old.has(g.what + g.reason))
-      assert.deepEqual([notes.length, gaps.length], [3, 3], lang)
+      assert.deepEqual([notes.length, gaps.length], [3, 5], lang)
       for (const x of [...notes, ...gaps.flatMap((g) => [g.what, g.reason])]) assert.doesNotMatch(x, /\d/)
       assert.deepEqual(asked.map((m) => m.messages[0].content.includes(INSIDER_READING.replace('{people}', lang === 'de' ? '8 Personen [5] haben verkauft' : '8 people [5] sold'))), [true, true, true])
     }
@@ -2875,12 +2875,54 @@ test('revision: the final report replaces draft and counter-review, which are ke
 test('revision without a rating line: the draft with the counter-review, its rating, and a note', async () => {
   const r = await runAnalysis(rating, deps({ chat: answers(DRAFT, COUNTER, undefined, 'Final report without a line.').chat }))
   assert.match(r.report, /^Draft without figures\.\n\n## (Gegenprüfung|Counter-review)\n\nThe case against\./)
-  assert.match(r.report, /(Überarbeitung fehlgeschlagen|Revision failed)/)
+  assert.match(r.report, /(Überarbeitung fehlgeschlagen: keine gültige Bewertungszeile|Revision failed: no valid rating line)/)
   assert.equal(r.rating?.final, 'Underweight')
   assert.equal(r.draftReport, undefined)
   const thrown = await runAnalysis(rating, deps({ chat: answers(DRAFT, COUNTER).chat }))
   assert.match(thrown.report, /(Überarbeitung fehlgeschlagen|Revision failed): no revision/)
   assert.equal(thrown.rating?.final, 'Underweight')
+})
+
+test("a revision cut off at the length limit gets one second try on a local model, none in the cloud", async () => {
+  const noText = new Error(t('Das Modell hat die Längengrenze erreicht, bevor es Text geschrieben hat'))
+  const run = async (provider: string, tries: (string | Error)[]) => {
+    const a = answers(DRAFT, COUNTER, undefined, FINAL)
+    let n = 0
+    const chat = async (r: ChatRequest): Promise<ChatResult> => {
+      if (!isRevise(r)) return a.chat(r)
+      const x = tries[n++]
+      if (x instanceof Error) throw x
+      return { text: x, stop: x === FINAL ? 'end' : 'length', tokensIn: 1, tokensOut: 2 }
+    }
+    const r = await runAnalysis({ ...rating, provider }, deps({ chat }))
+    return { n, final: r.draftReport !== undefined, report: r.report }
+  }
+  for (const first of [noText, 'Half a report']) {
+    const ok = await run('lmstudio', [first, FINAL])
+    assert.deepEqual([ok.n, ok.final], [2, true])
+    const cloud = await run('anthropic', [first, FINAL])
+    assert.deepEqual([cloud.n, cloud.final], [1, false])
+  }
+  const twice = await run('lmstudio', [noText, noText, FINAL])
+  assert.deepEqual([twice.n, twice.final], [2, false])
+  assert.match(twice.report, /(Überarbeitung fehlgeschlagen|Revision failed)/)
+  // The note names the real cause, also when the second try fails after half a report (CAT, 22.12.).
+  const died = await run('lmstudio', ['Half a report', new Error('socket hang up')])
+  assert.match(died.report, /(Überarbeitung fehlgeschlagen|Revision failed): socket hang up/)
+  const cut = await run('lmstudio', ['Half a report', 'Half a report'])
+  assert.match(cut.report, /(Überarbeitung fehlgeschlagen: Längengrenze des Modells erreicht|Revision failed: the model hit its length limit)/)
+  // Any other error is not repeated: it may already have waited 30 minutes.
+  assert.equal((await run('lmstudio', [new Error('timeout'), FINAL])).n, 1)
+  // Cancelled while the first try was running: no second one.
+  const base = answers(DRAFT, COUNTER, undefined, FINAL)
+  let asked = 0
+  const chat = async (r: ChatRequest): Promise<ChatResult> => {
+    if (!isRevise(r)) return base.chat(r)
+    asked++
+    return { text: 'Half a report', stop: 'length', tokensIn: 1, tokensOut: 2 }
+  }
+  await assert.rejects(runAnalysis({ ...rating, provider: 'lmstudio' }, deps({ chat, cancelled: () => asked > 0 })), { message: t('Analyse abgebrochen') })
+  assert.equal(asked, 1)
 })
 
 test('a failed counter-review asks no revision', async () => {
@@ -2980,6 +3022,10 @@ test('quote check: a quote of the sheet\'s own label or note is no misquote, an 
     assert.equal(check('The report says "the company expects strong growth next year" [1].').misquoted, 1, lang)
     s.notes.push('Direction per the model: no clear direction')
     assert.equal(check('The model itself states "no clear direction."').misquoted, 0, lang)
+    // Claude, 21.12. (JPM): the reason of a gap, quoted word for word, was marked as a wrong quote.
+    s.gaps.push({ what: 'Balance-sheet check', reason: 'not meaningful for financial firms' })
+    assert.equal(check('It is missing as "not meaningful for financial firms".').misquoted, 0, lang)
+    assert.equal(check('Open is "Balance-sheet check – not meaningful for financial firms".').misquoted, 0, lang)
     delete s.reading
     assert.deepEqual(ownTexts(s), [])
   }

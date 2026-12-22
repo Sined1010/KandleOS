@@ -595,14 +595,20 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
       else {
         step('revise')
         try {
-          a3 = await ask(messages)
+          // A local model may think until its limit and leave no or half a report (Qwen, 21.12.): one second try, it costs only time there.
+          a3 = await ask(messages).catch((e) => {
+            if (local && e instanceof Error && e.message === t('Das Modell hat die Längengrenze erreicht, bevor es Text geschrieben hat')) return null
+            throw e
+          })
+          if (local && !deps.cancelled() && (!a3 || (a3.stop === 'length' && !readRating(a3.text).line))) a3 = await ask(messages)
         } catch (e) {
           reviseNote = t('Überarbeitung fehlgeschlagen: {reason}', { reason: (e instanceof Error && e.message) || t('unbekannt') })
         }
       }
     }
     const r3raw = a3 && readRating(a3.text)
-    if (a3 && !r3raw?.line) reviseNote = t('Überarbeitung fehlgeschlagen: {reason}', { reason: t('keine gültige Bewertungszeile') })
+    // A second try that failed has already named its cause.
+    if (a3 && !r3raw?.line) reviseNote ??= t('Überarbeitung fehlgeschlagen: {reason}', { reason: a3.stop === 'length' ? t('Längengrenze des Modells erreicht') : t('keine gültige Bewertungszeile') })
     const r3 = r3raw?.line ? r3raw : null
 
     step('check')
@@ -1063,8 +1069,8 @@ const markNote = (u: number, m: number, q: number): string[] => [
 ]
 /** The sheet's foreign text a quote must stand in: the description and the report excerpts. */
 const foreignTexts = (sheet: FactSheet): string[] => [...(sheet.about ? [sheet.about.text] : []), ...(sheet.reading ?? []).map((r) => r.text)]
-/** The sheet's own wording a report may quote (labels, notes): only beside foreign text, which switches the quote check on. */
-export const ownTexts = (sheet: FactSheet): string[] => (foreignTexts(sheet).length ? [...sheet.facts.map((f) => f.label), ...sheet.notes] : [])
+/** The sheet's own wording a report may quote (labels, notes, reasons of gaps): only beside foreign text, which switches the quote check on. */
+export const ownTexts = (sheet: FactSheet): string[] => (foreignTexts(sheet).length ? [...sheet.facts.map((f) => f.label), ...sheet.notes, ...sheet.gaps.flatMap((g) => [g.reason, `${g.what} – ${g.reason}`])] : [])
 /** The description and the list of compared firms (`table`) stand after the checked texts: their figures are not the model's. */
 const compose = (texts: string[], notes: string[], sheet: FactSheet, table: string | null = null): string => {
   const quote = aboutQuote(sheet)

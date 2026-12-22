@@ -361,8 +361,39 @@ test('a late id does not cover a wrong value, another figure, a new clause or a 
   const between = checkNumbers('Er liegt 2,77 % unter 351,17 USD [3].', late, 'de')
   assert.deepEqual([between.untagged, between.mismatched], [1, 1])
   assert.equal(checkNumbers('Er liegt 2,77 %, wie das Blatt zeigt [3].', late, 'de').untagged, 1)
-  assert.equal(checkNumbers('Er liegt 2,77 % und damit klar und deutlich darunter [3].', late, 'de').untagged, 1)
+  assert.equal(checkNumbers('Er liegt 3 % und damit klar und deutlich darunter [3].', late, 'de').untagged, 1)
+  assert.equal(checkNumbers('Er liegt 2,77 % und damit nach allem was wir bisher so gesehen haben klar darunter [3].', late, 'de').untagged, 1)
   assert.equal(checkNumbers('Er liegt 2,77 % darunter [99].', late, 'de').untagged, 1)
+})
+
+// 21.12.: most remaining [?] were right figures with their id 4 to 10 words on. Decimals that fit are hardly chance; whole figures keep 3 words.
+test('a figure with decimals takes a fitting id up to 10 words on in the same clause', () => {
+  const sheet = [fact(65, 0.6), fact(9, -4.81), { ...fact(12, -17.18), needsDirection: true }]
+  const n = (s: string, lang: 'de' | 'en') => { const r = checkNumbers(s, sheet, lang); return [r.untagged, r.mismatched] }
+  for (const [text, lang] of [
+    ['Das sind 0,60 % mehr als beim letzten Schlusskurs an der Börse [65].', 'de'],
+    ['That is 0.60 % away from the last close of the share [65].', 'en'],
+    ['Der Kurs liegt 4,81 % unter dem Durchschnitt der letzten Monate [9].', 'de'],
+    ['The price is 4.81 % below its slowly falling long-run average [9].', 'en']
+  ] as const) assert.deepEqual(n(text, lang), [0, 0], text)
+  // A wrong value, another figure or a clause end in between, an unknown id.
+  for (const [text, lang] of [
+    ['Das sind 0,70 % mehr gegenüber dem letzten Schlusskurs an der Börse [65].', 'de'],
+    ['That is 0.70 % away from the last close of the share [65].', 'en'],
+    ['Das sind 0,60 %, so steht es im Blatt zum Schlusskurs [65].', 'de'],
+    ['That is 0.60 % away. The last close of the share [65] is known.', 'en'],
+    ['That is 0.60 % away from the last close of the share [99].', 'en']
+  ] as const) assert.equal(n(text, lang)[0], 1, text)
+  // Review 21.12.: the id belongs to a second statement or to the value the figure is compared with.
+  for (const [text, lang] of [
+    ['Die Rendite des freien Cashflows liegt mit 4,81 % über der Rendite der zehnjährigen Staatsanleihe [9].', 'de'],
+    ['The free cash flow yield of 4.81 % is higher than the 10-year yield [9].', 'en'],
+    ['Der Umsatz wuchs um 4,81 % und der Kurs liegt unter dem Schnitt [9].', 'de'],
+    ['Revenue grew 4.81 % while the price stays below its average [9].', 'en'],
+    ['The share gained 17.18 % although volatility was lower than before [12].', 'en']
+  ] as const) assert.ok(n(text, lang)[0] + n(text, lang)[1] >= 1, text)
+  // A falling return still needs its direction, also with a far id.
+  assert.deepEqual(n('The share returned 17.18 % over the whole of the last year [12].', 'en'), [0, 1])
 })
 
 test('a period between the figure and its late id does not block it (SMA direction over 5 trading days)', () => {
@@ -384,7 +415,7 @@ test('a period between the figure and its late id does not block it (SMA directi
   for (const [text, lang] of [
     ['Der SMA 50 fiel um −3 % über 5 Handelstage [7].', 'de'],
     ['Der SMA 50 fiel um −1,26 % auf 40 USD über 5 Handelstage [7].', 'de'],
-    ['Der SMA 50 fiel um −1,26 % und damit klar und deutlich über 5 Handelstage [7].', 'de'],
+    ['Der SMA 50 fiel um −1,26 % und damit nach allem was wir bisher so gesehen haben klar über 5 Handelstage [7].', 'de'],
     ['The SMA 50 fell −1.26 % over 5 trading days [99].', 'en'],
     ['The SMA 50 fell −1.26 %, as the sheet shows over 5 trading days [7].', 'en'],
     // Several periods in a row do not stretch the gap.

@@ -11,6 +11,7 @@ export const PRICES: Record<string, { in: number; out: number; asOf: string; sou
     [
       ['anthropic/claude-opus-5-5', 4, 20],
       ['anthropic/claude-fable-5-1', 10, 50],
+      ['anthropic/claude-sonnet-5-5', 2, 10],
       ['anthropic/claude-sonnet-5', 2, 10]
     ] as const
   ).map(([key, i, o]) => [key, { in: i, out: o, asOf: '2026-11-03', source: 'Anthropic API price list (claude-api skill)' }])

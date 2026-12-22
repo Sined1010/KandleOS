@@ -1,4 +1,4 @@
-export interface Form4Row { side: 'buy' | 'sell'; shares: number; price: number | null; /** employee plan or dividend reinvestment */ program: boolean }
+export interface Form4Row { side: 'buy' | 'sell'; /** day of the trade; null when unreadable or after the filing */ day: string | null; shares: number; price: number | null; /** employee plan or dividend reinvestment */ program: boolean }
 /** One filing, reduced: no names. `owner`: CIK of the first reporting owner (joint filers count as one). */
 export interface Form4 { filed: string; owner: string; /** a holder above 10 % who is neither director nor officer */ holder: boolean; /** null: the filing has no such field (older forms), or its text contradicts the field */ plan: boolean | null; /** 4/A only: filing day of the original */ amends?: string; rows: Form4Row[] }
 
@@ -109,7 +109,8 @@ export function parseForm4(xml: string, cik: string, filed: string): Form4 | 'ot
       i = trade.indexOf('<footnoteId', gt)
     }
     if (code === 'S' && cited) saleNamesPlan = true
-    rows.push({ side: code === 'P' ? 'buy' : 'sell', shares, price: price !== null && price > 0 ? price : null, program: code === 'P' && cited })
+    const day = text(t.body, 'transactionDate')
+    rows.push({ side: code === 'P' ? 'buy' : 'sell', day: isDay(day) && day <= filed ? day : null, shares, price: price !== null && price > 0 ? price : null, program: code === 'P' && cited })
   }
   const box = flag(text(xml, 'aff10b5One'))
   // some filers leave the box at 0 although the filing's own text names the plan
@@ -123,6 +124,8 @@ export interface SecInsider {
   planOnly: number | null
   /** USD; null when it cannot be summed (no 10-K filer, a price is missing, a correction has rows of that side). */
   bought: number | null; sold: number | null
+  /** Day of the latest trade; null without one or when a filing of that side leaves it open (no readable day, a correction). */
+  lastBuy: string | null; lastSell: string | null
   /** Left-out programme purchases; purchases under a plan; large holders among the people. */
   program: boolean; planBuys: boolean; holders: boolean
   /** The newest annual report known at the cut-off is not a 10-K. */
@@ -133,6 +136,7 @@ export function sumForm4(list: Form4[], usd: boolean): Omit<SecInsider, 'foreign
   const people = { buy: new Set<string>(), sell: new Set<string>() }
   const sums = { buy: 0, sell: 0 }
   const blocked = { buy: !usd, sell: !usd }
+  const days: Record<Form4Row['side'], (string | null)[]> = { buy: [], sell: [] }
   let program = false, planBuys = false, holders = false
   const plans = new Map<string, Set<boolean | null>>()
   for (const f of list) {
@@ -140,6 +144,7 @@ export function sumForm4(list: Form4[], usd: boolean): Omit<SecInsider, 'foreign
     if (f.rows.some((r) => r.program && r.side === 'buy')) program = true
     for (const r of kept) {
       people[r.side].add(f.owner)
+      days[r.side].push(f.amends ? null : r.day)
       if (f.amends || r.price === null) blocked[r.side] = true
       else sums[r.side] += r.shares * r.price
     }
@@ -153,9 +158,11 @@ export function sumForm4(list: Form4[], usd: boolean): Omit<SecInsider, 'foreign
     if (p.has(null)) { planOnly = null; break }
     planOnly++
   }
+  const last = (l: (string | null)[]): string | null => (l.includes(null) ? null : (l.sort().at(-1) ?? null))
   return {
     buyers: people.buy.size, sellers: people.sell.size, planOnly,
     bought: blocked.buy ? null : sums.buy, sold: blocked.sell ? null : sums.sell,
+    lastBuy: last(days.buy), lastSell: last(days.sell),
     program, planBuys, holders,
   }
 }
