@@ -443,18 +443,24 @@ function PinnedTiles(p: { shown: boolean; onOpen(symbol: string): void; onMenu(s
   )
 }
 
-/** Name (+ alarm bell) and, below, market dot with ticker, or pre-/after-market price and change for US stocks. */
+/**
+ * Name (+ alarm bell) and, below, market dot with ticker, or pre-/after-market price and change for US stocks.
+ * `big` (list rows): larger, and the ticker stays beside the pre-/after-market price; short of room, it gives way first.
+ */
 function Names({ symbol, big }: { symbol: string; big?: boolean }) {
   const q = useQuotes((s) => s.quotes[symbol])
   const name = useStore((s) => s.names[symbol])
   const ext = q?.ext
   const dot = <MarketDot symbol={symbol} timeZone={q?.timezone} />
   const second = ext ? (
-    <span className="flex min-w-0 items-center gap-1 tabular-nums" title={extTitle(ext)}>
+    <span className={`flex min-w-0 items-center tabular-nums ${big ? 'gap-1.5' : 'gap-1'}`} title={extTitle(ext)}>
       {dot}
-      <ExtIcon phase={ext.phase} size={11} />
-      <span className="text-slate-200">{formatPrice(ext.price)}</span>
-      <span className={ext.changePct >= 0 ? 'text-up' : 'text-down-soft'}>{formatChange(ext.changePct)}</span>
+      {big && name && <span className="truncate">{symbol}</span>}
+      <span className="flex shrink-0 items-center gap-1">
+        <ExtIcon phase={ext.phase} size={big ? 15 : 11} />
+        <span className="text-slate-200">{formatPrice(ext.price)}</span>
+        <span className={ext.changePct >= 0 ? 'text-up' : 'text-down-soft'}>{formatChange(ext.changePct)}</span>
+      </span>
     </span>
   ) : (
     name && (
@@ -466,12 +472,12 @@ function Names({ symbol, big }: { symbol: string; big?: boolean }) {
   )
   return (
     <div className="min-w-0 flex-1">
-      <p className={`flex min-w-0 items-center gap-1.5 font-semibold text-white ${big ? 'text-[14.5px]' : 'text-sm'}`}>
+      <p className={`flex min-w-0 items-center gap-1.5 font-semibold text-white ${big ? 'text-base' : 'text-sm'}`}>
         {!name && !ext && dot}
         <span className="truncate">{name ?? symbol}</span>
-        <AlarmMark symbol={symbol} />
+        <AlarmMark symbol={symbol} size={big ? 14 : 11} />
       </p>
-      {second && <div className="text-[11px] text-muted">{second}</div>}
+      {second && <div className={`text-muted ${big ? 'text-[13px]' : 'text-[11px]'}`}>{second}</div>}
     </div>
   )
 }
@@ -493,12 +499,14 @@ function Row(p: {
     <div
       data-row={p.symbol}
       data-folder={p.folder}
-      className={`flex min-h-[50px] items-stretch border-b border-line/50 pl-3 active:bg-line/40 ${p.ordering ? '' : 'pr-3'} ${p.marked ? 'border-t-2 border-t-accent' : ''}`}
+      className={`flex min-h-[62px] items-stretch border-b border-line/50 pl-3 active:bg-line/40 ${p.ordering ? '' : 'pr-3'} ${p.marked ? 'border-t-2 border-t-accent' : ''}`}
     >
       <div {...press} className="flex min-w-0 flex-1 items-center gap-2.5 py-1.5">
         <Names symbol={p.symbol} big />
-        <span className="shrink-0 text-right text-[14.5px] font-semibold tabular-nums text-white">{q ? formatPrice(q.price) : '—'}</span>
-        <ChangePill change={q?.changePct} className="w-16 shrink-0 py-1 text-xs" />
+        <div className="flex shrink-0 flex-col items-end">
+          <span className="text-base font-semibold tabular-nums text-white">{q ? formatPrice(q.price) : '—'}</span>
+          <ChangePill change={q?.changePct} className="px-1.5 py-px text-[13px]" />
+        </div>
       </div>
       {/* Grips only while reordering: the row has more room the rest of the time. */}
       {p.ordering && (
