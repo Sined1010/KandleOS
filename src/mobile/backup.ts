@@ -1,0 +1,48 @@
+// Settings → Back up data on the phone: the same file as the PC's (shared/backup.ts), without the API keys. No Capacitor
+// here; api.ts hands in the store and the file dialogs (backupFiles.ts).
+import type { Api } from '../preload'
+import { backupName, importedStore, parseBackup, phoneBackup, summaryOf, type Backup } from '../shared/backup.ts'
+import { t } from '../shared/i18n.ts'
+
+export interface PhoneBackupDeps {
+  /** The store as text; null when it could not be read. */
+  store(): string | null
+  /** Writes the store; nothing is saved over it until the reload (storeFile.ts createStoreSaver). */
+  replace(build: (own: string | null) => string): Promise<void>
+  /** False when the user cancelled. */
+  saveAs(name: string, text: string): Promise<boolean>
+  /** Text of the file the user picked; null when cancelled. */
+  pickText(): Promise<string | null>
+  reload(): void
+  version: string
+  now(): Date
+}
+
+export function createPhoneBackup(d: PhoneBackupDeps): Api['backup'] {
+  let picked: Backup | null = null
+  return {
+    export: async () => {
+      const store = d.store()
+      if (store === null) throw new Error(t('Gespeicherte Daten gesperrt'))
+      const now = d.now()
+      const name = backupName(now.toISOString())
+      return (await d.saveAs(name, phoneBackup(store, d.version, now))) ? { path: name, keys: [] } : null
+    },
+    pick: async () => {
+      picked = null
+      const text = await d.pickText()
+      if (text === null) return null
+      const b = parseBackup(text)
+      if (!b.store) throw new Error(t('Keine gültige KandleOS-Sicherung'))
+      picked = b
+      return summaryOf(b)
+    },
+    apply: async () => {
+      const b = picked
+      if (!b) throw new Error(t('Keine Sicherung ausgewählt'))
+      await d.replace((own) => importedStore(b, own, 'phone')!)
+      picked = null
+      d.reload()
+    }
+  }
+}

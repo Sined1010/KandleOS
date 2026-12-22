@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readOrMissing, readStore, writeAtomic, type Files } from './storeFile.ts'
+import { createStoreSaver, readOrMissing, readStore, writeAtomic, type Files } from './storeFile.ts'
 import { createCandleCache } from './candleCache.ts'
 
 /** Files in memory; `crashAfterWrite` makes the next rename fail as if the app was killed right then. */
@@ -142,4 +142,31 @@ test('a store from a newer version stays where it is (the app says to update and
   const newer = JSON.stringify({ state: { folders: 5 }, version: 99 })
   f.disk.set('store.json', newer)
   assert.equal(await readStore(f, 7), newer)
+})
+
+const text = (v: number) => JSON.stringify({ state: { v }, version: 8 })
+
+test('after an import the old page writes nothing over it', async () => {
+  const f = memFiles()
+  const s = createStoreSaver(f, null)
+  const saved = s.save(text(1))
+  let own: string | null = null
+  const imported = s.replace((o) => ((own = o), text(2)))
+  assert.equal(await s.save(text(3)), false)
+  assert.equal(await saved, true)
+  await imported
+  assert.equal(await s.save(text(4)), false)
+  assert.equal(own, text(1))
+  assert.equal(await readStore(f), text(2))
+})
+
+test('a failed import keeps the old store and lets the page save again', async () => {
+  const f = memFiles()
+  const s = createStoreSaver(f, null)
+  await s.save(text(1))
+  f.crashNextRename()
+  await assert.rejects(s.replace(() => text(2)), /killed/)
+  assert.equal(await readStore(f), text(1))
+  assert.equal(await s.save(text(3)), true)
+  assert.equal(await readStore(f), text(3))
 })
