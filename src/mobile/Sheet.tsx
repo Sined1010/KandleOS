@@ -17,6 +17,8 @@ export default function Sheet({ pos, onPos, head, bar, panel, className = '', ch
   const start = useRef({ y: 0, h: 0, t: 0 })
   const pending = useRef(0) // px the finger must move before the sheet follows (0: following or idle)
   const pendingDown = useRef(false)
+  // The sheet follows the finger. Not read from `drag`: a quick flick can end before its first move is drawn, and would be lost.
+  const following = useRef(false)
   const [atTop, setAtTop] = useState(true) // list scrolled to its start
   const roll = useRef({ t: 0, y: 0, fastAt: -1000 }) // the list's last scroll event (ms, position), and the last one of a fast roll
   useEffect(() => {
@@ -65,37 +67,41 @@ export default function Sheet({ pos, onPos, head, bar, panel, className = '', ch
     start.current = { y: e.clientY, h: heights[pos], t: e.timeStamp }
     pending.current = wait
     pendingDown.current = downOnly
+    following.current = !wait
     if (wait) return
     e.currentTarget.setPointerCapture(e.pointerId)
     setDrag(heights[pos])
   }
+  const heightAt = (y: number) => Math.min(full, Math.max(heights.low, start.current.h + start.current.y - y))
   const follow = {
     onPointerMove: (e: PointerEvent<HTMLElement>) => {
       const s = start.current
       const moved = e.clientY - s.y
       if (pending.current && (pendingDown.current ? moved : Math.abs(moved)) >= pending.current) {
         pending.current = 0
+        following.current = true
         e.currentTarget.setPointerCapture(e.pointerId)
         setDrag(s.h)
         return
       }
-      if (drag === null) return
-      setDrag(Math.min(full, Math.max(heights.low, s.h + s.y - e.clientY)))
+      if (following.current) setDrag(heightAt(e.clientY))
     },
     onPointerUp: (e: PointerEvent<HTMLElement>) => {
       pending.current = 0
-      // The move that starts a pull may not be drawn yet: without the reset it would hold the sheet after the finger left.
-      if (drag === null) return setDrag(null)
+      // A second finger may have ended the pull: glide back instead of staying halfway.
+      if (!following.current) return setDrag(null)
+      following.current = false
       const s = start.current
       // Average speed of the whole drag (px/ms, up positive).
       const v = e.timeStamp > s.t ? (s.y - e.clientY) / (e.timeStamp - s.t) : 0
       // A tap on the head toggles between low and half (a bar's pull never is one: pulled back, it stays).
       if (!bar && !panel && Math.abs(s.y - e.clientY) < 6) settle(pos === 'low' ? 'half' : 'low')
-      else settle(snapTo(drag, v, vh, content))
+      else settle(snapTo(heightAt(e.clientY), v, vh, content))
       setDrag(null)
     },
     onPointerCancel: () => {
       pending.current = 0
+      following.current = false
       setDrag(null)
     }
   }

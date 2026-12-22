@@ -181,7 +181,8 @@ export default function WatchSheet({ pos, onPos, extraItems }: { pos: SheetPos; 
         pos={pos}
         onPos={onPos}
         head={
-          <div className="relative px-3 pb-1" onFocus={() => pos === 'low' && onPos('full')}>
+          // Only the search field: a tap on "Watchlist" focuses that too, just after it has folded the sheet.
+          <div className="relative px-3 pb-1" onFocus={(e) => pos === 'low' && e.target instanceof HTMLInputElement && onPos('full')}>
             <Search size={18} className="pointer-events-none absolute left-6 top-3 z-10 text-muted" aria-hidden />
             <SymbolSearch
               compact
