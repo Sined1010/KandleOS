@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { BAR, barMode, cleanLast, GROUPS, groupOf, hintDetail, nearAny, PHONE_BAR, remember, shownTool } from './toolGroups.ts'
+import { BAR, barMode, cleanLast, GROUPS, groupOf, hintDetail, nearAny, PHONE_BAR, remember, shownTool, TOOL_SECTIONS } from './toolGroups.ts'
 import { CLICKS } from '../../../shared/drawings.ts'
 import type { Tool } from '../store/useStore.ts'
 
@@ -72,4 +72,9 @@ test('the phone bar: 7 buttons that reach every tool but the cursor exactly once
   assert.equal(PHONE_BAR.length, 7)
   const listed = PHONE_BAR.flatMap((s) => ('tool' in s ? [s.tool] : GROUPS.find((g) => g.id === s.group)!.tools))
   assert.deepEqual([...listed].sort(), ALL.filter((id) => id !== 'cursor').sort())
+})
+
+test('the phone panel lists every tool but the cursor once, the single ones last', () => {
+  assert.deepEqual(TOOL_SECTIONS.flatMap((s) => s.tools).sort(), ALL.filter((id) => id !== 'cursor').sort())
+  assert.deepEqual(TOOL_SECTIONS.at(-1)!.tools, ['rect', 'avwap', 'text'])
 })

@@ -936,6 +936,8 @@ export const EN: Record<string, string> = {
   Text: 'Text',
   '1 Klick': '1 click',
   '{n} Klicks': '{n} clicks',
+  Weitere: 'More',
+  'Alle Werkzeuge': 'All tools',
   '1 Punkt': '1 point',
   '{n} Punkte': '{n} points',
   Horizontal: 'Horizontal',

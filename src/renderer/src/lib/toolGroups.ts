@@ -38,6 +38,12 @@ export const BAR: (Slot | '|')[] = [
 /** The phone's buttons (mobile/DrawTools): the same slots without the cursor (tapping the chosen button again is the cursor). */
 export const PHONE_BAR = BAR.filter((s): s is Slot => s !== '|' && !('tool' in s && s.tool === 'cursor'))
 
+/** The phone's panel with all tools: the groups, then the tools that have a button of their own. */
+export const TOOL_SECTIONS: { label: string; tools: Tool[] }[] = [
+  ...GROUPS,
+  { label: msg('Weitere'), tools: PHONE_BAR.flatMap((s) => ('tool' in s ? [s.tool] : [])) }
+]
+
 export const groupOf = (tool: Tool): GroupId | undefined => GROUPS.find((g) => g.tools.includes(tool))?.id
 
 /** The tool a group's button picks: its last used one, else its first (also for a tool from another version). */

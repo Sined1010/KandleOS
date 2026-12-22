@@ -74,7 +74,7 @@ textarea {
 }
 /* Drawing in full screen: the tools show at the bottom and the chart ends above them, as outside full screen. */
 .mobile-full.mobile-drawing .draw-tools {
-  display: block !important;
+  display: flex !important;
 }
 /* The full-screen buttons (FullscreenBar, 36 px high) sit at the top right; the legend starts below them. */
 .mobile-full .chart-legend {
