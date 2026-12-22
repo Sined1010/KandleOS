@@ -3,7 +3,10 @@
 import { alarmClock, alarmQuote, isArmed, type Alarm } from '../../../shared/alarms'
 import { t } from '../../../shared/i18n'
 import { barLag, planAlarm } from '../../../mobile/alarmPlan'
+// Computed for KandleOS, no third-party sound: 261.63 Hz, 0.16 s later 392 Hz, each with fading 2nd to 4th overtones.
+import alarmTone from '../assets/alarm.wav'
 import { createAlarmWatch, type AlarmNote } from '../lib/alarmCore'
+import { createAlarmSound } from '../lib/alarmSound'
 import { formatPrice } from '../lib/format'
 import { knotsFor, lineLabel } from '../lib/lineAlarms'
 import { fetchCandles } from './marketData'
@@ -28,11 +31,17 @@ export function alarmBody(a: Alarm, price?: string, note?: AlarmNote): string {
   return t('bei {price}', { price: p })
 }
 
+/** The alarm sound once. No audio device or a failed load: the notification alone has to do. */
+export function playAlarmTone(): void {
+  new Audio(alarmTone).play().catch(() => {})
+}
+
 const CATCH_UP_MS = 5 * 60 * 1000
 
 /** Live prices against the armed alarms, and a catch-up over the last bars at start and every 5 minutes. */
 export function startPcAlarmWatch(): () => void {
   let alpacaKeys = false
+  const ring = createAlarmSound(playAlarmTone, () => performance.now())
   const plan = (a: Alarm) => {
     const s = useStore.getState()
     return planAlarm(a, { stockSource: s.stockSource, yahooExtra: s.yahooExtra, alpacaKeys })
@@ -46,7 +55,11 @@ export function startPcAlarmWatch(): () => void {
       return 'skip' in p ? 0 : barLag(p.source)
     },
     loadBars: (symbol, from) => fetchCandles(symbol, '5m', useStore.getState().finnhubKey, false, undefined, from, true),
-    notify: async (a, note) => window.api.notify(alarmTitle(a), alarmBody(a, undefined, note)),
+    // Always without the system's sound (as far as main/tray.ts can): KandleOS rings itself, and off means silent.
+    notify: async (a, note) => {
+      window.api.notify(alarmTitle(a), alarmBody(a, undefined, note), true)
+      if (useStore.getState().alarmSound) ring()
+    },
     collect: async () => {},
     knotsFor: (a, now) => knotsFor(a, useStore.getState().drawings, now)
   })

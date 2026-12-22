@@ -105,8 +105,8 @@ const api = {
   modelReady: (): Promise<boolean> => ipcRenderer.invoke('forecast:model-ready'),
   /** Model download progress in percent; returns an unsubscribe function. */
   onForecastProgress: (cb: (pct: number) => void): (() => void) => listen('forecast:progress', cb),
-  /** System notification (price alarms, phone access hints). */
-  notify: (title: string, body: string): void => ipcRenderer.send('app:notify', title, body),
+  /** System notification (price alarms, phone access hints); `silent` = without the system's sound (Windows, see main/tray.ts). */
+  notify: (title: string, body: string, silent?: boolean): void => ipcRenderer.send('app:notify', title, body, silent),
   /** Comprehensive analysis with TradingAgents: setup, keys (stored encrypted, only their presence comes back), runs. */
   agents: {
     status: (): Promise<AgentsStatus> => ipcRenderer.invoke('agents:status'),

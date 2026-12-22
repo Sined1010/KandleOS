@@ -7,7 +7,7 @@ export const PERSISTED = [
   'extendedHours', 'aiMode', 'forecastView', 'forecastRun', 'disclaimerAccepted', 'tabHintSeen', 'eventFilters', 'flowBars', 'flowSupply',
   'eventsOn', 'eventsSeen', 'alarmsSeen', 'replayHoldAi', 'replayHoldPatterns', 'names', 'symbol', 'timeframe', 'tabs',
   'activeTab', 'folders', 'pinned', 'watchlistView', 'watchlistSort', 'indicators', 'drawings', 'charts', 'alarms',
-  'instantAlarms', 'magnet', 'toolbarWide', 'toolbarAuto', 'toolLast', 'posCompact', 'posAccount', 'posCurrency', 'posRiskPct',
+  'instantAlarms', 'alarmSound', 'magnet', 'toolbarWide', 'toolbarAuto', 'toolLast', 'posCompact', 'posAccount', 'posCurrency', 'posRiskPct',
   'posFee', 'posSpread', 'posFractional', 'fxRates', 'fxManual', 'sync', 'phoneAi'
 ] as const
 

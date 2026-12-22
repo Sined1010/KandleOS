@@ -8,6 +8,7 @@ import PhoneAccess from './PhoneAccess'
 import LanguageSwitch from './LanguageSwitch'
 import StockSourcePicker, { useSourceForm } from './StockSourcePicker'
 import { RELEASES_URL } from './UpdateBadge'
+import { playAlarmTone } from '../services/alarmWatch'
 import { IS_MOBILE, PAGE } from '../lib/platform'
 import { backdropClose } from '../lib/backdrop'
 
@@ -28,6 +29,27 @@ function InstantAlarms() {
         {t('Kurs-Alarme alle 15 Sekunden statt etwa alle 15 Minuten prüfen. Kostet mehr Akku; Android zeigt dafür einen Dauer-Hinweis.')}
       </span>
     </label>
+  )
+}
+
+/** PC: the sound of price alarms, applies at once. */
+function AlarmSound() {
+  const on = useStore((s) => s.alarmSound)
+  return (
+    <div className="mt-3 flex items-center justify-between gap-2 text-xs text-muted">
+      <label className="flex cursor-pointer items-center gap-2">
+        <input
+          type="checkbox"
+          checked={on}
+          onChange={(e) => useStore.setState({ alarmSound: e.target.checked })}
+          className="accent-accent"
+        />
+        {t('Ton bei Kurs-Alarmen')}
+      </label>
+      <button type="button" onClick={playAlarmTone} className="text-accent hover:underline">
+        {t('Probe hören')}
+      </button>
+    </div>
   )
 }
 
@@ -134,6 +156,7 @@ export default function SettingsModal({ onClose, linkSection, keysFromPc = false
               <> · {t('Du hast die neueste Version.')}</>
             ))}
         </p>
+        <AlarmSound />
         </>)}
 
         {IS_MOBILE && <InstantAlarms />}

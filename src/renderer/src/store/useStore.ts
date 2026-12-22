@@ -303,6 +303,8 @@ interface State extends PositionPrefs {
   sync: SyncState
   /** Phone: check alarms every 15 s with a permanent notification instead of every 15 min. */
   instantAlarms: boolean
+  /** PC: a price alarm rings (services/alarmWatch.ts); off = its notification is silent too. Per device. */
+  alarmSound: boolean
   /** Drawing magnet (lib/magnet.ts): points near a bar's open/high/low/close snap onto it. Per device. */
   magnet: boolean
   /** PC drawing bar shows tool names (lib/toolGroups.ts). Per device. */
@@ -833,6 +835,7 @@ export const useStore = create<State>()(
       alarms: [],
       sync: emptySync(),
       instantAlarms: false,
+      alarmSound: true,
       magnet: true,
       toolbarWide: false,
       toolbarAuto: false,

@@ -1161,6 +1161,8 @@ export const EN: Record<string, string> = {
   '{n} Wert': '{n} symbol',
   KI: 'AI',
   'Sofort-Alarme': 'Instant alarms',
+  'Ton bei Kurs-Alarmen': 'Sound for price alarms',
+  'Probe hören': 'Play sample',
   'Kurs-Alarme alle 15 Sekunden statt etwa alle 15 Minuten prüfen. Kostet mehr Akku; Android zeigt dafür einen Dauer-Hinweis.': 'Check price alarms every 15 seconds instead of about every 15 minutes. Uses more battery; Android shows a permanent notification for it.',
   'Gespeicherter Stand, keine neuen Kurse: {error}': 'Stored data, no new prices: {error}',
   'Die Sicherung wäre größer als 50 MB (zu viele gespeicherte Analysen).': 'The backup would be larger than 50 MB (too many saved analyses).',

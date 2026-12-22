@@ -26,9 +26,13 @@ export function showWindow(): void {
   w.focus()
 }
 
-export function notify(title: unknown, body: unknown): void {
+/**
+ * `silent`: without the system's own sound (price alarms ring themselves, services/alarmWatch.ts). Windows only:
+ * on Linux Electron 44 does not pass it on, there the desktop decides.
+ */
+export function notify(title: unknown, body: unknown, silent?: unknown): void {
   if (typeof title === 'string' && Notification.isSupported())
-    new Notification({ title: title.slice(0, 120), body: typeof body === 'string' ? body.slice(0, 300) : '', icon }).show()
+    new Notification({ title: title.slice(0, 120), body: typeof body === 'string' ? body.slice(0, 300) : '', icon, silent: silent === true }).show()
 }
 
 /** Asks first while an analysis runs, since quitting stops it. */

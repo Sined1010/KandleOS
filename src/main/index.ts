@@ -182,7 +182,7 @@ ipcMain.handle('link:set-autostart', async (_e, on) => {
   await setAutostart(on)
   return linkStatus()
 })
-ipcMain.on('app:notify', (_e, title, body) => notify(title, body))
+ipcMain.on('app:notify', (_e, title, body, silent) => notify(title, body, silent))
 // Alpaca keys only go in; the window learns whether they are set.
 ipcMain.handle('alpaca:has-keys', () => alpacaHasKeys())
 ipcMain.handle('alpaca:set-keys', (_e, id, secret) => setAlpacaKeys(id, secret))
