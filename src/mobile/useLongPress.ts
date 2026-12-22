@@ -4,7 +4,7 @@ import { createPress, swallowClick } from './pressLogic'
 
 /**
  * Tap and long press (500 ms, with a short vibration) on one element; moving the finger more than 10 px
- * (scrolling) cancels both. The tap comes with the click (see pressLogic). Spread the result onto the element.
+ * (scrolling) cancels both. The tap comes on lifting the finger (see pressLogic). Spread the result onto the element.
  */
 export function useLongPress(onLong: () => void, onTap?: () => void) {
   // The latest callbacks; the press itself lives as long as the element.

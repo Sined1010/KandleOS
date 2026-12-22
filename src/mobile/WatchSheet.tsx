@@ -54,6 +54,7 @@ export default function WatchSheet({ pos, onPos, extraItems }: { pos: SheetPos; 
   const [ask, setAsk] = useState<Ask | null>(null)
   const [drag, setDrag] = useState<{ symbol: string; from: string; drop: Drop | null } | null>(null)
   const listRef = useRef<HTMLDivElement>(null)
+  const headRef = useRef<HTMLDivElement>(null)
   useSymbolNames()
   const sort = useStore((st) => st.watchlistSort)
   const storedView = useStore((st) => st.watchlistView)
@@ -67,7 +68,10 @@ export default function WatchSheet({ pos, onPos, extraItems }: { pos: SheetPos; 
   useBack('ordering', ordering && pos !== 'low', () => setOrdering(false))
   useBack('watch-folder', !!openFolder && pos !== 'low', () => setOpenId(null))
   useEffect(() => {
-    if (pos === 'low') setOrdering(false)
+    if (pos !== 'low') return
+    setOrdering(false)
+    // Pulled down with the search field still focused, the next tap on it would bring no new focus and not open the sheet.
+    headRef.current!.querySelector('input')!.blur()
   }, [pos])
   // A deleted folder cannot stay open.
   useEffect(() => {
@@ -182,7 +186,7 @@ export default function WatchSheet({ pos, onPos, extraItems }: { pos: SheetPos; 
         onPos={onPos}
         head={
           // Only the search field: a tap on "Watchlist" focuses that too, just after it has folded the sheet.
-          <div className="relative px-3 pb-1" onFocus={(e) => pos === 'low' && e.target instanceof HTMLInputElement && onPos('full')}>
+          <div ref={headRef} className="relative px-3 pb-1" onFocus={(e) => pos === 'low' && e.target instanceof HTMLInputElement && onPos('full')}>
             <Search size={18} className="pointer-events-none absolute left-6 top-3 z-10 text-muted" aria-hidden />
             <SymbolSearch
               compact

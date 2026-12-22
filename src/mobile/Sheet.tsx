@@ -14,7 +14,7 @@ import { useBack } from './useBack'
 export default function Sheet({ pos, onPos, head, bar, panel, className = '', children }: { pos: SheetPos; onPos(p: SheetPos): void; head: ReactNode; bar?: number; panel?: boolean; className?: string; children: ReactNode }) {
   const [vh, setVh] = useState(window.innerHeight)
   const [drag, setDrag] = useState<number | null>(null) // visible height while dragging
-  const start = useRef({ y: 0, h: 0, t: 0 })
+  const start = useRef({ y: 0, h: 0, t: 0, tap: false }) // tap: on the head, and the finger has stayed within 10 px
   const pending = useRef(0) // px the finger must move before the sheet follows (0: following or idle)
   const pendingDown = useRef(false)
   // The sheet follows the finger. Not read from `drag`: a quick flick can end before its first move is drawn, and would be lost.
@@ -64,7 +64,7 @@ export default function Sheet({ pos, onPos, head, bar, panel, className = '', ch
   /** Finger down on the sheet; with `wait` px the sheet only follows once the finger has moved that far
    *  (`downOnly`: and only downwards; the list scrolls the other way). */
   const down = (e: PointerEvent<HTMLElement>, wait: number, downOnly = false) => {
-    start.current = { y: e.clientY, h: heights[pos], t: e.timeStamp }
+    start.current = { y: e.clientY, h: heights[pos], t: e.timeStamp, tap: !wait }
     pending.current = wait
     pendingDown.current = downOnly
     following.current = !wait
@@ -77,6 +77,7 @@ export default function Sheet({ pos, onPos, head, bar, panel, className = '', ch
     onPointerMove: (e: PointerEvent<HTMLElement>) => {
       const s = start.current
       const moved = e.clientY - s.y
+      if (Math.abs(moved) > 10) s.tap = false
       if (pending.current && (pendingDown.current ? moved : Math.abs(moved)) >= pending.current) {
         pending.current = 0
         following.current = true
@@ -94,8 +95,8 @@ export default function Sheet({ pos, onPos, head, bar, panel, className = '', ch
       const s = start.current
       // Average speed of the whole drag (px/ms, up positive).
       const v = e.timeStamp > s.t ? (s.y - e.clientY) / (e.timeStamp - s.t) : 0
-      // A tap on the head toggles between low and half (a bar's pull never is one: pulled back, it stays).
-      if (!bar && !panel && Math.abs(s.y - e.clientY) < 6) settle(pos === 'low' ? 'half' : 'low')
+      // A tap on the head toggles between low and half; a pull never is one: pulled back, the sheet stays.
+      if (!bar && !panel && s.tap && Math.abs(s.y - e.clientY) < 6) settle(pos === 'low' ? 'half' : 'low')
       else settle(snapTo(heightAt(e.clientY), v, vh, content))
       setDrag(null)
     },
