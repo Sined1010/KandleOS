@@ -40,13 +40,15 @@ const turns = (m: ChatMessage[]): ChatMessage[] => m.filter((x) => x.role !== 's
 export function chatHttp(req: ChatRequest, key: string | null): { url: string; init: HttpInit } {
   // Cloud: Google closes an unstreamed answer after 10 minutes.
   const timeoutMs = LOCAL(req.provider) ? 1_800_000 : 600_000
+  // A redirect would take the key along to wherever it points.
+  const redirect = 'manual' as const
   const json = { 'content-type': 'application/json' }
   if (req.provider === 'anthropic') {
     // API version 2026-10-21 refuses temperature, top_p and top_k: none are sent.
     const body = { model: req.model, max_tokens: req.maxTokens, system: systemText(req.messages), messages: turns(req.messages) }
     return {
       url: 'https://api.anthropic.com/v1/messages',
-      init: { method: 'POST', timeoutMs, body: JSON.stringify(body), headers: { ...json, 'x-api-key': key ?? '', 'anthropic-version': '2026-10-21' } }
+      init: { method: 'POST', timeoutMs, redirect, body: JSON.stringify(body), headers: { ...json, 'x-api-key': key ?? '', 'anthropic-version': '2026-10-21' } }
     }
   }
   if (req.provider === 'google') {
@@ -57,7 +59,7 @@ export function chatHttp(req: ChatRequest, key: string | null): { url: string; i
     }
     return {
       url: `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(req.model)}:generateContent`,
-      init: { method: 'POST', timeoutMs, body: JSON.stringify(body), headers: { ...json, 'x-goog-api-key': key ?? '' } }
+      init: { method: 'POST', timeoutMs, redirect, body: JSON.stringify(body), headers: { ...json, 'x-goog-api-key': key ?? '' } }
     }
   }
   const url = LOCAL(req.provider)
@@ -70,6 +72,7 @@ export function chatHttp(req: ChatRequest, key: string | null): { url: string; i
     init: {
       method: 'POST',
       timeoutMs,
+      ...(!LOCAL(req.provider) && { redirect }),
       body: JSON.stringify({ model: req.model, messages: req.messages, ...limit, ...(req.effort && { reasoning_effort: req.effort }) }),
       headers: LOCAL(req.provider) ? json : { ...json, Authorization: `Bearer ${key ?? ''}` }
     }
@@ -131,7 +134,9 @@ async function send(provider: ProviderId, url: string, init: HttpInit, key: stri
   const body = await res.json().catch(() => null)
   if (!res.ok) {
     const b = obj(body)
-    const message = String(b.error?.message ?? b.error ?? b.message ?? '').slice(0, 300)
+    const message = res.status >= 300 && res.status < 400
+      ? t('Die Anfrage wurde umgeleitet. KandleOS folgt dem nicht, damit dein API-Key nicht woanders landet.')
+      : String(b.error?.message ?? b.error ?? b.message ?? '').slice(0, 300)
     throw new Error(hide(`${LABEL[provider]} HTTP ${res.status}${message ? ': ' + message : ''}`))
   }
   return body

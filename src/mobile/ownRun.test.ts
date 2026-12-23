@@ -12,7 +12,8 @@ import { setStockSource } from '../data/stocks.ts'
 import { t } from '../shared/i18n.ts'
 import type { BookEntry } from '../shared/analysis/book.ts'
 import type { PcSide } from './ownBook.ts'
-import { openStock, ownBook, ownCoverage, ownDeps, ownGiveUp, ownList, ownListFolder, ownPeers, ownSettle, runOwn, type OwnOpts } from './ownRun.ts'
+import { ownRunning } from './ownGate.ts'
+import { openStock, ownBook, ownCoverage, ownDeps, ownGiveUp, ownList, ownListFolder, ownPeers, ownSettle, MODEL_LIMIT_MS, runOwn, type OwnOpts } from './ownRun.ts'
 
 ;(globalThis as { __APP_VERSION__?: string }).__APP_VERSION__ = '0.0.0-test'
 
@@ -177,6 +178,64 @@ test('a rating on the phone is listed and its entry is in the own live book', as
   assert.equal(await ownGiveUp(o.store, 'live', a.id, base + 400 * 86400), true)
   assert.equal((await ownBook(o, 'live')).dropped.length, 2)
   assert.equal(await ownGiveUp(o.store, 'live', '../x'), false)
+})
+
+/** Lets everything run that waits for no timer, until `n` requests were sent. */
+const sentCalls = async (n: number) => {
+  for (let i = 0; i < 1000 && calls.length < n; i++) await new Promise((r) => setImmediate(r))
+  assert.equal(calls.length, n)
+}
+
+test('a model answer that never ends frees the phone after 10 minutes; its late answer changes nothing', async (ctx) => {
+  ctx.mock.timers.enable({ apis: ['setTimeout'] })
+  const rating: RunRequest = { ...req, method: 'rating', followUp: false }
+  const first = opts()
+  let late!: (r: HttpRes) => void
+  answers = [() => new Promise((r) => (late = r))]
+  const run1 = assert.rejects(runOwn(rating, first.o, deps()), (e: Error) => /Keine Antwort vom Server|No answer from the server/.test(e.message) && !/test-key/.test(e.message))
+  await sentCalls(1)
+  ctx.mock.timers.tick(MODEL_LIMIT_MS - 1)
+  await new Promise((r) => setImmediate(r))
+  assert.equal(ownRunning(), true)
+  ctx.mock.timers.tick(1)
+  await run1
+  assert.equal(ownRunning(), false)
+  assert.deepEqual(first.screen, [true, false])
+  assert.equal(calls.length, 1, 'no second paid try')
+
+  // A new run is under way when the old answer comes, a refusal at that: it must not pause the provider for the new one.
+  const second = opts()
+  let draft!: (r: HttpRes) => void
+  answers = [() => new Promise((r) => (draft = r)), ok(COUNTER, 30, 40), ok(FINAL, 5, 6)]
+  const run2 = runOwn(rating, second.o, deps())
+  await sentCalls(2)
+  late({ ...fail, status: 429 })
+  await new Promise((r) => setImmediate(r))
+  assert.equal(ownRunning(), true)
+  draft(ok(DRAFT, 10, 20))
+  const a = await run2
+  assert.equal(calls.length, 4)
+  assert.equal(a.rating?.final, 'Underweight')
+  assert.deepEqual(second.o.used, { in: 45, out: 66 })
+  assert.deepEqual(first.o.used, { in: 0, out: 0 })
+  assert.deepEqual(await ownList(first.o.store, 'ETHUSDT'), [])
+  assert.equal(await first.o.store.book('live').ownText(), '')
+})
+
+test('a follow-up step that never ends stops after the same limit; it is not asked again and the report is written', async (ctx) => {
+  ctx.mock.timers.enable({ apis: ['setTimeout'] })
+  const { o } = opts()
+  let late!: (r: HttpRes) => void
+  answers = [() => new Promise((r) => (late = r)), ok('Der Kurs ist da.', 3, 4)]
+  const run = runOwn(req, o, deps())
+  await sentCalls(1)
+  ctx.mock.timers.tick(MODEL_LIMIT_MS)
+  const a = await run
+  assert.equal(calls.length, 2)
+  assert.match(a.report, /(Nachholen abgebrochen|Follow-up stopped): .*(Keine Antwort vom Server|No answer from the server)/)
+  late(ok('DONE', 100, 200))
+  await new Promise((r) => setImmediate(r))
+  assert.deepEqual(o.used, { in: 3, out: 4 })
 })
 
 test('a quarterly review runs on the phone with its own deps: one model call, no rate, no market cap', async () => {

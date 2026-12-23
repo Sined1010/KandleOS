@@ -21,8 +21,9 @@ export async function chooseRoute(pcOnline: boolean, pcOffers: () => Promise<boo
   return (await own().then((r) => r === true, () => false)) ? 'own' : 'none'
 }
 
-/** The way a run takes: always the one shown, so a run shown as "on your PC" never becomes a paid run here. */
-export function runPath(route: Route, pcOff: boolean, pcOld = false): 'pc' | 'own' | Error {
+/** The way a run takes: always the one `shown` at the click, so a run shown as "on your PC" never becomes a paid run here. */
+export function runPath(route: Route, pcOff: boolean, pcOld: boolean, shown: Route): 'pc' | 'own' | Error {
+  if (route !== 'none' && shown !== route) return new Error(t('Inzwischen würde die Analyse woanders rechnen. Bitte prüfen und noch einmal starten.'))
   if (route === 'own') return 'own'
   if (route === 'pc' && !pcOff) return 'pc'
   if (pcOld && !pcOff) return new Error(t(PC_OLD))

@@ -50,7 +50,7 @@ function missOf(addr: string, e: Error): Miss {
 const TIMEOUT_MS = 4000
 // Connect and read time out on their own, but the read timer restarts with every byte: a host at a saved address that
 // trickles its reply would hold the one call queue for ever. Both limits together are the most a reply may take.
-const deadline = <T>(p: Promise<T>, ms: number): Promise<T> =>
+export const deadline = <T>(p: Promise<T>, ms: number): Promise<T> =>
   new Promise((ok, fail) => {
     const id = setTimeout(() => fail(new Error('timeout')), ms)
     p.then(ok, fail).finally(() => clearTimeout(id))

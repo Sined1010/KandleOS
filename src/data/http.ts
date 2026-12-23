@@ -81,6 +81,8 @@ export function setHttp(h: Http): void {
   current = h
   pauses.clear()
 }
+/** The app's transport alone, for a `via` of http() that adds something to it. */
+export const plainHttp: Http = (url, init) => current(url, init)
 /**
  * Every source request (PC and phone). A server that answered 429 is not asked again during its pause, 30 s doubling
  * up to 5 min; the callers get the same 429 as from the server. Any other answer ends the pause. The cap is low:

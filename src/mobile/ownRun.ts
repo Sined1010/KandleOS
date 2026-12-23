@@ -2,6 +2,7 @@
 // own key, no forecast model, and its own book. api.ts loads this file on first use.
 import { dailyCandles, sourcesOf, type Loader } from '../data/analysisData.ts'
 import { binanceDaily } from '../data/binance.ts'
+import { plainHttp, type Http } from '../data/http.ts'
 import type { SecCache } from '../data/sec/client.ts'
 import { companyFor } from '../data/sec/company.ts'
 import { secInsider } from '../data/sec/insider.ts'
@@ -21,6 +22,7 @@ import { chat, chatTools, waitForPause } from '../main/llm.ts'
 import { peerPreview } from '../main/peerRun.ts'
 import { noSourceIds } from '../main/phoneImport.ts'
 import { CLOUD, type CloudProvider } from './aiRoute.ts'
+import { deadline } from './linkClient.ts'
 import type { OwnBook, PcSide } from './ownBook.ts'
 import { ownRunning, setOwnRunning } from './ownGate.ts'
 import type { Kind, OwnStore } from './ownStore.ts'
@@ -41,6 +43,15 @@ export interface OwnOpts {
   /** The paired PC and what it has of this phone: those entries are the PC's to settle and to write lessons for. */
   side(): Promise<PcSide>
 }
+
+/** The most one model request may take. */
+export const MODEL_LIMIT_MS = 600_000
+// capHttp limits only the pauses between bytes. Inside http(), not around chat: an answer after the limit then changes
+// nothing, not even the provider's pause after a 429, which a new run would meet.
+const limited: Http = (url, init) =>
+  deadline(plainHttp(url, init), MODEL_LIMIT_MS).catch((e) => {
+    throw (e as Error).message === 'timeout' ? new Error(t('Keine Antwort vom Server')) : e
+  })
 
 const isCloud = (p: string): p is CloudProvider => CLOUD.includes(p as CloudProvider)
 const key = async (o: OwnOpts, p: string) => (isCloud(p) ? o.key(p) : null)
@@ -82,13 +93,13 @@ export function ownDeps(o: OwnOpts, side: PcSide): OwnDeps {
     events: async (symbol) => (await import('../data/events/symbolEvents')).symbolEvents(symbol, o.finnhub()),
     rates: (asOf, currency) => ratesFor(asOf, currency, { cache: o.secCache, now: () => Date.now(), version: __APP_VERSION__ }),
     chat: async (r) => {
-      const a = await chat(r, await key(o, r.provider))
+      const a = await chat(r, await key(o, r.provider), limited)
       o.used.in += a.tokensIn
       o.used.out += a.tokensOut
       return a
     },
     chatTools: async (r) => {
-      const a = await chatTools(r, await key(o, r.provider))
+      const a = await chatTools(r, await key(o, r.provider), limited)
       o.used.in += a.tokensIn
       o.used.out += a.tokensOut
       return a

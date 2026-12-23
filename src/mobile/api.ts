@@ -378,10 +378,10 @@ export async function createMobileApi(): Promise<Api> {
           return gap((e as Error).message === 'unknown-op' ? t('Der PC kennt diese Analyse noch nicht') : t('Quelle hat nicht geantwortet'))
         }
       },
-      run: async (req) => {
-        // The way shown, never chosen again: a run shown as "on your PC" must not become a paid run here.
+      run: async (req, shown = 'none') => {
+        // The way shown at the click, never chosen again: a run shown as "on your PC" must not become a paid run here.
         const way = useAiRoute.getState()
-        const path = runPath(way.route, pcOff(), way.pcOld)
+        const path = runPath(way.route, pcOff(), way.pcOld, shown)
         if (path instanceof Error) throw path
         // Before anything else: a refused second run must not reset the first one's cancel or end its progress.
         if (inFlight) throw new Error(t('Es läuft bereits eine Analyse'))

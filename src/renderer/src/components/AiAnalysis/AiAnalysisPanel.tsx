@@ -182,7 +182,7 @@ export default function AiAnalysisPanel({ symbol, open, setupOpen, replayTime, o
     setFolderRun(null)
     beginAiRun(symbol)
     try {
-      const a = await window.api.analysis.run({ ...req, provider, model, calibrate, ...(asOf !== undefined && replay ? { asOf, book: 'replay' as const } : test ? { book: 'test' as const } : {}), ...(config.followUp !== false ? {} : { followUp: false }), ...(!ownWay && { ...serverUrlOf(config), localContext: localContextOf(config) }) })
+      const a = await window.api.analysis.run({ ...req, provider, model, calibrate, ...(asOf !== undefined && replay ? { asOf, book: 'replay' as const } : test ? { book: 'test' as const } : {}), ...(config.followUp !== false ? {} : { followUp: false }), ...(!ownWay && { ...serverUrlOf(config), localContext: localContextOf(config) }) }, route)
       endAiRun(a)
       // A folder run is listed under its folder, not this symbol: the tabs show it.
       if (mine() && !a.folderId) {

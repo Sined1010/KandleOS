@@ -1181,6 +1181,8 @@ export const EN: Record<string, string> = {
   'Beim Anmelden starten (im Infobereich)': 'Start at login (in the notification area)',
   'Mit Windows starten (im Infobereich)': 'Start with Windows (in the notification area)',
   'PC nicht erreichbar': 'PC not reachable',
+  'Inzwischen würde die Analyse woanders rechnen. Bitte prüfen und noch einmal starten.': 'The analysis would run somewhere else by now. Please check and start again.',
+  'Die Anfrage wurde umgeleitet. KandleOS folgt dem nicht, damit dein API-Key nicht woanders landet.': 'The request was redirected. KandleOS does not follow, so your API key does not end up elsewhere.',
   'PC erreichbar': 'PC reachable',
   Kursfehler: 'Price error',
   'Kursfehler: {error}': 'Price error: {error}',

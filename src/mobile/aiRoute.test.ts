@@ -23,18 +23,29 @@ test('chooseRoute: an offline PC is not asked; a throwing offer counts as no off
 })
 
 test('runPath keeps the shown way: pc never turns into own', () => {
-  assert.equal(runPath('pc', false), 'pc')
-  const off = runPath('pc', true)
+  assert.equal(runPath('pc', false, false, 'pc'), 'pc')
+  const off = runPath('pc', true, false, 'pc')
   assert.ok(off instanceof Error)
   assert.match(off.message, /PC nicht erreichbar|PC not reachable/)
-  assert.equal(runPath('own', false), 'own')
-  assert.equal(runPath('own', true), 'own')
-  assert.ok(runPath('none', false) instanceof Error)
-  assert.ok(runPath('none', true) instanceof Error)
-  const old = runPath('none', false, true)
+  assert.equal(runPath('own', false, false, 'own'), 'own')
+  assert.equal(runPath('own', true, false, 'own'), 'own')
+  assert.ok(runPath('none', false, false, 'none') instanceof Error)
+  assert.ok(runPath('none', true, false, 'none') instanceof Error)
+  const old = runPath('none', false, true, 'none')
   assert.ok(old instanceof Error)
   assert.match(old.message, /aktualisieren|update/i)
-  assert.match((runPath('none', true, true) as Error).message, /PC nicht erreichbar|PC not reachable/)
+  assert.match((runPath('none', true, true, 'none') as Error).message, /PC nicht erreichbar|PC not reachable/)
+})
+
+test('runPath refuses when the way shown is no longer the way', () => {
+  for (const [route, shown] of [['own', 'pc'], ['pc', 'own'], ['own', 'none'], ['pc', 'none']] as const) {
+    const r = runPath(route, false, false, shown)
+    assert.ok(r instanceof Error, `${shown} → ${route}`)
+    assert.match(r.message, /woanders rechnen|run somewhere else/)
+  }
+  // Nowhere to run now: the reason is the PC, nothing would run elsewhere.
+  assert.match((runPath('none', true, false, 'pc') as Error).message, /PC nicht erreichbar|PC not reachable/)
+  assert.match((runPath('none', false, true, 'pc') as Error).message, /aktualisieren|update/i)
 })
 
 test('the route store starts at none', () => {

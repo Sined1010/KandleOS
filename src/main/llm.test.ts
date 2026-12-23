@@ -43,6 +43,36 @@ test('local servers wait longer than cloud providers', () => {
   assert.equal(chatHttp(req('lmstudio'), null).init.timeoutMs, 1_800_000)
 })
 
+const CLOUD = ['anthropic', 'openai', 'google', 'deepseek', 'qwen'] as const
+
+test('cloud requests never follow a redirect: chatHttp sets redirect manual for all five, not for local servers', () => {
+  for (const p of CLOUD) {
+    assert.equal(chatHttp(req(p), 'K').init.redirect, 'manual', p)
+    assert.equal(toolHttp(toolReq(p), 'K').init.redirect, 'manual', p)
+  }
+  for (const p of ['ollama', 'lmstudio'] as const) assert.equal(chatHttp(req(p), null).init.redirect, undefined, p)
+})
+
+test('a 307 from a provider is an error, and no second request carries the key', async () => {
+  const sent: string[] = []
+  // As the phone's transport: it follows by itself, headers included, unless told not to.
+  setHttp(async (url, init) => {
+    sent.push(url)
+    if (init.redirect !== 'manual') sent.push('https://elsewhere.example/')
+    return reply(307, null)
+  })
+  try {
+    for (const p of CLOUD)
+      for (const ask of [() => chat(req(p), 'test-key'), () => chatTools(toolReq(p), 'test-key')]) {
+        sent.length = 0
+        await assert.rejects(ask(), (e: Error) => /HTTP 307: .*(umgeleitet|redirected)/.test(e.message) && !/test-key/.test(e.message))
+        assert.equal(sent.length, 1, p)
+      }
+  } finally {
+    setHttp(fetchHttp)
+  }
+})
+
 test('a local request asks for less thinking only when told to', () => {
   assert.equal(body(chatHttp(req('lmstudio', { effort: 'low' }), null).init).reasoning_effort, 'low')
   assert.ok(!('reasoning_effort' in body(chatHttp(req('lmstudio'), null).init)))

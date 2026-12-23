@@ -8,6 +8,7 @@ import type { LinuxFirewall } from '../main/firewall'
 import type { BookKind, BookView } from '../shared/analysis/book'
 import type { CoverageRow, MethodId } from '../shared/analysis/coverage'
 import type { LinkStatus } from '../main/link'
+import type { Route } from '../mobile/aiRoute'
 import type { ArchiveEntry, Settlement, SummaryRow } from '../shared/archive'
 import type { PracticeLine } from '../shared/practice'
 import type { EventsResult } from '../shared/events'
@@ -131,7 +132,8 @@ const api = {
     available: (): Promise<boolean> => ipcRenderer.invoke('analysis:available').catch(() => false),
     coverage: (method: MethodId, symbols: string[], asOf?: number): Promise<CoverageRow[]> => ipcRenderer.invoke('analysis:coverage', method, symbols, asOf),
     peers: (symbol: string, asOf?: number): Promise<PeerPreview | Gap> => ipcRenderer.invoke('analysis:peers', symbol, asOf),
-    run: (req: RunRequest): Promise<NewAnalysis> => ipcRenderer.invoke('analysis:run', req),
+    /** `_shown`: the way the panel showed at the click; only the phone has more than one (mobile/api.ts). */
+    run: (req: RunRequest, _shown?: Route): Promise<NewAnalysis> => ipcRenderer.invoke('analysis:run', req),
     onStep: (cb: (s: Step | null) => void): (() => void) => listen('analysis:step', cb),
     cancel: (): Promise<void> => ipcRenderer.invoke('analysis:cancel'),
     list: (symbol: string): Promise<NewAnalysis[]> => ipcRenderer.invoke('analysis:list', symbol),
