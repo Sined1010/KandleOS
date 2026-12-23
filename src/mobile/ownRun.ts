@@ -43,13 +43,14 @@ export interface OwnOpts {
   side(): Promise<PcSide>
 }
 
-/** The most one model request may take. */
+/** The most one model request may take; a request's own shorter limit counts (a follow-up step). */
 export const MODEL_LIMIT_MS = 600_000
 // capHttp limits only the pauses between bytes. Inside http(), not around chat: an answer after the limit then changes
 // nothing, not even the provider's pause after a 429, which a new run would meet.
 const limited: Http = (url, init) =>
-  deadline(plainHttp(url, init), MODEL_LIMIT_MS).catch((e) => {
-    throw (e as Error).message === 'timeout' ? new Error(t('Keine Antwort vom Server')) : e
+  deadline(plainHttp(url, init), Math.min(init.timeoutMs, MODEL_LIMIT_MS)).catch((e: Error) => {
+    // The phone's own HTTP may notice the timeout first (netError). Either way the provider may have done the work.
+    throw e.message === 'timeout' || e.name === 'TimeoutError' ? new Error(t('Keine Antwort vom Server. Die Anfrage kann beim Anbieter trotzdem Geld kosten.')) : e
   })
 
 const isCloud = (p: string): p is CloudProvider => CLOUD.includes(p as CloudProvider)

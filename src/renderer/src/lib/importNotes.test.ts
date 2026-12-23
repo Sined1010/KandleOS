@@ -12,7 +12,7 @@ test('before an import the notes say what goes, what stays, and that the paired 
   try {
     for (const [from, on, start, stays] of [
       ['pc', 'pc', /^Ersetzt Watchlist, .* und das Übungskonto auf diesem Rechner/, /kommen dazu/],
-      ['phone', 'pc', /^Ersetzt Watchlist, .* auf diesem Rechner/, /Einstellungen, Analysen, Prognose-Archiv und Übungskonto bleiben/],
+      ['phone', 'pc', /^Ersetzt Watchlist, .* auf diesem Rechner/, /Einstellungen, Prognose-Archiv und Übungskonto bleiben; KI-Analysen und Entscheidungs-Buch kommen dazu/],
       ['phone', 'phone', /^Ersetzt Watchlist, .* und Einstellungen auf diesem Handy/, /die Kursquelle bleibt\. KI-Analysen und Entscheidungs-Buch kommen dazu/],
       ['pc', 'phone', /^Ersetzt Watchlist, .* auf diesem Handy/, /kommen dazu\. TradingAgents-Berichte, .* und API-Keys aus der Datei werden nicht übernommen/]
     ] as const) {

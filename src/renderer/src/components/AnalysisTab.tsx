@@ -38,7 +38,7 @@ export default function AnalysisTab({ symbol, onOpenAnalysis, onSetup, onClose }
   const [job, setJob] = useState<Job | null>(null)
   const ai = useAiLage(true)
   const { lage, provider: aiProvider, model } = ai
-  const ownRuns = useAiRoute((s) => s.ownRuns)
+  const savedRuns = useAiRoute((s) => s.savedRuns)
   const ownWay = useOwnWay()
   const note = ownWay ? ownWayNote(ai) : ''
   // undefined until the list has come (or when it cannot, as with the PC off and no copy): then nothing is said about it.
@@ -124,7 +124,7 @@ export default function AnalysisTab({ symbol, onOpenAnalysis, onSetup, onClose }
         <span>
           <span className="font-semibold text-slate-200">{t('KI-Analyse')}</span>
           <span className="block text-[11px] leading-snug text-muted">
-            {t('Wertet Kurs, Schwankungen, Prognose, Firmenzahlen und Meldungen aus. Dauert einige Minuten.')}
+            {ownWay ? t('Wertet Kurs, Schwankungen, Firmenzahlen und Meldungen aus. Dauert einige Minuten.') : t('Wertet Kurs, Schwankungen, Prognose, Firmenzahlen und Meldungen aus. Dauert einige Minuten.')}
           </span>
         </span>
       </div>
@@ -160,7 +160,7 @@ export default function AnalysisTab({ symbol, onOpenAnalysis, onSetup, onClose }
           <>
             <AiNeeds ai={ai} onSetup={onSetup} onClose={onClose} />
             {/* The saved analyses need no key; a paired phone may have copies of the PC's, of any value. */}
-            {(lage === 'noKey' || (lage === 'ownNoKey' && (lastAt || ownRuns || pcState !== 'none'))) && (
+            {(lage === 'noKey' || (lage === 'ownNoKey' && (lastAt || savedRuns || pcState !== 'none'))) && (
               <button onClick={openAi} className={aiButton(true)}>
                 {t('Analyse öffnen')}
               </button>

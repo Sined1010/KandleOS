@@ -2,6 +2,7 @@ import { Check } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { t } from '../../../shared/i18n'
 import type { StockSource } from '../../../shared/types'
+import { IS_MOBILE } from '../lib/platform'
 import { useStore } from '../store/useStore'
 
 /** State of the stock source choice in the settings (the first-start window offers Yahoo or crypto only). */
@@ -136,7 +137,7 @@ export function AlpacaKeyFields({ form }: { form: Form }) {
         <a href="https://app.alpaca.markets/signup" target="_blank" rel="noreferrer" className={link}>
           app.alpaca.markets
         </a>
-        . {t('Die Keys werden verschlüsselt auf diesem Rechner gespeichert (unter Linux nur mit gnome-keyring oder KWallet).')}
+        . {IS_MOBILE ? t('Die Keys werden verschlüsselt im Schlüsselspeicher des Handys gespeichert.') : t('Die Keys werden verschlüsselt auf diesem Rechner gespeichert (unter Linux nur mit gnome-keyring oder KWallet).')}
       </p>
     </div>
   )

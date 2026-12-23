@@ -248,7 +248,7 @@ export default function AiAnalysisPanel({ symbol, open, setupOpen, replayTime, o
   ) : ownWay ? (
     ready && (
       <>
-        {!ownRuns && !running && <p className="leading-snug text-slate-300">{t('Das Symbol und die gezeigten Daten gehen an {provider}. Die Kosten laufen über deinen eigenen API-Key.', { provider: providerName(provider, model) })}</p>}
+        {!ownRuns && !running && <p className="leading-snug text-slate-300">{t('Das Symbol, die gezeigten Daten und frühere Ergebnisse gehen an {provider}. Die Kosten laufen über deinen eigenen API-Key.', { provider: providerName(provider, model) })}</p>}
         <div className="text-[11px] leading-snug text-muted">
           <p>{modelName(model)} · {costLine(provider, model, saved, 'rating')}</p>
           {ownWayNote(ai) ? <p className="text-amber-200">{ownWayNote(ai)}</p> : <p>{t('Rechnet auf diesem Handy')}</p>}
@@ -386,7 +386,7 @@ export default function AiAnalysisPanel({ symbol, open, setupOpen, replayTime, o
               {ownNote}
               {testNote}
               {/* Here no rating run of this symbol exists; a picked run of another method is in the tabs. */}
-              {none && !picked && !progress && <p className="text-[11px] leading-snug text-muted">{t('Noch keine Analyse für {symbol}.', { symbol })} {t('Die KI liest Kursverlauf, Schwankungen, die Prognose und Meldungen und fasst zusammen, was diese Daten zeigen.')}</p>}
+              {none && !picked && !progress && <p className="text-[11px] leading-snug text-muted">{t('Noch keine Analyse für {symbol}.', { symbol })} {ownWay ? t('Die KI liest Kursverlauf, Schwankungen und Meldungen und fasst zusammen, was diese Daten zeigen.') : t('Die KI liest Kursverlauf, Schwankungen, die Prognose und Meldungen und fasst zusammen, was diese Daten zeigen.')}</p>}
               {picker}
             </>
           )}

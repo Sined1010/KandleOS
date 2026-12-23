@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { netError, type Http, type HttpInit } from '../data/http.ts'
 import { fromB64url, openEnvelope, sealEnvelope, toB64url, type Envelope, type PairingCode } from '../shared/link.ts'
 import { createLinkClient, noAnswer, Offline, watchReach, type Pairing } from './linkClient.ts'
+import { msUntil } from './testClock.ts'
 
 const devKey = new Uint8Array(32).fill(3)
 const paired: Pairing = { pcId: 'pc', pcName: 'Desktop', addrs: ['10.0.0.1', '10.0.0.2'], port: 47321, deviceId: 'dev', key: toB64url(devKey), lastCtr: 0 }
@@ -53,13 +54,13 @@ test('no address answers → offline', async () => {
   assert.deepEqual(['not-paired', 'removed', 'unknown-op', 'Es läuft bereits eine Analyse'].map((m) => noAnswer(new Error(m))), [true, true, true, false])
 })
 
-test('a sealed "removed" unpairs exactly once and stops all further requests', async () => {
+test('a sealed "removed" unpairs exactly once and stops all further requests', async (ctx) => {
   const pc = fakePc(['10.0.0.1'], async (env) => {
     const o = await openEnvelope(devKey, env, 0, 'req')
     return sealEnvelope(devKey, 'dev', { ctr: o.ok ? o.body.ctr : 0, error: 'removed' }, 'res')
   })
   const { c, removed } = client(pc.http)
-  await assert.rejects(c.call('hello'), /removed/)
+  await assert.rejects(timed(ctx, () => c.call('hello')), /removed/)
   await assert.rejects(c.call('hello'), /not-paired/)
   assert.equal(removed(), 1)
   assert.equal(pc.calls.length, 1)
@@ -123,7 +124,7 @@ test('pair stores the device key from the PC and returns the stock keys', async 
   assert.deepEqual(fromB64url(stored()!.key), devKey)
 })
 
-test('call hands its time limit to http; without one it is 4 s, as for the hello before a long call', async () => {
+test('call hands its time limit to http; without one it is 4 s, as for the hello before a long call', async (ctx) => {
   const pc = fakePc(['10.0.0.1'])
   const limits: (number | undefined)[] = []
   const http: Http = (url, init) => {
@@ -131,20 +132,18 @@ test('call hands its time limit to http; without one it is 4 s, as for the hello
     return pc.http(url, init)
   }
   const { c } = client(http)
-  await c.call('forecast', 1, 120_000)
-  await c.call('hello')
+  await timed(ctx, async () => (await c.call('forecast', 1, 120_000), c.call('hello')))
   assert.deepEqual(limits, [4000, 120_000, 4000])
 })
 
-test('an address that never finishes its reply is given up after twice the time limit, and the queue goes on', async () => {
+test('an address that never finishes its reply is given up after twice the time limit, and the queue goes on', async (ctx) => {
   const pc = fakePc(['10.0.0.2'])
   const http: Http = (url, init) => (url.includes('10.0.0.1') ? new Promise(() => {}) : pc.http(url, init))
   const { c } = client(http)
-  const t0 = Date.now()
-  assert.deepEqual(await c.call('hello', undefined, 20), { pcNow: 1 })
-  assert.ok(Date.now() - t0 < 1000)
   // The address that answered moved to the front, so the next call does not wait at all.
-  assert.deepEqual(await c.call('hello', undefined, 20), { pcNow: 1 })
+  const [answers, ms] = await timed(ctx, async () => [await c.call('keys'), await c.call('keys')])
+  assert.deepEqual(answers, [{ pcNow: 1 }, { pcNow: 1 }])
+  assert.ok(ms >= 8000 && ms <= 8500, `${ms} ms`)
 })
 
 // R1: the PC does not count agents.job, so the app may reuse the background check's counter (phone clock set back).
@@ -165,10 +164,10 @@ test('a reply stamped for this op is the answer; an unstamped one (PC 1.0.1) sti
 })
 
 // A code for the already paired PC is unchecked (anyone can make one): its addresses count only once they answer sealed (08.12. audit).
-test('learn asks only the new addresses; the one that answers sealed goes in front, the old ones all stay', async () => {
+test('learn asks only the new addresses; the one that answers sealed goes in front, the old ones all stay', async (ctx) => {
   const pc = fakePc(['10.0.0.9'])
   const { c, stored } = client(pc.http)
-  await c.learn(['10.0.0.9', '10.0.0.8'])
+  await timed(ctx, () => c.learn(['10.0.0.9', '10.0.0.8']))
   assert.deepEqual(pc.calls, ['http://10.0.0.9:47321/k'])
   assert.deepEqual(stored()!.addrs, ['10.0.0.9', '10.0.0.1', '10.0.0.2'])
 })
@@ -199,17 +198,11 @@ test('watchReach: every answer tells the PC is there, a short call without one t
   assert.deepEqual(seen, [true, false])
 })
 
-const realTimeout = globalThis.setTimeout
-/** Runs `fn` on made-up time; gives its result and how long it took. Sealing takes real time, so each step waits a little. */
+/** Runs `fn` on made-up time; gives its result and how long it took. */
 async function timed<T>(ctx: TestContext, fn: () => Promise<T>): Promise<[T, number]> {
   ctx.mock.timers.enable({ apis: ['setTimeout'] })
-  let done = false
-  const run = fn().finally(() => (done = true))
-  let ms = 0
-  for (; !done && ms < 600_000; ms += 100) {
-    await new Promise((r) => realTimeout(r, 2))
-    if (!done) ctx.mock.timers.tick(100)
-  }
+  const run = fn()
+  const ms = await msUntil(ctx, run)
   ctx.mock.timers.reset()
   return [await run, ms]
 }

@@ -581,8 +581,8 @@ export const EN: Record<string, string> = {
   'Kerzen vorübergehend von Yahoo Finance': 'Candles temporarily from Yahoo Finance',
   'Aktienkurse sind ausgeschaltet. In den Einstellungen eine Datenquelle für Aktien wählen.':
     'Stock prices are switched off. Choose a data source for stocks in the settings.',
-  'KandleOS erhebt keine Nutzungsdaten und sendet nichts an den Hersteller (keine Telemetrie). Watchlist, Zeichnungen und Einstellungen bleiben auf diesem Rechner, API-Keys werden verschlüsselt gespeichert (unter Linux nur mit gnome-keyring oder KWallet, sonst nur für deinen Benutzer lesbar). Zum Laden der Kurse verbindet sich die App direkt mit diesen Anbietern, die dabei technisch bedingt deine IP-Adresse erhalten; es gelten deren Datenschutzbestimmungen, die Server stehen teils in den USA:':
-    'KandleOS collects no usage data and sends nothing to its maker (no telemetry). Watchlist, drawings and settings stay on this computer; API keys are stored encrypted (on Linux only with gnome-keyring or KWallet, otherwise readable by your user only). To load prices, the app connects directly to these providers, which necessarily receive your IP address; their privacy policies apply, and some servers are in the USA:',
+  'KandleOS erhebt keine Nutzungsdaten und sendet nichts an den Hersteller (keine Telemetrie). Watchlist, Zeichnungen und Einstellungen bleiben auf deinem Gerät; sind Handy und PC gekoppelt, gleichen sie Watchlist und Zeichnungen direkt miteinander ab. API-Keys werden verschlüsselt gespeichert (unter Linux nur mit gnome-keyring oder KWallet, sonst nur für deinen Benutzer lesbar). Zum Laden der Kurse verbindet sich die App direkt mit diesen Anbietern, die dabei technisch bedingt deine IP-Adresse erhalten; es gelten deren Datenschutzbestimmungen, die Server stehen teils in den USA:':
+    'KandleOS collects no usage data and sends nothing to its maker (no telemetry). Watchlist, drawings and settings stay on your device; a paired phone and PC sync the watchlist and drawings directly with each other. API keys are stored encrypted (on Linux only with gnome-keyring or KWallet, otherwise readable by your user only). To load prices, the app connects directly to these providers, which necessarily receive your IP address; their privacy policies apply, and some servers are in the USA:',
   'Alpaca – Aktienkurse, Symbolsuche und Namen, nur mit eigenem API-Key':
     'Alpaca – stock prices, symbol search and names, only with your own API key',
   'Datenquelle für Aktien': 'Data source for stocks',
@@ -641,6 +641,7 @@ export const EN: Record<string, string> = {
     'The key is stored encrypted on this computer (on Linux only with gnome-keyring or KWallet). For another computer, include it under “Back up data” below or enter it there again.',
   'Der Finnhub-Key darf nur Buchstaben und Ziffern enthalten.':
     'The Finnhub key may only contain letters and digits.',
+  'Die Keys werden verschlüsselt im Schlüsselspeicher des Handys gespeichert.': 'The keys are stored encrypted in the phone’s keystore.',
   'Die Keys werden verschlüsselt auf diesem Rechner gespeichert (unter Linux nur mit gnome-keyring oder KWallet).':
     'The keys are stored encrypted on this computer (on Linux only with gnome-keyring or KWallet).',
   'Kryptokurse von Binance, ohne Anmeldung. Aktien lassen sich jederzeit dazunehmen.':
@@ -800,8 +801,8 @@ export const EN: Record<string, string> = {
     'Password for the API keys',
   'Ersetzt Watchlist, Zeichnungen, Chart-Stände, Alarme, Einstellungen, das Prognose-Archiv und das Übungskonto auf diesem Rechner; gespeicherte Analysen kommen dazu. KandleOS lädt danach neu.':
     'Replaces the watchlist, drawings, saved charts, alarms, settings, forecast archive and practice account on this computer; saved analyses are added. KandleOS then reloads.',
-  'Ersetzt Watchlist, Chart-Tabs, Zeichnungen, Chart-Stände, Indikatoren und Alarme auf diesem Rechner. Einstellungen, Analysen, Prognose-Archiv und Übungskonto bleiben. KandleOS lädt danach neu.':
-    'Replaces the watchlist, chart tabs, drawings, saved charts, indicators and alarms on this computer. Settings, analyses, forecast archive and practice account stay. KandleOS then reloads.',
+  'Ersetzt Watchlist, Chart-Tabs, Zeichnungen, Chart-Stände, Indikatoren und Alarme auf diesem Rechner. Einstellungen, Prognose-Archiv und Übungskonto bleiben; KI-Analysen und Entscheidungs-Buch kommen dazu. KandleOS lädt danach neu.':
+    'Replaces the watchlist, chart tabs, drawings, saved charts, indicators and alarms on this computer. Settings, forecast archive and practice account stay; AI analyses and the decision book are added. KandleOS then reloads.',
   'Ersetzt Watchlist, Chart-Tabs, Zeichnungen, Chart-Stände, Indikatoren, Alarme und Einstellungen auf diesem Handy; die Kursquelle bleibt. KI-Analysen und Entscheidungs-Buch kommen dazu. KandleOS lädt danach neu.':
     'Replaces the watchlist, chart tabs, drawings, saved charts, indicators, alarms and settings on this phone; the price source stays. AI analyses and the decision book are added. KandleOS then reloads.',
   'Ersetzt Watchlist, Chart-Tabs, Zeichnungen, Chart-Stände, Indikatoren und Alarme auf diesem Handy. Einstellungen bleiben; KI-Analysen und Entscheidungs-Buch kommen dazu. TradingAgents-Berichte, Prognose-Archiv, Übungskonto und API-Keys aus der Datei werden nicht übernommen. KandleOS lädt danach neu.':
@@ -1193,6 +1194,7 @@ export const EN: Record<string, string> = {
   'Anlegen': 'Create',
   'Keine Internetverbindung': 'No internet connection',
   'Keine Antwort vom Server': 'No answer from the server',
+  'Keine Antwort vom Server. Die Anfrage kann beim Anbieter trotzdem Geld kosten.': 'No answer from the server. The request may still cost money at the provider.',
   'Änderungen konnten nicht gespeichert werden ({error}). Ist der Speicher des Handys voll?':
     'Changes could not be saved ({error}). Is the phone storage full?',
   'Port {port} ist belegt': 'Port {port} is in use',
@@ -1240,8 +1242,8 @@ export const EN: Record<string, string> = {
     'The app may not use the camera. Allow the camera for KandleOS in the Android settings, or copy the code on the PC and paste it here.',
   'Kopple …': 'Pairing …',
   'Code einfügen und koppeln': 'Paste code and pair',
-  'Koppeln gleicht Watchlist, Zeichnungen, Chart-Stände und Alarme mit KandleOS am PC ab und übernimmt dessen Kurs-Keys.':
-    'Pairing syncs the watchlist, drawings, saved charts and alarms with KandleOS on your PC and takes over its stock data keys.',
+  'Koppeln gleicht Watchlist, Zeichnungen, Chart-Stände und Alarme mit KandleOS am PC ab und übernimmt dessen Kurs-Keys. KI-Analysen und Entscheidungs-Buch tauschen beide aus.':
+    'Pairing syncs the watchlist, drawings, saved charts and alarms with KandleOS on your PC and takes over its stock data keys. AI analyses and the decision book are shared between the two.',
   'KandleOS am PC öffnen; Handy und PC im selben WLAN.': 'Open KandleOS on the PC; phone and PC on the same Wi-Fi.',
   'Am PC: Einstellungen → Handy koppeln → Jetzt koppeln. Ein QR-Code erscheint.': 'On the PC: Settings → Pair a phone → Pair now. A QR code appears.',
   'Hier auf „Mit PC koppeln“ tippen und den Code scannen.': 'Tap “Pair with PC” here and scan the code.',
@@ -1296,7 +1298,7 @@ export const EN: Record<string, string> = {
   'Ist die KandleOS-App auf dem Handy auf dem neuesten Stand?': 'Is the KandleOS app on the phone up to date?',
   'Auf diesem PC läuft {name}. Erlaube dort KandleOS eingehende Verbindungen im Heimnetz.': '{name} is running on this PC. Allow incoming connections on your home network for KandleOS there.',
   '„{name}“ ist gekoppelt. Watchlist, Zeichnungen und Alarme gleichen sich ab jetzt von selbst ab.': '“{name}” is paired. Watchlist, drawings and alarms now sync on their own.',
-  'Watchlist, Zeichnungen und Alarme mit der KandleOS-App auf dem Handy abgleichen.': 'Sync the watchlist, drawings and alarms with the KandleOS app on your phone.',
+  'Watchlist, Zeichnungen und Alarme mit der KandleOS-App auf dem Handy abgleichen. Auch KI-Analysen und Entscheidungs-Buch werden ausgetauscht.': 'Sync the watchlist, drawings and alarms with the KandleOS app on your phone. AI analyses and the decision book are shared too.',
   'Ausgeschaltet – gekoppelte Handys erreichen den PC gerade nicht.': 'Turned off. Paired phones cannot reach the PC right now.',
   'Einschalten': 'Turn on',
   'Jetzt koppeln': 'Pair now',
@@ -2078,6 +2080,8 @@ export const EN: Record<string, string> = {
   'etwa {x} $ je Analyse': 'about ${x} per analysis',
   'dauert etwa {n} s': 'takes about {n} s',
   'dauert etwa {n} min': 'takes about {n} min',
+  'Die KI liest Kursverlauf, Schwankungen und Meldungen und fasst zusammen, was diese Daten zeigen.':
+    'The AI reads the price history, volatility and filings, and sums up what this data shows.',
   'Die KI liest Kursverlauf, Schwankungen, die Prognose und Meldungen und fasst zusammen, was diese Daten zeigen.':
     'The AI reads the price history, volatility, the forecast and filings, and sums up what this data shows.',
   'Verwendete Daten': 'Data used',
@@ -2143,7 +2147,7 @@ export const EN: Record<string, string> = {
   'Bereits verbrauchte Tokens (werden berechnet): {in} ein, {out} aus': 'Tokens already used (billed): {in} in, {out} out',
   'Analyse {symbol} fertig': 'Analysis {symbol} done',
   'App während der Analyse offen lassen. Schließt du sie, kann das Ergebnis verloren sein, bezahlt ist es trotzdem.': 'Keep the app open during the analysis. If you close it, the result may be lost, but it is still paid for.',
-  'Das Symbol und die gezeigten Daten gehen an {provider}. Die Kosten laufen über deinen eigenen API-Key.': 'The symbol and the data shown go to {provider}. The cost is charged to your own API key.',
+  'Das Symbol, die gezeigten Daten und frühere Ergebnisse gehen an {provider}. Die Kosten laufen über deinen eigenen API-Key.': 'The symbol, the data shown and earlier results go to {provider}. The cost is charged to your own API key.',
   'App während der Analyse offen lassen. Den Chart kannst du weiter benutzen.': 'Keep the app open during the analysis. You can keep using the chart.',
   'Läuft im Hintergrund weiter, auch wenn du zum Chart zurückgehst.': 'Keeps running in the background, even when you go back to the chart.',
   'Zurück zum Chart': 'Back to the chart',
@@ -2531,7 +2535,9 @@ export const EN: Record<string, string> = {
   // AI analysis in the built app (menu, setup, first run)
   'nur für die KI-Analyse': 'only for the AI analysis',
   'Am PC ist inzwischen eine andere KI eingestellt. Bitte prüfen und noch einmal starten.': 'The PC now has a different AI set up. Please check and start again.',
-  'benutzt, verlassen weitere Daten deinen Rechner: Das Symbol (bei Vergleichen und der Prüfung eines Watchlist-Ordners alle Symbole darin), die gesammelten Markt-, Nachrichten- und Unternehmensdaten und frühere Ergebnisse der KI-Analyse gehen an den von dir gewählten KI-Anbieter (Anthropic, OpenAI, Google, DeepSeek, Alibaba oder, bei einem Cloud-Modell, Ollama; mit einem lokalen Modell in Ollama oder LM Studio nur an dieses). Die Daten kommen von deiner Kursquelle und je nach Wert von Finnhub, BaFin, Deutsche Börse, Wikidata, der US-Börsenaufsicht SEC, dem US-Finanzministerium, der Europäischen Zentralbank und – mit eigenem Key – FRED.': 'does more data leave your computer: the symbol (for comparisons and the check of a watchlist folder, all symbols in it), the collected market, news and company data and earlier results of the AI analysis go to the AI provider you chose (Anthropic, OpenAI, Google, DeepSeek, Alibaba or, for a cloud model, Ollama; with a local model in Ollama or LM Studio only to that model). The data comes from your price source and, depending on the symbol, from Finnhub, BaFin, Deutsche Börse, Wikidata, the US Securities and Exchange Commission (SEC), the US Treasury, the European Central Bank and, with your own key, FRED.',
+  'benutzt, verlassen weitere Daten dein Gerät: Das Symbol (bei Vergleichen und der Prüfung eines Watchlist-Ordners alle Symbole darin), die gesammelten Markt-, Nachrichten- und Unternehmensdaten und frühere Ergebnisse der KI-Analyse gehen an den von dir gewählten KI-Anbieter (Anthropic, OpenAI, Google, DeepSeek, Alibaba oder, bei einem Cloud-Modell, Ollama; mit einem lokalen Modell in Ollama oder LM Studio nur an dieses). Die Daten kommen von deiner Kursquelle und je nach Wert von Finnhub, BaFin, Deutsche Börse, Wikidata, der US-Börsenaufsicht SEC, dem US-Finanzministerium, der Europäischen Zentralbank und – mit eigenem Key – FRED.': 'does more data leave your device: the symbol (for comparisons and the check of a watchlist folder, all symbols in it), the collected market, news and company data and earlier results of the AI analysis go to the AI provider you chose (Anthropic, OpenAI, Google, DeepSeek, Alibaba or, for a cloud model, Ollama; with a local model in Ollama or LM Studio only to that model). The data comes from your price source and, depending on the symbol, from Finnhub, BaFin, Deutsche Börse, Wikidata, the US Securities and Exchange Commission (SEC), the US Treasury, the European Central Bank and, with your own key, FRED.',
+  'Am Handy geht die KI-Analyse mit deinem eigenen API-Key einer Cloud-KI auch ohne PC: Die Daten gehen dann direkt vom Handy an diesen Anbieter. Der Key liegt verschlüsselt auf dem Handy, wird nur an diesen Anbieter geschickt und steht nicht in der Datei von „Daten sichern“. Zu den Daten können auch frühere Analysen sowie Ergebnisse und Lehren aus dem Entscheidungs-Buch gehören, auch vom PC übernommene: Nutzt du am PC nur ein lokales Modell, können dessen Ergebnisse so trotzdem an die Cloud-KI gehen. Sonst gehen Analysen und Buch vom Handy nur an den gekoppelten PC.':
+    'On the phone, the AI analysis also works without a PC, with your own API key of a cloud AI: the data then goes straight from the phone to that provider. The key is stored encrypted on the phone, is only sent to that provider and is not in the file from “Back up data”. The data may include earlier analyses as well as results and lessons from the decision book, also those taken over from the PC: even if you only use a local model on the PC, its results can reach the cloud AI this way. Apart from that, analyses and book go from the phone only to the paired PC.',
   'Dein PC kennt diese Analyse noch nicht. Bitte KandleOS am PC aktualisieren.': 'Your PC does not know this analysis yet. Please update KandleOS on the PC.',
   'Einrichten geht nur am PC: Pfeil am KI-Knopf → Reiter „KI-Analyse“ → Alternative: TradingAgents.': 'Setup is only possible on the PC: arrow on the AI button → “AI analysis” tab → Alternative: TradingAgents.',
   'KI einrichten': 'Set up AI',
@@ -2548,6 +2554,7 @@ export const EN: Record<string, string> = {
   'Nicht eingerichtet': 'Not set up',
   'API-Key fehlt': 'API key missing',
   Eingerichtet: 'Set up',
+  'Wertet Kurs, Schwankungen, Firmenzahlen und Meldungen aus. Dauert einige Minuten.': 'Evaluates price, volatility, company figures and news. Takes a few minutes.',
   'Wertet Kurs, Schwankungen, Prognose, Firmenzahlen und Meldungen aus. Dauert einige Minuten.': 'Evaluates price, volatility, forecast, company figures and news. Takes a few minutes.',
   'Analyse läuft': 'Analysis running',
   'Letzte Analyse zu {symbol}: {date}': 'Last analysis of {symbol}: {date}',

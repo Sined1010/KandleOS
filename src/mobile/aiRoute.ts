@@ -10,8 +10,10 @@ export const CLOUD: CloudProvider[] = ['anthropic', 'openai', 'google', 'deepsee
 /** Where an AI analysis runs: on the paired PC or on this phone; 'none' until the way was asked for. */
 export type Route = 'pc' | 'own' | 'none'
 
-/** The way the panel shows, whether the paired PC's app is too old for this analysis or gave no proper answer, and whether this phone has a run of its own; set only by analysis.available() (api.ts). */
-export const useAiRoute = create<{ route: Route; pcOld: boolean; pcFailed: boolean; ownRuns: boolean }>(() => ({ route: 'none', pcOld: false, pcFailed: false, ownRuns: false }))
+/** The way the panel shows, whether the paired PC's app is too old for this analysis or gave no proper answer, and the runs on this phone (runsHere); set only by analysis.available() (api.ts). */
+export const useAiRoute = create<{ route: Route; pcOld: boolean; pcFailed: boolean; ownRuns: boolean; savedRuns: boolean }>(() => ({ route: 'none', pcOld: false, pcFailed: false, ownRuns: false, savedRuns: false }))
+/** `ownRuns`: this phone ran one itself, so the note on provider and cost was seen; `savedRuns`: there is one to open, also from a backup. */
+export const runsHere = (runs: { origin: 'own' | 'backup' }[]) => ({ ownRuns: runs.some((r) => r.origin === 'own'), savedRuns: runs.length > 0 })
 /** Whether this phone runs it itself; the one place that says so for every component. The PC window has no route. */
 export const useOwnWay = (): boolean => useAiRoute((s) => s.route === 'own')
 

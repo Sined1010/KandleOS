@@ -2,7 +2,7 @@ import { test, beforeEach } from 'node:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import assert from 'node:assert/strict'
-import { setHttp, type HttpInit, type HttpRes } from '../data/http.ts'
+import { netError, setHttp, type HttpInit, type HttpRes } from '../data/http.ts'
 import type { Daily } from '../shared/analysis/asof.ts'
 import type { RunDeps, RunRequest, Step } from '../main/analysisRun.ts'
 import type { Files } from './storeFile.ts'
@@ -11,13 +11,14 @@ import { useAlpacaKeyStore } from '../data/alpaca.ts'
 import { setStockSource } from '../data/stocks.ts'
 import { t } from '../shared/i18n.ts'
 import type { BookEntry } from '../shared/analysis/book.ts'
+import { FOLLOW_UP } from '../shared/analysis/tools.ts'
 import type { PcSide } from './ownBook.ts'
+import { createPhoneKeys } from './phoneKeys.ts'
 import { openStock, ownBook, ownCoverage, ownDeps, ownGiveUp, ownPeers, ownSettle, holdRuns, MODEL_LIMIT_MS, ownRunning, runOwn, type OwnOpts } from './ownRun.ts'
 
 ;(globalThis as { __APP_VERSION__?: string }).__APP_VERSION__ = '0.0.0-test'
 
-function memFiles(): Files {
-  const disk = new Map<string, string>()
+function memFiles(disk = new Map<string, string>()): Files {
   return {
     read: async (p) => disk.get(p) ?? null,
     write: async (p, s) => void disk.set(p, s),
@@ -179,6 +180,9 @@ test('a rating on the phone is listed and its entry is in the own live book', as
   assert.equal(await ownGiveUp(o.store, 'live', '../x'), false)
 })
 
+/** Without an answer the request may be billed all the same: the text says so. */
+const NO_ANSWER = /Keine Antwort vom Server\. .* Geld kosten|No answer from the server\. .* cost money/
+
 /** Lets everything run that waits for no timer, until `n` requests were sent. */
 const sentCalls = async (n: number) => {
   for (let i = 0; i < 1000 && calls.length < n; i++) await new Promise((r) => setImmediate(r))
@@ -191,7 +195,7 @@ test('a model answer that never ends frees the phone after 10 minutes; its late 
   const first = opts()
   let late!: (r: HttpRes) => void
   answers = [() => new Promise((r) => (late = r))]
-  const run1 = assert.rejects(runOwn(rating, first.o, deps()), (e: Error) => /Keine Antwort vom Server|No answer from the server/.test(e.message) && !/test-key/.test(e.message))
+  const run1 = assert.rejects(runOwn(rating, first.o, deps()), (e: Error) => NO_ANSWER.test(e.message) && !/test-key/.test(e.message))
   await sentCalls(1)
   ctx.mock.timers.tick(MODEL_LIMIT_MS - 1)
   await new Promise((r) => setImmediate(r))
@@ -221,17 +225,29 @@ test('a model answer that never ends frees the phone after 10 minutes; its late 
   assert.equal(await first.o.store.book('live').ownText(), '')
 })
 
-test('a follow-up step that never ends stops after the same limit; it is not asked again and the report is written', async (ctx) => {
+test('a timeout of the phone\'s own HTTP names the possible cost too; any other failure keeps its text', async () => {
+  answers = [async () => Promise.reject(netError('timeout', 'SocketTimeoutException'))]
+  await assert.rejects(runOwn({ ...req, followUp: false }, opts().o, deps()), NO_ANSWER)
+  answers = [async () => Promise.reject(netError('', 'UnknownHostException'))]
+  await assert.rejects(runOwn({ ...req, followUp: false }, opts().o, deps()), (e: Error) => e.message === `Anthropic: ${t('Keine Internetverbindung')}`)
+})
+
+test('a follow-up step that never ends stops after its own shorter limit; it is not asked again and the report is written', async (ctx) => {
   ctx.mock.timers.enable({ apis: ['setTimeout'] })
   const { o } = opts()
   let late!: (r: HttpRes) => void
   answers = [() => new Promise((r) => (late = r)), ok('Der Kurs ist da.', 3, 4)]
   const run = runOwn(req, o, deps())
   await sentCalls(1)
-  ctx.mock.timers.tick(MODEL_LIMIT_MS)
+  ctx.mock.timers.tick(FOLLOW_UP.stepMs.cloud - 1)
+  await new Promise((r) => setImmediate(r))
+  assert.equal(calls.length, 1)
+  ctx.mock.timers.tick(1)
+  await sentCalls(2)
   const a = await run
   assert.equal(calls.length, 2)
-  assert.match(a.report, /(Nachholen abgebrochen|Follow-up stopped): .*(Keine Antwort vom Server|No answer from the server)/)
+  assert.match(a.report, /(Nachholen abgebrochen|Follow-up stopped): /)
+  assert.match(a.report, NO_ANSWER)
   late(ok('DONE', 100, 200))
   await new Promise((r) => setImmediate(r))
   assert.deepEqual(o.used, { in: 3, out: 4 })
@@ -460,11 +476,25 @@ const report = () => [ok(DRAFT), ok(COUNTER), ok(FINAL)]
 const side = (over: Partial<PcSide> = {}): PcSide => ({ ...ALONE, pcId: 'A', ...over })
 const NO_DATA = { entries: [], settled: [], dropped: [], lessons: {} }
 
-test('without a PC: rating, 20 trading days later the book is settled and one lesson is asked with the phone key', async () => {
-  const { o } = opts()
+test('without a PC: key set, rating, app restarted, 20 trading days later the book is settled and one lesson is asked with the phone key', async () => {
+  const secure = new Map<string, string>()
+  const keys = createPhoneKeys({
+    secureGet: async ({ name }) => ({ value: secure.get(name) ?? null }),
+    secureSet: async ({ name, value }) => void secure.set(name, value),
+    secureRemove: async ({ name }) => void secure.delete(name)
+  })
+  const disk = new Map<string, string>()
+  // A new store on the same files, as after a start of the app; the key as api.ts reads it.
+  const started = () => opts({ key: async (p) => secure.get(`ai-${p}`) ?? null }, createOwnStore(memFiles(disk)))
+  await assert.rejects(runOwn(RATING, started().o, deps()), /API-Key|API key/)
+  await keys.set('anthropic', 'test-key')
   answers = report()
-  const a = await runOwn(RATING, o, deps())
+  const a = await runOwn(RATING, started().o, deps())
   assert.equal(calls.length, 3)
+  const { o } = started()
+  assert.deepEqual((await o.store.list('ETHUSDT')).map((x) => x.id), [a.id])
+  const before = await ownBook(o, 'live')
+  assert.deepEqual([before.entries.map((e) => e.id), before.settled], [[a.id], []])
   const sent: HttpInit[] = []
   answers = [async (_u, init) => (sent.push(init), ok('The trend held.')), ...report()]
   await runOwn(RATING, o, deps({ daily: later, now: () => LATER }))
@@ -477,9 +507,9 @@ test('without a PC: rating, 20 trading days later the book is settled and one le
   assert.equal(b.rows.reduce((n, r) => n + r.n20, 0), 1)
   // Kept on disk: the next rating pays for no second lesson about the same result.
   answers = report()
-  const next = opts({}, o.store)
-  await runOwn(RATING, next.o, deps({ daily: later, now: () => LATER + 1000 }))
+  await runOwn(RATING, started().o, deps({ daily: later, now: () => LATER + 1000 }))
   assert.equal(calls.length, 10)
+  assert.ok(![...disk.values()].some((s) => s.includes('test-key')), 'the key is in no file')
 })
 
 test('an entry the PC has costs no lesson call and is not settled by the phone', async () => {

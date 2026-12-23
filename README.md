@@ -25,7 +25,7 @@ https://github.com/user-attachments/assets/190602e1-6977-4591-a630-35bef87aa1ed
 
 ## Why KandleOS?
 
-- **Local and private:** no account, no cloud, no telemetry. Your watchlist and drawings stay on your computer
+- **Local and private:** no account, no cloud, no telemetry. Your watchlist and drawings stay on your devices
 - **An AI forecast that tells you how good it is:** instead of a single target price you get uncertainty ranges,
   a backtest on past data and a comparison against simply assuming "the price stays the same". If that simple
   guess would have been closer, KandleOS says so
@@ -48,7 +48,7 @@ https://github.com/user-attachments/assets/190602e1-6977-4591-a630-35bef87aa1ed
 - **Events:** insider deals (BaFin, Finnhub), 8-K filings and news for US stocks, exchange flows for BTC and ETH (off by default)
 - **Search** by name, ticker, ISIN or WKN, up to 3 chart tabs, saved charts, chart as an image, backup to one file
 - **Optional AI analysis:** a language model of your choice reads price, forecast, company figures and news, with your own API key or locally with Ollama or LM Studio; [TradingAgents](https://github.com/TauricResearch/TradingAgents) as an alternative
-- **Android app** with background alarms. Paired with your PC, it syncs watchlist, drawings and alarms end-to-end encrypted without a server, and gets the AI forecast from your PC
+- **Android app** with background alarms and, with your own API key of a cloud provider, the AI analysis without a PC. Paired with your PC, it syncs watchlist, drawings and alarms end-to-end encrypted without a server, shares AI analyses, and gets the AI forecast from your PC
 - English and German interface
 
 ## Download and installation
@@ -96,8 +96,13 @@ install and update it: add `https://github.com/Sined1010/kandleos` as a new app 
 `KandleOS-.*[.]apk`. Android asks once to allow installing apps from Obtainium (or your browser). Every APK is
 signed with the same KandleOS key, so updates install over the previous version and keep your data.
 
-**Pair it with your PC** to sync watchlist, drawings, saved charts and alarms, and to use the AI forecast and the
-AI analyses on the phone (your PC runs them, so it needs to be on):
+**AI analysis without a PC:** long-press the **AI** button, then **AI analysis → Set up**, and enter your own API key
+of Anthropic, OpenAI, Google, DeepSeek or Alibaba. While a paired PC is reachable, the PC runs the analysis with its
+own AI settings instead.
+
+**Pair it with your PC** to sync watchlist, drawings, saved charts and alarms, to share AI analyses and their decision
+book between both, and to use the AI forecast, price scenarios, the analysis of risks in the annual report and
+TradingAgents on the phone (your PC runs these, so it needs to be on; bar replay stays on the PC):
 
 1. On the PC: **Settings → Pair a phone → Pair now**. On Windows, KandleOS asks once for admin rights to add its own
    firewall rule (only KandleOS, only TCP port 47321, only from your local network).
@@ -141,7 +146,11 @@ otherwise in a file readable only by you).
   key, or Ollama with one of its cloud models), or only to your local model in Ollama or LM Studio. The data comes from
   your price source and, depending on the symbol, from Finnhub, BaFin, Deutsche Börse, Wikidata, SEC EDGAR, the US
   Treasury, the European Central Bank and, with your own key, FRED. The result is an AI assessment that can be wrong,
-  not a recommendation.
+  not a recommendation. The Android app can run it without a PC, with a cloud provider only: the data then goes straight
+  from the phone to that provider. The API key is stored encrypted on the phone, is only sent to that provider and is not
+  in the phone's backup file. The data may include earlier analyses as well as results and lessons from the decision
+  book, also those taken over from the PC: even if you only use a local model on the PC, its results can reach the cloud
+  AI this way. Apart from that, analyses and book go from the phone only to the paired PC.
 - **TradingAgents analysis (optional alternative):** when you set it up, KandleOS downloads Python (via
   [uv](https://github.com/astral-sh/uv)) and TradingAgents into its own data folder, with all dependencies pinned
   by hash. Each analysis sends the symbol and the collected market and news data to the AI provider you choose,
@@ -152,7 +161,8 @@ otherwise in a file readable only by you).
 ## Privacy
 
 KandleOS collects no usage data and sends nothing to its author (no telemetry). Watchlist, drawings, settings, the
-forecast archive and your practice trades stay on your computer (`%APPDATA%\kandleos` on Windows, `~/.config/kandleos` on Linux). To load prices the app connects
+forecast archive and your practice trades stay on your device (`%APPDATA%\kandleos` on Windows, `~/.config/kandleos` on Linux);
+a paired phone and PC sync the watchlist and drawings with each other. To load prices the app connects
 directly to the providers above, which see your IP address. The update check is off by default: if you turn it on,
 KandleOS asks GitHub once a day for the latest version number (or when you click **Check for updates** in About);
 nothing is downloaded or installed automatically. A paired phone talks to your PC directly over your local network or
@@ -160,7 +170,7 @@ VPN; every message is encrypted with a key that only the two devices know, and n
 With events switched on (they are off by default), opening a German stock sends its ISIN to BaFin to load the insider deals of that company,
 and opening a BTC or ETH chart asks Coin Metrics for the daily exchange flows (only the coin, the figures and the date range are sent).
 With total capital entered, the position size calculation asks Binance (EUR/USDT) or, if chosen as a data source, Yahoo Finance
-for the exchange rate, only when capital and price currency differ (only the currency pair is sent); capital and risk stay on your computer.
+for the exchange rate, only when capital and price currency differ (only the currency pair is sent); capital and risk stay on your device.
 Details are in the app under **About KandleOS**.
 
 ## Not investment advice

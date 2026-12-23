@@ -1,4 +1,4 @@
-import { beforeEach, test, type TestContext } from 'node:test'
+import { beforeEach, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { setHttp, type HttpRes } from '../data/http.ts'
 import type { NewAnalysis } from '../main/analysisRun.ts'
@@ -12,6 +12,7 @@ import { netError, type Http } from '../data/http.ts'
 import { openEnvelope, sealEnvelope, toB64url } from '../shared/link.ts'
 import { createLinkClient, watchReach, type Pairing } from './linkClient.ts'
 import type { Call } from './remote.ts'
+import { msUntil } from './testClock.ts'
 
 ;(globalThis as { __APP_VERSION__?: string }).__APP_VERSION__ = '0.0.0-test'
 beforeEach(() => setHttp(async (url) => { throw new Error('unexpected request ' + url) }))
@@ -289,18 +290,6 @@ function linked(answers: Record<string, [unknown, number]>) {
   const client = createLinkClient({ http, load: async () => pairing, save: async (p) => void (pairing = p), onRemoved: async () => {} })
   const call = watchReach(client.call, (there) => usePcStatus.setState({ state: there ? 'online' : 'offline' }), () => usePcStatus.getState().pcId)
   return { pc, call }
-}
-const realTimeout = globalThis.setTimeout
-/** Made-up time until `p` ends, in ms. Sealing takes real time, so each step waits a little. */
-async function msUntil(ctx: TestContext, p: Promise<unknown>): Promise<number> {
-  let done = false
-  void p.finally(() => (done = true)).catch(() => {})
-  let ms = 0
-  for (; !done && ms < 600_000; ms += 100) {
-    await new Promise((r) => realTimeout(r, 2))
-    if (!done) ctx.mock.timers.tick(100)
-  }
-  return ms
 }
 
 test('the PC is gone without a word: list and book come from the copy within seconds, and nothing long goes to it any more', async (ctx) => {

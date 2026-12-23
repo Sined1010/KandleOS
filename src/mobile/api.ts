@@ -36,7 +36,7 @@ import { secCache } from './secCache'
 import { KandleNative } from './native'
 import { createStoreSaver, readStore } from './storeFile'
 import { noAnswer } from './linkClient'
-import { cancelsPc, chooseRoute, keptRoute, runPath, useAiRoute } from './aiRoute'
+import { cancelsPc, chooseRoute, keptRoute, runPath, runsHere, useAiRoute } from './aiRoute'
 import type { OwnStore } from './ownStore'
 
 // window.api on the phone: the same contract the desktop preload offers (src/preload/index.ts), so the
@@ -104,9 +104,9 @@ export const appOwnStore = (): Promise<OwnStore> =>
 /** Before the pairing starts, changes or ends: analysisView.ts beforePairing (set by createMobileApi). */
 export let beforePairing = async (): Promise<number> => 0
 const ownWay = () => useAiRoute.getState().route === 'own'
-// Runs are never deleted: once there is one, the folders are not read again.
-let ownRuns = false
-const hasOwnRuns = async () => (ownRuns ||= await appOwnStore().then((s) => s.ownIds()).then((l) => l.some((r) => r.origin === 'own'), () => false))
+// Runs are never deleted: once there is an own one, the folders are not read again.
+let known = runsHere([])
+const knownRuns = async () => (known.ownRuns ? known : (known = await appOwnStore().then((s) => s.ownIds()).then(runsHere, () => known)))
 // Shares the id of AnalysisWorker.java: a newer "done" replaces the older one.
 const DONE_NOTIFICATION = 0x10000001
 
@@ -377,10 +377,10 @@ export async function createMobileApi(): Promise<Api> {
             }
           }
         )
-        const known = await hasOwnRuns()
+        const runs = await knownRuns()
         // Nothing is awaited from here on: a run may start meanwhile, and its way stays.
         const shown = keptRoute(useAiRoute.getState().route, route, inFlight)
-        useAiRoute.setState({ route: shown, pcOld, pcFailed, ownRuns: known })
+        useAiRoute.setState({ route: shown, pcOld, pcFailed, ...runs })
         return true
       },
       coverage: async (method, symbols) =>

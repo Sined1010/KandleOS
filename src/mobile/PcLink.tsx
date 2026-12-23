@@ -232,7 +232,7 @@ export default function PcLink() {
       {state === 'none' ? (
         <>
           <p className="mb-2 text-xs leading-relaxed text-muted">
-            {t('Koppeln gleicht Watchlist, Zeichnungen, Chart-Stände und Alarme mit KandleOS am PC ab und übernimmt dessen Kurs-Keys.')}
+            {t('Koppeln gleicht Watchlist, Zeichnungen, Chart-Stände und Alarme mit KandleOS am PC ab und übernimmt dessen Kurs-Keys. KI-Analysen und Entscheidungs-Buch tauschen beide aus.')}
           </p>
           <ol className="mb-3 list-decimal space-y-1 pl-5 text-xs leading-relaxed text-slate-300">
             <li>{t('KandleOS am PC öffnen; Handy und PC im selben WLAN.')}</li>

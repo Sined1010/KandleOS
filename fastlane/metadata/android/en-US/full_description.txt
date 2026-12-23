@@ -10,10 +10,14 @@ KandleOS is a free, open-source app for technical chart analysis. The Android ap
 <li>Saved charts with their drawings</li>
 <li>Price alarms and alarms at drawn lines and long/short positions, also in the background</li>
 <li>Insider deals (BaFin, Finnhub) and, for BTC and ETH, daily exchange flows (Coin Metrics), off until you switch them on</li>
+<li>Optional AI analysis without a PC, with your own API key of a cloud provider (Anthropic, OpenAI, Google, DeepSeek or Alibaba)</li>
 </ul>
 
 <b>Paired with your PC</b>
-Watchlist, drawings, saved charts and alarms stay in sync, directly over your home network or VPN, end-to-end encrypted, without a server in between. The AI price forecast (Chronos-2) and the optional AI analyses run on your PC, which needs to be on. An AI analysis sends the symbols, the collected market, company and news data and its earlier results to the AI provider you set up there, or only to your local model. Every forecast comes with a backtest that shows how accurate past forecasts were, and whether they beat simply assuming "the price stays the same".
+Watchlist, drawings, saved charts and alarms stay in sync, and AI analyses and their decision book are shared, directly over your home network or VPN, end-to-end encrypted, without a server in between. The AI price forecast (Chronos-2), price scenarios and TradingAgents run on your PC, which needs to be on. While the PC is reachable, it also runs the AI analyses, with the AI set up there. Every forecast comes with a backtest that shows how accurate past forecasts were, and whether they beat simply assuming "the price stays the same".
+
+<b>What an AI analysis sends</b>
+Only when you start one: the symbols, the collected market, company and news data and its earlier results go to the AI provider you chose, straight from the phone or from your PC, or only to a local model on your PC. An analysis on the phone may include earlier results taken over from the PC, even if the PC itself only uses a local model. For its data the phone asks, depending on the symbol, SEC EDGAR, the US Treasury, the European Central Bank, Wikidata, Deutsche Börse and BaFin. The API key you enter on the phone is stored encrypted there, is only sent to that provider and is not in the backup file.
 
 <b>Data sources</b>
 Crypto from Binance. Stocks from Alpaca (your own free key), from Yahoo Finance only if you opt in for private use, and optionally Finnhub. Exchange flows are Coin Metrics Community estimates under CC BY-NC 4.0 (non-commercial use).

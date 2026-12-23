@@ -83,7 +83,7 @@ export default function AboutModal({ onClose }: { onClose: () => void }) {
         <h3 className={h}>{t('Datenschutz')}</h3>
         <p>
           {t(
-            'KandleOS erhebt keine Nutzungsdaten und sendet nichts an den Hersteller (keine Telemetrie). Watchlist, Zeichnungen und Einstellungen bleiben auf diesem Rechner, API-Keys werden verschlüsselt gespeichert (unter Linux nur mit gnome-keyring oder KWallet, sonst nur für deinen Benutzer lesbar). Zum Laden der Kurse verbindet sich die App direkt mit diesen Anbietern, die dabei technisch bedingt deine IP-Adresse erhalten; es gelten deren Datenschutzbestimmungen, die Server stehen teils in den USA:'
+            'KandleOS erhebt keine Nutzungsdaten und sendet nichts an den Hersteller (keine Telemetrie). Watchlist, Zeichnungen und Einstellungen bleiben auf deinem Gerät; sind Handy und PC gekoppelt, gleichen sie Watchlist und Zeichnungen direkt miteinander ab. API-Keys werden verschlüsselt gespeichert (unter Linux nur mit gnome-keyring oder KWallet, sonst nur für deinen Benutzer lesbar). Zum Laden der Kurse verbindet sich die App direkt mit diesen Anbietern, die dabei technisch bedingt deine IP-Adresse erhalten; es gelten deren Datenschutzbestimmungen, die Server stehen teils in den USA:'
           )}
         </p>
         <ul className="ml-4 mt-1 list-disc">
@@ -101,7 +101,10 @@ export default function AboutModal({ onClose }: { onClose: () => void }) {
         <p className="mt-2">
           {t('Nur wenn du die')} <strong className="text-white">{t('KI-Analyse')}</strong>{' '}
           {t(
-            'benutzt, verlassen weitere Daten deinen Rechner: Das Symbol (bei Vergleichen und der Prüfung eines Watchlist-Ordners alle Symbole darin), die gesammelten Markt-, Nachrichten- und Unternehmensdaten und frühere Ergebnisse der KI-Analyse gehen an den von dir gewählten KI-Anbieter (Anthropic, OpenAI, Google, DeepSeek, Alibaba oder, bei einem Cloud-Modell, Ollama; mit einem lokalen Modell in Ollama oder LM Studio nur an dieses). Die Daten kommen von deiner Kursquelle und je nach Wert von Finnhub, BaFin, Deutsche Börse, Wikidata, der US-Börsenaufsicht SEC, dem US-Finanzministerium, der Europäischen Zentralbank und – mit eigenem Key – FRED.'
+            'benutzt, verlassen weitere Daten dein Gerät: Das Symbol (bei Vergleichen und der Prüfung eines Watchlist-Ordners alle Symbole darin), die gesammelten Markt-, Nachrichten- und Unternehmensdaten und frühere Ergebnisse der KI-Analyse gehen an den von dir gewählten KI-Anbieter (Anthropic, OpenAI, Google, DeepSeek, Alibaba oder, bei einem Cloud-Modell, Ollama; mit einem lokalen Modell in Ollama oder LM Studio nur an dieses). Die Daten kommen von deiner Kursquelle und je nach Wert von Finnhub, BaFin, Deutsche Börse, Wikidata, der US-Börsenaufsicht SEC, dem US-Finanzministerium, der Europäischen Zentralbank und – mit eigenem Key – FRED.'
+          )}{' '}
+          {t(
+            'Am Handy geht die KI-Analyse mit deinem eigenen API-Key einer Cloud-KI auch ohne PC: Die Daten gehen dann direkt vom Handy an diesen Anbieter. Der Key liegt verschlüsselt auf dem Handy, wird nur an diesen Anbieter geschickt und steht nicht in der Datei von „Daten sichern“. Zu den Daten können auch frühere Analysen sowie Ergebnisse und Lehren aus dem Entscheidungs-Buch gehören, auch vom PC übernommene: Nutzt du am PC nur ein lokales Modell, können dessen Ergebnisse so trotzdem an die Cloud-KI gehen. Sonst gehen Analysen und Buch vom Handy nur an den gekoppelten PC.'
           )}
         </p>
         <p className="mt-2">

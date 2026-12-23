@@ -54,7 +54,7 @@ export default function PhoneAccess() {
       <h3 id="phone-title" className="settings-title settings-rule">
         {t('Handy koppeln')}
       </h3>
-      <p className="mb-3 text-xs text-muted">{t('Watchlist, Zeichnungen und Alarme mit der KandleOS-App auf dem Handy abgleichen.')}</p>
+      <p className="mb-3 text-xs text-muted">{t('Watchlist, Zeichnungen und Alarme mit der KandleOS-App auf dem Handy abgleichen. Auch KI-Analysen und Entscheidungs-Buch werden ausgetauscht.')}</p>
 
       {paired && (
         <ul className="mb-3 space-y-1 text-xs">
