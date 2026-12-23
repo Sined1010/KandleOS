@@ -20,6 +20,8 @@ fail() {
   exit 1
 }
 
+# A desktop icon does not read ~/.bashrc, where nvm puts Node on the PATH.
+command -v node >/dev/null || . "${NVM_DIR:-$HOME/.nvm}/nvm.sh" 2>/dev/null || true
 command -v node >/dev/null || fail "Node.js fehlt – bitte Node.js 22 oder neuer installieren."
 command -v npm >/dev/null || fail "npm fehlt – bitte zusammen mit Node.js installieren."
 
