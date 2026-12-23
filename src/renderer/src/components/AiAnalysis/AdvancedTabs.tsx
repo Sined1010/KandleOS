@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { NewAnalysis, RunRequest } from '../../../../main/analysisRun'
-import { providerById } from '../../../../shared/agents'
+import { providerName } from '../../../../shared/agents'
 import { BOOK_VERSION } from '../../../../shared/analysis/book'
 import type { MethodId } from '../../../../shared/analysis/coverage'
 import { HORIZON_LABEL, RATING_LABEL } from '../../../../shared/analysis/rating'
@@ -42,7 +42,7 @@ function Line({ label, text, missing }: { label: string; text: string | null | u
 }
 
 /** „Für Fortgeschrittene“: report, its fact sheet, the decision book and the other methods. */
-export default function AdvancedTabs({ symbol, shown, toReport, running, test, onTest, onRun, line, replayTime }: { symbol: string; shown: NewAnalysis | null; toReport: number; running: boolean; test: boolean; onTest(on: boolean): void; onRun(req: Omit<RunRequest, 'provider' | 'model'>, past?: NewAnalysis[]): Promise<NewAnalysis | null>; line(method: MethodId, past: NewAnalysis[]): string; replayTime?: number }) {
+export default function AdvancedTabs({ symbol, shown, toReport, running, loaded, notReady, test, onTest, onRun, line, replayTime }: { symbol: string; shown: NewAnalysis | null; toReport: number; running: boolean; /** The saved runs have come. */ loaded: boolean; /** Why no run can start now; empty when one can. */ notReady: string; test: boolean; onTest(on: boolean): void; onRun(req: Omit<RunRequest, 'provider' | 'model'>, past?: NewAnalysis[]): Promise<NewAnalysis | null>; line(method: MethodId, past: NewAnalysis[]): string; replayTime?: number }) {
   const [tab, setTab] = useState<Tab>('report')
   // A watchlist run is not listed under the chart's symbol: it overrides `shown` until that changes.
   const [folderShown, setFolderShown] = useState<NewAnalysis | null>(null)
@@ -73,7 +73,7 @@ export default function AdvancedTabs({ symbol, shown, toReport, running, test, o
         ))}
       </div>
 
-      {(tab === 'report' || tab === 'sources') && !a && <p className="text-muted">{t('Noch keine Analyse für {symbol}.', { symbol })}</p>}
+      {(tab === 'report' || tab === 'sources') && !a && loaded && <p className="text-muted">{t('Noch keine Analyse für {symbol}.', { symbol })}</p>}
 
       {tab === 'report' && a && (
         <div className="space-y-1.5">
@@ -131,7 +131,7 @@ export default function AdvancedTabs({ symbol, shown, toReport, running, test, o
                 <div className="md mt-1 select-text border-l border-line pl-2" dangerouslySetInnerHTML={{ __html: part }} />
               </details>
             ))}
-          <p className="text-[11px] text-muted">{t('KI-Einschätzung · {model} über {provider}', { model: a.model, provider: t(providerById(a.provider).label) })}</p>
+          <p className="text-[11px] text-muted">{t('KI-Einschätzung · {model} über {provider}', { model: a.model, provider: providerName(a.provider, a.model) })}</p>
         </div>
       )}
 
@@ -175,6 +175,7 @@ export default function AdvancedTabs({ symbol, shown, toReport, running, test, o
         <MoreAnalyses
           symbol={symbol}
           running={running}
+          notReady={notReady}
           test={test}
           onTest={onTest}
           line={line}

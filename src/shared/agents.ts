@@ -1,7 +1,7 @@
 // TradingAgents (multi-agent LLM analysis) as seen from KandleOS: the providers a user can choose, how a run's
 // progress maps to stages, and how its final texts are read. The Python side is resources/agents/kandleos_agents.py.
 import type { AgentsConfig } from '../renderer/src/store/useStore.ts'
-import { msg } from './i18n.ts'
+import { msg, t } from './i18n.ts'
 import { cryptoQuoteAsset, isCrypto, isObj } from './types.ts'
 
 export type ProviderId = 'anthropic' | 'openai' | 'google' | 'deepseek' | 'qwen' | 'ollama' | 'lmstudio'
@@ -80,6 +80,9 @@ export const PROVIDERS: Provider[] = [
 export const runsLocally = (provider: ProviderId, model: string): boolean => provider === 'lmstudio' || (provider === 'ollama' && !/[:-]cloud$/i.test(model))
 
 export const providerById = (id: ProviderId): Provider => PROVIDERS.find((p) => p.id === id) ?? PROVIDERS[0]
+
+/** The provider's name beside a model: Ollama's cloud models are not "local". */
+export const providerName = (id: ProviderId, model: string): string => (id === 'ollama' && !runsLocally(id, model) ? t('Ollama (Cloud)') : t(providerById(id).label))
 
 /**
  * The PC's analysis settings as a phone takes them over (mobile/api.ts): only known fields of the right kind, so a

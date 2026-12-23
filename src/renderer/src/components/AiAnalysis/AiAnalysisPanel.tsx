@@ -1,7 +1,7 @@
 import { BrainCircuit, ChevronDown, ChevronRight, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { NewAnalysis, RunRequest } from '../../../../main/analysisRun'
-import { localContextOf, modelsFor, providerById, serverUrlOf } from '../../../../shared/agents'
+import { localContextOf, modelsFor, providerName, serverUrlOf } from '../../../../shared/agents'
 import { costText, startLine } from '../../../../shared/analysis/cost'
 import type { CoverageRow, MethodId } from '../../../../shared/analysis/coverage'
 import { HORIZON_LABEL } from '../../../../shared/analysis/rating'
@@ -57,8 +57,8 @@ export default function AiAnalysisPanel({ symbol, open, setupOpen, replayTime, o
   const { step, symbol: runFor, ended } = aiRun
   const endShows = endInView(aiRun, replayTime)
   const [error, setError] = useState('')
-  // A start under „Für Fortgeschrittene“ was refused: say why until it is possible.
-  const [refused, setRefused] = useState(false)
+  // Whether `saved` really came: an unreachable PC gives no list, and „Noch keine Analyse“ would be wrong then.
+  const [loaded, setLoaded] = useState(false)
   const [saved, setSaved] = useState<NewAnalysis[]>([])
   const [finished, setFinished] = useState<NewAnalysis | null>(null)
   const [pickedId, setPickedId] = useState<string | null>(null)
@@ -78,10 +78,10 @@ export default function AiAnalysisPanel({ symbol, open, setupOpen, replayTime, o
   const asOfDay = asOf === undefined ? undefined : Math.floor(asOf / 86400)
 
   useEffect(() => window.api.analysis.onStep(stepAiRun), [])
-  useEffect(() => setRefused(false), [ready, symbol])
   useEffect(() => {
     current.current = symbol
     setSaved([])
+    setLoaded(false)
     setFinished(null)
     setPickedId(null)
     setFolderRun(null)
@@ -121,7 +121,11 @@ export default function AiAnalysisPanel({ symbol, open, setupOpen, replayTime, o
     let live = true
     void window.api.analysis.list(symbol).then(
       // A phone whose PC went away gets an empty list: the report being read stays.
-      (l) => live && !(IS_MOBILE && useAiRoute.getState().route === 'none') && setSaved(l),
+      (l) => {
+        if (!live || (IS_MOBILE && useAiRoute.getState().route === 'none')) return
+        setSaved(l)
+        setLoaded(true)
+      },
       () => {}
     )
     void window.api.analysis.book('live').then(
@@ -154,20 +158,8 @@ export default function AiAnalysisPanel({ symbol, open, setupOpen, replayTime, o
   // The result only when it is now on top here; null when it failed, was cancelled, or belongs elsewhere.
   // `past` gives the cost in the replay question (a watchlist's runs are listed under its folder).
   const run = async (req: Omit<RunRequest, 'provider' | 'model'>, past = saved): Promise<NewAnalysis | null> => {
-    // Also for the start buttons under „Für Fortgeschrittene“: without a key no run begins.
-    if (lage !== 'ready') {
-      setRefused(true)
-      return null
-    }
-    // The PC runs with its own settings, which may have changed since this panel showed them (another provider, now with costs).
-    if (IS_MOBILE && !ownWay) {
-      await window.api.agents.status()
-      const now = useStore.getState().agentsConfig
-      if (now.provider !== provider || modelsFor(now.provider, now.models[now.provider]).deep !== model) {
-        setError(t('Am PC ist inzwischen eine andere KI eingestellt. Bitte prüfen und noch einmal starten.'))
-        return null
-      }
-    }
+    // The start buttons are off or hidden then.
+    if (lage !== 'ready') return null
     // The own way skips the question but still sends the replay request, so ownRun refuses it before any paid call. On the PC way a route flip during the question stops the run.
     const replayHere = replay && !ownWay
     const routeThen = useAiRoute.getState().route
@@ -175,6 +167,8 @@ export default function AiAnalysisPanel({ symbol, open, setupOpen, replayTime, o
     if (question && (!(await ask(question, t('Starten'))) || useAiRoute.getState().route !== routeThen)) return null
     // Main saves a run under its own symbol: after a switch it belongs to that list, not to this one.
     const mine = () => current.current === symbol
+    // A second tap before the button is gone: its refusal would end the first run's progress here.
+    if (useAiRun.getState().step) return null
     setError('')
     setPickedId(null)
     setFolderRun(null)
@@ -373,13 +367,13 @@ export default function AiAnalysisPanel({ symbol, open, setupOpen, replayTime, o
                 ))}
               {testNote}
               {/* Here no rating run of this symbol exists; a picked run of another method is in the tabs. */}
-              {!picked && !progress && <p className="text-[11px] text-muted">{t('Noch keine Analyse für {symbol}.', { symbol })}</p>}
+              {loaded && !picked && !progress && <p className="text-[11px] text-muted">{t('Noch keine Analyse für {symbol}.', { symbol })}</p>}
               {picker}
             </>
           )}
-          {(error || (refused && !ready)) && <p className="whitespace-pre-wrap text-down">{error || lageText(lage, pcProvider)}</p>}
+          {error && <p role="alert" className="whitespace-pre-wrap text-down">{error}</p>}
           <div className="border-t border-line pt-2 text-[11px] leading-snug text-muted">
-            {headline && shown && <p>{t('KI-Einschätzung · {model} über {provider}', { model: shown.model, provider: t(providerById(shown.provider).label) })}</p>}
+            {headline && shown && <p>{t('KI-Einschätzung · {model} über {provider}', { model: shown.model, provider: providerName(shown.provider, shown.model) })}</p>}
             <p>{t('KI-erzeugt, kann falsch sein. Keine Anlageberatung und keine auf dich zugeschnittene Empfehlung.')}</p>
           </div>
         </div>
@@ -388,7 +382,7 @@ export default function AiAnalysisPanel({ symbol, open, setupOpen, replayTime, o
           {advanced ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
           {t('Für Fortgeschrittene')}
         </button>
-        {advanced && <AdvancedTabs symbol={symbol} shown={(folderRun && runsInView([folderRun], replayTime).listed[0]) ?? picked ?? own.newest} toReport={toReport} running={running} test={test} onTest={setTest} onRun={run} line={line} replayTime={replayTime} />}
+        {advanced && <AdvancedTabs symbol={symbol} shown={(folderRun && runsInView([folderRun], replayTime).listed[0]) ?? picked ?? own.newest} toReport={toReport} running={running} loaded={loaded} notReady={lageText(lage, pcProvider)} test={test} onTest={setTest} onRun={run} line={line} replayTime={replayTime} />}
       </div>
     </aside>
   )

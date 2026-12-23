@@ -29,7 +29,7 @@ const dateOf = (sec: number) => new Date(sec * 1000).toLocaleDateString(locale()
 const dateTime = (ms: number) => new Date(ms).toLocaleString(locale(), { dateStyle: 'short', timeStyle: 'short' })
 
 /** The other methods with their inputs; a watchlist run is listed under its folder, and picking one shows it. */
-export default function MoreAnalyses({ symbol, running, test, onTest, onRun, onShow, line, replayTime }: { symbol: string; running: boolean; test: boolean; onTest(on: boolean): void; onRun(req: Omit<RunRequest, 'provider' | 'model'>, past: NewAnalysis[]): void; onShow(a: NewAnalysis): void; line(method: MethodId, past: NewAnalysis[]): string; replayTime?: number }) {
+export default function MoreAnalyses({ symbol, running, notReady, test, onTest, onRun, onShow, line, replayTime }: { symbol: string; running: boolean; notReady: string; test: boolean; onTest(on: boolean): void; onRun(req: Omit<RunRequest, 'provider' | 'model'>, past: NewAnalysis[]): void; onShow(a: NewAnalysis): void; line(method: MethodId, past: NewAnalysis[]): string; replayTime?: number }) {
   const followUpOn = useStore((s) => s.agentsConfig.followUp !== false)
   const folders = useStore((s) => s.folders)
   const route = useAiRoute((s) => s.route)
@@ -96,7 +96,7 @@ export default function MoreAnalyses({ symbol, running, test, onTest, onRun, onS
   const reviewable = saved.filter((a) => a.raw && REVIEWABLE.includes(a.method))
   const needsSource = method === 'thesis' && !reviewable.some((a) => a.id === sourceId)
   const noScenarios = pcOnly && method === 'scenarios'
-  const blocked = running || noScenarios || (method === 'compare' && symbols.length < 2) || (method === 'watchlist' && (!folder || symbols.length < WATCH_MIN || symbols.length > WATCH_MAX)) || needsSource || (method === 'peers' && listBlocked(peerList, symbol))
+  const blocked = running || !!notReady || noScenarios || (method === 'compare' && symbols.length < 2) || (method === 'watchlist' && (!folder || symbols.length < WATCH_MIN || symbols.length > WATCH_MAX)) || needsSource || (method === 'peers' && listBlocked(peerList, symbol))
   const shownFolderRuns = runsInView(folderRuns, replayTime).listed
   const start = () => {
     onRun(
@@ -180,6 +180,7 @@ export default function MoreAnalyses({ symbol, running, test, onTest, onRun, onS
       <p className="text-[11px] leading-snug text-muted">{line(method, method === 'watchlist' ? folderRuns : saved)}</p>
       {replay && <p className="text-[11px] leading-snug text-muted">{t('Replay-Analyse: nur ein Rückblick (Backtest). Mit einem Cloud-Modell kostet sie trotzdem echtes Geld.')}</p>}
       {noScenarios && <p className="text-muted">{t('Nur mit dem PC möglich')}</p>}
+      {notReady && <p className="text-slate-200">{notReady}</p>}
       <button onClick={start} disabled={blocked} className="w-full rounded-lg bg-brand px-3 py-1.5 font-semibold text-white shadow-glow hover:brightness-110 disabled:opacity-50">
         {t('Analyse starten')}
       </button>

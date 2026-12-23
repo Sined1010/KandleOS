@@ -2499,6 +2499,6 @@ export const EN: Record<string, string> = {
   'deutlich steigend': 'clearly up',
   'deutlich fallend': 'clearly down',
   'Die gesammelten Daten gehen an keine Cloud-KI, nur an dein lokales Modell ({url}).': 'The collected data goes to no cloud AI, only to your local model ({url}).',
-  'Das Symbol und die gesammelten Daten gehen über Ollama in die Cloud.': 'The symbol and the collected data go to the cloud through Ollama.',
+  'Ollama (Cloud)': 'Ollama (Cloud)',
   'Das Symbol und die gesammelten Daten gehen an {provider}.': 'The symbol and the collected data go to {provider}.'
 }

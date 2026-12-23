@@ -2,7 +2,7 @@
 // Only Anthropic models have a row; every other model gets "cost not known".
 import { fixed } from '../../renderer/src/lib/format.ts'
 import type { NewAnalysis } from '../../main/analysisRun.ts'
-import { providerById, runsLocally, type ProviderId } from '../agents.ts'
+import { providerName, runsLocally, type ProviderId } from '../agents.ts'
 import { t } from '../i18n.ts'
 import type { MethodId } from './coverage.ts'
 
@@ -42,7 +42,7 @@ export function durationText(provider: ProviderId, model: string, past: NewAnaly
 /** The line before every start: the model, the cost and the duration of one analysis of `method`. */
 export function startLine(provider: ProviderId, model: string, past: NewAnalysis[], method: MethodId): string {
   const d = durationText(provider, model, past, method)
-  return `${t('Modell: {model} über {provider}', { model, provider: t(providerById(provider).label) })} · ${costText(provider, model, past, method)}${d ? ` · ${d}` : ''}`
+  return `${t('Modell: {model} über {provider}', { model, provider: providerName(provider, model) })} · ${costText(provider, model, past, method)}${d ? ` · ${d}` : ''}`
 }
 
 const recent = (provider: ProviderId, model: string, past: NewAnalysis[], method: MethodId): NewAnalysis[] =>

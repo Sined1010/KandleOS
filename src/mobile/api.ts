@@ -184,8 +184,9 @@ export async function createMobileApi(): Promise<Api> {
         steps.forEach((cb) => cb(null))
       }
     }
-    // Field by field: replay dates and the live book never go from the phone (the PC drops them too).
-    const sent = { method: req.method, symbols: req.symbols, sourceId: req.sourceId, folderId: req.folderId, ...(req.method === 'peers' && req.peers !== undefined && { peers: req.peers }), ...(req.book === 'test' && { book: 'test' }) }
+    // Field by field: replay dates and the live book never go from the phone (the PC drops them too). Provider and model are
+    // the ones shown here; the PC refuses the run if it has others by now.
+    const sent = { method: req.method, symbols: req.symbols, provider: req.provider, model: req.model, sourceId: req.sourceId, folderId: req.folderId, ...(req.method === 'peers' && req.peers !== undefined && { peers: req.peers }), ...(req.book === 'test' && { book: 'test' }) }
     const { started } = (await pc('analysis.start', sent, 15_000)) as { started: number }
     await KandleNative.watchAnalysis({ symbol: req.symbols[0], started, op: 'analysis.job' }).catch(() => {})
     try {

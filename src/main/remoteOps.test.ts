@@ -1,6 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { modelsFor } from '../shared/agents.ts'
 import { createRemoteOps, type RemoteDeps } from './remoteOps.ts'
+
+// What a phone shows for a PC with Ollama and its default model.
+const OLLAMA = { provider: 'ollama', model: modelsFor('ollama').deep }
 
 function deps(over: Partial<RemoteDeps> = {}): RemoteDeps & { loads: number; progress?: (share: number) => void; finish?: (ok: boolean) => void } {
   const d: RemoteDeps & { loads: number; progress?: (share: number) => void; finish?: (ok: boolean) => void } = {
@@ -178,7 +182,7 @@ test('analysis.start takes provider, model, server, follow-up and context length
   const { calls, analysis } = analysisDeps()
   const config = { provider: 'ollama', models: {}, followUp: false, ollamaUrl: 'http://localhost:11434', localContext: 32000 }
   const op = createRemoteOps(deps({ analysis, agents: { ...deps().agents, config: () => config } }))
-  const phone = { method: 'single', symbols: ['AAPL'], sourceId: 's1', folderId: 'f1', provider: 'openai', model: 'x', serverUrl: 'http://evil', ollamaUrl: 'http://evil', asOf: 1, book: 'replay', followUp: true, calibrate: false, localContext: 262144, companyData: false }
+  const phone = { method: 'single', symbols: ['AAPL'], sourceId: 's1', folderId: 'f1', provider: 'ollama', model: 'glm-4.7-flash:latest', serverUrl: 'http://evil', ollamaUrl: 'http://evil', asOf: 1, book: 'replay', followUp: true, calibrate: false, localContext: 262144, companyData: false }
   assert.deepEqual(await op('analysis.start', phone, 'phone-1'), { started: 7 })
   assert.deepEqual(calls, [['start', { method: 'single', symbols: ['AAPL'], sourceId: 's1', folderId: 'f1', provider: 'ollama', model: 'glm-4.7-flash:latest', serverUrl: 'http://localhost:11434', followUp: false, localContext: 32000, calibrate: true }, 'phone-1']])
 })
@@ -186,8 +190,8 @@ test('analysis.start takes provider, model, server, follow-up and context length
 test('analysis.start leaves follow-up out unless the PC turned it off, and lets book test through', async () => {
   const { calls, analysis } = analysisDeps({ calibrate: () => false })
   const op = createRemoteOps(deps({ analysis, agents: { ...deps().agents, config: () => ({ provider: 'ollama', models: {} }) } }))
-  await op('analysis.start', { method: 'single', symbols: ['AAPL'], book: 'test' }, 'p')
-  await op('analysis.start', { method: 'single', symbols: ['AAPL'], book: 'live' }, 'p')
+  await op('analysis.start', { ...OLLAMA, method: 'single', symbols: ['AAPL'], book: 'test' }, 'p')
+  await op('analysis.start', { ...OLLAMA, method: 'single', symbols: ['AAPL'], book: 'live' }, 'p')
   const [a, b] = calls.map((c) => c[1] as Record<string, unknown>)
   assert.equal(a.book, 'test')
   assert.equal('followUp' in a, false)
@@ -195,6 +199,17 @@ test('analysis.start leaves follow-up out unless the PC turned it off, and lets 
   assert.equal('book' in b, false)
   // A PC store from before the setting: the standard length.
   assert.equal(a.localContext, 16000)
+})
+
+test('analysis.start refuses when the PC has another AI than the phone showed: the run could now cost money', async () => {
+  const { calls, analysis } = analysisDeps()
+  const op = createRemoteOps(deps({ analysis, agents: { ...deps().agents, config: () => ({ provider: 'anthropic', models: { anthropic: { deep: 'claude-opus-5-5', quick: 'x' } } }) } }))
+  const req = { method: 'single', symbols: ['AAPL'] }
+  for (const shown of [{ provider: 'lmstudio', model: 'claude-opus-5-5' }, { provider: 'anthropic', model: 'claude-fable-5-2' }, {}])
+    await assert.rejects(op('analysis.start', { ...req, ...shown }, 'p'), /andere KI|different AI/)
+  assert.equal(calls.length, 0)
+  await op('analysis.start', { ...req, provider: 'anthropic', model: 'claude-opus-5-5' }, 'p')
+  assert.equal(calls.length, 1)
 })
 
 test('analysis.start without PC setup says so', async () => {
@@ -229,7 +244,7 @@ test('analysis ops pass only what they need and take no asOf from the phone', as
 test('analysis.start sends a custom LM Studio address as serverUrl, the field the own analysis reads', async () => {
   const { calls, analysis } = analysisDeps()
   const op = createRemoteOps(deps({ analysis, agents: { ...deps().agents, config: () => ({ provider: 'lmstudio', models: {}, lmstudioUrl: 'http://192.168.1.5:4321' }) } }))
-  await op('analysis.start', { method: 'single', symbols: ['AAPL'] }, 'p')
+  await op('analysis.start', { provider: 'lmstudio', model: modelsFor('lmstudio').deep, method: 'single', symbols: ['AAPL'] }, 'p')
   const sent = calls[0][1] as Record<string, unknown>
   assert.equal(sent.serverUrl, 'http://192.168.1.5:4321')
   assert.equal('lmstudioUrl' in sent, false)
@@ -239,8 +254,8 @@ test('analysis.start passes the hand-made list of peers only for the method peer
   const { calls, analysis } = analysisDeps()
   const op = createRemoteOps(deps({ analysis, agents: { ...deps().agents, config: () => ({ provider: 'ollama', models: {} }) } }))
   const list = ['MSFT', 'IBM', 'DELL']
-  await op('analysis.start', { method: 'peers', symbols: ['AAPL'], peers: list }, 'p')
-  await op('analysis.start', { method: 'rating', symbols: ['AAPL'], peers: list }, 'p')
+  await op('analysis.start', { ...OLLAMA, method: 'peers', symbols: ['AAPL'], peers: list }, 'p')
+  await op('analysis.start', { ...OLLAMA, method: 'rating', symbols: ['AAPL'], peers: list }, 'p')
   const [a, b] = calls.map((c) => c[1] as Record<string, unknown>)
   assert.deepEqual(a.peers, list)
   assert.equal('peers' in b, false)

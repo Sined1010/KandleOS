@@ -1,7 +1,7 @@
 // The sentence on top comes from the model's rating, not from a probability; trend(...) (40–60 %) applies to forecasts only.
 import type { NewAnalysis } from '../../main/analysisRun.ts'
 import { fixed } from '../../renderer/src/lib/format.ts'
-import { LMSTUDIO_URL, OLLAMA_URL, providerById, runsLocally, type ProviderId, type Rating } from '../agents.ts'
+import { LMSTUDIO_URL, OLLAMA_URL, providerName, runsLocally, type ProviderId, type Rating } from '../agents.ts'
 import { t } from '../i18n.ts'
 import { BOOK_VERSION, type BookData } from './book.ts'
 import type { RatingResult } from './rating.ts'
@@ -115,12 +115,11 @@ export function runsInView(saved: NewAnalysis[], replayTime: number | undefined)
 export function dataNote(provider: ProviderId, model: string, serverUrl?: string): string {
   if (runsLocally(provider, model))
     return t('Die gesammelten Daten gehen an keine Cloud-KI, nur an dein lokales Modell ({url}).', { url: serverUrl || (provider === 'lmstudio' ? LMSTUDIO_URL : OLLAMA_URL) })
-  if (provider === 'ollama') return t('Das Symbol und die gesammelten Daten gehen über Ollama in die Cloud.')
-  return t('Das Symbol und die gesammelten Daten gehen an {provider}.', { provider: t(providerById(provider).label) })
+  return t('Das Symbol und die gesammelten Daten gehen an {provider}.', { provider: providerName(provider, model) })
 }
 
 /** The question before a replay run: a backtest still costs real money with a cloud model; null for a local one. */
 export function replayAsk(provider: ProviderId, model: string, costText: string): string | null {
   if (runsLocally(provider, model)) return null
-  return t('Replay-Analyse starten? Das ist nur ein Backtest, kostet mit {provider} aber echtes Geld ({cost}).', { provider: t(providerById(provider).label), cost: costText })
+  return t('Replay-Analyse starten? Das ist nur ein Backtest, kostet mit {provider} aber echtes Geld ({cost}).', { provider: providerName(provider, model), cost: costText })
 }

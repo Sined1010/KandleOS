@@ -1,6 +1,6 @@
 import { BrainCircuit, ChevronRight } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { analysisLage, providerById } from '../../../shared/agents'
+import { analysisLage, providerById, providerName } from '../../../shared/agents'
 import { locale, t } from '../../../shared/i18n'
 import { useAiRoute } from '../../../mobile/aiRoute'
 import { useAiLage } from '../lib/aiLage'
@@ -135,7 +135,7 @@ export default function AnalysisTab({ symbol, onOpenAnalysis, onSetup, onClose }
             {/* A phone that runs it itself has its own provider, shown in the panel. */}
             {route !== 'own' && (
               <>
-                <p className="text-slate-200">{t(aiProvider.label)}</p>
+                <p className="text-slate-200">{providerName(aiProvider.id, model)}</p>
                 <p className="text-[11px] leading-snug text-muted">{model}</p>
               </>
             )}

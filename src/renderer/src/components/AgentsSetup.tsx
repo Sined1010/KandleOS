@@ -14,24 +14,16 @@ const field = 'w-full rounded-lg bg-bg px-2 py-1.5 text-sm outline-none ring-1 r
 const heading = 'mb-1.5 mt-5 text-[10px] font-semibold uppercase tracking-wider text-muted'
 
 /** A key field: shows whether a key is stored (never the key itself) and saves or removes it. */
-function KeyField({ name, label, hint, stored, onSaved }: {
+function KeyField({ name, label, hint, stored, value, error, onChange, onSave }: {
   name: string
   label: string
   hint?: React.ReactNode
   stored: boolean
-  onSaved: (keys: Record<string, boolean>) => void
+  value: string
+  error: string
+  onChange: (v: string) => void
+  onSave: (v: string) => void
 }) {
-  const [value, setValue] = useState('')
-  const [error, setError] = useState('')
-  const save = async (v: string) => {
-    try {
-      onSaved(await window.api.agents.setKey(name, v.trim()))
-      setValue('')
-      setError('')
-    } catch (e) {
-      setError(ipcError(e))
-    }
-  }
   return (
     <div className="mb-2">
       <label className="mb-1 flex items-center gap-2 text-xs text-muted" htmlFor={`key-${name}`}>
@@ -47,7 +39,7 @@ function KeyField({ name, label, hint, stored, onSaved }: {
           id={`key-${name}`}
           type="password"
           value={value}
-          onChange={(e) => setValue(e.target.value)}
+          onChange={(e) => onChange(e.target.value)}
           placeholder={stored ? t('•••••••• (neu eingeben zum Ersetzen)') : t('API-Key einfügen')}
           spellCheck={false}
           autoComplete="off"
@@ -56,7 +48,7 @@ function KeyField({ name, label, hint, stored, onSaved }: {
         <button
           type="button"
           disabled={!value.trim()}
-          onClick={() => save(value)}
+          onClick={() => onSave(value)}
           className="rounded-lg bg-brand px-3 text-xs font-medium text-white shadow-glow hover:brightness-110 disabled:opacity-40 disabled:shadow-none"
         >
           {t('Speichern')}
@@ -64,7 +56,7 @@ function KeyField({ name, label, hint, stored, onSaved }: {
         {stored && (
           <button
             type="button"
-            onClick={() => save('')}
+            onClick={() => onSave('')}
             data-hint={t('Key entfernen')}
             aria-label={t('{label} entfernen', { label })}
             className="rounded-lg px-2 text-muted ring-1 ring-line hover:text-down"
@@ -73,7 +65,7 @@ function KeyField({ name, label, hint, stored, onSaved }: {
           </button>
         )}
       </div>
-      {error && <p className="mt-1 text-xs text-down">{error}</p>}
+      {error && <p role="alert" className="mt-1 text-xs text-down">{error}</p>}
       {hint && <p className="mt-1 text-[11px] leading-snug text-muted">{hint}</p>}
     </div>
   )
@@ -150,6 +142,34 @@ export default function AgentsSetup({ agents, onClose }: { agents: boolean; onCl
     setConfig({ models: { ...config.models, [config.provider]: { ...models, [tier]: value.trim() } } })
   const suggestions = (tier: 'deep' | 'quick') => [...new Set([...(local ?? []), ...provider[tier]])]
 
+  // What is typed but not saved yet, and why saving failed, per key name.
+  const [typed, setTyped] = useState<Record<string, string>>({})
+  const [keyErrors, setKeyErrors] = useState<Record<string, string>>({})
+  const saveKey = async (name: string, v: string): Promise<boolean> => {
+    let failed = ''
+    try {
+      setKeys(await window.api.agents.setKey(name, v.trim()))
+      setTyped((s) => ({ ...s, [name]: '' }))
+    } catch (e) {
+      failed = ipcError(e)
+    }
+    setKeyErrors((s) => ({ ...s, [name]: failed }))
+    return !failed
+  }
+  const keyField = (name: string) => ({
+    stored: !!keys[name],
+    value: typed[name] ?? '',
+    error: keyErrors[name] ?? '',
+    onChange: (v: string) => setTyped((s) => ({ ...s, [name]: v })),
+    onSave: (v: string) => void saveKey(name, v)
+  })
+  // „Fertig“ also saves the keys typed into the fields shown; one that cannot be saved keeps the window open.
+  const done = async () => {
+    let ok = true
+    for (const name of [provider.id, 'fred']) if (typed[name]?.trim()) ok = (await saveKey(name, typed[name])) && ok
+    if (ok) onClose()
+  }
+
   const modelField = (tier: 'deep' | 'quick', label: string) => (
     <div>
       <label className="mb-1 block text-xs text-muted" htmlFor={`model-${tier}`}>
@@ -215,8 +235,7 @@ export default function AgentsSetup({ agents, onClose }: { agents: boolean; onCl
             <KeyField
               name={provider.id}
               label={t('API-Key für {provider}', { provider: t(provider.label) })}
-              stored={!!keys[provider.id]}
-              onSaved={setKeys}
+              {...keyField(provider.id)}
               hint={
                 <>
                   {t('Wird verschlüsselt gespeichert und nur an diesen Anbieter geschickt. Key erstellen:')}{' '}
@@ -289,8 +308,7 @@ export default function AgentsSetup({ agents, onClose }: { agents: boolean; onCl
         <KeyField
           name="fred"
           label={t('FRED API-Key (optional, kostenlos)')}
-          stored={!!keys.fred}
-          onSaved={setKeys}
+          {...keyField('fred')}
           hint={
             <>
               {t('Makrodaten der US-Notenbank (Zinsen, Inflation, Arbeitsmarkt). Ohne Key fehlen sie nur. Key:')}{' '}
@@ -402,7 +420,7 @@ export default function AgentsSetup({ agents, onClose }: { agents: boolean; onCl
         </details>
 
         <div className="mt-5 flex justify-end">
-          <button type="button" onClick={onClose} className="rounded-lg bg-brand px-4 py-1.5 text-sm font-medium text-white shadow-glow hover:brightness-110">
+          <button type="button" onClick={() => void done()} className="rounded-lg bg-brand px-4 py-1.5 text-sm font-medium text-white shadow-glow hover:brightness-110">
             {t('Fertig')}
           </button>
         </div>

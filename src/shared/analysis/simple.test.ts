@@ -223,7 +223,7 @@ test('replayAsk: a question for cloud providers, null for local ones', () => {
     assert.equal(replayAsk('ollama', 'qwen3:8b', 'x'), null)
     assert.equal(replayAsk('lmstudio', 'x', 'x'), null)
     // Ollama also passes on to its cloud, which costs money.
-    assert.match(replayAsk('ollama', 'gpt-oss:120b-cloud', 'x') ?? '', /Ollama/)
+    assert.match(replayAsk('ollama', 'gpt-oss:120b-cloud', 'x') ?? '', /Ollama \(Cloud\)/)
   })
 })
 
@@ -231,7 +231,7 @@ test('dataNote says where the data goes: a provider, a cloud behind Ollama, or t
   both((l) => {
     const de = l === 'de'
     assert.equal(dataNote('anthropic', 'claude-opus-5-5'), de ? 'Das Symbol und die gesammelten Daten gehen an Claude (Anthropic).' : 'The symbol and the collected data go to Claude (Anthropic).')
-    assert.match(dataNote('ollama', 'gpt-oss:120b-cloud', 'http://localhost:11434'), de ? /in die Cloud/ : /to the cloud/)
+    assert.match(dataNote('ollama', 'gpt-oss:120b-cloud', 'http://localhost:11434'), de ? /gehen an Ollama \(Cloud\)/ : /go to Ollama \(Cloud\)/)
     // The server may stand on another machine: name it instead of claiming "on your computer".
     assert.match(dataNote('lmstudio', 'x', 'http://192.0.2.7:1234'), /http:\/\/192\.0\.2\.7:1234/)
     assert.match(dataNote('ollama', 'qwen3:8b'), /http:\/\/localhost:11434/)

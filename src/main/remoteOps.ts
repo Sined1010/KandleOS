@@ -157,6 +157,9 @@ export function createRemoteOps(deps: RemoteDeps): (op: string, args: unknown, d
       const c = deps.agents.config() as PcAgentsConfig | null
       if (!c?.provider) throw new Error(t('KI-Analyse am PC noch nicht eingerichtet'))
       const r = o(req)
+      const model = modelsFor(c.provider, c.models?.[c.provider]).deep
+      // The phone names the AI it showed: with another one by now, this could be a paid run nobody agreed to.
+      if (r.provider !== c.provider || r.model !== model) throw new Error(t('Am PC ist inzwischen eine andere KI eingestellt. Bitte prüfen und noch einmal starten.'))
       return an.start(
         {
           method: r.method,
@@ -166,7 +169,7 @@ export function createRemoteOps(deps: RemoteDeps): (op: string, args: unknown, d
           ...(r.method === 'peers' && r.peers !== undefined && { peers: r.peers }),
           ...(r.book === 'test' && { book: 'test' }),
           provider: c.provider,
-          model: modelsFor(c.provider, c.models?.[c.provider]).deep,
+          model,
           ...serverUrlOf({ ...c, provider: c.provider }),
           ...(c.followUp === false && { followUp: false }),
           localContext: localContextOf(c),
