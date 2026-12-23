@@ -2,7 +2,7 @@
 // after 5 and 20 trading days (with company data also 60 and 120), so KandleOS can say which basis led to good calls. Pure functions; main stores.
 import { PROVIDERS, RATINGS, type ProviderId, type Rating } from '../agents.ts'
 import { finite, slotOf, validZone } from '../archive.ts'
-import { SYMBOL_RE } from '../types.ts'
+import { isCrypto, SYMBOL_RE } from '../types.ts'
 import type { Daily } from './asof.ts'
 import type { MethodId } from './coverage.ts'
 import type { Horizon } from './rating.ts'
@@ -34,6 +34,9 @@ export interface BookEntry {
   /** `parts` are the coverage parts that had data. */
   basis: { methods: MethodId[]; parts: string[]; version: 1 | 2 }
   appVersion: string
+  /** Taken over from a phone, and when it arrived (ms): only the PC sets both (phoneImport.ts). */
+  from?: 'phone'
+  gotAt?: number
 }
 
 /** All returns in percent. */
@@ -47,6 +50,8 @@ export interface BookSettlement {
   ret: number
   benchRet: number | null
   excess: number | null
+  /** Worked out by a phone, as the PC lacks the source; only the PC sets it. */
+  by?: 'phone'
 }
 
 export interface BookRow {
@@ -86,6 +91,12 @@ export const BOOK_VERSION = 2
 /** After the expected end: an entry still open then is given up. */
 export const BOOK_GIVE_UP = 60 * 86400
 
+/** An entry of a phone that arrives later than this after its decision: its first result may have been known by then. */
+export const LATE_MS = 5 * 86_400_000
+/** Days: the results count from the last bar, so an old one may stand for known results too. Exchanges have holidays, coins none. */
+const oldBar = (symbol: string): number => (isCrypto(symbol) ? 3 : 10)
+export const isLate = (e: BookEntry): boolean => e.gotAt !== undefined && (e.gotAt > e.decidedAt + LATE_MS || e.decidedAt - e.baseTime * 1000 > oldBar(e.symbol) * 86_400_000)
+
 const BOOKS: BookKind[] = ['live', 'replay', 'test']
 const METHODS: MethodId[] = ['technical', 'risk', 'compare', 'scenarios', 'rating', 'thesis']
 const HORIZONS: Horizon[] = ['SHORT', 'MEDIUM', 'LONG']
@@ -114,7 +125,7 @@ export const canGiveUp = (e: BookEntry, open: H[], now: number): boolean => open
 /** Whether giving up now drops every open horizon (else later ones keep settling), for the confirm text. */
 export const givesUpAll = (e: BookEntry, open: H[], now: number): boolean => open.every((h) => now > expectedEnd(e, h))
 
-const pct = (from: number, to: number): number => (to / from - 1) * 100
+export const pct = (from: number, to: number): number => (to / from - 1) * 100
 const price = (c: { close: number } | undefined): c is { close: number } => !!c && finite(c.close) && c.close > 0
 
 /** Settles an entry `h` bars after the first close past its cut-off; 'pending' until the bars are there (or given up). */
@@ -244,7 +255,8 @@ export function parseBookEntry(v: unknown): BookEntry | null {
   return {
     id, book, symbol, asOf, decidedAt, baseTime, timeZone, rating: e.rating, draft, horizon, reason, provider, model, source, bench, benchSource,
     basis: { methods: [...methods], parts: [...parts], version: b.version },
-    appVersion
+    appVersion,
+    ...(e.from === 'phone' && { from: e.from, ...(finite(e.gotAt, 0) && { gotAt: e.gotAt }) })
   } as BookEntry
 }
 
@@ -262,5 +274,5 @@ export function parseBookSettlement(v: unknown, id: string): BookSettlement | nu
     s.exit > 0 &&
     finite(s.ret) &&
     ((s.benchRet === null && s.excess === null) || (finite(s.benchRet) && finite(s.excess)))
-  return ok ? { id, h: s.h, entryTime: s.entryTime, entry: s.entry, exitTime: s.exitTime, exit: s.exit, ret: s.ret, benchRet: s.benchRet, excess: s.excess } : null
+  return ok ? { id, h: s.h, entryTime: s.entryTime, entry: s.entry, exitTime: s.exitTime, exit: s.exit, ret: s.ret, benchRet: s.benchRet, excess: s.excess, ...(s.by === 'phone' && { by: s.by }) } : null
 }

@@ -9,7 +9,7 @@ export interface BookIo {
 }
 
 type Lesson = { text: string; model: string; writtenAt: number }
-type Line =
+export type Line =
   | { entry: BookEntry }
   | { settled: string; s: BookSettlement }
   | { dropped: string; h: H; manual?: true }
@@ -20,7 +20,8 @@ const LESSON_MAX = 800
 /** A result line counts only for a horizon its entry has: 60 or 120 of an entry without company data is foreign. */
 const fits = (e: BookEntry | undefined, h: H): e is BookEntry => !!e && horizonsOf(e).includes(h)
 
-function parseLine(text: string): Line | null {
+/** One checked line of a book text; null for anything else. */
+export function parseLine(text: string): Line | null {
   let v: Record<string, unknown>
   try {
     v = JSON.parse(text)
@@ -199,15 +200,3 @@ export function bookOn(io: BookIo) {
 }
 
 export type Book = ReturnType<typeof bookOn>
-
-/** The lines of a phone's book text the PC takes: entries of this kind and manual give-ups, nothing else. */
-export function phoneLines(text: string, kind: 'live' | 'test'): string {
-  const kept: string[] = []
-  for (const l of text.split('\n')) {
-    if (kept.length >= 2000) break
-    if (!l.trim() || l.length > 4000) continue
-    const line = parseLine(l)
-    if (line && (('entry' in line && line.entry.book === kind) || ('dropped' in line && line.manual))) kept.push(l)
-  }
-  return kept.length ? kept.join('\n') + '\n' : ''
-}

@@ -6,11 +6,15 @@ import type { EventsResult, Filing, InsiderDeal, NewsItem, SourceNote } from '..
 import { t } from '../shared/i18n.ts'
 import { cryptoQuoteAsset, isCrypto, stockRoute, type Candle, type CandleData } from '../shared/types.ts'
 import { FILING_DAYS, INSIDER_DAYS } from '../shared/analysis/methods.ts'
-import { stockSourceNow } from './stocks.ts'
+import type { Book } from '../shared/analysis/bookStore.ts'
+import { finnhubHasNone, stockSourceNow } from './stocks.ts'
 
 export type Loader = { stock(symbol: string): Promise<CandleData>; binance(symbol: string, limit: number): Promise<Candle[]> }
 
 const SOURCE: Record<string, string> = { binance: 'Binance', alpaca: 'Alpaca', yahoo: 'Yahoo', finnhub: 'Finnhub' }
+
+/** Whether a value's prices can come from this source at all (a name as in Daily.source), whichever the device uses now. */
+export const canServe = (source: string | null, symbol: string): boolean => (isCrypto(symbol) ? source === 'Binance' : source !== 'Binance' && Object.values(SOURCE).some((s) => s === source))
 
 /** Daily candles of a value up to the cut-off, or why there are none. */
 export async function dailyCandles(symbol: string, asOf: number, load: Loader): Promise<Daily | Gap> {
@@ -29,6 +33,47 @@ export async function dailyCandles(symbol: string, asOf: number, load: Loader): 
     }
   } catch (e) {
     return { what: t('Kurse {symbol}', { symbol }), reason: (e as Error).message || t('Quelle hat nicht geantwortet') }
+  }
+}
+
+/** The source answered that it has no such value (stocks.ts, alpaca.ts, binance.ts), not that it is disturbed or refuses. */
+const notThere = (e: unknown, symbol: string): boolean => {
+  const { message } = e as Error
+  return /HTTP (400|404|422)\)?$/.test(message) || message === t('Symbol nicht gefunden – Tipp: Firmenname in die Suche eingeben') || message === t('Keine Kursdaten für {symbol}', { symbol })
+}
+
+/**
+ * For one settling: loads as `via` and notes which values their source answered for, with prices (then: who sent them)
+ * or with "not there". Giving up is for good and the PC's word counts for the phone too, so `book` gives up no entry
+ * over any other error (no network, 429, 5xx): it stays open for the next time.
+ */
+export function sourceWatch(via: Loader) {
+  const answered = new Map<string, string | undefined>()
+  const noted = <T>(symbol: string, prices: Promise<T>, by: (d: T) => string | undefined) =>
+    prices.then(
+      (d) => (answered.set(symbol, by(d)), d),
+      (e) => {
+        if (notThere(e, symbol)) answered.set(symbol, undefined)
+        throw e
+      }
+    )
+  const load: Loader = {
+    stock: (s) => noted(s, via.stock(s), (d) => d.provider),
+    binance: (s, limit) => noted(s, via.binance(s, limit), () => undefined)
+  }
+  // stockCandles swallows Finnhub's errors and asks Yahoo: only prices from Finnhub, or its "no data", show that it answered.
+  const clear = (symbol: string, source: string | null) => answered.has(symbol) && (source !== 'Finnhub' || answered.get(symbol) === 'finnhub' || finnhubHasNone(symbol))
+  return {
+    load,
+    /** `stopped`: the sources may be other ones by now. */
+    book: (b: Book, stopped = () => false): Book => ({
+      ...b,
+      settle: async (id, h, r) => {
+        const e = r === 'unsettleable' && (await b.due()).find((x) => x.id === id)
+        if (e && (stopped() || !(clear(e.symbol, e.source) && (e.bench === null || clear(e.bench, e.benchSource))))) return
+        await b.settle(id, h, r)
+      }
+    })
   }
 }
 

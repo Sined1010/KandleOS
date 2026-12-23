@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
-import { canGiveUp, FUNDAMENTALS_KEY, givesUpAll, horizonsOf, type BookEntry, type BookKind, type BookView, type H } from '../../../../shared/analysis/book'
+import { canGiveUp, FUNDAMENTALS_KEY, givesUpAll, horizonsOf, isLate, type BookEntry, type BookKind, type BookView, type H } from '../../../../shared/analysis/book'
 import { RATING_LABEL } from '../../../../shared/analysis/rating'
 import { directionSummary, type Direction } from '../../../../shared/analysis/simple'
 import { locale, msg, t } from '../../../../shared/i18n'
@@ -78,6 +78,12 @@ export default function Book({ running }: { running: boolean }) {
     if (s) return s.excess !== null ? t('Überrendite {v}', { v: formatChange(s.excess) }) : `${formatChange(s.ret)} ${t('ohne Index')}`
     const d = dropped(id, h)
     return d ? (d.manual ? t('von Hand aufgegeben') : t('nicht abrechenbar')) : t('offen')
+  }
+  // Only on the PC: a phone does not name itself.
+  const origin = (e: BookEntry) => (IS_MOBILE || !e.from ? '' : ` · ${isLate(e) ? t('vom Handy, nachgereicht') : t('vom Handy')}`)
+  const byPhone = (e: BookEntry) => {
+    const hs = IS_MOBILE ? [] : horizonsOf(e).filter((h) => settled(e.id, h)?.by)
+    return hs.length > 0 && ` · ${t('vom Handy berechnet')} (${t('{h} Tage', { h: hs.map((h) => fixed(h, 0)).join(', ') })})`
   }
   const dirs = book ? directionSummary(book) : []
   // The company data group has 60 and 120 days too: their columns only when it is there.
@@ -209,10 +215,11 @@ export default function Book({ running }: { running: boolean }) {
                     {e.basis.version === 1 && ` · ${t('v1 (gegen den Markt)')}`}
                   </span>
                   <span className="text-muted">
-                    {' '}
+                    {origin(e)}{' '}
                     {horizonsOf(e)
                       .map((h) => `· ${t('{h} Tage', { h: fixed(h, 0) })}: ${result(e.id, h)}`)
                       .join(' ')}
+                    {byPhone(e)}
                   </span>
                   {canGiveUp(e, openOf(e), now) && (
                     <button onClick={() => void giveUp(e)} disabled={running} className={`ml-1.5 ${GHOST} py-0 text-[11px]`}>

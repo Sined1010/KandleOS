@@ -162,7 +162,7 @@ function analysisDeps(over: Record<string, unknown> = {}) {
     book: rec('book'),
     settle: rec('settle'),
     giveUp: rec('giveUp', true),
-    importFromPhone: rec('importFromPhone', { kept: [], refused: [], lines: 0 }),
+    importFromPhone: rec('importFromPhone', { runs: {}, entries: {} }),
     bookText: rec('bookText', ''),
     ...over
   }

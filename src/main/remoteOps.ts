@@ -1,6 +1,7 @@
 // What a paired phone may ask the PC to compute (Android Abschnitt 3), without Electron: the forecast model, the
 // forecast archive and TradingAgents. A fixed list; everything else (setup, LLM keys, clearing the archive) is
 // refused. The callees check their inputs as they do for the window's IPC.
+import type { importBatch } from './phoneImport.ts'
 import { isinValid } from '../data/isin.ts'
 import { localContextOf, modelsFor, serverUrlFor, serverUrlOf, type ProviderId } from '../shared/agents.ts'
 import { t } from '../shared/i18n.ts'
@@ -54,7 +55,7 @@ export interface RemoteDeps {
     settle(kind: unknown): Promise<unknown>
     giveUp(kind: unknown, id: unknown): Promise<unknown>
     /** A phone's own runs and book lines, checked by the callee. Only for a phone that analyses itself (debug builds until part 2); without these two their ops are unknown. */
-    importFromPhone?(batch: unknown): Promise<{ kept: string[]; refused: string[]; lines: number }>
+    importFromPhone?(batch: unknown): ReturnType<typeof importBatch>
     bookText?(kind: unknown): Promise<string>
   }
   /** BaFin's insider dealings of a German ISIN, fetched for a phone whose own request BaFin's headers break. */

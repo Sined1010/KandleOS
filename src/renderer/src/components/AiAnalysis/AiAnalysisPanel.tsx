@@ -5,7 +5,7 @@ import { localContextOf, modelName, providerName, serverUrlOf } from '../../../.
 import { costLine, costText, startLine } from '../../../../shared/analysis/cost'
 import type { CoverageRow, MethodId } from '../../../../shared/analysis/coverage'
 import { HORIZON_LABEL } from '../../../../shared/analysis/rating'
-import { counterLine, dataNote, headlineOf, placeOf, plainSentence, replayAsk, runsInView, shownFor, tally, tallyLine } from '../../../../shared/analysis/simple'
+import { counterLine, dataNote, headlineOf, placeOf, plainSentence, replayAsk, runsInView, shownFor, takenOver, tally, tallyLine } from '../../../../shared/analysis/simple'
 import { locale, t } from '../../../../shared/i18n'
 import { ask } from '../../../../mobile/MessageBox'
 import { KEEP_OPEN, useAiRoute, useOwnWay } from '../../../../mobile/aiRoute'
@@ -286,7 +286,7 @@ export default function AiAnalysisPanel({ symbol, open, setupOpen, replayTime, o
   const testNote = test && !replay && <p className="text-[11px] text-muted">{t('Test-Lauf (eigenes Buch)')}</p>
   const replayNote = replay && <p className="text-[11px] leading-snug text-muted">{t('Replay-Analyse: nur ein Rückblick (Backtest). Mit einem Cloud-Modell kostet sie trotzdem echtes Geld.')}</p>
   const listed = view.listed
-  const placed = IS_MOBILE ? placeOf(listed) : () => ''
+  const placed = IS_MOBILE ? placeOf(listed) : takenOver
   const picker = listed.length > 0 && (
     <select
       value=""

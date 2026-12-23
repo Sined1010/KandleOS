@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { dailyCandles, sourceWatch } from '../data/analysisData.ts'
 import { fetchHttp, setHttp } from '../data/http.ts'
 import { companyFor } from '../data/sec/company.ts'
 import type { SecOpts } from '../data/sec/client.ts'
@@ -600,6 +601,35 @@ test('prices from a fall-back source keep a past-deadline entry open while its o
   await settleDue(b, await b.due(), yahoo, DUE_AT + 200 * 86400)
   assert.deepEqual((await b.read()).dropped, [])
   assert.equal((await b.due()).length, 1)
+})
+
+test('on the PC a late entry of a phone stays open while its source is disturbed (429, 5xx), and is settled later', async () => {
+  const LATE = DUE_AT + 200 * 86400
+  const b = books()('test')
+  const alone = { book: 'test' as const, bench: null, benchSource: null }
+  const late: BookEntry = { ...due, ...alone, id: '2026-11-10_2', symbol: 'SOLUSDT', from: 'phone', gotAt: LATE * 1000 }
+  for (const e of [{ ...due, ...alone }, late]) await b.add(e)
+  // One settling as analysis.ts wires it: each has its own watch.
+  const settle = async (lost: () => Daily['candles']) => {
+    const watch = sourceWatch({ stock: async () => { throw new Error('no stock here') }, binance: async (s) => (s === late.symbol ? lost() : daily(s).candles) })
+    const guarded = watch.book(b)
+    await settleDue(guarded, await guarded.due(), (s) => dailyCandles(s, LATE, watch.load), LATE)
+    return b.read()
+  }
+  for (const status of [429, 500, 503]) {
+    const r = await settle(() => { throw new Error(t('Binance: {symbol} nicht gefunden (HTTP {status})', { symbol: late.symbol, status })) })
+    assert.deepEqual([r.settled.map((s) => s.id), r.dropped], [[due.id, due.id], []], String(status))
+  }
+  assert.deepEqual((await b.due()).map((e) => e.id), [late.id])
+  const r = await settle(() => daily(late.symbol).candles)
+  assert.deepEqual(r.settled.filter((s) => s.id === late.id).map((s) => s.h), [5, 20])
+
+  // A value its source no longer has is still given up.
+  const gone = { ...late, id: '2026-11-10_3' }
+  await b.add(gone)
+  await b.add({ ...due, ...alone, id: '2026-11-10_4' })
+  const end = await settle(() => { throw new Error(t('Binance: {symbol} nicht gefunden (HTTP {status})', { symbol: late.symbol, status: 400 })) })
+  assert.deepEqual(end.dropped, [{ id: gone.id, h: 5 }, { id: gone.id, h: 20 }])
 })
 
 const s20 = { id: due.id, h: 20 as const, entryTime: DUE_AT, entry: 100, exitTime: DUE_AT + 5 * 86400, exit: 105, ret: 5, benchRet: 1, excess: 4 }

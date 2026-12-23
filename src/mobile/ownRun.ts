@@ -1,6 +1,6 @@
 // The phone's own analysis (no usable PC): the same run as on the PC, with a cloud model and the phone's
 // own key, no forecast model, and its own book. api.ts loads this file on first use.
-import { dailyCandles, sourcesOf, type Loader } from '../data/analysisData.ts'
+import { dailyCandles, sourcesOf, sourceWatch } from '../data/analysisData.ts'
 import { binanceDaily } from '../data/binance.ts'
 import { plainHttp, type Http } from '../data/http.ts'
 import type { SecCache } from '../data/sec/client.ts'
@@ -57,38 +57,16 @@ const isCloud = (p: string): p is CloudProvider => CLOUD.includes(p as CloudProv
 const key = async (o: OwnOpts, p: string) => (isCloud(p) ? o.key(p) : null)
 const isKind = (k: unknown): k is Kind => k === 'live' || k === 'test'
 
-/** The source answered that it has no such value (stocks.ts, alpaca.ts, binance.ts), not that it is disturbed or refuses. */
-const notThere = (e: unknown, symbol: string): boolean => {
-  const { message } = e as Error
-  return /HTTP (400|404|422)\)?$/.test(message) || message === t('Symbol nicht gefunden – Tipp: Firmenname in die Suche eingeben') || message === t('Keine Kursdaten für {symbol}', { symbol })
-}
-
 /** `held`: the book entry the run made, for saveRun. */
 type OwnDeps = RunDeps & { held(): BookEntry | null }
 
 /** The deps of one run (its book entry is held in here) or one settling; `side`: as it was at the start. */
 export function ownDeps(o: OwnOpts, side: PcSide): OwnDeps {
   const books: Partial<Record<Kind, ReturnType<OwnBook['forRun']>>> = {}
-  // A phone often loses its network half way, and giving up is for good: only a value whose source answered counts, with
-  // prices (then: who sent them) or with "not there". Any other error leaves the entry open.
-  const answered = new Map<string, string | undefined>()
-  const noted = <T>(symbol: string, prices: Promise<T>, by: (d: T) => string | undefined) =>
-    prices.then(
-      (d) => (answered.set(symbol, by(d)), d),
-      (e) => {
-        if (notThere(e, symbol)) answered.set(symbol, undefined)
-        throw e
-      }
-    )
-  const load: Loader = {
-    stock: (s) => noted(s, stockCandles(s, '1D', o.finnhub(), false), (d) => d.provider),
-    binance: (s, limit) => noted(s, binanceDaily(s, limit), () => undefined)
-  }
-  // stockCandles swallows Finnhub's errors and asks Yahoo: only prices from Finnhub show that it answered.
-  const clear = (symbol: string, source: string | null) => answered.has(symbol) && (source !== 'Finnhub' || answered.get(symbol) === 'finnhub')
+  const watch = sourceWatch({ stock: (s) => stockCandles(s, '1D', o.finnhub(), false), binance: binanceDaily })
   return {
     held: () => books.live?.held() ?? books.test?.held() ?? null,
-    daily: (symbol, asOf) => dailyCandles(symbol, asOf, load),
+    daily: (symbol, asOf) => dailyCandles(symbol, asOf, watch.load),
     // Loaded on use: its imports carry no .ts extension, so node (the tests) cannot load it.
     events: async (symbol) => (await import('../data/events/symbolEvents')).symbolEvents(symbol, o.finnhub()),
     rates: (asOf, currency) => ratesFor(asOf, currency, { cache: o.secCache, now: () => Date.now(), version: __APP_VERSION__ }),
@@ -116,15 +94,8 @@ export function ownDeps(o: OwnOpts, side: PcSide): OwnDeps {
       // Replay runs only on the PC (runOwn refuses them).
       if (kind === 'replay') throw new Error(t('Nur mit dem PC möglich'))
       const { book } = (books[kind] ??= o.store.book(kind).forRun(side))
-      return {
-        ...book,
-        settle: async (id, h, r) => {
-          const e = r === 'unsettleable' && (await book.due()).find((x) => x.id === id)
-          // Cancelled (or timed out before a change of PC): the sources may be other ones by now.
-          if (e && (o.cancelled() || !(clear(e.symbol, e.source) && (e.bench === null || clear(e.bench, e.benchSource))))) return
-          await book.settle(id, h, r)
-        }
-      }
+      // Cancelled, or timed out before a change of PC.
+      return watch.book(book, o.cancelled)
     },
     // The side now, not the one of the start: the PC may just have taken the entry.
     mine: async (kind, id) => isKind(kind) && o.store.book(kind).paysLesson(id, await o.side()),

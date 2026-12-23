@@ -72,6 +72,24 @@ test('after unpairing the PC result of an own entry stays; where the PC had none
   assert.deepEqual(rets(await b.view(ALONE))[0], [e1.id, 3])
 })
 
+test('what the PC notes about an entry of the phone comes back with its book, stays after unpairing, and a new PC sets its own', async () => {
+  const { b } = setup()
+  await b.add(e1)
+  await b.forRun(ALONE).book.settle(e1.id, 20, res(e1, 5))
+  const there: BookEntry = { ...e1, from: 'phone', gotAt: 9 }
+  const byPhone: BookSettlement = { ...res(e1, 5), by: 'phone' }
+  await b.setPc('A', data([there], { settled: [byPhone] }))
+  for (const s of [side('A'), ALONE]) {
+    const v = await b.view(s)
+    assert.deepEqual([v.entries, v.settled], [[there], [byPhone]])
+  }
+  // The entry is still the PC's while paired, the phone's again without it.
+  assert.deepEqual([await b.mine(e1.id, side('A')), await b.mine(e1.id, ALONE)], [false, true])
+  // Odd values of an answer never cost the entry.
+  await b.setPc('B', { ...data([e2]), entries: [{ ...e2, from: { a: 1 }, gotAt: 'x' }] })
+  assert.deepEqual((await b.view(side('B'))).entries, [e2, there])
+})
+
 test('a lesson the phone paid for on top of a kept PC result stays readable', async () => {
   const { f, b } = setup()
   await b.add(e1)

@@ -227,9 +227,9 @@ test('the PC takes what a run on the phone saves, whatever the method, and the e
   const saved: NewAnalysis[] = []
   let book = ''
   const pc = bookOn({ read: async () => book, append: async (s) => void (book += s) })
-  const io = { saveRun: async (a: NewAnalysis) => saved.push(a) > 0, runOf: async (_s: string, id: string) => saved.find((a) => a.id === id) ?? null, book: () => pc }
+  const io = { saveRun: async (a: NewAnalysis) => saved.push(a) > 0, hasRun: async () => false, runOf: async (_s: string, id: string) => saved.find((a) => a.id === id) ?? null, phoneRuns: async () => ({ n: 0, bytes: 0 }), hasSource: () => true, book: () => pc }
   const r = await importBatch(JSON.parse(JSON.stringify({ runs: [rating], books: { live: await o.store.book('live').ownText() } })), io, NOW)
-  assert.deepEqual(r, { kept: [rating.id], refused: [], lines: 1 })
+  assert.deepEqual(r, { runs: { [rating.id]: 'new' }, entries: { [rating.id]: 'new' } })
   assert.equal((await pc.read()).entries[0].id, rating.id)
 })
 
@@ -700,6 +700,9 @@ test('a value its source answered for but no longer has is given up once overdue
   assert.deepEqual(await settleTwo('Yahoo', () => answer({}, 404)), twice)
   assert.deepEqual(await settleTwo('Yahoo', () => answer({ chart: { result: null } })), twice)
   assert.deepEqual(await settleTwo('Alpaca', () => answer({ bars: {} })), twice)
+  // Finnhub's "no data" is an answer, whatever Yahoo says instead.
+  assert.deepEqual(await settleTwo('Finnhub', () => answer({ s: 'no_data' }), () => answer({}, 404)), twice)
+  assert.deepEqual(await settleTwo('Finnhub', () => answer({ s: 'no_data' }), () => yahooBars('MSFT')), twice)
 })
 
 test('a full disk on the finished run: token sentence, no book entry, the next run may start', async () => {

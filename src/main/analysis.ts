@@ -3,7 +3,7 @@
 import { app, ipcMain, net } from 'electron'
 import { readFile, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
-import { dailyCandles, sourcesOf } from '../data/analysisData'
+import { dailyCandles, sourcesOf, sourceWatch } from '../data/analysisData'
 import { binanceDaily } from '../data/binance'
 import type { Http } from '../data/http'
 import { symbolEvents } from '../data/events/symbolEvents'
@@ -19,7 +19,7 @@ import { ratesFor, tenYearFor } from '../data/rates'
 import type { RateOpts } from '../data/rateBase'
 import { daysBack as daysBackOf } from '../shared/analysis/asof'
 import { peerPreview } from './peerRun'
-import { bookSummary, horizonsOf, type BookKind, type BookView } from '../shared/analysis/book'
+import { bookSummary, horizonsOf, type BookEntry, type BookKind, type BookView } from '../shared/analysis/book'
 import { coverageOf, type MethodId } from '../shared/analysis/coverage'
 import { WATCH_MAX } from '../shared/analysis/watchlist'
 import { getLang, t } from '../shared/i18n'
@@ -33,7 +33,7 @@ import { finnhubKey } from './keys'
 import { createBook, type Book } from './decisionsFile'
 import { fileCache } from './secCache'
 import { archive } from './archive'
-import { hasRun, listRuns, runDir, saveRunIfNew, watchDir } from './analysisFiles'
+import { hasRun, listRuns, phoneRuns, readRun, runDir, saveRunIfNew, watchDir } from './analysisFiles'
 import { importBatch, noSourceIds } from './phoneImport'
 import { forecast, modelReady } from './forecast'
 import { chat, chatTools, contextLength, waitForPause } from './llm'
@@ -130,8 +130,9 @@ async function run(reqArg: unknown, onStep: (s: Step) => void, by: string): Prom
   cancel = false
   try {
     const keys = readKeys()
+    const watch = sourceWatch(load)
     const a = await runAnalysis(req, {
-      daily: (symbol, asOf) => dailyCandles(symbol, asOf, load),
+      daily: (symbol, asOf) => dailyCandles(symbol, asOf, watch.load),
       events: (symbol) => symbolEvents(symbol, finnhubKey()),
       rates: (asOf, currency) => ratesFor(asOf, currency, { ...rateOpts(), fredKey: keys.fred || '' }),
       chat: (r) => chat(r, keys[r.provider] ?? null, longWait),
@@ -151,7 +152,7 @@ async function run(reqArg: unknown, onStep: (s: Step) => void, by: string): Prom
       // Only read: an analysis never writes into the forecast archive.
       record: (k) => archive().summary(k).then((r) => r[k] ?? null),
       saved,
-      book,
+      book: (kind) => watch.book(book(kind)),
       company: (symbol) => companyFor(symbol, secOpts(), homeIsins),
       insider: (symbol, asOf) => secInsider(symbol, asOf, secOpts(), homeIsins),
       risks: (symbol, asOf) => secRisks(symbol, asOf, secOpts(), homeIsins),
@@ -230,17 +231,23 @@ export async function bookView(kind: unknown): Promise<BookView> {
   return { ...data, rows: bookSummary(data.entries, data.settled), noSource: noSourceIds(data.entries, open, (s) => sourcesOf(s, hasFinnhub)) }
 }
 
-/** Where the runs and book lines of a phone or a backup go (checked in phoneImport.ts). */
-export const importIo = {
-  saveRun: (a: NewAnalysis) => saveRunIfNew(analysisRoot(), a),
-  hasRun: (a: NewAnalysis) => hasRun(analysisRoot(), a),
-  // A rating (the only method that writes an entry) is never a folder run, so it lies under its symbol.
-  runOf: saved,
-  book
+/** Where the runs and book lines of a phone or a backup go (checked in phoneImport.ts); made for one import. */
+export const importIo = () => {
+  // From the disk, so once and not for every result.
+  const hasFinnhub = !!finnhubKey()
+  return {
+    saveRun: (a: NewAnalysis) => saveRunIfNew(analysisRoot(), a),
+    hasRun: (a: NewAnalysis) => hasRun(analysisRoot(), a),
+    // A rating (the only method that writes an entry) is never a folder run, so it lies under its symbol.
+    runOf: (symbol: string, id: string) => readRun(analysisRoot(), { symbols: [symbol] }, id),
+    phoneRuns: () => phoneRuns(analysisRoot()),
+    hasSource: (e: BookEntry) => !noSourceIds([e], () => true, (s) => sourcesOf(s, hasFinnhub)).length,
+    book
+  }
 }
 
 /** Takes a phone's runs and book lines. */
-export const importFromPhone = (batch: unknown) => importBatch(batch, importIo)
+export const importFromPhone = (batch: unknown) => importBatch(batch, importIo())
 
 /** The live or test book as it is on disk, for a phone's copy; '' for anything else. */
 export const bookText = (kind: unknown): Promise<string> => (kind === 'live' || kind === 'test' ? book(kind).exportData() : Promise.resolve(''))
@@ -248,10 +255,11 @@ export const bookText = (kind: unknown): Promise<string> => (kind === 'live' || 
 /** Settles the due entries of one kind (a failure leaves them for the next time), then returns the book. */
 export async function settleView(kind: unknown): Promise<BookView> {
   if (isKind(kind)) {
-    const b = book(kind)
+    const watch = sourceWatch(load)
+    const b = watch.book(book(kind))
     try {
       const nowSec = Math.floor(Date.now() / 1000)
-      await settleDue(b, await b.due(), (s) => dailyCandles(s, nowSec, load), nowSec)
+      await settleDue(b, await b.due(), (s) => dailyCandles(s, nowSec, watch.load), nowSec)
     } catch {
       // Shown as it is.
     }

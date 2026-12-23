@@ -1,9 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { allRuns, listRuns, runDir, saveRunIfNew } from './analysisFiles.ts'
+import { allRuns, listRuns, phoneRuns, runDir, saveRunIfNew } from './analysisFiles.ts'
 import type { NewAnalysis } from './analysisRun.ts'
 
 const FOLDER = '12345678-1234-1234-1234-123456789abc'
@@ -62,4 +62,36 @@ test('saveRunIfNew refuses runs the panel would crash on, takes a complete one',
     sheet: { method: 'technical', lang: 'de', notes: [], facts: [], gaps: [{ what: 'w', reason: 'r' }] }
   })
   assert.equal(await saveRunIfNew(root, full), true)
+})
+
+test('phoneRuns counts the runs of phones and their bytes: after a deletion, without its index, with a broken one', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'kandleos-runs-'))
+  const index = join(root, 'phone-runs.json')
+  const phone = [run('2026-01-01_1', { from: 'phone', report: 'ä' }), run('2026-01-02_2', { from: 'phone', folderId: FOLDER }), run('2026-01-03_3', { from: 'phone' })]
+  const bytes = (rs: NewAnalysis[]) => ({ n: rs.length, bytes: rs.reduce((n, a) => n + Buffer.byteLength(JSON.stringify(a)), 0) })
+  assert.deepEqual(await phoneRuns(join(root, 'nope')), bytes([]))
+  for (const a of [...phone.slice(0, 2), run('2026-01-04_4')]) await saveRunIfNew(root, a)
+  assert.deepEqual(await phoneRuns(root), bytes(phone.slice(0, 2)))
+  // Saved since then, without anyone telling the index.
+  await saveRunIfNew(root, phone[2])
+  assert.deepEqual(await phoneRuns(root), bytes(phone))
+  await rm(join(root, 'AAPL', phone[0].id + '.json'))
+  assert.deepEqual(await phoneRuns(root), bytes(phone.slice(1)))
+  for (const broken of ['', '{"AAPL/', 'null', '[1]', JSON.stringify({ ['AAPL/' + phone[2].id + '.json']: 'x' })]) {
+    await writeFile(index, broken)
+    assert.deepEqual(await phoneRuns(root), bytes(phone.slice(1)), broken)
+  }
+  await rm(index)
+  assert.deepEqual(await phoneRuns(root), bytes(phone.slice(1)))
+})
+
+test('phoneRuns reads a run once, not at every transfer', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'kandleos-runs-'))
+  const [a, own] = [run('2026-01-01_1', { from: 'phone' }), run('2026-01-02_2')]
+  for (const r of [a, own]) await saveRunIfNew(root, r)
+  const before = await phoneRuns(root)
+  // Read again, these would count differently.
+  await writeFile(join(root, 'AAPL', a.id + '.json'), '{}')
+  await writeFile(join(root, 'AAPL', own.id + '.json'), JSON.stringify({ from: 'phone' }))
+  assert.deepEqual(await phoneRuns(root), before)
 })

@@ -1,8 +1,9 @@
 import type { Device } from '../../../shared/backup.ts'
 import { t } from '../../../shared/i18n.ts'
+import { fixed } from './format.ts'
 
 /** After an import: how many analyses did not come in (main/index.ts shows it as a notice, the window reloads). */
-export const refusedNote = (n: number): string => (n === 1 ? t('1 Analyse konnte nicht übernommen werden.') : t('{n} Analysen konnten nicht übernommen werden.', { n }))
+export const refusedNote = (n: number): string => (n === 1 ? t('1 Analyse konnte nicht übernommen werden.') : t('{n} Analysen konnten nicht übernommen werden.', { n: fixed(n, 0) }))
 
 /** What an import does, shown before it starts. `from`: which device wrote the file, `on`: this one (shared/backup.ts importedStore). */
 export function importNotes(from: Device, on: Device, paired: boolean): string[] {

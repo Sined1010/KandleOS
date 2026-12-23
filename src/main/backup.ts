@@ -120,5 +120,5 @@ export async function applyBackup(password: unknown, writeStore: (build: (own: s
   // A backup with an archive replaces it; one from before the archive leaves the current one alone.
   if (backup.archive) await archive().importData(backup.archive)
   if (backup.practice !== undefined) await practice().importData(backup.practice)
-  return importBackup(backup, importIo)
+  return importBackup(backup, importIo())
 }

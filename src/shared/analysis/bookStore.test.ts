@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { bookOn, phoneLines, type BookIo } from './bookStore.ts'
+import { bookOn, type BookIo } from './bookStore.ts'
 import type { BookEntry } from './book.ts'
 
 function entry(k: number, over: Partial<BookEntry> = {}): BookEntry {
@@ -32,22 +32,15 @@ test('bookOn starts on a fresh line after a torn last line', async () => {
   assert.equal(appended[0][0], '\n')
 })
 
-test('phoneLines keeps only own-kind entries and manual give-ups', () => {
-  const keep = JSON.stringify({ entry: entry(1) })
-  const manual = JSON.stringify({ dropped: entry(1).id, h: 5, manual: true })
-  const text = [
-    keep,
-    JSON.stringify({ settled: entry(1).id, s: { id: entry(1).id, h: 5, entryTime: 1, entry: 100, exitTime: 2, exit: 101, ret: 1, benchRet: null, excess: null } }),
-    JSON.stringify({ lesson: entry(1).id, text: 'x', model: 'm', writtenAt: 1 }),
-    JSON.stringify({ dropped: entry(1).id, h: 20 }),
-    JSON.stringify({ entry: entry(2, { book: 'live' }) }),
-    JSON.stringify({ entry: entry(3, { reason: 'x'.repeat(5000) }) }),
-    JSON.stringify({ dropped: entry(1).id, h: 5, manual: true, pad: 'x'.repeat(5000) }),
-    'nonsense',
-    manual
-  ].join('\n')
-  assert.equal(phoneLines(text, 'test'), keep + '\n' + manual + '\n')
-  assert.equal(phoneLines('', 'test'), '')
+test('merge keeps the origin of a PC backup; a value that is none is left out, not the entry', async () => {
+  const noted = entry(1, { from: 'phone', gotAt: 5000 })
+  const odd = { ...entry(2), from: 'tablet', gotAt: 5000 }
+  const s = { ...sett(noted.id, 5), by: 'phone' as const }
+  const b = bookOn(memory().io)
+  await b.merge([{ entry: noted }, { entry: odd }, { settled: noted.id, s }, { settled: odd.id, s: { ...sett(odd.id, 5), by: 'x' } }].map((l) => JSON.stringify(l)).join('\n'), 'test')
+  const r = await b.read()
+  assert.deepEqual(r.entries, [noted, entry(2)])
+  assert.deepEqual(r.settled, [s, sett(odd.id, 5)])
 })
 
 const FUND = { methods: ['technical' as const, 'risk' as const, 'scenarios' as const], parts: ['fundamentals', 'sec-balance'], version: 2 as const }
@@ -119,16 +112,6 @@ test('merge with a time takes a manual give-up only past its expected end', asyn
   // +100 days: 60 is past its expected end (+94 days), 120 (+178 days) is not.
   assert.equal(await b.merge(lines.join('\n'), 'test', fund.baseTime + 100 * DAY), 1)
   assert.deepEqual((await b.read()).dropped, [{ id: fund.id, h: 60, manual: true }])
-})
-
-test('phoneLines keeps manual give-ups of 60 and 120 days', () => {
-  const lines = [60, 120].map((h) => JSON.stringify({ dropped: entry(1).id, h, manual: true }))
-  assert.equal(phoneLines([...lines, JSON.stringify({ dropped: entry(1).id, h: 30, manual: true })].join('\n'), 'test'), lines.join('\n') + '\n')
-})
-
-test('phoneLines keeps at most 2000 lines', () => {
-  const lines = Array.from({ length: 2500 }, (_, i) => JSON.stringify({ dropped: `id${i}`, h: 5, manual: true }))
-  assert.equal(phoneLines(lines.join('\n'), 'live').split('\n').length, 2001)
 })
 
 test('a lesson for an entry with company data needs its 60-day result (or 20 after a 60 give-up)', async () => {

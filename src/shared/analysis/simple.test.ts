@@ -4,7 +4,7 @@ import { getLang, setLang } from '../i18n.ts'
 import type { NewAnalysis } from '../../main/analysisRun.ts'
 import { BOOK_VERSION, type BookData, type BookEntry, type BookSettlement } from './book.ts'
 import type { RatingResult } from './rating.ts'
-import { counterLine, dataNote, directionOf, directionSummary, headlineOf, placeOf, plainSentence, replayAsk, runsInView, shownFor, tally, tallyLine } from './simple.ts'
+import { counterLine, dataNote, directionOf, directionSummary, headlineOf, placeOf, plainSentence, replayAsk, runsInView, shownFor, takenOver, tally, tallyLine } from './simple.ts'
 
 const both = (fn: (lang: 'de' | 'en') => void): void => {
   const before = getLang()
@@ -162,6 +162,8 @@ test('placeOf names the place only in a list with runs of both', () => {
     assert.deepEqual([of(own), of(pc)], [lang === 'de' ? ' · Handy' : ' · Phone', ' · PC'])
   })
   for (const l of [[own], [pc]]) assert.equal(placeOf(l)(l[0]), '')
+  // The PC names only what came from a phone.
+  both((lang) => assert.deepEqual([own, pc].map(takenOver), [lang === 'de' ? ' · vom Handy' : ' · from phone', '']))
 })
 
 test('shownFor after a symbol switch', () => {

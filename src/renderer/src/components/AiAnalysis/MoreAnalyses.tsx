@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import type { NewAnalysis, RunRequest } from '../../../../main/analysisRun'
 import type { CoverageRow, MethodId } from '../../../../shared/analysis/coverage'
 import { listBlocked, peersFor, type PeerList } from '../../../../shared/analysis/peerList'
-import { placeOf, runsInView } from '../../../../shared/analysis/simple'
+import { placeOf, runsInView, takenOver } from '../../../../shared/analysis/simple'
 import { WATCH_MAX, WATCH_MIN } from '../../../../shared/analysis/watchlist'
 import { locale, msg, t } from '../../../../shared/i18n'
 import { KEEP_OPEN, useAiRoute, useOwnWay } from '../../../../mobile/aiRoute'
@@ -108,12 +108,12 @@ export default function MoreAnalyses({ symbol, running, notReady, test, onTest, 
 
   // The way shown must have the run it reviews: the PC may lack one of the phone's, the phone has its own and the copies.
   const reviewable = (saved ?? []).filter((a) => a.raw && REVIEWABLE.includes(a.method) && (!IS_MOBILE || pcOnly || a.atPc))
-  const placed = IS_MOBILE ? placeOf(reviewable) : () => ''
+  const placed = IS_MOBILE ? placeOf(reviewable) : takenOver
   const needsSource = method === 'thesis' && !reviewable.some((a) => a.id === sourceId)
   const noScenarios = pcOnly && method === 'scenarios'
   const blocked = running || !!notReady || noScenarios || (method === 'compare' && symbols.length < 2) || (method === 'watchlist' && (!folder || symbols.length < WATCH_MIN || symbols.length > WATCH_MAX)) || needsSource || (method === 'peers' && listBlocked(peerList, symbol))
   const shownFolderRuns = runsInView(folderRuns, replayTime).listed
-  const placedFolder = IS_MOBILE ? placeOf(shownFolderRuns) : () => ''
+  const placedFolder = IS_MOBILE ? placeOf(shownFolderRuns) : takenOver
   const start = () => {
     onRun(
       {

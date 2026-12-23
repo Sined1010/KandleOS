@@ -121,6 +121,9 @@ export function placeOf(list: NewAnalysis[]): (a: NewAnalysis) => string {
   return (a) => (both ? ` · ${phone(a) ? t('Handy') : t('PC')}` : '')
 }
 
+/** „ · vom Handy“ behind a run the PC took over from a phone (the PC's lists). */
+export const takenOver = (a: NewAnalysis): string => (a.from === 'phone' ? ` · ${t('vom Handy')}` : '')
+
 /** Where a run sends its data. A local server may stand on another machine, so its address is named. */
 export function dataNote(provider: ProviderId, model: string, serverUrl?: string): string {
   if (runsLocally(provider, model))

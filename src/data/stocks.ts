@@ -426,6 +426,7 @@ export async function stockCandles(
   if (viaAlpaca(symbol)) return standInArg === true && yahooExtra ? candlesOrYahoo(symbol, tf, extended) : alpacaCandles(symbol, tf, extended)
   if (!yahooOn()) throw sourceOff()
   let data: CandleData | undefined
+  if (tf === '1D') noneAtFinnhub.delete(symbol)
   if (key && !extended && key !== candlesDenied) {
     try {
       const candles = await finnhubCandles(symbol, tf, key)
@@ -439,6 +440,7 @@ export async function stockCandles(
       // shortcut: one refusal (the free plan has no candles) stops the tries for this key until restart, also for
       // US listings a paid plan might serve; Yahoo serves those too.
       if (/HTTP 40[13]\b/.test(msg)) candlesDenied = key
+      if (tf === '1D' && msg === 'Finnhub: no_data') noneAtFinnhub.add(symbol)
       console.warn(`Finnhub-Kerzen für ${symbol} nicht verfügbar, nutze Yahoo:`, msg)
     }
   }
@@ -447,6 +449,10 @@ export async function stockCandles(
 }
 // The Finnhub key that was refused candles: each try would cost a round trip (up to 10 s) before Yahoo.
 let candlesDenied = ''
+// Yahoo's answer hides Finnhub's: only this tells a value Finnhub no longer has from a disturbed Finnhub.
+const noneAtFinnhub = new Set<string>()
+/** Whether Finnhub answered the last request for this value's daily candles with "no data". */
+export const finnhubHasNone = (symbol: string): boolean => noneAtFinnhub.has(symbol)
 
 /** Builds the longer candle sizes from the source's bars; a section keeps only bars up to `before`. */
 function finish(data: CandleData, tf: Timeframe, before = Infinity): CandleData {

@@ -167,6 +167,8 @@ export interface NewAnalysis {
   replay?: true
   /** PC: taken over from a phone. Phone: an own run in the list it shares with the PC's. */
   from?: 'phone'
+  /** PC: when it took the run over (ms). */
+  gotAt?: number
   /** Only in the phone's lists (analysisView.ts), never saved: whether the paired PC has this run. */
   atPc?: boolean
 }
@@ -246,8 +248,21 @@ const isMarks = (c: unknown) => {
   return !!m && typeof m === 'object' && Number.isFinite(m.untagged) && Number.isFinite(m.mismatched) && (m.misquoted === undefined || Number.isFinite(m.misquoted))
 }
 
+/** Runs go 5 deep (a run's followUp.calls[].ids[]); structuredClone and JSON.stringify give up at some thousand. */
+const MAX_DEPTH = 20
+/** Level by level, never by recursion: no depth can crash it. */
+function tooDeep(v: unknown): boolean {
+  let level = [v]
+  for (let d = 0; level.length; d++) {
+    if (d > MAX_DEPTH) return true
+    level = level.flatMap((x) => (x && typeof x === 'object' ? Object.values(x) : [])).filter((x) => x && typeof x === 'object')
+  }
+  return false
+}
+
 /** A run from a backup: checkSaved plus every field the panel reads unguarded (own older files may lack them). */
 export function checkImported(v: unknown): NewAnalysis | null {
+  if (tooDeep(v)) return null
   const a = checkSaved(v)
   if (!a) return null
   const fu = a.followUp as { added: unknown; calls: unknown } | undefined
