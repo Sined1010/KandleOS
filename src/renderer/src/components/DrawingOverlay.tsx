@@ -562,9 +562,43 @@ export default function DrawingOverlay({ chart, series, data, timeZone, replayTi
     // Handlers read the live drag via dragRef; the axis only changes on new bars, which is harmless mid-drag.
   }, [dragging])
 
+  // PC, tool active: a click places a point, a drag moves the chart as without a tool (the phone does that with two
+  // fingers). `press`: where the mouse went down, until the drag is the chart's; `panned`: the click after it places nothing.
+  const press = useRef<{ x: number; y: number } | null>(null)
+  const panned = useRef(false)
+  const onPress = (e: React.PointerEvent) => {
+    press.current = null
+    panned.current = false
+    if (IS_MOBILE || tool === 'cursor' || e.pointerType !== 'mouse') return
+    if (e.button === 0) {
+      press.current = { x: e.clientX, y: e.clientY }
+      // On the window: released anywhere, a later drag from a lower pane or the price axis is not this one.
+      window.addEventListener('pointerup', () => (press.current = null), { once: true })
+    }
+    // Not on to a drawing under the mouse: it would move instead of the chart.
+    if (e.target !== e.currentTarget) e.stopPropagation()
+  }
+  const onPan = (e: React.PointerEvent) => {
+    const p = press.current
+    // The library's own drag distance (ChartArea turns auto-scale off at the same one).
+    if (!p || !(e.buttons & 1) || Math.abs(e.clientX - p.x) + Math.abs(e.clientY - p.y) < 5) return
+    press.current = null
+    const canvas = document.elementsFromPoint(p.x, p.y).find((el) => el instanceof HTMLCanvasElement)
+    if (!canvas) return
+    panned.current = true
+    // Handed over only now, so the library never takes a placed point for a click on the chart. From here on it follows
+    // the mouse on the document. The pointer events are for ChartArea, whose auto-scale must be off before that.
+    const init = { bubbles: true, cancelable: true, button: 0, buttons: 1, pointerType: 'mouse', isPrimary: true, clientX: p.x, clientY: p.y }
+    canvas.dispatchEvent(new PointerEvent('pointerdown', init))
+    canvas.dispatchEvent(new PointerEvent('pointermove', { ...init, clientX: e.clientX, clientY: e.clientY }))
+    canvas.dispatchEvent(new MouseEvent('mousedown', init))
+    // Afterwards the mouse is over the overlay again: without this the crosshair and the legend's values would freeze.
+    window.addEventListener('mouseup', () => canvas.dispatchEvent(new MouseEvent('mouseleave')), { once: true })
+  }
+
   const onClick = (e: React.MouseEvent) => {
     // The phone places points with the crosshair button instead (aim below).
-    if (!IS_MOBILE) addPoint(pointAt(e))
+    if (!IS_MOBILE && !panned.current) addPoint(pointAt(e))
   }
   const addPoint = (p: Point | null) => {
     if (!p || tool === 'cursor') return
@@ -1391,6 +1425,8 @@ export default function DrawingOverlay({ chart, series, data, timeZone, replayTi
                 // Phone: picked by distance (chartTap), so the clock never blocks panning.
                 style={{ pointerEvents: IS_MOBILE ? 'none' : 'all', cursor: 'pointer' }}
                 onClick={() => {
+                  // The end of a drag that moved the chart, and the clock with it.
+                  if (panned.current) return
                   select(d.id)
                   showPill([c.key])
                 }}
@@ -1517,8 +1553,9 @@ export default function DrawingOverlay({ chart, series, data, timeZone, replayTi
         onMouseMove={onMove}
         // The magnet mark belongs to the pointer: gone when it leaves the chart.
         onMouseLeave={() => setSnapMark(null)}
+        onPointerDownCapture={onPress}
         onPointerDown={onAim}
-        onPointerMove={onAim}
+        onPointerMove={IS_MOBILE ? onAim : onPan}
         onPointerUp={endFinger}
         onPointerCancel={endFinger}
         // The chart is a sibling, not a parent: hand the wheel over to whatever lies under the svg, so zooming works over drawings.
