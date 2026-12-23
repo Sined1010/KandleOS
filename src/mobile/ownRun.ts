@@ -127,7 +127,7 @@ export function ownDeps(o: OwnOpts, side: PcSide): OwnDeps {
       }
     },
     // The side now, not the one of the start: the PC may just have taken the entry.
-    mine: async (kind, id) => isKind(kind) && o.store.book(kind).mine(id, await o.side()),
+    mine: async (kind, id) => isKind(kind) && o.store.book(kind).paysLesson(id, await o.side()),
     now: () => Date.now(),
     lang: getLang,
     onStep: (s) => o.onStep(s),
@@ -159,18 +159,19 @@ export function ownDeps(o: OwnOpts, side: PcSide): OwnDeps {
 let running = false
 /** An own run is under way: no second one until it ends. */
 export const ownRunning = (): boolean => running
-let held = false
-/** Keeps own runs out during an import, which ends in a reload; null when one is under way. The returned function lets them in again. */
-export function holdRuns(): (() => void) | null {
+const holds = new Set<{ why: string }>()
+/** Keeps own runs out (`why`: what a start says then) during an import, which ends in a reload, or a pairing, which changes the price source; null when one is under way. The returned function lets them in again. */
+export function holdRuns(why: string): (() => void) | null {
   if (running) return null
-  held = true
-  return () => void (held = false)
+  const hold = { why }
+  holds.add(hold)
+  return () => void holds.delete(hold)
 }
 
 /** One own run: every refusal comes before any model call; the result stays on the phone. `over`: tests only. */
 export async function runOwn(reqArg: RunRequest, o: OwnOpts, over: Partial<RunDeps> = {}): Promise<NewAnalysis> {
   if (running) throw new Error(t('Es läuft bereits eine Analyse'))
-  if (held) throw new Error(t('Gerade wird eine Sicherung eingespielt. Starte die Analyse danach.'))
+  for (const { why } of holds) throw new Error(why)
   running = true
   try {
     const req = checkRunRequest(reqArg)
@@ -178,6 +179,9 @@ export async function runOwn(reqArg: RunRequest, o: OwnOpts, over: Partial<RunDe
       throw new Error(t('Nur mit dem PC möglich'))
     if (!(await o.key(req.provider))) throw new Error(t('Kein API-Key für {provider} hinterlegt', { provider: req.provider }))
     const deps = { ...ownDeps(o, await o.side()), ...over }
+    await o.store.beforeRun(req.provider).catch((e: Error) => {
+      throw new Error(t('Der Speicher dieses Handys ist voll oder nicht lesbar ({error}). Die Analyse wurde nicht gestartet und kostet nichts.', { error: e.message }))
+    })
     await o.screen?.(true).catch(() => {})
     try {
       const a = await runAnalysis(req, deps)

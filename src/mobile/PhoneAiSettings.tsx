@@ -12,6 +12,12 @@ import { useBack } from './useBack'
 
 const FIELD = 'min-h-11 w-full min-w-0 rounded-lg bg-bg px-2.5 text-slate-200 outline-none ring-1 ring-line'
 
+/** Deletes a stored key after a question; gives the error text, '' without one. */
+export async function removeKey(provider: CloudProvider): Promise<string> {
+  if (!(await ask(t('API-Key für {provider} von diesem Handy löschen?', { provider: t(providerById(provider).label) }), t('Löschen'), { danger: true }))) return ''
+  return phoneKeys().then((k) => k.remove(provider)).then(() => '', ipcError)
+}
+
 /** The phone's own AI (without the PC), a page over the KI menu or the analysis panel: cloud provider, model and key. */
 export default function PhoneAiSettings({ onClose }: { onClose(): void }) {
   const phoneAi = useStore((s) => s.phoneAi)
@@ -38,15 +44,6 @@ export default function PhoneAiSettings({ onClose }: { onClose(): void }) {
     setError('')
     try {
       await (await phoneKeys()).set(provider, value)
-    } catch (e) {
-      setError(ipcError(e))
-    }
-  }
-  const remove = async () => {
-    if (!(await ask(t('API-Key für {provider} von diesem Handy löschen?', { provider: label }), t('Löschen'), { danger: true }))) return
-    setError('')
-    try {
-      await (await phoneKeys()).remove(provider)
     } catch (e) {
       setError(ipcError(e))
     }
@@ -96,7 +93,7 @@ export default function PhoneAiSettings({ onClose }: { onClose(): void }) {
             <p role="status" className="inline-flex items-center gap-1 text-up">
               <Check size={15} /> {t('Key gespeichert')}
             </p>
-            <button type="button" onClick={() => void remove()} className="min-h-11 px-3 text-down-soft">
+            <button type="button" onClick={() => void removeKey(provider).then(setError)} className="min-h-11 px-3 text-down-soft">
               {t('Löschen')}
             </button>
           </div>

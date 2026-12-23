@@ -6,11 +6,13 @@ import { locale, msg, t } from '../../../shared/i18n'
 import { ask } from '../../../mobile/MessageBox'
 import { useBack } from '../../../mobile/useBack'
 import { formatPrice } from '../lib/format'
+import { usePcStatus } from '../lib/pcStatus'
 import { IS_MOBILE } from '../lib/platform'
 import { useStore, type ForecastView } from '../store/useStore'
 import type { Timeframe } from '../../../shared/types'
 import { useSummary } from './ForecastQuality'
 import AnalysisTab from './AnalysisTab'
+import { aiButton } from './AiAnalysis/AiNeeds'
 import { backdropClose } from '../lib/backdrop'
 
 export interface ForecastResult {
@@ -427,6 +429,7 @@ export function ForecastSettings({ symbol, onForecastOff, onClose, onOpenAnalysi
   const tab = useStore((s) => s.aiMode)
   const setTab = useStore((s) => s.setAiMode)
   const ids = useId()
+  const noPc = usePcStatus((s) => s.state === 'none') && IS_MOBILE
   // The chosen tab wears the KI button's look, so the menu reads as that button's.
   // Tabs as screen readers and keyboards expect them: only the chosen one is a tab stop, arrow keys switch.
   const tabButton = (id: 'forecast' | 'analysis') => (
@@ -559,6 +562,20 @@ export function ForecastSettings({ symbol, onForecastOff, onClose, onOpenAnalysi
             />
           ) : (
             <>
+              {noPc && (
+                <div className="mb-2 rounded-lg bg-bg p-2 ring-1 ring-line">
+                  <p className="text-slate-200">{t('Die KI-Prognose rechnet KandleOS auf deinem PC. Dafür das Handy einmal mit dem PC koppeln.')}</p>
+                  <button
+                    onClick={() => {
+                      onClose()
+                      window.dispatchEvent(new Event('kandleos:pair'))
+                    }}
+                    className={aiButton()}
+                  >
+                    {t('Mit dem PC koppeln')}
+                  </button>
+                </div>
+              )}
               {/* What the forecast is, before its display options. */}
               <div className="flex items-start gap-2 px-1 pb-1">
                 <span className="flex-1 text-[11px] leading-snug text-muted">

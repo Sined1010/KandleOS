@@ -121,7 +121,7 @@ export interface RunDeps {
   reasons(symbol: string, accn: string, asOf: number): Promise<string[] | Gap>
   /** Tests only: the fact sheet's token budget instead of the one from the context length. */
   tokenBudget?: number
-  /** Whether this device pays for the lesson of an entry (phone: only entries its PC lacks); missing: for every entry. */
+  /** Whether this device pays for the lesson of an entry (phone: only its own entries that its PC lacks); missing: for every entry. */
   mine?(kind: BookKind, id: string): Promise<boolean>
   /** The reason of the scenario gap when the model is not ready (default: the PC text). */
   noModelReason?: string

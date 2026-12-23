@@ -78,7 +78,7 @@ export default function MobileApp() {
       setAbout(false)
       setPage('licenses')
     }
-    // The forecast button without a paired PC asks for the pairing page (ChartArea.tsx).
+    // The KI menu without a paired PC asks for the pairing page (ForecastInfo.tsx, AiNeeds.tsx).
     const pair = () => setPage('pc')
     // "Alle Events" on the chart's event card.
     const events = () => openEventsSheet()

@@ -524,6 +524,19 @@ test('an entry the PC has costs no lesson call and is not settled by the phone',
   assert.ok(!/settled|dropped/.test(await b.ownText()))
 })
 
+test('entries from a PC backup are settled, but no lesson about them is paid for', async () => {
+  const { o } = opts()
+  const b = o.store.book('live')
+  await b.addText(JSON.stringify({ entry: old(1) }) + '\n', 'backup')
+  await b.add(old(2))
+  answers = [ok('The trend held.'), ...report()]
+  await runOwn(RATING, o, deps())
+  assert.equal(calls.length, 4)
+  const v = await ownBook(o, 'live')
+  assert.deepEqual(Object.keys(v.lessons), [old(2).id])
+  assert.deepEqual([...new Set(v.settled.map((s) => s.id))].sort(), [old(1).id, old(2).id])
+})
+
 test('an entry the PC takes while the run is under way costs no lesson call', async () => {
   let asked = 0
   const { o } = opts({ side: async () => side(asked++ ? { taken: new Set([old(1).id]) } : {}) })
@@ -641,6 +654,54 @@ test('a full disk on the finished run: token sentence, no book entry, the next r
   assert.deepEqual((await ownBook(o, 'live')).entries.map((e) => e.id), [a.id])
 })
 
+test('storage that cannot be read, or is full from the start: no paid request, and a run works once it does again', async () => {
+  const f = memFiles()
+  let bad: 'read' | 'write' | null = null
+  const io = (kind: typeof bad) => (bad === kind ? Promise.reject(new Error('io')) : null)
+  const store = createOwnStore({ ...f, read: async (p) => (await io('read'), f.read(p)), write: async (p, s) => (await io('write'), f.write(p, s)) })
+  for (bad of ['read', 'write'] as const) {
+    const { o, screen } = opts({}, store)
+    await assert.rejects(runOwn(RATING, o, deps()), (e: Error) => /nicht gestartet|not started/.test(e.message) && !/Tokens|tokens/.test(e.message))
+    assert.deepEqual([calls, screen], [[], []])
+  }
+  bad = null
+  answers = report()
+  await runOwn(RATING, opts({}, store).o, deps())
+  assert.equal((await store.ownIds()).length, 1)
+})
+
+test('a disk without room for a run: no paid request, and the trial leaves nothing; one that cannot be deleted stops no run', async () => {
+  const disk = new Map<string, string>()
+  const f = memFiles(disk)
+  let room = 400_000
+  // As a full disk does it: what fits is written, then it fails.
+  const store = createOwnStore({ ...f, write: async (p, s) => (await f.write(p, s.slice(0, room)), s.length > room ? Promise.reject(new Error('ENOSPC')) : undefined) })
+  await assert.rejects(runOwn(RATING, opts({}, store).o, deps()), /ENOSPC/)
+  assert.deepEqual([calls, [...disk.keys()]], [[], []])
+  room = Infinity
+  const stuck = createOwnStore({ ...f, remove: async () => { throw new Error('io') } })
+  for (let i = 0; i < 2; i++) {
+    answers = report()
+    await runOwn(RATING, opts({}, stuck).o, deps({ now: () => NOW + i * 1000 }))
+  }
+  // The rest of a trial is no run and in no backup.
+  const { ids, whole } = await createOwnStore(f).backup.ids()
+  assert.deepEqual([ids.length, whole, (await stuck.list('ETHUSDT')).length], [2, true, 2])
+})
+
+test('the providers a run was started with are kept, per provider; a refused start counts for none', async () => {
+  const disk = new Map<string, string>()
+  const store = createOwnStore(memFiles(disk))
+  const { o } = opts({ key: async (p) => (p === 'openai' ? null : 'test-key') }, store)
+  await assert.rejects(runOwn({ ...req, provider: 'openai' }, o, deps()))
+  assert.deepEqual(await store.asked(), [])
+  for (const provider of ['anthropic', 'deepseek', 'anthropic']) {
+    answers = [fail]
+    await runOwn({ ...req, followUp: false, provider } as RunRequest, o, deps()).catch(() => {})
+  }
+  assert.deepEqual(await createOwnStore(memFiles(disk)).asked(), ['anthropic', 'deepseek'])
+})
+
 test('noSource names open entries whose source the phone no longer uses, those of the PC included', async () => {
   const { o } = opts({ side: async () => side() })
   const b = o.store.book('live')
@@ -680,19 +741,23 @@ test('the 51st run without a PC starts', async () => {
   assert.equal((await o.store.ownIds()).length, 51)
 })
 
-test('an import keeps runs out before any paid request; a run under way keeps the import out', async () => {
+test('an import or a pairing keeps runs out before any paid request; a run under way keeps them out', async () => {
   const { o } = opts()
-  const release = holdRuns()
-  assert.ok(release)
-  await assert.rejects(runOwn({ ...req }, o, deps()), /Sicherung|backup/)
-  assert.equal(calls.length, 0)
+  const release = holdRuns('import')
+  const pairing = holdRuns('pairing')
+  assert.ok(release && pairing)
+  await assert.rejects(runOwn({ ...req }, o, deps()), /^Error: import$/)
   release()
+  // The other one still holds.
+  await assert.rejects(runOwn({ ...req }, o, deps()), /^Error: pairing$/)
+  assert.equal(calls.length, 0)
+  pairing()
   let answer!: (r: HttpRes) => void
   answers = [() => new Promise((r) => (answer = r))]
   const run = runOwn({ ...req, followUp: false }, o, deps())
   await sentCalls(1)
-  assert.equal(holdRuns(), null)
+  assert.equal(holdRuns('import'), null)
   answer(ok('Text.'))
   await run
-  holdRuns()!()
+  holdRuns('import')!()
 })

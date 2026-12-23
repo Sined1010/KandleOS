@@ -63,17 +63,21 @@ export const deadline = <T>(p: Promise<T>, ms: number): Promise<T> =>
   })
 const url =(addr: string, port: number) => `http://${addr.includes(':') ? `[${addr}]` : addr}:${port}/k`
 
-type Call = (op: string, args?: unknown, timeoutMs?: number) => Promise<unknown>
+/**
+ * `only`: the pcId this call is for; paired with another PC (or none) by the time it is its turn, it fails as not paired.
+ * `before` runs right before the message goes out, after any wait in line; when it throws, nothing is sent.
+ */
+type Call = (op: string, args?: unknown, timeoutMs?: number, only?: string | null, before?: () => void) => Promise<unknown>
 /**
  * Calls also tell whether the PC is there, so a PC that fell asleep since the last hello does not read as "model
  * missing" or "not set up". A call with its own time limit (a forecast) may just be slow: no answer to it says nothing,
  * unless the hello before it had none. `pcId`: a call that ends after the pairing changed says nothing about the new PC.
  */
-export const watchReach = (call: Call, seen: (there: boolean) => void, pcId: () => unknown = () => null): Call => async (op, args, timeoutMs) => {
+export const watchReach = (call: Call, seen: (there: boolean) => void, pcId: () => unknown = () => null): Call => async (op, args, timeoutMs, only, before) => {
   const asked = pcId()
   const tell = (there: boolean) => pcId() === asked && seen(there)
   try {
-    const res = await call(op, args, timeoutMs)
+    const res = await call(op, args, timeoutMs, only, before)
     tell(true)
     return res
   } catch (e) {
@@ -131,9 +135,10 @@ export function createLinkClient(deps: LinkDeps) {
   const waiting = new Set<() => void>()
 
   /** `via`: ask only these addresses (learn); the one that answers goes in front like any other. */
-  async function callNow(op: string, args?: unknown, timeoutMs?: number, via?: string[]): Promise<unknown> {
+  async function callNow(op: string, args?: unknown, timeoutMs?: number, only?: string | null, before?: () => void, via?: string[]): Promise<unknown> {
     const p = await deps.load()
-    if (!p) throw new Error('not-paired')
+    if (!p || (only !== undefined && p.pcId !== only)) throw new Error('not-paired')
+    before?.()
     const ctr = nextCtr(p.lastCtr)
     // Saved before sending: the app never uses a counter twice, even if it dies mid-request (the background check may
     // reuse one, see send).
@@ -170,7 +175,7 @@ export function createLinkClient(deps: LinkDeps) {
     return run
   }
 
-  const long = (op: string, args: unknown, timeoutMs: number): Promise<unknown> =>
+  const long = (op: string, args: unknown, timeoutMs: number, only?: string | null, before?: () => void): Promise<unknown> =>
     new Promise((ok, fail) => {
       const giveUp = () => {
         waiting.delete(giveUp)
@@ -181,8 +186,8 @@ export function createLinkClient(deps: LinkDeps) {
         // Given up while it waited: never sent.
         if (!waiting.delete(giveUp)) return
         // Before a long wait: is the PC there at all?
-        await callNow('hello')
-        return callNow(op, args, timeoutMs)
+        await callNow('hello', undefined, undefined, only)
+        return callNow(op, args, timeoutMs, only, before)
       }).then(ok, fail)
     })
 
@@ -204,7 +209,7 @@ export function createLinkClient(deps: LinkDeps) {
     return { pairing, keys: b.keys as SourceKeys }
   }
   /** New addresses of the paired PC (from an unchecked code): kept only if one answers sealed with the device key. */
-  const learn = (addrs: string[]): Promise<unknown> => queued(() => callNow('hello', undefined, undefined, addrs))
+  const learn = (addrs: string[]): Promise<unknown> => queued(() => callNow('hello', undefined, undefined, undefined, undefined, addrs))
 
   return {
     pair,
@@ -228,8 +233,8 @@ export function createLinkClient(deps: LinkDeps) {
     },
 
     /** `timeoutMs` per address: a forecast takes the PC far longer than a hello. */
-    call: (op: string, args?: unknown, timeoutMs?: number): Promise<unknown> =>
-      timeoutMs === undefined || op === 'hello' ? queued(() => callNow(op, args, timeoutMs)) : long(op, args, timeoutMs),
+    call: (op: string, args?: unknown, timeoutMs?: number, only?: string | null, before?: () => void): Promise<unknown> =>
+      timeoutMs === undefined || op === 'hello' ? queued(() => callNow(op, args, timeoutMs, only, before)) : long(op, args, timeoutMs, only, before),
     learn
   }
 }

@@ -264,8 +264,11 @@ test('a PC file on the phone: runs and book show, are marked restored and keep t
   assert.deepEqual(await known(a), marks)
   assert.deepEqual((await a.own.list('AAPL')).map((r) => r.id), [e3.id, e1.id])
 
+  await a.own.beforeRun('anthropic')
   await move(a, b)
   assert.deepEqual(await known(b), marks)
+  // The note on where the data goes shows again on another phone.
+  assert.deepEqual([await a.own.asked(), await b.own.asked()], [['anthropic'], []])
   for (const { own } of [a, b]) {
     const view = await own.book('live').view(ALONE)
     assert.deepEqual([view.entries.map((e) => e.id), view.settled], [[e3.id, e1.id], [res(e1, 4)]])

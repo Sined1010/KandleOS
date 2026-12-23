@@ -121,7 +121,6 @@ const OLDER_HINT = {
 }
 // Width of the analysis panel (w-[400px] in AgentsPanel).
 const AGENTS_WIDTH = 400
-const PC_NONE = msg('Die KI-Prognose rechnet KandleOS auf deinem PC. Dafür das Handy einmal mit dem PC koppeln. Jetzt koppeln?')
 const PC_OFF = msg('PC nicht erreichbar. Die KI-Prognose rechnet dein PC – ist er an und im selben WLAN oder VPN?')
 // Some exchanges quote in a minor unit (London: pence), which is easy to misread as the main currency.
 export const MINOR_UNITS: Record<string, string> = { GBp: 'GBp (Pence)', ZAc: 'ZAc (Cent)', ILA: 'ILA (Agorot)' }
@@ -283,7 +282,7 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
   useBack('ai-analysis', aiOpen, () => setAiOpen(false))
   useBack('agents', agentsOpen, () => setAgentsOpen(false))
   useBack('quality', qualityOpen, () => setQualityOpen(false))
-  const pcOff = usePcStatus((s) => IS_MOBILE && s.state !== 'online')
+  const pcState = usePcStatus((s) => s.state)
   // The phone header's cell for the forecast button; the header is drawn before the chart.
   const [kiSlot, setKiSlot] = useState<HTMLElement | null>(null)
   useEffect(() => {
@@ -1286,10 +1285,6 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
         const pc = usePcStatus.getState().state
         const title = t('KI-Prognose')
         const run = fcRun.current
-        if (pc === 'none') {
-          if (await ask(t(PC_NONE), t('Jetzt koppeln'), { title })) window.dispatchEvent(new Event('kandleos:pair'))
-          return
-        }
         if (pc !== 'online') return tell(t(PC_OFF), { title })
         const ready = await window.api.modelReady()
         // Another symbol or candle size meanwhile: this closure would forecast the new bars under the old name.
@@ -1878,7 +1873,7 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
     setAiOpen(false)
     setAgentsOpen(true)
   }
-  const ki = kiButton(aiMode, fc.state, data.length < FORECAST_MIN_BARS)
+  const ki = kiButton(aiMode, fc.state, data.length < FORECAST_MIN_BARS, IS_MOBILE && pcState === 'none')
   const kiDetail = aiMode === 'analysis' ? t('Öffnet das Analyse-Fenster. Die Analyse startet erst dort.') : fcDetail
   const sign = aiOpen ? null : aiRunSign(aiRun, symbol, until)
   const aiSign = sign && (
@@ -2090,10 +2085,14 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
             <MobileKiButton
               ki={ki}
               pct={fc.pct}
-              pcOff={pcOff}
+              pcOff={pcState === 'offline'}
               onToggle={() => void toggleForecast()}
               onAnalysis={openAi}
               onSettings={() => setFcMenu(true)}
+              onNoPc={() => {
+                setAiMode('analysis')
+                setFcMenu(true)
+              }}
               settings={settingsMenu}
             />,
             kiSlot

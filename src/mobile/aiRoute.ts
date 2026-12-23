@@ -10,10 +10,8 @@ export const CLOUD: CloudProvider[] = ['anthropic', 'openai', 'google', 'deepsee
 /** Where an AI analysis runs: on the paired PC or on this phone; 'none' until the way was asked for. */
 export type Route = 'pc' | 'own' | 'none'
 
-/** The way the panel shows, whether the paired PC's app is too old for this analysis or gave no proper answer, and the runs on this phone (runsHere); set only by analysis.available() (api.ts). */
-export const useAiRoute = create<{ route: Route; pcOld: boolean; pcFailed: boolean; ownRuns: boolean; savedRuns: boolean }>(() => ({ route: 'none', pcOld: false, pcFailed: false, ownRuns: false, savedRuns: false }))
-/** `ownRuns`: this phone ran one itself, so the note on provider and cost was seen; `savedRuns`: there is one to open, also from a backup. */
-export const runsHere = (runs: { origin: 'own' | 'backup' }[]) => ({ ownRuns: runs.some((r) => r.origin === 'own'), savedRuns: runs.length > 0 })
+/** The way the panel shows, whether the paired PC's app is too old for this analysis or gave no proper answer. `asked`: the providers this phone already started a run with, so the note on provider and cost was seen; `savedRuns`: there is a run to open, also from a backup. Set only by analysis.available() (api.ts). */
+export const useAiRoute = create<{ route: Route; pcOld: boolean; pcFailed: boolean; asked: string[]; savedRuns: boolean }>(() => ({ route: 'none', pcOld: false, pcFailed: false, asked: [], savedRuns: false }))
 /** Whether this phone runs it itself; the one place that says so for every component. The PC window has no route. */
 export const useOwnWay = (): boolean => useAiRoute((s) => s.route === 'own')
 
@@ -43,6 +41,3 @@ export function runPath(route: Route, pcOff: boolean, pcOld: boolean, shown: Rou
 
 /** The route after a fresh check: a run in flight keeps the one it was started on (its progress and cancel follow it). */
 export const keptRoute = (shown: Route, fresh: Route, inFlight: 'pc' | 'own' | null): Route => (inFlight ? shown : fresh)
-
-/** Whether "Abbrechen" must tell the PC: the way of the run in flight, not the route shown now (a PC run keeps billing). */
-export const cancelsPc = (inFlight: 'pc' | 'own' | null, route: Route): boolean => (inFlight ? inFlight === 'pc' : route !== 'own')

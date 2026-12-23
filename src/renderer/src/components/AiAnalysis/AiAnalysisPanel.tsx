@@ -48,7 +48,7 @@ export default function AiAnalysisPanel({ symbol, open, setupOpen, replayTime, o
   const config = useStore((s) => s.agentsConfig)
   const calibrate = useStore((s) => s.forecastRun.calibrate)
   // The phone's way (api.ts sets it); the PC window stays at 'none'.
-  const { route, ownRuns } = useAiRoute()
+  const { route, asked } = useAiRoute()
   const ai = useAiLage(open, setupOpen)
   // On the phone the lists hold the paired PC's runs too: another PC, or none, starts them over.
   const pcId = usePcStatus((s) => s.pcId)
@@ -248,7 +248,7 @@ export default function AiAnalysisPanel({ symbol, open, setupOpen, replayTime, o
   ) : ownWay ? (
     ready && (
       <>
-        {!ownRuns && !running && <p className="leading-snug text-slate-300">{t('Das Symbol, die gezeigten Daten und frühere Ergebnisse gehen an {provider}. Die Kosten laufen über deinen eigenen API-Key.', { provider: providerName(provider, model) })}</p>}
+        {!asked.includes(provider) && !running && <p className="leading-snug text-slate-300">{t('Das Symbol, die gezeigten Daten und frühere Ergebnisse gehen an {provider}. Die Kosten laufen über deinen eigenen API-Key.', { provider: providerName(provider, model) })}</p>}
         <div className="text-[11px] leading-snug text-muted">
           <p>{modelName(model)} · {costLine(provider, model, saved, 'rating')}</p>
           {ownWayNote(ai) ? <p className="text-amber-200">{ownWayNote(ai)}</p> : <p>{t('Rechnet auf diesem Handy')}</p>}

@@ -385,7 +385,8 @@ export default function AgentsPanel({ open, setupOpen, symbol, price, onClose, o
             <button
               onClick={() => {
                 useRun.setState({ cancelled: true })
-                void window.api.agents.cancel()
+                // While the phone still prepares, the PC has no run of it: a cancel would end one the PC started itself.
+                if (!(IS_MOBILE && useRun.getState().running?.prep)) void window.api.agents.cancel()
               }}
               className="mt-3 rounded-lg px-3 py-1.5 text-muted ring-1 ring-line hover:text-down"
             >

@@ -1,14 +1,19 @@
 import jsQR from 'jsqr'
+import { Check } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { fixed } from '../renderer/src/lib/format'
+import { providerById } from '../shared/agents'
 import { msg, t } from '../shared/i18n'
 import { decodePairing } from '../shared/link'
+import { CLOUD } from './aiRoute'
 import { beforePairing } from './api'
 import Layer from './Layer'
 import { pairWith, unpair, usePcStatus } from './link'
 import { KandleNative } from './native'
-import { ask } from './MessageBox'
+import { ask, tell } from './MessageBox'
 import { Offline, type Miss } from './linkClient'
+import { removeKey } from './PhoneAiSettings'
+import { useStoredKeys } from './phoneKeys'
 import { qrReader } from './qrReader'
 
 const button = 'rounded-lg px-4 py-3 text-sm text-white ring-1 ring-line disabled:opacity-40'
@@ -20,6 +25,12 @@ const WHY: Record<Miss['why'], string> = {
 }
 /** How long the camera may find nothing before the page says so. */
 const BLIND_MS = 10_000
+
+const RUNS = msg('Gerade läuft eine Analyse auf diesem Handy. Bitte warten oder abbrechen.')
+// Loaded on use: it pulls in the whole run.
+const ownRun = () => import('./ownRun')
+/** Pairing changes the keys and the price source under an own run: none may start until the returned function is called; null while one runs. */
+const holdRuns = async () => (await ownRun()).holdRuns(t('Das Handy wird gerade gekoppelt oder entkoppelt. Starte die Analyse danach.'))
 
 /** Why pairing failed: per address what happened, with Android's own words below, so a screenshot is enough to help. */
 function Failed({ misses }: { misses: Miss[] }) {
@@ -95,7 +106,10 @@ function PairPage({ onDone }: { onDone(): void }) {
     if (!code) return setError(t('Das ist kein KandleOS-Kopplungscode.'))
     setBusy(true)
     setError(null)
+    let release: (() => void) | null = null
     try {
+      release = await holdRuns()
+      if (!release) throw new Error(t(RUNS))
       // Another PC may use another price source: what is due is settled first, and what stays open is named.
       if (code.pc !== usePcStatus.getState().pcId && code.pc !== agreed.current) {
         const open = await beforePairing().catch(() => 0)
@@ -117,6 +131,8 @@ function PairPage({ onDone }: { onDone(): void }) {
     } catch (e) {
       setError(e instanceof Offline ? e.misses : (e as Error).message)
       setBusy(false)
+    } finally {
+      release?.()
     }
   }
   const tryRef = useRef(tryCode)
@@ -222,11 +238,57 @@ function PairPage({ onDone }: { onDone(): void }) {
   )
 }
 
-/** Menu → Mit PC koppeln (phone): pair, see whether the PC is there, unpair. */
+/** The phone's own AI keys, only to delete them: with the PC there, nothing else leads to their setup. */
+function StoredKeys() {
+  const stored = useStoredKeys(true)
+  const [error, setError] = useState('')
+  const there = CLOUD.filter((p) => stored?.[p])
+  if (!there.length) return null
+  return (
+    <div className="mt-5 border-t border-line pt-3">
+      <h3 id="phone-keys" className="font-semibold text-slate-200">{t('KI-Keys auf diesem Handy')}</h3>
+      <ul aria-labelledby="phone-keys">
+        {there.map((p) => (
+          <li key={p} className="flex items-center justify-between">
+            <span id={`phone-key-${p}`} className="inline-flex items-center gap-1 text-slate-200">
+              <Check size={15} className="text-up" aria-hidden /> {t(providerById(p).label)}
+            </span>
+            <button type="button" aria-describedby={`phone-key-${p}`} onClick={() => void removeKey(p).then(setError)} className="min-h-11 px-3 text-down-soft">
+              {t('Löschen')}
+            </button>
+          </li>
+        ))}
+      </ul>
+      {error && <p role="alert" className="text-down-soft">{error}</p>}
+    </div>
+  )
+}
+
+/** Menu → Mit PC koppeln (phone): pair, see whether the PC is there, unpair; delete the phone's own AI keys. */
 export default function PcLink() {
   const { state, pcName, lastSeen, syncFailed } = usePcStatus()
   const [pairing, setPairing] = useState(false)
   const [leaving, setLeaving] = useState(false)
+  const pair = async () => ((await ownRun()).ownRunning() ? tell(t(RUNS)) : setPairing(true))
+  const leave = async () => {
+    const release = await holdRuns()
+    if (!release) return void tell(t(RUNS))
+    try {
+      const yes = await ask(
+        t('Vom PC entkoppeln? Die vom PC übernommenen Kurs-Keys werden auf dem Handy gelöscht. Am PC das Gerät unter „Handy koppeln“ ebenfalls entfernen.'),
+        t('Entkoppeln'),
+        { danger: true }
+      )
+      if (!yes) return
+      setLeaving(true)
+      // While the PC's keys are still here: what is due in the decision book is settled once more.
+      await beforePairing().catch(() => 0)
+      await unpair()
+    } finally {
+      setLeaving(false)
+      release()
+    }
+  }
   return (
     <section>
       {state === 'none' ? (
@@ -239,7 +301,7 @@ export default function PcLink() {
             <li>{t('Am PC: Einstellungen → Handy koppeln → Jetzt koppeln. Ein QR-Code erscheint.')}</li>
             <li>{t('Hier auf „Mit PC koppeln“ tippen und den Code scannen.')}</li>
           </ol>
-          <button type="button" onClick={() => setPairing(true)} className={button}>
+          <button type="button" onClick={() => void pair()} className={button}>
             {t('Mit PC koppeln')}
           </button>
         </>
@@ -255,18 +317,7 @@ export default function PcLink() {
             type="button"
             disabled={leaving}
             className="ml-auto text-muted active:text-down"
-            onClick={async () => {
-              const yes = await ask(
-                t('Vom PC entkoppeln? Die vom PC übernommenen Kurs-Keys werden auf dem Handy gelöscht. Am PC das Gerät unter „Handy koppeln“ ebenfalls entfernen.'),
-                t('Entkoppeln'),
-                { danger: true }
-              )
-              if (!yes) return
-              setLeaving(true)
-              // While the PC's keys are still here: what is due in the decision book is settled once more.
-              await beforePairing().catch(() => 0)
-              await unpair().finally(() => setLeaving(false))
-            }}
+            onClick={() => void leave()}
           >
             {leaving ? t('Einen Moment …') : t('Entkoppeln')}
           </button>
@@ -276,13 +327,14 @@ export default function PcLink() {
               <p className="my-2 text-xs leading-relaxed text-muted">
                 {t('PC ist an? Dann hat er vielleicht eine neue Adresse: am PC „Jetzt koppeln“ öffnen und den Code neu scannen. Zeichnungen und Alarme bleiben.')}
               </p>
-              <button type="button" onClick={() => setPairing(true)} className={button}>
+              <button type="button" onClick={() => void pair()} className={button}>
                 {t('Code neu scannen')}
               </button>
             </>
           )}
         </>
       )}
+      <StoredKeys />
       {pairing && <PairPage onDone={() => setPairing(false)} />}
     </section>
   )

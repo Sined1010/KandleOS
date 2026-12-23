@@ -280,6 +280,47 @@ test('the old PC failing late says nothing about the new one, nor stops its call
   assert.deepEqual(seen, ['pc-2 true', 'pc-2 true'])
 })
 
+test('a call for one PC never reaches another one paired while it waited in line', async (ctx) => {
+  const got: unknown[] = []
+  const b = fakePc(['10.0.0.9'], async (env) => {
+    const o = await openEnvelope(devKey, env, 0, 'req')
+    if (o.ok) got.push(o.body.op)
+    return pcWith('pc-2', { res: 'from B' })(env)
+  })
+  const { c } = client((url, init) => (url.includes('10.0.0.9') ? b.http(url, init) : silent(url, init)))
+  const call = watchReach(c.call, () => {})
+  const [answers] = await timed(ctx, async () => {
+    // Holds the line until B is paired.
+    const slow = call('hello').catch(() => {})
+    const forA = [call('analysis.start', 1, 15_000, 'pc'), call('analysis.job', 7, undefined, 'pc'), call('analysis.cancel', undefined, undefined, 'pc')].map((p) => p.catch((e) => (e as Error).message))
+    await c.pair(codeOf('pc-2', '10.0.0.9'), 'Pixel')
+    await slow
+    return Promise.all([...forA, call('agents.status', undefined, undefined, 'pc-2')])
+  })
+  assert.equal(answers.at(-1), 'from B')
+  assert.ok(answers.slice(0, 3).every((m) => noAnswer(new Error(String(m)))), String(answers))
+  assert.deepEqual(got, ['agents.status'])
+})
+
+test('a long call asks once more right before it is sent, after the wait in line and its hello; refused, it never goes out', async (ctx) => {
+  const got: unknown[] = []
+  const pc = fakePc(['10.0.0.1'], async (env) => {
+    const o = await openEnvelope(devKey, env, 0, 'req')
+    if (!o.ok) return null
+    got.push(o.body.op)
+    return sealEnvelope(devKey, 'dev', { ctr: o.body.ctr, op: o.body.op, res: 1 }, 'res')
+  })
+  const { c } = client(pc.http)
+  const call = watchReach(c.call, () => {})
+  let seen: unknown[] = []
+  const stop = () => {
+    seen = [...got]
+    throw new Error('stop')
+  }
+  await timed(ctx, () => Promise.all([call('agents.status'), assert.rejects(call('analysis.start', 1, 15_000, 'pc', stop), /^Error: stop$/), call('agents.keys')]))
+  assert.deepEqual([seen, got], [['agents.status', 'hello'], ['agents.status', 'hello', 'agents.keys']])
+})
+
 test('without an answer the error says per address what happened, with Android\'s own words', async () => {
   const fails: Record<string, () => Promise<unknown>> = {
     '10.0.0.1': async () => { throw netError('failed to connect to /10.0.0.1 (port 47321) after 4000ms', 'SocketTimeoutException') },

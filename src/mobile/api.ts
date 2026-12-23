@@ -6,7 +6,7 @@ import type { CoverageRow } from '../shared/analysis/coverage'
 import { checkPreview } from '../shared/analysis/peerList'
 import type { SummaryRow } from '../shared/archive'
 import { setHttp } from '../data/http'
-import { trimSeries, waitForModel, waitForRun, type AgentsEnd, type AgentsJob, type Call } from './remote'
+import { onPairedPc, trimSeries, waitForModel, waitForRun, type AgentsEnd, type AgentsJob, type Call, type PcRun } from './remote'
 import { alpacaHasKeys, setAlpacaKeys, useAlpacaKeyStore, type AlpacaKeys } from '../data/alpaca'
 import {
   companyInfo,
@@ -36,7 +36,7 @@ import { secCache } from './secCache'
 import { KandleNative } from './native'
 import { createStoreSaver, readStore } from './storeFile'
 import { noAnswer } from './linkClient'
-import { cancelsPc, chooseRoute, keptRoute, runPath, runsHere, useAiRoute } from './aiRoute'
+import { chooseRoute, keptRoute, runPath, useAiRoute } from './aiRoute'
 import type { OwnStore } from './ownStore'
 
 // window.api on the phone: the same contract the desktop preload offers (src/preload/index.ts), so the
@@ -51,7 +51,7 @@ async function secret(name: string): Promise<string | null> {
 }
 
 // Loaded on first use: link.ts pulls in the store, which must not load before window.api exists (main.tsx).
-const pc: Call = async (op, args, timeoutMs) => (await import('./link')).call(op, args, timeoutMs)
+const pc = async (op: string, args?: unknown, timeoutMs?: number, only?: string | null, before?: () => void): Promise<unknown> => (await import('./link')).call(op, args, timeoutMs, only, before)
 
 // BaFin on the phone: first directly (native HTTP); BaFin's server sends malformed headers, which Android's HTTP
 // stack may refuse, so then through the paired PC. Without a reachable PC the list says that German insider data
@@ -85,6 +85,11 @@ const steps = new Set<(s: Step | null) => void>()
 let cancelOwn = false
 // The way of the analysis run in flight: cancel and the shown route follow it, not a later check.
 let inFlight: 'pc' | 'own' | null = null
+// The run in flight on the PC: a cancel goes there, never to another one paired meanwhile, and nowhere once the run is over.
+let analysisPc: PcRun | null = null
+let agentsPc: PcRun | null = null
+// A TradingAgents run not started here (or before a restart) is shown from `job`: its cancel goes to the PC that named it.
+let jobPc: string | null = null
 // A PC known to be off is not asked: each address would hold the link 15 s.
 const pcOff = () => usePcStatus.getState().state === 'offline'
 
@@ -104,21 +109,25 @@ export const appOwnStore = (): Promise<OwnStore> =>
 /** Before the pairing starts, changes or ends: analysisView.ts beforePairing (set by createMobileApi). */
 export let beforePairing = async (): Promise<number> => 0
 const ownWay = () => useAiRoute.getState().route === 'own'
-// Runs are never deleted: once there is an own one, the folders are not read again.
-let known = runsHere([])
-const knownRuns = async () => (known.ownRuns ? known : (known = await appOwnStore().then((s) => s.ownIds()).then(runsHere, () => known)))
+// Runs are never deleted: once there is one, the folders are not read again.
+let savedRuns = false
+const runsHere = async () => {
+  const own = await appOwnStore().catch(() => null)
+  savedRuns ||= !!(await own?.ownIds().catch(() => []))?.length
+  return { savedRuns, asked: (await own?.asked().catch(() => [])) ?? [] }
+}
 // Shares the id of AnalysisWorker.java: a newer "done" replaces the older one.
 const DONE_NOTIFICATION = 0x10000001
 
 /** Saved analyses from the PC; each fetch is kept, so they can be read without the PC too. */
-async function results(symbol: string): Promise<SavedAnalysis[]> {
+async function results(symbol: string, call: Call = pc): Promise<SavedAnalysis[]> {
   if (!SYMBOL_RE.test(symbol)) return []
   const file = `analyses/${symbol}.json`
   try {
     // A PC known to be off is not asked: each of its addresses would wait 15 s, and the link's other calls wait behind.
     if (usePcStatus.getState().state === 'offline') throw new Error('offline')
     // Checked before it is kept: a broken entry from the PC must not break the app on every later start either.
-    const list = checkAnalyses(await pc('agents.results', symbol, 15_000), 500)
+    const list = checkAnalyses(await call('agents.results', symbol, 15_000), 500)
     await appFiles.write(file, JSON.stringify(list)).catch(() => {})
     return list
   } catch {
@@ -183,8 +192,8 @@ export async function createMobileApi(): Promise<Api> {
   // One analysis run on the way it was started on (analysis.run below sets inFlight around it).
   const runOn = async (path: 'pc' | 'own', req: RunRequest): Promise<NewAnalysis> => {
     cancelOwn = false
-    await KandleNative.requestNotify().catch(() => {})
     if (path === 'own') {
+      await KandleNative.requestNotify().catch(() => {})
       const { runOwn } = await ownRun()
       const o = await ownOpts(() => cancelOwn)
       try {
@@ -200,20 +209,25 @@ export async function createMobileApi(): Promise<Api> {
     // Field by field: replay dates and the live book never go from the phone (the PC drops them too). Provider and model are
     // the ones shown here; the PC refuses the run if it has others by now.
     const sent = { method: req.method, symbols: req.symbols, provider: req.provider, model: req.model, sourceId: req.sourceId, folderId: req.folderId, ...(req.method === 'peers' && req.peers !== undefined && { peers: req.peers }), ...(req.book === 'test' && { book: 'test' }) }
-    const { started } = (await pc('analysis.start', sent, 15_000)) as { started: number }
-    await KandleNative.watchAnalysis({ symbol: req.symbols[0], started, op: 'analysis.job' }).catch(() => {})
-    try {
-      const end = await waitForRun<AnalysisJob, AnalysisEnd>(pc, started, (j) => steps.forEach((cb) => cb(j.step)), undefined, () => cancelOwn, undefined, 'analysis.job')
-      if (end.error) throw new Error(end.error)
-      // No list: the run is done all the same, and "PC not reachable" would invite a second paid one.
-      const list = (await (end.folderId ? pc('analysis.listFolder', end.folderId, 15_000) : pc('analysis.list', req.symbols[0], 15_000)).catch(() => [])) as NewAnalysis[]
-      const done = list.find((a) => a.id === end.id)
-      if (!done) throw new Error(t('Die Analyse ist fertig, ließ sich aber nicht laden'))
-      return done
-    } finally {
-      steps.forEach((cb) => cb(null))
-      await KandleNative.unwatchAnalysis().catch(() => {})
-    }
+    return onPairedPc(pc, usePcStatus, () => cancelOwn, async (run) => {
+      analysisPc = run
+      const { call, left } = run
+      await KandleNative.requestNotify().catch(() => {})
+      const started = await run.start('analysis.start', sent)
+      await KandleNative.watchAnalysis({ symbol: req.symbols[0], started, op: 'analysis.job' }).catch(() => {})
+      try {
+        const end = await waitForRun<AnalysisJob, AnalysisEnd>(call, started, (j) => steps.forEach((cb) => cb(j.step)), undefined, () => cancelOwn, undefined, 'analysis.job', left)
+        if (end.error) throw new Error(end.error)
+        // No list: the run is done all the same, and "PC not reachable" would invite a second paid one.
+        const list = (await Promise.race([(end.folderId ? call('analysis.listFolder', end.folderId, 15_000) : call('analysis.list', req.symbols[0], 15_000)).catch(() => []), left])) as NewAnalysis[]
+        const done = list.find((a) => a.id === end.id)
+        if (!done) throw new Error(t('Die Analyse ist fertig, ließ sich aber nicht laden'))
+        return done
+      } finally {
+        steps.forEach((cb) => cb(null))
+        await KandleNative.unwatchAnalysis().catch(() => {})
+      }
+    }).finally(() => (analysisPc = null))
   }
 
   return {
@@ -258,7 +272,7 @@ export async function createMobileApi(): Promise<Api> {
     backup: createPhoneBackup({
       store: saver.text,
       own: appOwnStore,
-      holdRuns: async () => (await ownRun()).holdRuns(),
+      holdRuns: async () => (await ownRun()).holdRuns(t('Gerade wird eine Sicherung eingespielt. Starte die Analyse danach.')),
       notice: (text) => tell(text, { title: t('Nicht alles wurde übernommen') }),
       replace: saver.replace,
       pauseSync: async () => (await import('../renderer/src/services/sync')).pauseSync(),
@@ -324,25 +338,32 @@ export async function createMobileApi(): Promise<Api> {
       setKey: notHere,
       run: async (req) => {
         cancelRun = false
-        await KandleNative.requestNotify().catch(() => {})
-        const { started } = (await pc('agents.start', req, 15_000)) as { started: number }
-        // Should the app be closed meanwhile, the background check reports the end (AnalysisWorker.java).
-        await KandleNative.watchAnalysis({ symbol: req.symbol, started }).catch(() => {})
-        try {
-          const end = await waitForRun(
-            pc,
-            started,
-            (j) => agentEvents.forEach((cb) => cb({ event: 'tool', node: j.node, name: j.tool, calls: j.calls, tokensIn: j.tokensIn, tokensOut: j.tokensOut })),
-            undefined,
-            () => cancelRun
-          )
-          if (end.error) throw new Error(end.error)
-          const done = (await results(req.symbol)).find((a) => a.id === end.id)
-          if (!done) throw new Error(t('Die Analyse ist fertig, ließ sich aber nicht laden'))
-          return done
-        } finally {
-          await KandleNative.unwatchAnalysis().catch(() => {})
-        }
+        return onPairedPc(pc, usePcStatus, () => cancelRun, async (run) => {
+          agentsPc = run
+          const { call, left } = run
+          await KandleNative.requestNotify().catch(() => {})
+          const started = await run.start('agents.start', req)
+          // Should the app be closed meanwhile, the background check reports the end (AnalysisWorker.java).
+          await KandleNative.watchAnalysis({ symbol: req.symbol, started }).catch(() => {})
+          try {
+            const end = await waitForRun(
+              call,
+              started,
+              (j) => agentEvents.forEach((cb) => cb({ event: 'tool', node: j.node, name: j.tool, calls: j.calls, tokensIn: j.tokensIn, tokensOut: j.tokensOut })),
+              undefined,
+              () => cancelRun,
+              undefined,
+              'agents.job',
+              left
+            )
+            if (end.error) throw new Error(end.error)
+            const done = (await Promise.race([results(req.symbol, call), left])).find((a) => a.id === end.id)
+            if (!done) throw new Error(t('Die Analyse ist fertig, ließ sich aber nicht laden'))
+            return done
+          } finally {
+            await KandleNative.unwatchAnalysis().catch(() => {})
+          }
+        }).finally(() => (agentsPc = null))
       },
       onEvent: (cb) => {
         agentEvents.add(cb)
@@ -350,9 +371,18 @@ export async function createMobileApi(): Promise<Api> {
       },
       cancel: async () => {
         cancelRun = true
-        await pc('agents.cancel').catch(() => {})
+        await (agentsPc ? agentsPc.cancel('agents.cancel') : pc('agents.cancel', undefined, undefined, jobPc)).catch(() => {})
       },
-      job: () => (pc('agents.job') as Promise<{ running: AgentsJob | null; last: AgentsEnd | null; now: number }>).catch(() => ({ running: null, last: null, now: Date.now() })),
+      job: async () => {
+        const { pcId } = usePcStatus.getState()
+        try {
+          const j = (await pc('agents.job', undefined, undefined, pcId)) as { running: AgentsJob | null; last: AgentsEnd | null; now: number }
+          jobPc = pcId
+          return j
+        } catch {
+          return { running: null, last: null, now: Date.now() }
+        }
+      },
       results: (symbol) => results(symbol),
       localModels: async () => null
     },
@@ -377,7 +407,7 @@ export async function createMobileApi(): Promise<Api> {
             }
           }
         )
-        const runs = await knownRuns()
+        const runs = await runsHere()
         // Nothing is awaited from here on: a run may start meanwhile, and its way stays.
         const shown = keptRoute(useAiRoute.getState().route, route, inFlight)
         useAiRoute.setState({ route: shown, pcOld, pcFailed, ...runs })
@@ -419,7 +449,8 @@ export async function createMobileApi(): Promise<Api> {
       },
       cancel: async () => {
         cancelOwn = true
-        if (cancelsPc(inFlight, useAiRoute.getState().route)) await pc('analysis.cancel').catch(() => {})
+        // By the run, not by the route shown now: a PC run keeps billing.
+        await analysisPc?.cancel('analysis.cancel').catch(() => {})
       },
       list: async (symbol) => (await view()).list(symbol),
       listFolder: async (folderId) => (await view()).listFolder(folderId),

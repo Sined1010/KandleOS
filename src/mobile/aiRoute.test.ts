@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { cancelsPc, chooseRoute, keptRoute, runPath, runsHere, useAiRoute, whyOwn } from './aiRoute.ts'
+import { chooseRoute, keptRoute, runPath, useAiRoute, whyOwn } from './aiRoute.ts'
 
 const yes = async () => true
 const no = async () => false
@@ -42,13 +42,7 @@ test('runPath refuses when the way shown is no longer the way', () => {
 })
 
 test('the route store starts at none', () => {
-  assert.deepEqual(useAiRoute.getState(), { route: 'none', pcOld: false, pcFailed: false, ownRuns: false, savedRuns: false })
-})
-
-test('runs from a backup can be opened, but are no own runs: the note on provider and cost stays', () => {
-  assert.deepEqual(runsHere([]), { ownRuns: false, savedRuns: false })
-  assert.deepEqual(runsHere([{ origin: 'backup' }]), { ownRuns: false, savedRuns: true })
-  assert.deepEqual(runsHere([{ origin: 'backup' }, { origin: 'own' }]), { ownRuns: true, savedRuns: true })
+  assert.deepEqual(useAiRoute.getState(), { route: 'none', pcOld: false, pcFailed: false, asked: [], savedRuns: false })
 })
 
 test('whyOwn: the reason a paired phone runs it itself, none for a phone without a PC', () => {
@@ -63,12 +57,8 @@ test('whyOwn: the reason a paired phone runs it itself, none for a phone without
   assert.equal(whyOwn('none', { pcOld: true, pcFailed: true }), null)
 })
 
-test('a run in flight keeps its way: the route stays, and cancel goes where the run goes', () => {
+test('a run in flight keeps its way', () => {
   assert.equal(keptRoute('own', 'pc', null), 'pc')
   assert.equal(keptRoute('pc', 'own', 'pc'), 'pc')
   assert.equal(keptRoute('own', 'none', 'own'), 'own')
-  assert.equal(cancelsPc('pc', 'own'), true)
-  assert.equal(cancelsPc('own', 'pc'), false)
-  assert.equal(cancelsPc(null, 'pc'), true)
-  assert.equal(cancelsPc(null, 'own'), false)
 })

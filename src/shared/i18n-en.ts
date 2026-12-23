@@ -1312,8 +1312,9 @@ export const EN: Record<string, string> = {
   'Die Analyse läuft auf deinem PC. Dafür das Handy mit dem PC koppeln: Menü ⋮ → „Mit PC koppeln“.':
     'The analysis runs on your PC. For that, pair the phone with the PC: menu ⋮ → “Pair with PC”.',
   'PC nicht erreichbar – die Analyse läuft auf dem PC. Gespeicherte Analysen siehst du trotzdem.': 'PC not reachable. The analysis runs on the PC. Saved analyses are still shown.',
-  'Die KI-Prognose rechnet KandleOS auf deinem PC. Dafür das Handy einmal mit dem PC koppeln. Jetzt koppeln?':
-    'KandleOS on your PC computes the AI forecast. For that, pair the phone with the PC once. Pair now?',
+  'Die KI-Prognose rechnet KandleOS auf deinem PC. Dafür das Handy einmal mit dem PC koppeln.':
+    'KandleOS on your PC computes the AI forecast. For that, pair the phone with the PC once.',
+  'Mit dem PC koppeln': 'Pair with the PC',
   'PC nicht erreichbar. Die KI-Prognose rechnet dein PC – ist er an und im selben WLAN oder VPN?': 'PC not reachable. Your PC computes the AI forecast. Is it on and on the same Wi-Fi or VPN?',
   'Das Prognosemodell fehlt am PC. Jetzt am PC laden (ca. 480 MB)?': 'The forecast model is missing on the PC. Download it on the PC now (about 480 MB)?',
   Laden: 'Download',
@@ -2159,6 +2160,12 @@ export const EN: Record<string, string> = {
   'KI am Handy einrichten': 'Set up AI on the phone',
   'API-Key für {provider} von diesem Handy löschen?': 'Delete the API key for {provider} from this phone?',
   'Neuen API-Key einfügen': 'Paste new API key',
+  'KI-Keys auf diesem Handy': 'AI keys on this phone',
+  'Gerade läuft eine Analyse auf diesem Handy. Bitte warten oder abbrechen.': 'An analysis is running on this phone. Please wait or cancel it.',
+  'Das Handy wird gerade gekoppelt oder entkoppelt. Starte die Analyse danach.': 'The phone is being paired or unpaired. Start the analysis afterwards.',
+  'Nicht mehr mit diesem PC gekoppelt. Die Analyse läuft dort vielleicht weiter.': 'No longer paired with this PC. The analysis may still be running there.',
+  'Nicht mehr mit diesem PC gekoppelt. Die Analyse läuft dort weiter, das Ergebnis liegt am PC.': 'No longer paired with this PC. The analysis keeps running there; the result is on the PC.',
+  'Der Speicher dieses Handys ist voll oder nicht lesbar ({error}). Die Analyse wurde nicht gestartet und kostet nichts.': 'This phone’s storage is full or cannot be read ({error}). The analysis was not started and costs nothing.',
   'Nur Cloud-Anbieter. Der Schlüssel bleibt verschlüsselt auf diesem Handy.': 'Cloud providers only. The key stays encrypted on this phone.',
   'Keine Jahreszahlen bei der SEC': 'No annual figures at the SEC',
   'nur Warenumsatz': 'goods revenue only',

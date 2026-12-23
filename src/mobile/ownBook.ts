@@ -34,8 +34,10 @@ export interface OwnBook {
   forRun(side: PcSide): { book: Book; held(): BookEntry | null }
   /** `now` in Unix seconds. */
   giveUp(id: string, now: number): Promise<boolean>
-  /** An own or restored entry the PC neither has nor took: settling it and its lesson are up to the phone. */
+  /** An own or restored entry the PC neither has nor took: settling it and giving it up are up to the phone. */
   mine(id: string, side: PcSide): Promise<boolean>
+  /** The same, but only an own one: the phone pays for no lesson about an entry of a PC backup. */
+  paysLesson(id: string, side: PcSide): Promise<boolean>
 }
 
 export const EMPTY: BookData = { entries: [], settled: [], dropped: [], lessons: {} }
@@ -142,8 +144,9 @@ export function bookFiles(f: Files, kind: Kind) {
     hasPc: async (pcId: string) => (await copyOf(pcId)) !== null,
     view: async (side: PcSide, symbol?: string) => mergeBooks({ ...(await all(side, symbol)), refused: side.pcId === null ? new Set() : side.refused }),
     addText: (text: string, origin: Origin) => (origin === 'own' ? own : backup).merge(text, kind),
+    isOwn: async (id: string): Promise<boolean> => (await own.read()).entries.some((e) => e.id === id),
     /** The book that holds the entry, for its results. */
-    holding: async (id: string): Promise<Book> => ((await own.read()).entries.some((e) => e.id === id) ? own : backup),
+    holding: async (id: string): Promise<Book> => ((await files.isOwn(id)) ? own : backup),
     due: async (side: PcSide, symbol?: string) => {
       const mine = await files.mine(side)
       const inOwn = await own.due(symbol)
@@ -219,6 +222,7 @@ export function ownBookOn(files: ReturnType<typeof bookFiles>, kind: Kind, seria
       return { book, held: () => held }
     },
     giveUp,
-    mine: (id, side) => serial(async () => (await files.mine(side)).has(id))
+    mine: (id, side) => serial(async () => (await files.mine(side)).has(id)),
+    paysLesson: (id, side) => serial(async () => (await files.isOwn(id)) && (await files.mine(side)).has(id))
   }
 }

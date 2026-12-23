@@ -3,11 +3,12 @@ import { useState, type ReactNode } from 'react'
 import type { kiButton } from '../renderer/src/lib/kiButton'
 import { t } from '../shared/i18n'
 import ActionMenu from './ActionMenu'
+import { swallowClick } from './pressLogic'
 import { useLongPress } from './useLongPress'
 
 /**
  * The forecast button in the phone's header (ChartArea keeps the logic and renders this into the header).
- * Off: a tap starts the forecast. Shown: a tap offers "off" and the settings. Set to the analysis: a tap opens it.
+ * Off: a tap starts the forecast, or opens the settings at the analysis while no PC is paired. Shown: a tap offers "off" and the settings. Set to the analysis: a tap opens it.
  * A long press opens the settings always.
  */
 export default function MobileKiButton(p: {
@@ -17,6 +18,7 @@ export default function MobileKiButton(p: {
   onToggle(): void
   onAnalysis(): void
   onSettings(): void
+  onNoPc(): void
   settings: ReactNode
 }) {
   const [menu, setMenu] = useState(false)
@@ -25,14 +27,18 @@ export default function MobileKiButton(p: {
   const press = useLongPress(p.onSettings, () => {
     if (analysis) p.onAnalysis()
     else if (tap === 'off') setMenu(true)
-    else if (tap === 'start') p.onToggle()
+    else if (tap === 'menu') {
+      // Android's click for this tap could land on the menu's backdrop and close it at once.
+      swallowClick(document)
+      p.onNoPc()
+    } else if (tap === 'start') p.onToggle()
   })
   return (
     // Events from here bubble through the portal into the chart, where a pointerdown would deselect a drawing.
     <div className="relative h-full w-full" onPointerDown={(e) => e.stopPropagation()}>
       <button
         {...press}
-        aria-label={analysis ? t('KI-Analyse') : shown ? t('Prognose aus') : t('KI-Prognose')}
+        aria-label={tap === 'menu' ? t('KI-Funktion wählen') : analysis ? t('KI-Analyse') : shown ? t('Prognose aus') : t('KI-Prognose')}
         aria-disabled={tap === null}
         className={`flex h-full w-full items-center justify-center gap-1 rounded-[10px] text-sm font-semibold text-white ${
           shown ? 'bg-brand shadow-glow ring-2 ring-white/70' : 'bg-brand'

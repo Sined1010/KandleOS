@@ -17,6 +17,10 @@ const ORIGINS: Origin[] = ['own', 'backup']
 const DIR: Record<Origin, string> = { own: 'ai/runs', backup: 'ai/restored' }
 const PENDING = 'ai/pending.json'
 const SENT = 'ai/sent.json'
+const ASKED = 'ai/asked.json'
+/** Written and deleted again before a paid run: room for the run, its temp file and its book line. Nothing reads it. */
+const TRIAL = 'ai/trial.txt'
+const TRIAL_BYTES = 512 * 1024
 const PC_RUNS = 'ai/pc/runs'
 
 /** A run on its way into its file and the book. */
@@ -141,12 +145,31 @@ export function createOwnStore(f: Files) {
     return v && v.pcId === pcId ? checked(v.runs) : []
   }
 
+  const readAsked = async (): Promise<string[]> => {
+    // Only a note: one that cannot be read shows the hint again.
+    const v = await json(ASKED).catch(() => null)
+    return Array.isArray(v) ? v.filter((p) => typeof p === 'string') : []
+  }
+
   type SentFile = Record<string, { runs?: Sent; entries?: Sent } | undefined>
   const readSent = async () => ((await json(SENT)) ?? {}) as SentFile
 
   const queued: Record<Kind, OwnBook> = { live: ownBookOn(books.live, 'live', serial), test: ownBookOn(books.test, 'test', serial) }
 
   return {
+    /**
+     * Before anything is paid for: throws when saveRun could not keep the run (files unreadable, disk full). Then notes
+     * the provider of the run.
+     */
+    beforeRun: (provider: string): Promise<void> =>
+      serial(async () => {
+        await recover()
+        // Deleted after a failed write too: what did fit would fill the last room.
+        await f.write(TRIAL, '0'.repeat(TRIAL_BYTES)).finally(() => f.remove(TRIAL).catch(() => {}))
+        await write(ASKED, [...new Set([...(await readAsked()), provider])])
+      }),
+    /** The providers this phone started a run with; in no backup and never sent to a PC. */
+    asked: (): Promise<string[]> => serial(readAsked),
     /** False when the id was there already, or a restored run is not well-formed (it names its own file). */
     saveRun: (a: NewAnalysis, line: BookEntry | null, origin: Origin = 'own'): Promise<boolean> =>
       serial(async () => {

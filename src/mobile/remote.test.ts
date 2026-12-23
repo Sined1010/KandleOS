@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { trimSeries, waitForModel, waitForRun, type Call } from './remote.ts'
+import { switchPc, usePcStatus } from '../renderer/src/lib/pcStatus.ts'
+import { onPairedPc, trimSeries, waitForModel, waitForRun, type Call } from './remote.ts'
 
 const noSleep = async () => {}
 /** A fake PC answering each call with the next entry; an Error entry is thrown. */
@@ -112,4 +113,106 @@ test('waitForRun gives up after 3 hours of waiting', async () => {
     throw new Error('offline')
   }
   await assert.rejects(waitForRun(off, 7, () => {}, noSleep, () => false, () => now), /unterbrochen|interrupted/)
+})
+
+/** A run on PC A, followed as api.ts does; `job` answers its polls. */
+function followed(job: () => Promise<unknown>) {
+  usePcStatus.setState({ state: 'online', pcId: 'A' })
+  const sent: [string, string | null][] = []
+  const done = onPairedPc(
+    async (op, _args, _ms, only, before) => (before?.(), sent.push([op, only]), op === 'analysis.job' ? job() : { started: 7 }),
+    usePcStatus,
+    () => false,
+    async ({ call, start, left }) => {
+      const started = await start('analysis.start')
+      return waitForRun(call, started, () => {}, () => new Promise((r) => setImmediate(r)), undefined, undefined, 'analysis.job', left)
+    }
+  )
+  return { sent, done }
+}
+const store = async () => ({ clearPc: async () => {} })
+const LEFT = /Nicht mehr mit diesem PC gekoppelt|No longer paired with this PC/
+
+test('unpaired, or paired with another PC: a run on the old one ends at once, also in the middle of a question without an answer', async () => {
+  for (const next of [null, 'B']) {
+    let asked!: () => void
+    const polled = new Promise<void>((r) => (asked = r))
+    const { sent, done } = followed(() => (asked(), new Promise(() => {})))
+    await polled
+    await switchPc(next, store)
+    await assert.rejects(done, LEFT)
+    assert.deepEqual(sent, [['analysis.start', 'A'], ['analysis.job', 'A']], 'every question names the PC of the run')
+  }
+})
+
+test('the PC only offline, or found again at a new address: the run is waited for', async () => {
+  let n = 0
+  const { done } = followed(async () => {
+    if (++n === 1) usePcStatus.setState({ state: 'offline' })
+    if (n < 5) throw new Error('offline')
+    usePcStatus.setState({ state: 'online', pcId: 'A' })
+    return { running: null, last: { started: 7, id: 'x' } }
+  })
+  assert.deepEqual(await done, { started: 7, id: 'x' })
+})
+
+/** Only the start of a run on PC A. `turn`: the line reaches the start, which is sent then unless it refuses; `answer`: the PC's word on it. */
+function starting() {
+  usePcStatus.setState({ state: 'online', pcId: 'A' })
+  const sent: string[] = []
+  let cancelled = false
+  let turn!: () => void
+  let answer!: (r: { started: number } | Error) => void
+  const inLine = new Promise<void>((r) => (turn = r))
+  const answered = new Promise<{ started: number }>((ok, no) => (answer = (r) => (r instanceof Error ? no(r) : ok(r))))
+  let cancel!: (op: 'analysis.cancel') => Promise<unknown>
+  const done = onPairedPc(
+    async (op, _args, _ms, _only, before) => {
+      if (op === 'analysis.start') await inLine
+      before?.()
+      sent.push(op)
+      return op === 'analysis.start' ? answered : true
+    },
+    usePcStatus,
+    () => cancelled,
+    (pc) => ((cancel = pc.cancel), pc.start('analysis.start'))
+  ).then(String, (e: Error) => e.message)
+  return { sent, turn, answer, done, press: () => ((cancelled = true), cancel('analysis.cancel')) }
+}
+const turnOver = () => new Promise((r) => setImmediate(r))
+
+test('"Abbrechen" before the start went out: neither the start nor a cancel is sent (the PC may be running one of its own)', async () => {
+  const s = starting()
+  await s.press()
+  s.turn()
+  assert.match(await s.done, /Abgebrochen|Canceled/)
+  assert.deepEqual(s.sent, [])
+})
+
+test('"Abbrechen" while the PC has not answered the start: told once it took the run or its answer is lost, not when it refused', async () => {
+  for (const [word, told] of [[{ started: 7 }, true], [new Error('offline'), true], [new Error('Es läuft bereits eine Analyse'), false]] as const) {
+    const s = starting()
+    s.turn()
+    await turnOver()
+    const pressed = s.press()
+    await turnOver()
+    assert.deepEqual(s.sent, ['analysis.start'])
+    s.answer(word)
+    await Promise.all([pressed, s.done])
+    assert.deepEqual(s.sent, told ? ['analysis.start', 'analysis.cancel'] : ['analysis.start'])
+  }
+})
+
+test('unpaired while the start waits for its answer: over at once, saying the run may go on; before it went out it is never sent', async () => {
+  const out = starting()
+  out.turn()
+  await turnOver()
+  await switchPc(null, store)
+  assert.match(await out.done, /läuft dort vielleicht weiter|may still be running there/)
+  const inLine = starting()
+  await switchPc('B', store)
+  assert.equal(await inLine.done, 'not-paired')
+  inLine.turn()
+  await turnOver()
+  assert.deepEqual(inLine.sent, [])
 })
