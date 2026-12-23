@@ -170,7 +170,7 @@ export default function AdvancedTabs({ symbol, shown, toReport, running, test, o
 
       {tab === 'book' && (replayTime === undefined ? <Book running={running} /> : <p className="text-muted">{t('Im Replay ausgeblendet – das Buch enthält Ergebnisse nach dem Stichtag.')}</p>)}
 
-      {/* Stays mounted, so a watchlist run started here still finds its result when another tab is open. */}
+      {/* Stays mounted, so the choices made here survive a look at another tab. */}
       <div hidden={tab !== 'more'}>
         <MoreAnalyses
           symbol={symbol}
@@ -179,7 +179,7 @@ export default function AdvancedTabs({ symbol, shown, toReport, running, test, o
           onTest={onTest}
           line={line}
           replayTime={replayTime}
-          // A failed or cancelled run leaves the tab as it is; a watchlist result comes through onShow.
+          // A failed or cancelled run leaves the tab as it is; a watchlist result comes through `shown`.
           onRun={(req, past) => void onRun(req, past).then((x) => x && setTab('report'))}
           onShow={(x) => {
             setFolderShown(x)

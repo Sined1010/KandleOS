@@ -1,6 +1,6 @@
 import { BrainCircuit, ChevronDown, ChevronRight, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import type { NewAnalysis, RunRequest, Step } from '../../../../main/analysisRun'
+import type { NewAnalysis, RunRequest } from '../../../../main/analysisRun'
 import { localContextOf, modelsFor, providerById, serverUrlOf } from '../../../../shared/agents'
 import { costText, startLine } from '../../../../shared/analysis/cost'
 import type { CoverageRow, MethodId } from '../../../../shared/analysis/coverage'
@@ -10,10 +10,12 @@ import { locale, t } from '../../../../shared/i18n'
 import { ask } from '../../../../mobile/MessageBox'
 import { CLOUD, useAiRoute } from '../../../../mobile/aiRoute'
 import PhoneAiSettings from '../../../../mobile/PhoneAiSettings'
+import { beginAiRun, endAiRun, endInView, stepAiRun, useAiRun } from '../../lib/aiRun'
 import { usePcStatus } from '../../lib/pcStatus'
 import { fixed, ipcError } from '../../lib/format'
 import { IS_MOBILE, PANEL_CLOSE, SIDE_PANEL } from '../../lib/platform'
 import { useStore } from '../../store/useStore'
+import { BrandLoader } from '../ForecastLoader'
 import AdvancedTabs from './AdvancedTabs'
 import { METHOD, PART, STEP } from './labels'
 
@@ -41,11 +43,15 @@ export default function AiAnalysisPanel({ symbol, open, replayTime, onClose }: {
   const ownWay = IS_MOBILE && route === 'own'
   const [settings, setSettings] = useState(false)
   const [rows, setRows] = useState<CoverageRow[]>([])
-  const [step, setStep] = useState<Step | null>(null)
+  const aiRun = useAiRun()
+  const { step, symbol: runFor, ended } = aiRun
+  const endShows = endInView(aiRun, replayTime)
   const [error, setError] = useState('')
   const [saved, setSaved] = useState<NewAnalysis[]>([])
   const [finished, setFinished] = useState<NewAnalysis | null>(null)
   const [pickedId, setPickedId] = useState<string | null>(null)
+  // A finished watchlist run: listed under its folder, not under this symbol.
+  const [folderRun, setFolderRun] = useState<NewAnalysis | null>(null)
   const [bilanz, setBilanz] = useState<string | null>(null)
   const [advanced, setAdvanced] = useState(false)
   // Counts the picks that ask the tabs for their report.
@@ -53,15 +59,13 @@ export default function AiAnalysisPanel({ symbol, open, replayTime, onClose }: {
   // Set in „Weitere Analysen“, it applies to every run started here, the simple part's included.
   const [test, setTest] = useState(false)
   const current = useRef(symbol)
-  // The chart symbol a run was started for: after a switch the progress row names it.
-  const runFor = useRef(symbol)
   const running = step !== null
   const replay = replayTime !== undefined
   const asOf = replay ? Math.floor(replayTime) : undefined
   // Coverage only knows whole days back: one ask per replay day, not one per step.
   const asOfDay = asOf === undefined ? undefined : Math.floor(asOf / 86400)
 
-  useEffect(() => window.api.analysis.onStep(setStep), [])
+  useEffect(() => window.api.analysis.onStep(stepAiRun), [])
   // The phone asks again when its PC comes or goes; during a run api.ts keeps the run's way.
   useEffect(() => {
     if (IS_MOBILE && open && !running) void window.api.analysis.available().catch(() => {})
@@ -71,9 +75,25 @@ export default function AiAnalysisPanel({ symbol, open, replayTime, onClose }: {
     setSaved([])
     setFinished(null)
     setPickedId(null)
+    setFolderRun(null)
     setError('')
     setRows([])
   }, [symbol])
+  // Shown here, the end of a run leaves the chart's sign. After the reset above: a run may end while another symbol is open.
+  useEffect(() => {
+    if (!open || ended?.symbol !== symbol || !endShows) return
+    setError(ended.error)
+    useAiRun.setState({ ended: null })
+    // The simple part shows a rating by itself, but outside the replay not one made in it. Any other result is in the
+    // tabs, which closing the panel took down.
+    const a = ended.result
+    if (!a || (a.method === 'rating' && (!a.replay || replay))) return
+    if (a.folderId) setFolderRun(a)
+    else setPickedId(a.id)
+    if (headlineOf(a) !== null) return
+    setAdvanced(true)
+    setToReport((n) => n + 1)
+  }, [open, ended, symbol, endShows]) // eslint-disable-line react-hooks/exhaustive-deps -- replay only matters together with endShows
 
   // `live` drops a late answer for a symbol (or a run) the panel has left meanwhile.
   useEffect(() => {
@@ -131,12 +151,13 @@ export default function AiAnalysisPanel({ symbol, open, replayTime, onClose }: {
     if (question && (!(await ask(question, t('Starten'))) || useAiRoute.getState().route !== routeThen)) return null
     // Main saves a run under its own symbol: after a switch it belongs to that list, not to this one.
     const mine = () => current.current === symbol
-    runFor.current = symbol
     setError('')
     setPickedId(null)
-    setStep('data')
+    setFolderRun(null)
+    beginAiRun(symbol)
     try {
       const a = await window.api.analysis.run({ ...req, provider, model, calibrate, ...(asOf !== undefined && replay ? { asOf, book: 'replay' as const } : test ? { book: 'test' as const } : {}), ...(config.followUp !== false ? {} : { followUp: false }), ...(!ownWay && { ...serverUrlOf(config), localContext: localContextOf(config) }) })
+      endAiRun(a)
       // A folder run is listed under its folder, not this symbol: the tabs show it.
       if (mine() && !a.folderId) {
         if (a.method === 'rating') setFinished(a)
@@ -145,25 +166,38 @@ export default function AiAnalysisPanel({ symbol, open, replayTime, onClose }: {
         return a
       }
     } catch (e) {
-      if (mine()) setError(ipcError(e))
-    } finally {
-      setStep(null)
+      endAiRun(ipcError(e))
     }
     return null
   }
   const start = () => run({ method: 'rating', symbols: [symbol] })
 
   const progress = step && (
-    <div className="flex flex-1 items-center gap-2">
-      <span className="text-slate-200">
+    <div className="flex flex-col items-center gap-2.5 px-2 pb-2 pt-6 text-center">
+      <div className="mb-3">
+        <BrandLoader />
+      </div>
+      <p role="status" className="text-sm font-semibold text-white">
         {t(STEP[step])}
-        {runFor.current !== symbol && ` (${runFor.current})`}
-        {/* http() has no abort signal: the model's answer is waited for (analysisRun.ts). */}
-        {(step === 'write' || step === 'fetch') && <span className="block text-[11px] text-muted">{t('Abbrechen wirkt erst, wenn das Modell geantwortet hat')}</span>}
-      </span>
-      <button onClick={() => void window.api.analysis.cancel()} className={`ml-auto ${GHOST}`}>
-        {t('Abbrechen')}
-      </button>
+        {runFor && runFor !== symbol && ` (${runFor})`}
+      </p>
+      <p className="text-[11px] leading-snug text-muted">{ownWay ? t('App während der Analyse offen lassen. Den Chart kannst du weiter benutzen.') : t('Läuft im Hintergrund weiter, auch wenn du zum Chart zurückgehst.')}</p>
+      <div className="flex gap-2">
+        <button onClick={onClose} className={`${GHOST} text-accent-soft!`}>
+          {t('Zurück zum Chart')}
+        </button>
+        <button
+          onClick={() => {
+            useAiRun.setState({ cancelled: true })
+            void window.api.analysis.cancel()
+          }}
+          className={GHOST}
+        >
+          {t('Abbrechen')}
+        </button>
+      </div>
+      {/* http() has no abort signal: the model's answer is waited for (analysisRun.ts). */}
+      {(step === 'write' || step === 'fetch') && <p className="text-[11px] text-muted">{t('Abbrechen wirkt erst, wenn das Modell geantwortet hat')}</p>}
     </div>
   )
   const line = (method: MethodId, past: NewAnalysis[]) => startLine(provider, model, past, method)
@@ -193,6 +227,7 @@ export default function AiAnalysisPanel({ symbol, open, replayTime, onClose }: {
       onChange={(e) => {
         const a = e.target.value === 'newest' ? undefined : listed.find((x) => x.id === e.target.value)
         setPickedId(a?.id ?? null)
+        setFolderRun(null)
         // Without a headline the simple part has nothing to show for it: its report does.
         if (a && !headlineOf(a)) {
           setAdvanced(true)
@@ -252,10 +287,11 @@ export default function AiAnalysisPanel({ symbol, open, replayTime, onClose }: {
           )}
           {headline || noUse ? (
             <>
+              {progress}
               {replayNote}
-              {ownNote}
+              {!progress && ownNote}
               <div className="flex flex-wrap items-center gap-1.5">
-                {progress || (
+                {!progress && (
                   <button onClick={() => void start()} className={GHOST}>
                     {t('Neu analysieren')}
                   </button>
@@ -267,28 +303,32 @@ export default function AiAnalysisPanel({ symbol, open, replayTime, onClose }: {
             </>
           ) : (
             <>
-              <p className="leading-snug text-slate-200">{t('Die KI liest Kursverlauf, Schwankungen, die Prognose und Meldungen und fasst zusammen, was diese Daten zeigen.')}</p>
-              <div className="rounded-lg bg-bg p-2 ring-1 ring-line">
-                <p className="mb-1 font-semibold text-slate-200">{t('Verwendete Daten')}</p>
-                {rows.map((r, i) => (
-                  <p key={i} className="leading-snug">
-                    {r.state === 'full' ? <span className="text-up">✓</span> : <span className="text-down-soft">–</span>} <span className="text-slate-300">{t(PART[r.part])}</span>
-                    {r.part === 'benchmark' && r.symbol && <span className="text-muted"> · {r.symbol}</span>}
-                    {r.reason && <span className="text-muted"> · {r.reason}</span>}
-                  </p>
-                ))}
-              </div>
+              {progress || (
+                <>
+                  <p className="leading-snug text-slate-200">{t('Die KI liest Kursverlauf, Schwankungen, die Prognose und Meldungen und fasst zusammen, was diese Daten zeigen.')}</p>
+                  <div className="rounded-lg bg-bg p-2 ring-1 ring-line">
+                    <p className="mb-1 font-semibold text-slate-200">{t('Verwendete Daten')}</p>
+                    {rows.map((r, i) => (
+                      <p key={i} className="leading-snug">
+                        {r.state === 'full' ? <span className="text-up">✓</span> : <span className="text-down-soft">–</span>} <span className="text-slate-300">{t(PART[r.part])}</span>
+                        {r.part === 'benchmark' && r.symbol && <span className="text-muted"> · {r.symbol}</span>}
+                        {r.reason && <span className="text-muted"> · {r.reason}</span>}
+                      </p>
+                    ))}
+                  </div>
+                </>
+              )}
               {modelLine}
               {replayNote}
-              {ownNote}
-              {progress || (
+              {!progress && ownNote}
+              {!progress && (
                 <button onClick={() => void start()} className="w-full rounded-lg bg-brand px-3 py-1.5 font-semibold text-white shadow-glow hover:brightness-110">
                   {t('Analyse starten')}
                 </button>
               )}
               {testNote}
               {/* Here no rating run of this symbol exists; a picked run of another method is in the tabs. */}
-              {!picked && <p className="text-[11px] text-muted">{t('Noch keine Analyse für {symbol}.', { symbol })}</p>}
+              {!picked && !progress && <p className="text-[11px] text-muted">{t('Noch keine Analyse für {symbol}.', { symbol })}</p>}
               {picker}
             </>
           )}
@@ -303,7 +343,7 @@ export default function AiAnalysisPanel({ symbol, open, replayTime, onClose }: {
           {advanced ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
           {t('Für Fortgeschrittene')}
         </button>
-        {advanced && <AdvancedTabs symbol={symbol} shown={picked ?? own.newest} toReport={toReport} running={running} test={test} onTest={setTest} onRun={run} line={line} replayTime={replayTime} />}
+        {advanced && <AdvancedTabs symbol={symbol} shown={(folderRun && runsInView([folderRun], replayTime).listed[0]) ?? picked ?? own.newest} toReport={toReport} running={running} test={test} onTest={setTest} onRun={run} line={line} replayTime={replayTime} />}
       </div>
     </aside>
   )

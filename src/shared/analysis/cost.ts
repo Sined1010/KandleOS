@@ -1,4 +1,4 @@
-// Prices in USD per 1 million tokens. Source: Anthropic API price list (claude-api skill), as of 2026-11-03.
+// Prices in USD per 1 million tokens. Source: Anthropic API price list (platform.claude.com), as of 2026-12-22.
 // Only Anthropic models have a row; every other model gets "cost not known".
 import { fixed } from '../../renderer/src/lib/format.ts'
 import type { NewAnalysis } from '../../main/analysisRun.ts'
@@ -9,12 +9,15 @@ import type { MethodId } from './coverage.ts'
 export const PRICES: Record<string, { in: number; out: number; asOf: string; source: string }> = Object.fromEntries(
   (
     [
+      ['anthropic/claude-opus-5-6', 4, 20],
       ['anthropic/claude-opus-5-5', 4, 20],
+      ['anthropic/claude-fable-5-2', 8, 40],
       ['anthropic/claude-fable-5-1', 10, 50],
+      ['anthropic/claude-sonnet-5-6', 2, 10],
       ['anthropic/claude-sonnet-5-5', 2, 10],
       ['anthropic/claude-sonnet-5', 2, 10]
     ] as const
-  ).map(([key, i, o]) => [key, { in: i, out: o, asOf: '2026-11-03', source: 'Anthropic API price list (claude-api skill)' }])
+  ).map(([key, i, o]) => [key, { in: i, out: o, asOf: '2026-12-22', source: 'Anthropic API price list (platform.claude.com)' }])
 )
 
 /** The cost of one analysis, estimated as the mean of the (up to 5) newest earlier runs of the same method and model. */

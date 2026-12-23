@@ -75,8 +75,9 @@ textarea {
 .mobile-full.mobile-drawing .draw-tools {
   display: flex !important;
 }
-/* The full-screen buttons (FullscreenBar, 36 px high) sit at the top right; the legend starts below them. */
-.mobile-full .chart-legend {
+/* The full-screen buttons (FullscreenBar, 36 px high) sit at the top right; the legend and the AI analysis' sign start below them. */
+.mobile-full .chart-legend,
+.mobile-full .chart-sign {
   top: calc(max(env(safe-area-inset-top), var(--safe-area-inset-top, 0px)) + 52px) !important;
 }
 .mobile-full.mobile-drawing main {

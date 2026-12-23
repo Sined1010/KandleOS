@@ -105,16 +105,16 @@ const yahooReply = (url: string, summary: unknown) =>
   url.includes('getcrumb') ? { ...reply(200, {}), text: async () => 'crumb123' } : url.includes('quoteSummary') ? reply(200, summary) : reply(404, {})
 const aboutOf = (text?: string) => ({ quoteSummary: { result: [{ assetProfile: text === undefined ? {} : { longBusinessSummary: text } }] } })
 
-test('yahooDescription asks nothing when Yahoo is not the value\'s source', async () => {
-  const gap = { what: t('Firmenbeschreibung'), reason: t('Nur wenn Yahoo die Kursquelle dieses Werts ist') }
-  let calls = 0
-  setHttp(async (url) => { calls++; return yahooReply(url, aboutOf('Software maker.')) })
+test('yahooDescription: asks only with Yahoo as the source or the extra, a US share class in Yahoo\'s spelling', async () => {
+  const gap = { what: t('Firmenbeschreibung'), reason: t('Nur mit Yahoo als Kursquelle oder Ergänzung') }
+  const urls: string[] = []
+  setHttp(async (url) => { urls.push(url); return yahooReply(url, aboutOf('Software maker.')) })
   setStockSource('alpaca')
   assert.deepEqual(await yahooDescription('AAPL'), gap)
+  assert.equal(urls.length, 0)
   setStockSource('alpaca', true)
-  assert.deepEqual(await yahooDescription('AAPL'), gap)
-  assert.equal(calls, 0)
-  assert.equal(await yahooDescription('SAP.DE'), 'Software maker.')
+  for (const s of ['AAPL', 'SAP.DE', 'BRK.B']) assert.equal(await yahooDescription(s), 'Software maker.', s)
+  assert.deepEqual(urls.filter((u) => u.includes('quoteSummary/')).map((u) => new URL(u).pathname.split('/').pop()), ['AAPL', 'SAP.DE', 'BRK-B'])
   setStockSource('yahoo')
   assert.equal(await yahooDescription('AAPL'), 'Software maker.')
 })

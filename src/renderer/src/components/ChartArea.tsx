@@ -29,6 +29,7 @@ import { locale, msg, t } from '../../../shared/i18n'
 import { phaseAt } from '../../../shared/market'
 import { barsKey, regularBars, regularTail, RESULT_TAIL, settledAt, type PatternResult } from '../../../shared/patterns'
 import { entryContext } from '../lib/entryContext'
+import { aiRunSign, useAiRun } from '../lib/aiRun'
 import { kiButton } from '../lib/kiButton'
 import { setSnapChart, snapAiNote } from '../lib/chartSnap'
 import { pageUse, tickTime, wantsAlpaca } from '../lib/chartSource'
@@ -98,6 +99,8 @@ const FLOW_OUT = '#818cf8'
 const SESSION_TITLE = { pre: msg('Vorbörse'), post: msg('Nachbörse'), close: msg('Schluss') }
 // Line and tag colours: orange (sunrise) before, indigo (moon) after the session, grey for the regular close.
 const SESSION_TAG = { pre: { color: '#fb923c', ink: '#0a0c16' }, post: { color: '#a5b4fc', ink: '#0a0c16' }, close: { color: '#5d6375', ink: '#fff' } }
+/** The sign for the own analysis while its panel is closed (lib/aiRun.ts); never a verdict. */
+const AI_SIGN = { running: msg('KI-Analyse läuft …'), done: msg('KI-Analyse fertig'), failed: msg('KI-Analyse: Fehler') } as const
 /** The KI button's two labels: stacked in one grid cell, the chosen one rolls in from below or above. */
 const KI_ROLL = 'col-start-1 row-start-1 inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition duration-[420ms] ease-[cubic-bezier(.34,1.45,.64,1)] motion-reduce:transition-none'
 
@@ -260,6 +263,7 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
   const [agentsOpen, setAgentsOpen] = useState(false)
   // The own AI analysis: opened from the analysis tab. Each of the three side panels closes the other two.
   const [aiOpen, setAiOpen] = useState(false)
+  const aiRun = useAiRun()
   useEffect(() => {
     const show = () => {
       setAgentsOpen(false)
@@ -1868,6 +1872,24 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
   const ki = kiButton(aiMode, fc.state, data.length < FORECAST_MIN_BARS)
   const kiLabel = aiMode === 'analysis' ? t('KI-Analyse') : fcLabel
   const kiDetail = aiMode === 'analysis' ? t('Öffnet das Analyse-Fenster. Die Analyse startet erst dort.') : fcDetail
+  const sign = aiOpen ? null : aiRunSign(aiRun, symbol, until)
+  const aiSign = sign && (
+    <div role="status" className="snap-hide">
+      <button
+        onClick={() => {
+          if (sign.other) useStore.getState().setSymbol(sign.other)
+          window.dispatchEvent(new Event(OPEN_AI_ANALYSIS))
+        }}
+        onPointerDown={(e) => e.stopPropagation()}
+        className={`flex items-center gap-2 whitespace-nowrap rounded-lg bg-panel px-3 text-xs font-semibold text-slate-200 ring-1 ring-accent/60 transition hover:bg-line ${IS_MOBILE ? 'min-h-10 max-w-[270px]' : 'max-w-[223px] py-1.5'}`}
+      >
+        <span aria-hidden className={`h-[7px] w-[7px] shrink-0 rounded-full ${sign.kind === 'running' ? 'animate-pulse bg-accent-icon motion-reduce:animate-none' : sign.kind === 'done' ? 'bg-up' : 'bg-down'}`} />
+        {/* As wide as the legend leaves free: the dot also tells the state, so the words give way before the symbol. */}
+        <span className="truncate">{t(AI_SIGN[sign.kind])}</span>
+        {sign.other && <span className="shrink-0">· {sign.other}</span>}
+      </button>
+    </div>
+  )
   const settingsMenu = fcMenu && (
     <ForecastSettings
       symbol={symbol}
@@ -1978,8 +2000,9 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
         <div
           ref={legendRef}
           className="chart-legend pointer-events-none absolute left-3 top-2 text-xs text-muted"
-          // Wraps before the buttons at the top right (about 200 px wide, plus the 320 px summary card) instead of running under them.
-          style={{ right: (sideOpen ? AGENTS_WIDTH : 0) + (api?.chart.priceScale('right').width() ?? 60) + (IS_MOBILE ? 12 : fc.result ? 547 : 215) }}
+          // Wraps before the buttons at the top right (about 200 px wide, plus the 320 px summary card) instead of running
+          // under them. The phone has no room beside the sign: there the legend starts below it (40 px high).
+          style={{ right: (sideOpen ? AGENTS_WIDTH : 0) + (api?.chart.priceScale('right').width() ?? 60) + (IS_MOBILE ? 12 : fc.result ? 547 : sign?.other ? 235 : 215), paddingTop: IS_MOBILE && sign ? 46 : undefined }}
         >
           {/* One flex row, centred: the chips differ in content (icons, dots), so baseline alignment would stagger them.
               The phone shows symbol, price and market state in its header instead. */}
@@ -2026,6 +2049,7 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
           onPointerDown={(e) => e.stopPropagation()}
         >
           {summary}
+          <div className="flex flex-col items-end gap-2">
           <div className="snap-hide relative flex">
             <button
               onClick={() => (ki.tap === 'analysis' ? openAnalysis() : void toggleForecast())}
@@ -2072,7 +2096,14 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
             </button>
             {settingsMenu}
           </div>
+          {aiSign}
+          </div>
         </div>
+        )}
+        {IS_MOBILE && aiSign && (
+          <div className="chart-sign absolute top-2 z-20" style={{ right: (api?.chart.priceScale('right').width() ?? 60) + 8 }}>
+            {aiSign}
+          </div>
         )}
         {/* The phone shows the forecast button in its header (src/mobile/MobileHeader.tsx), not over the chart. */}
         {IS_MOBILE &&

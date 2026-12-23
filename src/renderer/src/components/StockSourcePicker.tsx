@@ -100,7 +100,7 @@ export function AlpacaKeyFields({ form }: { form: Form }) {
           className="mt-0.5 accent-accent"
         />
         <span className="text-slate-200">
-          {t('Auch Indizes, Rohstoffe und Aktien außerhalb der USA (z. B. DAX) über Yahoo Finance ergänzen. Fällt Alpaca aus, kommen auch US-Aktien vorübergehend von dort. Ich nutze Yahoo Finance nur für private Zwecke; es gelten Yahoos Nutzungsbedingungen.')}{' '}
+          {t('Yahoo Finance ergänzen: für Indizes, Rohstoffe und Aktien außerhalb der USA (z. B. DAX), für Firmeninfos, Suche und Wechselkurse und als Ersatz, wenn Alpaca ausfällt. Ich nutze Yahoo nur privat, es gelten')}{' '}
           <a href="https://legal.yahoo.com/" target="_blank" rel="noreferrer" className={link}>
             {t('Yahoos Nutzungsbedingungen')}
           </a>

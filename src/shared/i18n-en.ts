@@ -582,8 +582,8 @@ export const EN: Record<string, string> = {
   'Alpaca hat mit einem Fehler geantwortet': 'Alpaca answered with an error',
   '{symbol} gibt es bei Alpaca nicht: Alpaca liefert nur US-Aktien und ETFs. Indizes, Rohstoffe und ausländische Börsen lassen sich in den Einstellungen über Yahoo Finance ergänzen.':
     '{symbol} is not available on Alpaca: Alpaca only serves US stocks and ETFs. Indices, commodities and foreign exchanges can be added via Yahoo Finance in the settings.',
-  'Indizes, Rohstoffe und Börsen außerhalb der USA über Yahoo Finance, bei einem Alpaca-Ausfall auch US-Aktien (nur für private Zwecke).':
-    'Indices, commodities and exchanges outside the US via Yahoo Finance, US stocks too while Alpaca is down (for private use only).',
+  'Indizes, Rohstoffe und Börsen außerhalb der USA über Yahoo Finance, bei einem Alpaca-Ausfall auch US-Aktien, dazu Firmeninfos (nur für private Zwecke).':
+    'Indices, commodities and exchanges outside the US via Yahoo Finance, US stocks too while Alpaca is down, plus company info (for private use only).',
   'Ersatz: Yahoo': 'Fallback: Yahoo',
   '{reason}. US-Kurse kommen vorübergehend von Yahoo Finance. KandleOS fragt Alpaca regelmäßig an und wechselt von selbst zurück.':
     '{reason}. US prices temporarily come from Yahoo Finance. KandleOS keeps asking Alpaca and switches back by itself.',
@@ -628,8 +628,8 @@ export const EN: Record<string, string> = {
     'recommended for US markets',
   'Nur US-Aktien und ETFs, in Echtzeit von der Börse IEX. Offizielle Schnittstelle; ein kostenloses Alpaca-Konto ist nötig.':
     'US stocks and ETFs only, in real time from the IEX exchange. Official interface; a free Alpaca account is required.',
-  'Auch Indizes, Rohstoffe und Aktien außerhalb der USA (z. B. DAX) über Yahoo Finance ergänzen. Fällt Alpaca aus, kommen auch US-Aktien vorübergehend von dort. Ich nutze Yahoo Finance nur für private Zwecke; es gelten Yahoos Nutzungsbedingungen.':
-    'Also add indices, commodities and stocks outside the US (e.g. DAX) via Yahoo Finance. If Alpaca fails, US stocks temporarily come from there too. I use Yahoo Finance for private purposes only; Yahoo’s terms of service apply.',
+  'Yahoo Finance ergänzen: für Indizes, Rohstoffe und Aktien außerhalb der USA (z. B. DAX), für Firmeninfos, Suche und Wechselkurse und als Ersatz, wenn Alpaca ausfällt. Ich nutze Yahoo nur privat, es gelten':
+    'Add Yahoo Finance: for indices, commodities and stocks outside the US (e.g. DAX), for company info, search and exchange rates, and as a fallback if Alpaca fails. I use Yahoo privately only, subject to',
   'Keys entfernen':
     'Remove keys',
   'Kostenlos registrieren und unter „API Keys“ ein Key-Paar erstellen; ein Testkonto (Paper Trading) ohne Geld genügt:':
@@ -2073,8 +2073,8 @@ export const EN: Record<string, string> = {
   'Bisherige Bilanz': 'Track record so far',
   'Neu analysieren': 'Analyze again',
   'Frühere Analysen ({n})': 'Earlier analyses ({n})',
-  'Für Fortgeschrittene': 'For advanced users',
-  'Die neueste Analyse ergab keine verwertbare Einschätzung – Details unter „Für Fortgeschrittene“.': 'The latest analysis gave no usable assessment – details under “For advanced users”.',
+  'Für Fortgeschrittene': 'Advanced',
+  'Die neueste Analyse ergab keine verwertbare Einschätzung – Details unter „Für Fortgeschrittene“.': 'The latest analysis gave no usable assessment – details under “Advanced”.',
   'Neueste Bewertung': 'Newest rating',
   Bericht: 'Report',
   'Daten & Quellen': 'Data & sources',
@@ -2107,6 +2107,12 @@ export const EN: Record<string, string> = {
   'Erst mit dem PC verbinden: {n} Analysen warten auf die Übertragung.': 'Connect to the PC first: {n} analyses are waiting to be transferred.',
   'Analyse {symbol} fertig': 'Analysis {symbol} done',
   'App während der Analyse offen lassen.': 'Keep the app open during the analysis.',
+  'App während der Analyse offen lassen. Den Chart kannst du weiter benutzen.': 'Keep the app open during the analysis. You can keep using the chart.',
+  'Läuft im Hintergrund weiter, auch wenn du zum Chart zurückgehst.': 'Keeps running in the background, even when you go back to the chart.',
+  'Zurück zum Chart': 'Back to the chart',
+  'KI-Analyse läuft …': 'AI analysis running …',
+  'KI-Analyse fertig': 'AI analysis finished',
+  'KI-Analyse: Fehler': 'AI analysis: error',
   'Rechnet auf diesem Handy': 'Runs on this phone',
   'Rechnet auf deinem PC': 'Runs on your PC',
   'KI am Handy (ohne PC)': 'AI on the phone (without the PC)',
@@ -2393,7 +2399,7 @@ export const EN: Record<string, string> = {
   'nicht gemeldet': 'not reported',
   'Das Geschäftsjahr endet im {month} (heutiger Stand)': 'The fiscal year ends in {month} (as of today)',
   'Firmenbeschreibung': 'Company description',
-  'Nur wenn Yahoo die Kursquelle dieses Werts ist': 'Only when Yahoo is the price source of this value',
+  'Nur mit Yahoo als Kursquelle oder Ergänzung': 'Only with Yahoo as price source or extra',
   'Bei vergangenem Stichtag weggelassen: der Text ist der heutige': 'Left out for a past cut-off: the text is today\'s',
   'Yahoo hat keinen Text dazu': 'Yahoo has no text for it',
   'Firmenbeschreibung (Yahoo Finance, Stand {date}, auf Englisch)': 'Company description (Yahoo Finance, as of {date}, in English)',

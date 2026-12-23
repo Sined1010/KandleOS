@@ -689,7 +689,7 @@ async function yahooInfo(symbol: string, retry = true): Promise<CompanyInfo> {
   let d: any
   try {
     d = await getJson(
-      `https://query1.finance.yahoo.com/v10/finance/quoteSummary/${encodeURIComponent(symbol)}` +
+      `https://query1.finance.yahoo.com/v10/finance/quoteSummary/${yahooTicker(symbol)}` +
         `?modules=assetProfile,price,summaryDetail&crumb=${encodeURIComponent(crumb)}`,
       { Cookie: cookie }
     )
@@ -725,10 +725,10 @@ async function yahooInfo(symbol: string, retry = true): Promise<CompanyInfo> {
   }
 }
 
-/** The company description for an analysis: only where Yahoo is this symbol's price source; never throws, never Finnhub. */
+/** The company description for an analysis: only with Yahoo as the source or as Alpaca's extra; never throws, never Finnhub. */
 export async function yahooDescription(symbol: string): Promise<string | Gap> {
   const what = t('Firmenbeschreibung')
-  if (stockRoute(source, yahooExtra, symbol) !== 'yahoo') return { what, reason: t('Nur wenn Yahoo die Kursquelle dieses Werts ist') }
+  if (!yahooOn()) return { what, reason: t('Nur mit Yahoo als Kursquelle oder Ergänzung') }
   try {
     return (await yahooInfo(symbol)).description ?? { what, reason: t('Yahoo hat keinen Text dazu') }
   } catch {

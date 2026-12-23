@@ -146,15 +146,15 @@ test('company data: only for US filers, a row for the balance check, the valuati
   }
 })
 
-test('description: only with Yahoo as the price source of the value, and never for a past cut-off', () => {
+test('description: only with Yahoo as the price source or the extra, and never for a past cut-off', () => {
   const yahoo = { ...ctx, source: 'yahoo' as const }
   const row = (method: 'profile' | 'rating', symbol: string, c: Parameters<typeof coverageOf>[2]) => coverageOf(method, [symbol], c).find((r) => r.part === 'description')
   assert.deepEqual(coverageOf('profile', ['MSFT'], yahoo).map((r) => r.part), ['candles', 'company', 'description'])
   setLang('de')
   for (const method of ['profile', 'rating'] as const) {
     assert.deepEqual(row(method, 'MSFT', yahoo), { part: 'description', state: 'full' })
-    assert.deepEqual(row(method, 'MSFT', { ...ctx, yahooExtra: true }), { part: 'description', state: 'none', reason: 'Nur wenn Yahoo die Kursquelle dieses Werts ist' })
-    assert.equal(row(method, 'SAP.DE', { ...ctx, yahooExtra: true })?.state, 'full')
+    assert.deepEqual(row(method, 'MSFT', ctx), { part: 'description', state: 'none', reason: 'Nur mit Yahoo als Kursquelle oder Ergänzung' })
+    for (const s of ['MSFT', 'SAP.DE']) assert.equal(row(method, s, { ...ctx, yahooExtra: true })?.state, 'full', s)
     // Any cut-off set is a replay, also one of today.
     for (const daysBack of [0, 60]) assert.deepEqual(row(method, 'MSFT', { ...yahoo, daysBack }), { part: 'description', state: 'none', reason: 'Bei vergangenem Stichtag weggelassen: der Text ist der heutige' })
   }

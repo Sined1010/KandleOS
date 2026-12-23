@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { NewAnalysis, RunRequest } from '../../../../main/analysisRun'
 import type { CoverageRow, MethodId } from '../../../../shared/analysis/coverage'
 import { listBlocked, peersFor, type PeerList } from '../../../../shared/analysis/peerList'
@@ -50,8 +50,6 @@ export default function MoreAnalyses({ symbol, running, test, onTest, onRun, onS
   const [sourceId, setSourceId] = useState<string | null>(null)
   const [saved, setSaved] = useState<NewAnalysis[]>([])
   const [folderRuns, setFolderRuns] = useState<NewAnalysis[]>([])
-  // The folder's runs before a watchlist run started: the one not among them afterwards is its result.
-  const before = useRef<{ folder: string; ids: Set<string> } | null>(null)
 
   const folder = folders.find((f) => f.id === folderId) ?? folders.find((f) => f.symbols.includes(symbol)) ?? folders[0]
   const symbols = useMemo(() => {
@@ -87,20 +85,13 @@ export default function MoreAnalyses({ symbol, running, test, onTest, onRun, onS
     if (!folderKey || running) return
     let live = true
     void window.api.analysis.listFolder(folderKey).then(
-      (l) => {
-        if (!live) return
-        setFolderRuns(l)
-        const known = before.current
-        before.current = null
-        const fresh = known?.folder === folderKey && l.find((a) => !known.ids.has(a.id))
-        if (fresh) onShow(fresh)
-      },
+      (l) => live && setFolderRuns(l),
       () => live && setFolderRuns([])
     )
     return () => {
       live = false
     }
-  }, [folderKey, running, route]) // eslint-disable-line react-hooks/exhaustive-deps -- onShow is a new function each render
+  }, [folderKey, running, route])
 
   const reviewable = saved.filter((a) => a.raw && REVIEWABLE.includes(a.method))
   const needsSource = method === 'thesis' && !reviewable.some((a) => a.id === sourceId)
@@ -108,7 +99,6 @@ export default function MoreAnalyses({ symbol, running, test, onTest, onRun, onS
   const blocked = running || noScenarios || (method === 'compare' && symbols.length < 2) || (method === 'watchlist' && (!folder || symbols.length < WATCH_MIN || symbols.length > WATCH_MAX)) || needsSource || (method === 'peers' && listBlocked(peerList, symbol))
   const shownFolderRuns = runsInView(folderRuns, replayTime).listed
   const start = () => {
-    if (method === 'watchlist' && folder) before.current = { folder: folder.id, ids: new Set(folderRuns.map((a) => a.id)) }
     onRun(
       {
         method,

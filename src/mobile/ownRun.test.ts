@@ -253,10 +253,10 @@ test('ownDeps: the SEC data with the app version as User-Agent, cached in the ph
   assert.deepEqual([...agents], ['KandleOS/0.0.0-test (contact@example.com)'])
 })
 
-test('ownDeps: the company description only with Yahoo as the source, without a key', async () => {
+test('ownDeps: the company description only with Yahoo as the source or extra, without a key', async () => {
   const { o } = opts()
   setStockSource('alpaca')
-  assert.deepEqual(await ownDeps(o).description('MSFT'), { what: t('Firmenbeschreibung'), reason: t('Nur wenn Yahoo die Kursquelle dieses Werts ist') })
+  assert.deepEqual(await ownDeps(o).description('MSFT'), { what: t('Firmenbeschreibung'), reason: t('Nur mit Yahoo als Kursquelle oder Ergänzung') })
   assert.deepEqual(calls, [])
   const send = (body: unknown, text = ''): HttpRes => ({ status: 200, ok: true, json: async () => body, text: async () => text, setCookies: [] })
   setHttp(async (url) => (url.includes('getcrumb') ? send({}, 'crumb123') : send({ quoteSummary: { result: [{ assetProfile: { longBusinessSummary: 'Software maker.' } }] } })))

@@ -258,7 +258,7 @@ function FeedBadge({ onClick }: { onClick: () => void }) {
     t(hint),
     stockError,
     standIn && standInText(standIn),
-    yahooExtra && t('Indizes, Rohstoffe und Börsen außerhalb der USA über Yahoo Finance, bei einem Alpaca-Ausfall auch US-Aktien (nur für private Zwecke).'),
+    yahooExtra && t('Indizes, Rohstoffe und Börsen außerhalb der USA über Yahoo Finance, bei einem Alpaca-Ausfall auch US-Aktien, dazu Firmeninfos (nur für private Zwecke).'),
     // Narrow, only the dot shows: the tooltip names Finnhub, whose state may be what colours it.
     finnhub && `Finnhub: ${t(finnhub[2])}`,
     feed.detail,

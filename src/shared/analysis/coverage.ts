@@ -76,8 +76,8 @@ export function coverageOf(method: MethodId, symbols: string[], ctx: SourceChoic
       ? { ...company, part: 'description' }
       : ctx.daysBack !== undefined
         ? { part: 'description', state: 'none', reason: t('Bei vergangenem Stichtag weggelassen: der Text ist der heutige') }
-        : stockRoute(ctx.source, ctx.yahooExtra, symbols[0]) !== 'yahoo'
-          ? { part: 'description', state: 'none', reason: t('Nur wenn Yahoo die Kursquelle dieses Werts ist') }
+        : ctx.source !== 'yahoo' && !(ctx.source === 'alpaca' && ctx.yahooExtra)
+          ? { part: 'description', state: 'none', reason: t('Nur mit Yahoo als Kursquelle oder Ergänzung') }
           : { part: 'description', state: 'full' }
   if (method === 'profile') return [...rows, company, description]
   const common = method === 'watchlist' ? commonBenchmark(symbols) : null

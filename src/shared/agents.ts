@@ -13,7 +13,7 @@ export interface Provider {
   keyEnv: string | null
   /** Where to get a key. */
   keyUrl?: string
-  /** Model choices of TradingAgents 0.7.1 (llm_clients/model_catalog.py); any other ID can be typed in. */
+  /** Suggestions, the first is the default; any other ID can be typed in. `quick` follows TradingAgents 0.7.1 (model_catalog.py), `deep` also serves the own analysis and has newer models (providers' lists, 2026-12-22). */
   quick: string[]
   deep: string[]
 }
@@ -25,7 +25,7 @@ export const PROVIDERS: Provider[] = [
     keyEnv: 'ANTHROPIC_API_KEY',
     keyUrl: 'https://console.anthropic.com/settings/keys',
     quick: ['claude-sonnet-5', 'claude-haiku-4-5'],
-    deep: ['claude-opus-5-5', 'claude-fable-5-1', 'claude-sonnet-5-5', 'claude-sonnet-5']
+    deep: ['claude-opus-5-5', 'claude-opus-5-6', 'claude-fable-5-2', 'claude-fable-5-1', 'claude-sonnet-5-6', 'claude-sonnet-5-5', 'claude-sonnet-5']
   },
   {
     id: 'openai',
@@ -33,7 +33,7 @@ export const PROVIDERS: Provider[] = [
     keyEnv: 'OPENAI_API_KEY',
     keyUrl: 'https://platform.openai.com/api-keys',
     quick: ['gpt-6-luna', 'gpt-5.6-luna', 'gpt-5.6-terra'],
-    deep: ['gpt-6-sol', 'gpt-6-astra', 'gpt-5.6', 'gpt-5.5']
+    deep: ['gpt-6-sol', 'gpt-6.2-sol', 'gpt-6.3-astra', 'gpt-6-astra', 'gpt-5.6', 'gpt-5.5']
   },
   {
     id: 'google',
@@ -41,7 +41,7 @@ export const PROVIDERS: Provider[] = [
     keyEnv: 'GOOGLE_API_KEY',
     keyUrl: 'https://aistudio.google.com/apikey',
     quick: ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'],
-    deep: ['gemini-3.8-flash', 'gemini-3.1-pro-preview', 'gemini-3.5-flash']
+    deep: ['gemini-3.8-flash', 'gemini-4-carbon', 'gemini-4-neon', 'gemini-3.1-pro-preview', 'gemini-3.6-flash']
   },
   {
     id: 'deepseek',
@@ -57,7 +57,7 @@ export const PROVIDERS: Provider[] = [
     keyEnv: 'DASHSCOPE_API_KEY',
     keyUrl: 'https://modelstudio.console.alibabacloud.com/',
     quick: ['qwen3.8-flash'],
-    deep: ['qwen3.8-max', 'qwen3.8-flash']
+    deep: ['qwen3.8-max', 'qwen4-max', 'qwen3.8-flash']
   },
   {
     id: 'ollama',
