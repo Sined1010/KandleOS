@@ -38,7 +38,8 @@ const turns = (m: ChatMessage[]): ChatMessage[] => m.filter((x) => x.role !== 's
 
 /** The request for a provider: address, headers and body. */
 export function chatHttp(req: ChatRequest, key: string | null): { url: string; init: HttpInit } {
-  const timeoutMs = LOCAL(req.provider) ? 1_800_000 : 300_000
+  // Cloud: Google closes an unstreamed answer after 10 minutes.
+  const timeoutMs = LOCAL(req.provider) ? 1_800_000 : 600_000
   const json = { 'content-type': 'application/json' }
   if (req.provider === 'anthropic') {
     // API version 2026-10-21 refuses temperature, top_p and top_k: none are sent.
@@ -119,11 +120,11 @@ const LABEL: Record<ProviderId, string> = {
 }
 
 /** Sends one request and gives the parsed answer; transport and HTTP errors become a message without the key. */
-async function send(provider: ProviderId, url: string, init: HttpInit, key: string | null, longWait: Http): Promise<unknown> {
+async function send(provider: ProviderId, url: string, init: HttpInit, key: string | null, longWait?: Http): Promise<unknown> {
   const hide = (s: string) => hideSecrets(s, { API_KEY: key ?? '' })
   let res
   try {
-    res = await (LOCAL(provider) ? longWait : http)(url, init)
+    res = await (LOCAL(provider) && longWait ? longWait(url, init) : http(url, init, longWait))
   } catch (e) {
     throw new Error(hide(`${LABEL[provider]}: ${(e as Error).message}`))
   }
@@ -138,9 +139,9 @@ async function send(provider: ProviderId, url: string, init: HttpInit, key: stri
 
 /**
  * One request; fails with a readable message (without the key) when the model gives no usable text. `longWait` carries
- * local models: Node's fetch gives up after 300 s without a first byte, a slow local model needs longer (analysis.ts).
+ * it on the PC: Node's fetch gives up after 300 s without a first byte, a long answer needs more (analysis.ts).
  */
-export async function chat(req: ChatRequest, key: string | null, longWait: Http = http): Promise<ChatResult> {
+export async function chat(req: ChatRequest, key: string | null, longWait?: Http): Promise<ChatResult> {
   const { url, init } = chatHttp(req, key)
   const result = readChat(req.provider, await send(req.provider, url, init, key, longWait))
   if (result.stop === 'refusal') throw new Error(t('Das Modell hat die Anfrage abgelehnt'))
@@ -243,7 +244,7 @@ export function readToolStep(provider: ProviderId, body: unknown): ToolStep {
 }
 
 /** One step with tools: an empty answer without calls is no error (the follow-up then ends), a refusal is. */
-export async function chatTools(req: ToolRequest, key: string | null, longWait: Http = http): Promise<ToolStep> {
+export async function chatTools(req: ToolRequest, key: string | null, longWait?: Http): Promise<ToolStep> {
   const { url, init } = toolHttp(req, key)
   const step = readToolStep(req.provider, await send(req.provider, url, init, key, longWait))
   if (step.stop === 'refusal') throw new Error(t('Das Modell hat die Anfrage abgelehnt'))

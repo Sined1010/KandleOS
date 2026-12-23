@@ -43,15 +43,27 @@ import { createToolModels, PROBE, PROBE_TOOL, probeMessages } from './toolModels
 export const analysisRoot = (): string => join(app.getPath('userData'), 'analysis')
 const folder = (symbol: string): string => runDir(analysisRoot(), { symbols: [symbol] })
 
-// Local models through Chromium's network stack: Node's fetch gives up after 300 s without a first byte (tested), a
-// slow local model answering 16 000 tokens in one piece needs longer; llm.ts sets the wait (15 min) as the signal.
+// AI models through Chromium's network stack: Node's fetch gives up after 300 s without a first byte (tested), a long
+// answer in one piece needs more; llm.ts sets the wait (local 30 min, cloud 10 min) as the signal.
 const longWait: Http = async (url, init) => {
+  // Every cloud provider is https, a local server hardly ever.
+  const cloud = url.startsWith('https:')
   let res: Response
   try {
-    res = await net.fetch(url, { method: init.method ?? 'GET', body: init.body, headers: init.headers, signal: AbortSignal.timeout(init.timeoutMs) })
+    res = await net.fetch(url, {
+      method: init.method ?? 'GET',
+      body: init.body,
+      headers: init.headers,
+      // Unlike Node's fetch, Chromium would keep the provider's cookies and send the key along to wherever it redirects.
+      credentials: 'omit',
+      redirect: cloud ? 'error' : 'follow',
+      signal: AbortSignal.timeout(init.timeoutMs)
+    })
   } catch (e) {
     // Chromium names failures by code (net::ERR_CONNECTION_REFUSED); say what it means.
     const msg = (e as Error).message ?? ''
+    if (cloud && /ERR_CONNECTION_REFUSED/.test(msg)) throw new Error(t('Keine Antwort vom Server'))
+    if (cloud && /ERR_INTERNET_DISCONNECTED|ERR_ADDRESS_UNREACHABLE|ERR_NAME_NOT_RESOLVED/.test(msg)) throw new Error(t('Keine Internetverbindung'))
     if (/ERR_CONNECTION_REFUSED|ERR_ADDRESS_UNREACHABLE|ERR_NAME_NOT_RESOLVED/.test(msg)) throw new Error(t('Keine Verbindung zum lokalen Server – läuft er?'))
     if ((e as Error).name === 'TimeoutError' || /ERR_TIMED_OUT/.test(msg)) throw new Error(t('Keine Antwort vom Server'))
     throw e

@@ -346,6 +346,12 @@ test('numbers in the counter text are checked', async () => {
   assert.match(r.report, /777 \[\?\]/)
 })
 
+test('a suggested cloud model may answer longer in every step', async () => {
+  const a = answers(DRAFT, COUNTER)
+  await runAnalysis({ ...rating, provider: 'openai', model: 'gpt-6.2-sol' }, deps({ chat: a.chat }))
+  assert.ok(a.asked.length > 1 && a.asked.every((x) => x.maxTokens === 32000))
+})
+
 test('test runs write to the test book only', async () => {
   const d = deps({ chat: answers(DRAFT, COUNTER).chat })
   const r = await runAnalysis({ ...rating, book: 'test' }, d)
@@ -378,6 +384,15 @@ test('a due entry is settled and gets a lesson before the sheet', async () => {
   const before = a.asked.length
   await runAnalysis(rating, d)
   assert.equal(a.asked.length - before, 3)
+})
+
+test('a cancel during the lessons sends no further paid request', async () => {
+  const a = answers(DRAFT, COUNTER)
+  const d = deps({ chat: a.chat, cancelled: () => a.asked.length > 0 })
+  await d.book('live').add(due)
+  await d.book('live').add({ ...due, id: '2026-11-11_1', asOf: DUE_AT + 86400, decidedAt: (DUE_AT + 86400) * 1000, baseTime: DUE_AT + 86400 })
+  await assert.rejects(runAnalysis(rating, d), { message: t('Analyse abgebrochen') })
+  assert.equal(a.asked.length, 1)
 })
 
 const RISK = 'KANDLEOS-RISK: Ein Rückschlag ist möglich.'

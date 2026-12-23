@@ -85,13 +85,14 @@ export function setHttp(h: Http): void {
  * Every source request (PC and phone). A server that answered 429 is not asked again during its pause, 30 s doubling
  * up to 5 min; the callers get the same 429 as from the server. Any other answer ends the pause. The cap is low:
  * chart loading and prices from that server (query1 for Yahoo; search is query2) wait the same pause.
+ * `via`: another way to send it, with the same pause (the AI answers' longer wait, main/analysis.ts).
  * shortcut: the message stays "<host> HTTP 429" (also on the chart); a friendlier "Yahoo pausiert kurz" if users ask.
  */
-export async function http(url: string, init: HttpInit): Promise<HttpRes> {
+export async function http(url: string, init: HttpInit, via: Http = current): Promise<HttpRes> {
   const key = pauseKey(url, init.headers)
   const paused = pauses.get(key)
   if (pausing(paused)) return TOO_MANY
-  const res = await current(url, init)
+  const res = await via(url, init)
   // Only the pause seen when asking: a slow answer to a request sent before a 429 must not lift the newer pause.
   if (res.status !== 429) {
     if (pauses.get(key) === paused) pauses.delete(key)

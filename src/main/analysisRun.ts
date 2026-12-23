@@ -3,7 +3,7 @@
 // Everything it needs from outside comes in as RunDeps, so it runs in tests without network or Electron
 // (analysis.ts wires the real sources). The window or a phone sends the request: it is checked here.
 import { eventsAsOf } from '../data/analysisData.ts'
-import { isLocalContext, LOCAL_CONTEXT, MODEL_RE, PROVIDERS, RATINGS, runsLocally, SERVER_URL_RE, type ProviderId, type Rating } from '../shared/agents.ts'
+import { answerTokens, isLocalContext, LOCAL_CONTEXT, MODEL_RE, PROVIDERS, RATINGS, runsLocally, SERVER_URL_RE, type ProviderId, type Rating } from '../shared/agents.ts'
 import type { SummaryRow } from '../shared/archive.ts'
 import { asOfDay, isGap, type Daily, type Gap } from '../shared/analysis/asof.ts'
 import { BOOK_VERSION, giveUpAt, horizonsOf, settleBook, type BookData, type BookEntry, type BookKind } from '../shared/analysis/book.ts'
@@ -382,7 +382,7 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
   }
   // The day of the run, also for a thesis review, so the saved list (sorted by name) keeps it among the newest.
   const id = `${asOfDay(Math.floor(createdAt / 1000))}_${createdAt}`
-  const ask = (messages: ChatMessage[], effort?: 'low') => deps.chat({ provider: req.provider, model: req.model, messages, maxTokens: 16000, serverUrl: req.serverUrl, effort })
+  const ask = (messages: ChatMessage[], effort?: 'low') => deps.chat({ provider: req.provider, model: req.model, messages, maxTokens: answerTokens(req.provider, req.model), serverUrl: req.serverUrl, effort })
   const done = (asOf: number, sheet: FactSheet, answer: ChatResult, rest: Pick<NewAnalysis, 'report' | 'check'> & Partial<NewAnalysis>): NewAnalysis => ({
     format: 1,
     id,
@@ -522,6 +522,8 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
           return s ? [{ e, s }] : []
         })
         for (const { e, s } of todo.slice(0, LESSONS_PER_RUN)) {
+          // The next step ends the run; no further paid request before it.
+          if (deps.cancelled()) break
           try {
             const a = await ask(lessonMessages(e, s, lang))
             lessonTokens.in += a.tokensIn

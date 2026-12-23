@@ -161,6 +161,15 @@ export function modelsFor(provider: ProviderId, chosen?: { deep: string; quick: 
   return { deep: chosen?.deep || p.deep[0], quick: chosen?.quick || p.quick[0] }
 }
 
+/**
+ * The longest answer asked of a model, thinking included. Only the suggested cloud models get the larger room: for all
+ * of them the providers allow it, an older model typed in by hand might refuse the request.
+ */
+export const answerTokens = (provider: ProviderId, model: string): number => {
+  const p = providerById(provider)
+  return p.keyEnv && p.deep.includes(model) ? 32000 : 16000
+}
+
 /** Where LM Studio's and Ollama's local servers listen unless the user changed it. */
 export const LMSTUDIO_URL = 'http://localhost:1234'
 export const OLLAMA_URL = 'http://localhost:11434'

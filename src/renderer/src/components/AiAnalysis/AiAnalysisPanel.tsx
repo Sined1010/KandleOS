@@ -223,7 +223,7 @@ export default function AiAnalysisPanel({ symbol, open, setupOpen, replayTime, o
         </button>
       </div>
       {/* http() has no abort signal: the model's answer is waited for (analysisRun.ts). */}
-      {(step === 'write' || step === 'fetch') && <p className="text-[11px] text-muted">{t('Abbrechen wirkt erst, wenn das Modell geantwortet hat')}</p>}
+      {step && ['fetch', 'write', 'counter', 'revise', 'lessons'].includes(step) && <p className="text-[11px] text-muted">{t('Abbrechen wirkt erst, wenn das Modell geantwortet hat')}</p>}
     </div>
   )
   const line = (method: MethodId, past: NewAnalysis[]) => startLine(provider, model, past, method)

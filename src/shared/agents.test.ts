@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { aiLage, modelName, PROVIDERS, agentsTicker, analysisLage, bridgeLlm, serverUrlFor, MODEL_RE, modelNames, serverRoot, SERVER_URL_RE, checkAgentsConfig, decisionOf, localContextOf, hideSecrets, doneFromBridge, keyEnvFor, parseDecision, parseStructured, stageOf, structuredFromBridge } from './agents.ts'
+import { aiLage, answerTokens, modelName, PROVIDERS, agentsTicker, analysisLage, bridgeLlm, serverUrlFor, MODEL_RE, modelNames, serverRoot, SERVER_URL_RE, checkAgentsConfig, decisionOf, localContextOf, hideSecrets, doneFromBridge, keyEnvFor, parseDecision, parseStructured, stageOf, structuredFromBridge } from './agents.ts'
 
 // Shapes as TradingAgents 0.7.1 renders them (agents/schemas.py), German body text, English labels.
 const DECISION = `**Rating**: Overweight
@@ -31,6 +31,11 @@ test('every suggested cloud model has a name, any other keeps its ID', () => {
   assert.equal(modelName('gemini-4-neon'), 'Gemini Neon')
   assert.equal(modelName('qwen/qwen3-30b-a3b'), 'qwen/qwen3-30b-a3b')
   assert.equal(modelName('constructor'), 'constructor')
+})
+
+test('only the suggested cloud models get the longer answer', () => {
+  for (const p of PROVIDERS) assert.equal(answerTokens(p.id, p.deep[0]), p.keyEnv ? 32000 : 16000, p.id)
+  assert.equal(answerTokens('openai', 'gpt-4o'), 16000)
 })
 
 test('parseDecision reads rating, texts, target and the trade proposal', () => {

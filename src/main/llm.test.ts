@@ -39,7 +39,7 @@ test('openai uses max_completion_tokens, local servers max_tokens', () => {
 })
 
 test('local servers wait longer than cloud providers', () => {
-  assert.equal(chatHttp(req('openai'), 'K').init.timeoutMs, 300_000)
+  assert.equal(chatHttp(req('openai'), 'K').init.timeoutMs, 600_000)
   assert.equal(chatHttp(req('lmstudio'), null).init.timeoutMs, 1_800_000)
 })
 
@@ -103,13 +103,20 @@ test('a good answer comes back without its thinking', async () => {
   assert.deepEqual(await chat(req('ollama'), null), { text: 'Text', stop: 'end', tokensIn: 1, tokensOut: 2 })
 })
 
-test('a local model goes through the transport for long waits, a cloud model through http()', async () => {
+test('the PC sends every model through the transport for long waits, the phone through http(); a cloud 429 still pauses', async () => {
   const used: string[] = []
   setHttp(async () => (used.push('http'), reply(200, { choices: [{ message: { content: 'aus http' }, finish_reason: 'stop' }] })))
   const long = async () => (used.push('long'), reply(200, { choices: [{ message: { content: 'aus long' }, finish_reason: 'stop' }] }))
   assert.equal((await chat(req('lmstudio'), null, long)).text, 'aus long')
-  assert.equal((await chat(req('openai'), 'K', long)).text, 'aus http')
-  assert.deepEqual(used, ['long', 'http'])
+  assert.equal((await chat(req('openai'), 'K', long)).text, 'aus long')
+  assert.equal((await chat(req('openai'), 'K')).text, 'aus http')
+  assert.deepEqual(used, ['long', 'long', 'http'])
+  // Refused once: the next request is answered by the pause, not sent.
+  const refuse = async () => (used.push('429'), reply(429, { error: { message: 'rate limited' } }))
+  await assert.rejects(chat(req('openai'), 'K', refuse), /429/)
+  await assert.rejects(chat(req('openai'), 'K', refuse), /429/)
+  assert.deepEqual(used.slice(3), ['429'])
+  setHttp(fetchHttp)
 })
 
 const tools: ToolRequest['tools'] = [{ name: 'quote', description: 'Kurs', parameters: { type: 'object', properties: { symbol: { type: 'string' } }, required: ['symbol'], additionalProperties: false } }]
