@@ -20,7 +20,7 @@ import { setLang, t } from '../shared/i18n'
 import { FINNHUB_KEY_RE } from '../shared/types'
 import { VERSION_RE } from '../shared/version'
 import { archive } from './archive'
-import { bookText, bookView, cancelRun, coverage, giveUp, importFromPhone, jobView, list, listFolder, peers, registerAnalysisIpc, settleView, startRun } from './analysis'
+import { bookView, cancelRun, coverage, giveUp, importFromPhone, jobView, list, listFolder, peers, registerAnalysisIpc, settleView, startRun } from './analysis'
 import { practice } from './practice'
 import { isBusy, readForImport, readOrSetAside, writeFileAtomic } from './atomicFile'
 import { checkName, checkRect, holdPicture, takePicture } from './chartImage'
@@ -31,7 +31,7 @@ import { quietConsole } from './quietConsole'
 import { alpacaHasKeys, setAlpacaKeys, useAlpacaKeyStore } from '../data/alpaca'
 import { alpacaKeysFromDisk, finnhubKey, saveAlpacaKeysToDisk, saveFinnhubKey } from './keys'
 import { linuxFirewall, addFirewallRule, hasFirewallRule, otherFirewalls } from './firewall'
-import { cancelPairing, configureLink, isCurrentPairing, linkStatus, removeDevice, resumeLink, setLinkEnabled, setVpnHost, startPairing } from './link'
+import { cancelPairing, configureLink, isCurrentPairing, isPaired, linkStatus, removeDevice, resumeLink, setLinkEnabled, setVpnHost, startPairing } from './link'
 import { decodePairing } from '../shared/link'
 import { hiddenStart, keepRunning, notify, setAutostart, showWindow, syncTray } from './tray'
 import { createWindowCalls } from './windowCalls'
@@ -83,6 +83,8 @@ const windowCalls = createWindowCalls({
   blocked: () => importing
 })
 ipcMain.on('link:reply', (_e, id, r) => windowCalls.reply(id, r))
+// One list for a phone: about 8 MB when sealed, as much as it may send (link.ts MAX_BODY). A usual run has under 100 KB.
+const PHONE_LIST_BYTES = 6 * 1024 * 1024
 // The phone's forecasts and analyses (Abschnitt 3) are answered here in main, where model and TradingAgents run.
 const remote = createRemoteOps({
   forecast: (series, groups) => forecast(series, groups, () => {}),
@@ -129,13 +131,12 @@ const remote = createRemoteOps({
     cancel: cancelRun,
     coverage: (method, symbols) => coverage(method, symbols),
     peers: (symbol) => peers(symbol),
-    list,
-    listFolder,
+    list: (symbol) => list(symbol, PHONE_LIST_BYTES),
+    listFolder: (id) => listFolder(id, PHONE_LIST_BYTES),
     book: bookView,
     settle: settleView,
     giveUp,
-    // A phone may hand over finished runs only in development, until part 2 limits their size, dates and number.
-    ...(!app.isPackaged && { importFromPhone, bookText })
+    importFromPhone: (batch, device) => importFromPhone(batch, () => isPaired(device))
   }
 })
 configureLink({

@@ -140,7 +140,9 @@ const api = {
     listFolder: (folderId: string): Promise<NewAnalysis[]> => ipcRenderer.invoke('analysis:listFolder', folderId),
     book: (kind: BookKind): Promise<BookView> => ipcRenderer.invoke('analysis:book', kind),
     settle: (kind: BookKind): Promise<BookView> => ipcRenderer.invoke('analysis:settle', kind),
-    giveUp: (kind: BookKind, id: string): Promise<boolean> => ipcRenderer.invoke('analysis:giveUp', kind, id)
+    giveUp: (kind: BookKind, id: string): Promise<boolean> => ipcRenderer.invoke('analysis:giveUp', kind, id),
+    /** A phone handed over runs or book entries. */
+    onChanged: (cb: () => void): (() => void) => listen('analysis:changed', cb)
   },
   /** Phone access (main/link.ts): switch, pairing QR, paired phones. Device keys never come back to the window. */
   link: {

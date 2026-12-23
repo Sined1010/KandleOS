@@ -11,6 +11,8 @@ const KINDS = ['live', 'test'] as const
 type Kind = (typeof KINDS)[number]
 const MAX_RUNS = 10
 const MAX_BOOK_BYTES = 2 * 1024 * 1024
+/** Of the runs and books of one transfer together. */
+const MAX_BATCH_BYTES = 3 * 1024 * 1024
 /** A phone writes no longer line. */
 const MAX_LINE = 4000
 const DAY_MS = 86400 * 1000
@@ -26,6 +28,8 @@ interface Io<K extends BookKind> {
   /** Whether the PC loads the prices of this entry, and of its index, from the entry's source. */
   hasSource(e: BookEntry): boolean
   book(kind: K): Pick<Book, 'merge' | 'read'>
+  /** When the run going on on the PC now began (ms), or null; read once, as the import comes in. */
+  ownStart?(): number | null
 }
 
 /**
@@ -84,15 +88,26 @@ export function checkPhoneRun(v: unknown, now = Date.now()): NewAnalysis | Why {
   return a.asOf * 1000 > a.createdAt + DAY_MS ? 'time' : a
 }
 
+/** 0 for one nested too deep to be written: checkPhoneRun refuses it. */
+function bytesOf(run: unknown): number {
+  try {
+    return Buffer.byteLength(JSON.stringify(run) ?? '')
+  } catch {
+    return 0
+  }
+}
+
 export function checkPhoneBatch(v: unknown): { runs: unknown[]; books: Partial<Record<Kind, string>> } | null {
   const { runs, books = {} } = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>
   if (!Array.isArray(runs) || runs.length > MAX_RUNS || !books || typeof books !== 'object' || Array.isArray(books)) return null
   const out: Partial<Record<Kind, string>> = {}
+  let bytes = runs.reduce<number>((n, r) => n + bytesOf(r), 0)
   for (const [k, text] of Object.entries(books)) {
     if (!KINDS.includes(k as Kind) || typeof text !== 'string' || Buffer.byteLength(text, 'utf8') > MAX_BOOK_BYTES) return null
     out[k as Kind] = text
+    bytes += Buffer.byteLength(text, 'utf8')
   }
-  return { runs, books: out }
+  return bytes > MAX_BATCH_BYTES ? null : { runs, books: out }
 }
 
 /**
@@ -147,13 +162,48 @@ const serial = <T>(fn: () => Promise<T>): Promise<T> => {
 
 /**
  * Takes the runs and book lines a phone sends; every id sent gets its answer. None have an entry line without a readable id,
- * and a run (with its entry) whose file on the PC cannot be read now: the phone sends those again.
+ * and a run (with its entry) whose file on the PC cannot be read now, or that may have the id of the PC's own run: the phone
+ * sends those again. `paired` is asked before every write: a phone removed meanwhile gets nothing more in. `changed` is
+ * called at the end when anything was written, also by an import that then failed.
  */
-export async function importBatch(batch: unknown, io: Io<Kind>, now = Date.now()): Promise<{ runs: Record<string, Answer>; entries: Record<string, Answer> }> {
+export async function importBatch(batch: unknown, io: Io<Kind>, now = Date.now(), paired: () => boolean = () => true, changed: () => void = () => {}): Promise<{ runs: Record<string, Answer>; entries: Record<string, Answer> }> {
   const b = checkPhoneBatch(batch)
   if (!b) throw new Error('bad-batch')
-  const { runs, entries } = await serial(() => importPhone(b, io, now))
-  return { runs: Object.fromEntries(runs), entries: Object.fromEntries(entries) }
+  // A run of the PC gets its id just after its start, and its entry would find that id taken in the book. The start is no
+  // secret to a phone, so nothing from around it, nor from after now (for a run yet to start), is taken yet.
+  const start = io.ownStart?.() ?? null
+  const mayBeOwn: MayBeOwn = (ms) => ms > now || (start !== null && Math.abs(ms - start) < 10_000)
+  let wrote = false
+  const check = () => {
+    if (!paired()) throw new Error('removed')
+  }
+  const guarded: Io<Kind> = {
+    ...io,
+    saveRun: async (a) => {
+      check()
+      const isNew = await io.saveRun(a)
+      wrote ||= isNew
+      return isNew
+    },
+    book: (kind) => {
+      const own = io.book(kind)
+      return {
+        read: own.read,
+        merge: async (...a) => {
+          check()
+          const n = await own.merge(...a)
+          wrote ||= n > 0
+          return n
+        }
+      }
+    }
+  }
+  try {
+    const { runs, entries } = await serial(async () => (check(), importPhone(b, guarded, now, mayBeOwn)))
+    return { runs: Object.fromEntries(runs), entries: Object.fromEntries(entries) }
+  } finally {
+    if (wrote) changed()
+  }
 }
 
 /**
@@ -188,26 +238,31 @@ async function isThere(v: unknown, hasRun: (a: NewAnalysis) => Promise<boolean>)
 }
 
 type Books = Partial<Record<Kind, string>>
-async function importPhone(b: { runs: unknown[]; books: Books }, io: Io<Kind>, now: number): Promise<{ runs: Answers; entries: Answers; refused: unknown[] }> {
+/** Whether an id made at that time (ms) may be one of the PC's own; never for a file the user picked. */
+type MayBeOwn = (ms: number) => boolean
+async function importPhone(b: { runs: unknown[]; books: Books }, io: Io<Kind>, now: number, mayBeOwn: MayBeOwn = () => false): Promise<{ runs: Answers; entries: Answers; refused: unknown[] }> {
   const runs: Answers = new Map()
   const entries: Answers = new Map()
   const refused: unknown[] = []
+  const unanswered = new Set<string>()
   const used = b.runs.length ? await io.phoneRuns() : { n: 0, bytes: 0 }
   for (const v of b.runs) {
     const a = checkPhoneRun(v, now)
     // Over whatever the phone wrote there.
-    const answer = typeof a === 'string' ? a : await takeRun({ ...a, from: 'phone', gotAt: now }, io, used)
+    const answer = typeof a === 'string' ? a : await takeRun({ ...a, from: 'phone', gotAt: now }, io, used, mayBeOwn)
+    if (!answer && typeof a !== 'string') unanswered.add(a.id)
     if (answer) note(runs, (v as { id?: unknown } | null)?.id, answer)
     if (!answer || !took(answer)) refused.push(v)
   }
-  for (const kind of KINDS) if (b.books[kind]) await takeBook(b.books[kind], kind, io, now, runs, entries)
+  for (const kind of KINDS) if (b.books[kind]) await takeBook(b.books[kind], kind, io, now, runs, entries, (e) => mayBeOwn(e.decidedAt) || (unanswered.has(e.id) && !runs.has(e.id)))
   return { runs, entries, refused }
 }
 
 /** Counts a run it saved into `used`; null when nobody can tell now whether the PC has it. */
-async function takeRun(a: NewAnalysis, io: Io<Kind>, used: { n: number; bytes: number }): Promise<Answer | null> {
+async function takeRun(a: NewAnalysis, io: Io<Kind>, used: { n: number; bytes: number }, mayBeOwn: MayBeOwn): Promise<Answer | null> {
   const there = await io.hasRun(a).catch(() => null)
   if (there !== false) return there && 'have'
+  if (mayBeOwn(a.createdAt)) return null
   const bytes = Buffer.byteLength(JSON.stringify(a))
   if (used.n >= LIMITS.phoneRuns || used.bytes + bytes > LIMITS.phoneBytes) return 'full'
   if (!(await io.saveRun(a))) return 'have'
@@ -219,14 +274,19 @@ async function takeRun(a: NewAnalysis, io: Io<Kind>, used: { n: number; bytes: n
 /**
  * The entries, manual give-ups and results of a phone's book text; lessons and automatic give-ups are the PC's own. A result
  * counts only for an entry of a phone whose source the PC lacks: any other the PC works out itself. `runs`: the answers to
- * the runs of this import.
+ * the runs of this import; `later`: entries that get none now.
  */
-async function takeBook(text: string, kind: Kind, io: Io<Kind>, now: number, runs: Answers, entries: Answers): Promise<void> {
+async function takeBook(text: string, kind: Kind, io: Io<Kind>, now: number, runs: Answers, entries: Answers, later: (e: BookEntry) => boolean): Promise<void> {
   const there = new Map((await io.book(kind).read()).entries.map((e) => [e.id, e]))
   const fresh = new Map<string, BookEntry>()
   const rest: Line[] = []
   const seen = new Set<string>()
+  let n = 0
   for (const l of text.split('\n')) {
+    // Too short to name an id.
+    if (l.length < 19) continue
+    // The PC's other work gets its turn: broken lines are slow, and a book has room for 100 000.
+    if (++n % 200 === 0) await new Promise((ok) => setImmediate(ok))
     const long = l.length > MAX_LINE
     const line = long ? null : parseLine(l)
     const id = line ? 'entry' in line && line.entry.id : entryId(l)
@@ -237,7 +297,7 @@ async function takeBook(text: string, kind: Kind, io: Io<Kind>, now: number, run
     else if (!seen.has(line.entry.id)) {
       const e = line.entry
       seen.add(e.id)
-      const why = await refusal(e, kind, now, io.runOf).catch(() => undefined)
+      const why = e.decidedAt <= now + DAY_MS && later(e) ? undefined : await refusal(e, kind, now, io.runOf).catch(() => undefined)
       if (why === undefined) continue
       const run = runs.get(e.id)
       if (!why) fresh.set(e.id, { ...e, from: 'phone', gotAt: now })

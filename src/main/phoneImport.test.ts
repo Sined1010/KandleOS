@@ -58,6 +58,11 @@ test('checkPhoneBatch: at most 10 runs, book texts of live/test up to 2 MB', () 
   assert.equal(checkPhoneBatch({ runs: runs(11), books: {} }), null)
   assert.equal(checkPhoneBatch({ runs: [], books: { test: 'x'.repeat(2 * 1024 * 1024 + 1) } }), null)
   assert.ok(checkPhoneBatch({ runs: [], books: { test: 'x'.repeat(2 * 1024 * 1024) } }))
+  // 3 MB together, whatever the parts.
+  assert.equal(checkPhoneBatch({ runs: [], books: { live: 'x'.repeat(1.6 * 1024 * 1024), test: 'x'.repeat(1.6 * 1024 * 1024) } }), null)
+  const big = (n: number) => Array.from({ length: n }, (_, i) => run(idAt(i), { report: 'x'.repeat(1024 * 1024) }))
+  assert.ok(checkPhoneBatch({ runs: big(2), books: {} }))
+  assert.equal(checkPhoneBatch({ runs: big(3), books: {} }), null)
   assert.equal(checkPhoneBatch({ runs: [], books: { replay: '' } }), null)
   assert.equal(checkPhoneBatch({ runs: [], books: { test: 5 } }), null)
   assert.equal(checkPhoneBatch({ runs: [], books: [] }), null)
@@ -128,7 +133,7 @@ test('importBatch drops phone entries with a local provider, a bar after the dec
     entry(2, { provider: 'lmstudio' }),
     entry(3, { baseTime: BASE + 200, decidedAt: (BASE + 100) * 1000 }),
     entry(4, { decidedAt: NOW + 2 * 86400 * 1000 }),
-    entry(5, { decidedAt: NOW + 3600 * 1000 })
+    entry(5, { decidedAt: NOW - 1000 })
   ]
   const lines = es.map((e) => JSON.stringify({ entry: e }))
   // Each with its matching run on the PC, so only the rule named in the title can drop it.
@@ -490,6 +495,10 @@ test('an entry that arrives 6 days after its decision counts and is late; after 
   await io.book('test').settle(e6.id, 20, result(e6, 20, { benchRet: 0, excess: 1 }))
   const book = await io.book('test').read()
   assert.equal(bookSummary(book.entries, book.settled)[0].n20, 1)
+  // Coins: the last price of 2.9 days before and an arrival after 4.9 days are over 7 together.
+  const coin = (barDays: number) => entry(1, { symbol: 'ETHUSDT', source: 'Binance', baseTime: entry(1).decidedAt / 1000 - barDays * DAY })
+  assert.equal(isLate(fromPhone(coin(2.9), entry(1).decidedAt + 4.9 * DAY * 1000)), true)
+  assert.equal(isLate(fromPhone(coin(1), entry(1).decidedAt + 4 * DAY * 1000)), false)
   // The PC's own entry has no arrival.
   assert.equal(isLate(entry(3)), false)
 })
@@ -660,4 +669,90 @@ test('all entries and results of a big phone file come in, not only the first 2 
   await importBackup(phoneFile([], { test: es.map((e) => lineOf(e) + settledLine(result(e, 5), e.id) + settledLine(result(e, 20), e.id)).join('') }), { ...io, hasSource: () => false }, LATER)
   const book = await io.book('test').read()
   assert.deepEqual([book.entries.length, book.settled.length], [900, 1800])
+})
+
+test('a phone removed during its transfer, or while it waits, writes nothing more', async () => {
+  const [a, b, c] = [entry(1), entry(2), entry(3)]
+  const batch = { runs: [a, b, c].map((e) => ratingOf(e)), books: { test: [a, b, c].map(lineOf).join('') } }
+  let paired = true
+  const { io, saved, files } = fakeIo()
+  const saveRun = async (r: NewAnalysis) => {
+    const isNew = await io.saveRun(r)
+    paired = false
+    return isNew
+  }
+  await assert.rejects(importBatch(batch, { ...io, saveRun }, NOW, () => paired), /removed/)
+  assert.deepEqual([...saved.keys()], [a.id])
+  assert.equal(files.test.text(), '')
+  // The next in the queue: refused when its turn comes, and it holds nobody up.
+  await assert.rejects(importBatch(batch, io, NOW, () => paired), /removed/)
+  assert.equal(saved.size, 1)
+  assert.equal((await importBatch(batch, io, NOW)).entries[c.id], 'new')
+})
+
+test('a phone cannot take the id of the run going on on the PC, whose book entry would then be dropped', async () => {
+  // The start of a run is no secret to a phone (analysis.job); its id is made a moment later.
+  const e = entry(1, { symbol: 'MSFT' })
+  const { io, saved } = fakeIo()
+  const batch = { runs: [ratingOf(e)], books: { test: lineOf(e) } }
+  assert.deepEqual(await importBatch(batch, { ...io, ownStart: () => e.decidedAt - 3 }, NOW), { runs: {}, entries: {} })
+  assert.equal(saved.size, 0)
+  assert.equal(await io.book('test').add(entry(1)), true)
+  // Made up ahead of a run the PC may start later: nobody can tell yet. After that time it comes in.
+  const ahead = entry(1, { decidedAt: NOW + HOUR })
+  const early = { runs: [ratingOf(ahead)], books: { test: lineOf(ahead) } }
+  assert.deepEqual(await importBatch(early, io, NOW), { runs: {}, entries: {} })
+  assert.deepEqual(await importBatch(early, fakeIo().io, NOW + HOUR), { runs: { [ahead.id]: 'new' }, entries: { [ahead.id]: 'new' } })
+  // The PC's run ends while the phone's is looked at: no answer for the run is none for its entry either.
+  let own: number | null = e.decidedAt
+  const empty = fakeIo().io
+  const ends = { ...empty, ownStart: () => own, hasRun: async (r: NewAnalysis) => ((own = null), empty.hasRun(r)) }
+  assert.deepEqual(await importBatch(batch, ends, NOW), { runs: {}, entries: {} })
+  // The same for any run without an answer: its file cannot be read now, a moment later there is none.
+  assert.deepEqual(await importBatch(batch, { ...empty, hasRun: async () => Promise.reject(new Error('EBUSY')) }, NOW), { runs: {}, entries: {} })
+  // A run of the phone from another time comes in meanwhile; so does the same one after the PC's run.
+  const other = entry(2, { decidedAt: e.decidedAt - 60_000 })
+  assert.equal((await importBatch({ runs: [ratingOf(other)], books: { test: lineOf(other) } }, { ...io, ownStart: () => e.decidedAt }, NOW)).entries[other.id], 'new')
+  assert.equal((await importBatch(batch, { ...io, ownStart: () => null }, NOW)).runs[e.id], 'new')
+})
+
+test('a transfer lets other work in between, also with a book of nothing but short or broken lines', async (ctx) => {
+  const { io } = fakeIo()
+  // What makes a line slow is the failed JSON.parse: 7 s for a book of line breaks.
+  const parse = ctx.mock.method(JSON, 'parse')
+  await importBatch({ runs: [], books: { test: '\n'.repeat(1024 * 1024) } }, io, NOW)
+  await importBatch({ runs: [], books: { test: 'x\n'.repeat(512 * 1024) } }, io, NOW)
+  assert.ok(parse.mock.callCount() < 10, String(parse.mock.callCount()))
+  parse.mock.restore()
+  let turns = 0
+  let stop = false
+  const tick = () => void (turns++, stop || setImmediate(tick))
+  setImmediate(tick)
+  await importBatch({ runs: [], books: { test: '{"entry":{"id":"x"},\n'.repeat(50_000) } }, io, NOW)
+  stop = true
+  assert.ok(turns > 200, String(turns))
+})
+
+test('the windows hear of a transfer only when it wrote something, also when it was broken off', async () => {
+  const e = entry(1, { source: 'Yahoo' })
+  const batch = { runs: [ratingOf(e)], books: { test: lineOf(e) } }
+  const { io } = fakeIo()
+  let told = 0
+  const send = (b: unknown, over: object = {}, paired = () => true, now = LATER) => importBatch(b, { ...io, ...over }, now, paired, () => told++).catch(() => null)
+  await send({ runs: [], books: {} })
+  await send({ runs: 'x' })
+  await send({ runs: [ratingOf(entry(2), { provider: 'ollama' })], books: { test: 'x' } })
+  assert.equal(told, 0)
+  await send(batch)
+  assert.equal(told, 1)
+  await send(batch)
+  assert.equal(told, 1)
+  // Only a result, for an entry that is there.
+  await send({ runs: [], books: { test: settledLine(result(e, 5), e.id) } }, { hasSource: () => false })
+  assert.equal(told, 2)
+  // Removed after the first run.
+  let paired = true
+  const saveRun = async (r: NewAnalysis) => ((paired = false), io.saveRun(r))
+  await send({ runs: [ratingOf(entry(3)), ratingOf(entry(4))], books: {} }, { saveRun }, () => paired)
+  assert.equal(told, 3)
 })

@@ -1,6 +1,7 @@
 // What a paired phone may ask the PC to compute (Android Abschnitt 3), without Electron: the forecast model, the
 // forecast archive and TradingAgents. A fixed list; everything else (setup, LLM keys, clearing the archive) is
 // refused. The callees check their inputs as they do for the window's IPC.
+import { homedir } from 'node:os'
 import type { importBatch } from './phoneImport.ts'
 import { isinValid } from '../data/isin.ts'
 import { localContextOf, modelsFor, serverUrlFor, serverUrlOf, type ProviderId } from '../shared/agents.ts'
@@ -54,9 +55,8 @@ export interface RemoteDeps {
     book(kind: unknown): Promise<unknown>
     settle(kind: unknown): Promise<unknown>
     giveUp(kind: unknown, id: unknown): Promise<unknown>
-    /** A phone's own runs and book lines, checked by the callee. Only for a phone that analyses itself (debug builds until part 2); without these two their ops are unknown. */
-    importFromPhone?(batch: unknown): ReturnType<typeof importBatch>
-    bookText?(kind: unknown): Promise<string>
+    /** A phone's own runs and book lines, checked by the callee. */
+    importFromPhone(batch: unknown, device: string): ReturnType<typeof importBatch>
   }
   /** BaFin's insider dealings of a German ISIN, fetched for a phone whose own request BaFin's headers break. */
   bafin(isin: string): Promise<unknown>
@@ -69,11 +69,56 @@ export interface ModelState {
   error: string
 }
 
+// Where a path begins: "C:\", "file:", "/x", "~/x", "../x", "\\server". Not inside a web address or "1/2".
+const PATH = /file:|\b[A-Za-z]:[\\/]|(?<![\w:/.<~])[.~]*[\\/](?=\S)/i
+
+/**
+ * An error for the phone without file paths: they name the user. The text ends where the first one begins, as a path may hold
+ * spaces and nobody can tell where it ends.
+ */
+function withoutPaths(text: string): string {
+  const home = homedir()
+  const at = [text.search(PATH), home.length > 3 ? text.toLowerCase().indexOf(home.toLowerCase()) : -1].filter((i) => i >= 0)
+  return at.length ? `${text.slice(0, Math.min(...at)).replace(/[\s'"`(]+$/, '')} …`.trim() : text
+}
+
+/** The same for how a run ended: that error is part of an answer. */
+function jobWithoutPaths(job: unknown): unknown {
+  const j = job as { last?: { error?: string } | null } | null
+  return j?.last?.error ? { ...j, last: { ...j.last, error: withoutPaths(j.last.error) } } : job
+}
+
 export function createRemoteOps(deps: RemoteDeps): (op: string, args: unknown, device: string) => Promise<unknown> {
   // The download takes minutes: the phone starts it and then asks for the progress.
   let loading = false
   let pct: number | null = null
   let error = ''
+  // What a phone may ask only once at a time: a search or a transfer it gave up on goes on here.
+  const busy = new Set<string>()
+  const oneEach = (name: string, fn: (args: unknown, device: string) => Promise<unknown>) => async (args: unknown, device: string) => {
+    const key = `${name}#${device}`
+    if (busy.has(key)) throw new Error('busy')
+    busy.add(key)
+    try {
+      return await fn(args, device)
+    } finally {
+      busy.delete(key)
+    }
+  }
+
+  // Lists may be long: read one after the other for a phone. Not `busy` at once, which older ones show as an error; the phone
+  // itself waits 15 s for an answer.
+  const lines = new Map<string, Promise<unknown>>()
+  const inTurn = (fn: (args: unknown) => Promise<unknown>) => (args: unknown, device: string) => {
+    const before = lines.get(device)
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<never>((_ok, fail) => before && (timer = setTimeout(() => fail(new Error('busy')), 10_000)))
+    const run = before ? Promise.race([before, late]).finally(() => clearTimeout(timer)).then(() => fn(args)) : fn(args)
+    const done = Promise.allSettled([before, run])
+    lines.set(device, done)
+    void done.then(() => lines.get(device) === done && lines.delete(device))
+    return run
+  }
 
   const ops: Record<string, (args: unknown, device: string) => unknown> = {
     forecast: async (args) => {
@@ -100,7 +145,7 @@ export function createRemoteOps(deps: RemoteDeps): (op: string, args: unknown, d
         .finally(() => (loading = false))
       return null
     },
-    'model.state': async (): Promise<ModelState> => ({ ready: await deps.modelReady(), pct, error }),
+    'model.state': async (): Promise<ModelState> => ({ ready: await deps.modelReady(), pct, error: withoutPaths(error) }),
     'archive.add': (entry) => {
       // A phone's forecast must start in the past and end within a forecast's horizon. Then it falls due and is
       // settled or given up like the window's, and can be thinned, instead of staying open for ever.
@@ -142,7 +187,7 @@ export function createRemoteOps(deps: RemoteDeps): (op: string, args: unknown, d
         device
       )
     },
-    'agents.job': (started) => deps.agents.job(Number.isFinite(started) ? (started as number) : undefined),
+    'agents.job': (started) => jobWithoutPaths(deps.agents.job(Number.isFinite(started) ? (started as number) : undefined)),
     'agents.cancel': () => deps.agents.cancel(),
     'agents.results': (symbol) => deps.agents.results(symbol),
     'events.bafin': (isin) => {
@@ -156,7 +201,7 @@ export function createRemoteOps(deps: RemoteDeps): (op: string, args: unknown, d
   Object.assign(ops, {
     'analysis.available': () => true,
     'analysis.coverage': (a: unknown) => an.coverage(o(a).method, o(a).symbols),
-    'analysis.peers': (a: unknown) => an.peers(o(a).symbol),
+    'analysis.peers': oneEach('peers', (a) => an.peers(o(a).symbol)),
     'analysis.start': (req: unknown, device: string) => {
       // Provider, model, server, follow-up and calibration are the PC's; replay dates never come from a phone. It may choose the test book; without that a run goes into the live one.
       const c = deps.agents.config() as PcAgentsConfig | null
@@ -183,20 +228,23 @@ export function createRemoteOps(deps: RemoteDeps): (op: string, args: unknown, d
         device
       )
     },
-    'analysis.job': (started: unknown) => an.job(Number.isFinite(started) ? (started as number) : undefined),
+    'analysis.job': (started: unknown) => jobWithoutPaths(an.job(Number.isFinite(started) ? (started as number) : undefined)),
     'analysis.cancel': () => an.cancel(),
-    'analysis.list': (symbol: unknown) => an.list(symbol),
-    'analysis.listFolder': (id: unknown) => an.listFolder(id),
+    'analysis.list': inTurn((symbol) => an.list(symbol)),
+    'analysis.listFolder': inTurn((id) => an.listFolder(id)),
     'analysis.book': (kind: unknown) => an.book(kind),
     'analysis.settle': (kind: unknown) => an.settle(kind),
     'analysis.giveUp': (a: unknown) => an.giveUp(o(a).kind, o(a).id),
-    ...(an.importFromPhone && { 'analysis.import': (batch: unknown) => an.importFromPhone!(batch) }),
-    ...(an.bookText && { 'analysis.bookText': (kind: unknown) => an.bookText!(kind) })
+    'analysis.import': oneEach('import', (batch, device) => an.importFromPhone(batch, device))
   })
 
   return async (op, args, device) => {
     const fn = Object.hasOwn(ops, op) ? ops[op] : undefined
     if (!fn) throw new Error('unknown-op')
-    return (await fn(args, device)) ?? null
+    try {
+      return (await fn(args, device)) ?? null
+    } catch (e) {
+      throw new Error(withoutPaths((e as Error).message))
+    }
   }
 }

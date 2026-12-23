@@ -12,12 +12,24 @@ export const watchDir = (root: string, id: string): string => join(root, `_folde
 export const runDir = (root: string, a: Pick<NewAnalysis, 'symbols' | 'folderId'>): string =>
   a.folderId ? watchDir(root, a.folderId) : join(root, symbolFolder(a.symbols[0]))
 
-/** Newest runs of one folder; only well-formed files, anything else in the folder would break the panel. */
-export async function listRuns(dir: string, max = 20): Promise<NewAnalysis[]> {
+/**
+ * Newest runs of one folder; only well-formed files, anything else in the folder would break the panel. `maxBytes`: stops
+ * at the first that would exceed it, so only older ones are missing (ownStore.ts setPcRuns); the newest always comes.
+ */
+export async function listRuns(dir: string, max = 20, maxBytes = Infinity): Promise<NewAnalysis[]> {
   try {
     const files = (await readdir(dir)).filter((f) => f.endsWith('.json')).sort().reverse().slice(0, max)
-    const read = (f: string) => readFile(join(dir, f), 'utf8').then((s) => checkSaved(JSON.parse(s))).catch(() => null)
-    return (await Promise.all(files.map(read))).filter((a): a is NewAnalysis => a !== null)
+    const runs: NewAnalysis[] = []
+    let bytes = 0
+    // One at a time: together, big ones would hold up the main process.
+    for (const f of files) {
+      const text = await readFile(join(dir, f), 'utf8').catch(() => '')
+      bytes += Buffer.byteLength(text)
+      if (runs.length && bytes > maxBytes) break
+      const a = checkSaved(runIn(text))
+      if (a) runs.push(a)
+    }
+    return runs
   } catch {
     return []
   }

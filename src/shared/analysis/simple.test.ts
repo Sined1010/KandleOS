@@ -4,7 +4,7 @@ import { getLang, setLang } from '../i18n.ts'
 import type { NewAnalysis } from '../../main/analysisRun.ts'
 import { BOOK_VERSION, type BookData, type BookEntry, type BookSettlement } from './book.ts'
 import type { RatingResult } from './rating.ts'
-import { counterLine, dataNote, directionOf, directionSummary, headlineOf, placeOf, plainSentence, replayAsk, runsInView, shownFor, takenOver, tally, tallyLine } from './simple.ts'
+import { counterLine, dataNote, directionOf, directionSummary, headlineOf, holdShown, placeOf, plainSentence, replayAsk, runsInView, shownFor, takenOver, tally, tallyLine } from './simple.ts'
 
 const both = (fn: (lang: 'de' | 'en') => void): void => {
   const before = getLang()
@@ -177,6 +177,20 @@ test('shownFor after a symbol switch', () => {
   // finished run belongs to the old symbol, saved list too: nothing shown
   assert.deepEqual(shownFor('TSLA', fin, saved), { shown: null, newest: null })
   assert.equal(shownFor('MSFT', fin, saved).shown?.id, 'm')
+})
+
+test('holdShown: a rating a phone hands over while the panel is read does not take the place of the shown one', () => {
+  const an = (id: string, extra: Partial<NewAnalysis> = {}) => ({ id, method: 'rating', symbols: ['AAPL'], ...extra }) as NewAnalysis
+  const ids = (l: NewAnalysis[]) => l.map((a) => a.id)
+  const late = (id: string, gotAt: number, extra: Partial<NewAnalysis> = {}) => an(id, { from: 'phone', gotAt, ...extra })
+  const own = an('own')
+  assert.deepEqual(ids(holdShown([late('new', 200), late('before', 50), own], 100)), ['before', 'own'])
+  // From now on, as after a pick of the newest.
+  assert.deepEqual(ids(holdShown([late('new', 200), own], 300)), ['new', 'own'])
+  // Nothing was shown: the first to arrive is, and stays when more come.
+  assert.deepEqual(ids(holdShown([late('new', 200), an('other', { method: 'technical' })], 100)), ['new', 'other'])
+  assert.deepEqual(ids(holdShown([late('newer', 300), late('new', 200)], 100)), ['new'])
+  assert.deepEqual(holdShown([], 100), [])
 })
 
 test('shownFor keeps the newest run with a headline and names the newest without one', () => {

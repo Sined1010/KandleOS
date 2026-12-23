@@ -1,6 +1,6 @@
 // The own analysis in the main process: wires runAnalysis to the real sources, the stored keys and the data
 // folder, and offers it to the window.
-import { app, ipcMain, net } from 'electron'
+import { app, BrowserWindow, ipcMain, net } from 'electron'
 import { readFile, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { dailyCandles, sourcesOf, sourceWatch } from '../data/analysisData'
@@ -28,6 +28,7 @@ import { agentsBusy, readKeys, setOtherRun } from './agents'
 import { providerById } from '../shared/agents'
 import { createJobs } from './analysisJob'
 import { checkRunRequest, checkSaved, FOLDER_ID_RE, METHODS, runAnalysis, settleDue, SOURCE_ID_RE, type NewAnalysis, type RunRequest, type Step } from './analysisRun'
+import { atMostEvery } from './atMostEvery'
 import { writeFileAtomic } from './atomicFile'
 import { finnhubKey } from './keys'
 import { createBook, type Book } from './decisionsFile'
@@ -185,14 +186,14 @@ async function saved(symbol: string, id: string): Promise<NewAnalysis | null> {
   }
 }
 
-/** Saved runs of a symbol (the first of a comparison), newest first; damaged files are left out. */
-export async function list(symbol: unknown): Promise<NewAnalysis[]> {
-  return typeof symbol === 'string' && SYMBOL_RE.test(symbol) ? listRuns(folder(symbol)) : []
+/** Saved runs of a symbol (the first of a comparison), newest first; damaged files are left out. `maxBytes`: as listRuns. */
+export async function list(symbol: unknown, maxBytes?: number): Promise<NewAnalysis[]> {
+  return typeof symbol === 'string' && SYMBOL_RE.test(symbol) ? listRuns(folder(symbol), 20, maxBytes) : []
 }
 
 /** Saved runs of one watchlist folder, newest first. */
-export async function listFolder(id: unknown): Promise<NewAnalysis[]> {
-  return typeof id === 'string' && FOLDER_ID_RE.test(id) ? listRuns(watchDir(analysisRoot(), id)) : []
+export async function listFolder(id: unknown, maxBytes?: number): Promise<NewAnalysis[]> {
+  return typeof id === 'string' && FOLDER_ID_RE.test(id) ? listRuns(watchDir(analysisRoot(), id), 20, maxBytes) : []
 }
 
 export async function coverage(method: unknown, symbols: unknown, asOf?: unknown) {
@@ -246,11 +247,14 @@ export const importIo = () => {
   }
 }
 
-/** Takes a phone's runs and book lines. */
-export const importFromPhone = (batch: unknown) => importBatch(batch, importIo())
+// The windows load their lists again; many small transfers must not keep them and this process busy.
+const tellWindows = atMostEvery(2000, () => {
+  for (const w of BrowserWindow.getAllWindows()) w.webContents.send('analysis:changed')
+})
 
-/** The live or test book as it is on disk, for a phone's copy; '' for anything else. */
-export const bookText = (kind: unknown): Promise<string> => (kind === 'live' || kind === 'test' ? book(kind).exportData() : Promise.resolve(''))
+/** Takes a phone's runs and book lines while it is `paired`. */
+export const importFromPhone = (batch: unknown, paired: () => boolean) =>
+  importBatch(batch, { ...importIo(), ownStart: () => jobs.view().running?.started ?? null }, Date.now(), paired, tellWindows)
 
 /** Settles the due entries of one kind (a failure leaves them for the next time), then returns the book. */
 export async function settleView(kind: unknown): Promise<BookView> {

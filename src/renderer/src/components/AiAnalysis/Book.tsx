@@ -6,6 +6,7 @@ import { locale, msg, t } from '../../../../shared/i18n'
 import { ask } from '../../../../mobile/MessageBox'
 import { useAiRoute } from '../../../../mobile/aiRoute'
 import { fixed, formatChange, ipcError } from '../../lib/format'
+import { useAiChanges } from '../../lib/aiChanges'
 import { usePcStatus } from '../../lib/pcStatus'
 import { IS_MOBILE } from '../../lib/platform'
 import { basisText } from './labels'
@@ -32,6 +33,7 @@ export default function Book({ running }: { running: boolean }) {
   // The phone's book holds the paired PC's entries: a flip of the way or another PC reloads it.
   const route = useAiRoute((s) => s.route)
   const pcId = usePcStatus((s) => s.pcId)
+  const changes = useAiChanges()
 
   // Shows the book as it is on disk, then settles due entries in the background; only the newest request may set it.
   const load = (k: BookKind, settle: boolean) => {
@@ -52,7 +54,7 @@ export default function Book({ running }: { running: boolean }) {
   // Another PC's entries must not stay under an error.
   useEffect(() => setBook(null), [pcId])
   // A run settles the book itself (and adds to it): no settling of our own meanwhile, a reload after it.
-  useEffect(() => load(kind, !running), [running, route, pcId]) // eslint-disable-line react-hooks/exhaustive-deps -- reloads on start and end of a run
+  useEffect(() => load(kind, !running), [running, route, pcId, changes]) // eslint-disable-line react-hooks/exhaustive-deps -- reloads on start and end of a run
 
   const giveUp = async (e: BookEntry) => {
     const text = givesUpAll(e, openOf(e), Date.now() / 1000)

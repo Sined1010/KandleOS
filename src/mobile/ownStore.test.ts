@@ -257,6 +257,18 @@ test('clearPc removes copies of runs and books, own files stay', async () => {
   assert.equal(await s.saved('AAPL', '2026-01-05_5', 'A'), null)
 })
 
+test('a PC that sends only its newest runs takes no older copy away; what it no longer has among those goes', async () => {
+  const s = createOwnStore(memFiles())
+  const r = (n: number) => run(`2026-01-0${n}_${n}`)
+  await s.setPcRuns('A', 'AAPL', [r(4), r(3), r(2), r(1)])
+  assert.deepEqual(ids(await s.setPcRuns('A', 'AAPL', [r(5), r(3)])), ids([r(5), r(3), r(2), r(1)]))
+  assert.deepEqual(ids(await s.pcRuns('A', 'AAPL')), ids([r(5), r(3), r(2), r(1)]))
+  // Another PC, or one without any run: nothing of the copy stays.
+  assert.deepEqual(ids(await s.setPcRuns('B', 'AAPL', [r(6)])), ids([r(6)]))
+  assert.deepEqual(await s.setPcRuns('B', 'AAPL', []), [])
+  assert.deepEqual(await s.pcRuns('B', 'AAPL'), [])
+})
+
 test('old debug files (outbox.json, runs/<key>.json, pc-book) are taken over once, unsent runs and lines included', async () => {
   const ret = { h: 20, entryTime: 1, entry: 100, exitTime: 2, exit: 103, ret: 3, benchRet: null, excess: null }
   const old = () => {

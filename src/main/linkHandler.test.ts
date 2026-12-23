@@ -6,7 +6,7 @@ import { handleRequest, mergeDevices, type LinkDevice, type LinkState, type Sour
 const pairKey = new Uint8Array(32).fill(7)
 const keys: SourceKeys = { finnhub: 'fh', alpaca: null, stockSource: 'yahoo', yahooExtra: false }
 const base = (): LinkState => ({ pcId: 'pc-1', pcName: 'Desktop', devices: [], removed: [], pairing: { key: toB64url(pairKey), exp: 1000 } })
-const ctx = (now = 500, forward: (op: string, args: unknown) => Promise<unknown> = async () => { throw new Error('unknown-op') }) => ({ now, keys: () => keys, forward })
+const ctx = (now = 500, forward: (op: string, args: unknown) => Promise<unknown> = async () => { throw new Error('unknown-op') }) => ({ now, app: '1.2.0', keys: () => keys, forward })
 
 async function pairPhone(state = base(), now = 500) {
   const env = await sealEnvelope(pairKey, 'pair', { ctr: 1, op: 'pair', name: 'Pixel 8' }, 'req')
@@ -56,6 +56,15 @@ test('a removed device learns it, sealed with its own key; someone else using it
   assert.equal(forged.reply, null)
 })
 
+test('analysis.import of an unknown or removed device never reaches the PC', async () => {
+  const key = new Uint8Array(32).fill(4)
+  const state = { ...base(), removed: [{ id: 'old', key: toB64url(key) }] }
+  let asked = 0
+  for (const id of ['old', 'nobody', 'pair'])
+    await handleRequest(await sealEnvelope(id === 'pair' ? pairKey : key, id, { ctr: 9, op: 'analysis.import', args: { runs: [], books: {} } }, 'req'), state, ctx(500, async () => ++asked))
+  assert.equal(asked, 0)
+})
+
 test('mergeDevices: a phone removed while its request ran stays removed; counters and new phones carry over', () => {
   const d = (id: string, lastCtr = 0): LinkDevice => ({ id, name: id, key: 'k', lastCtr, lastSeen: 0 })
   const before = [d('a'), d('b')]
@@ -64,7 +73,7 @@ test('mergeDevices: a phone removed while its request ran stays removed; counter
   assert.deepEqual(mergeDevices(current, before, after).map((x) => [x.id, x.lastCtr]), [['a', 7], ['new', 0]])
 })
 
-test('hello answers with the PC time and a keys version, and remembers counter and time', async () => {
+test('hello names the app version, answers with the PC time and a keys version, and remembers counter and time', async () => {
   const { state } = await pairPhone()
   const dev = state.devices[0]
   const key = fromB64url(dev.key)!
@@ -74,6 +83,7 @@ test('hello answers with the PC time and a keys version, and remembers counter a
   const body: Record<string, unknown> = opened.ok ? opened.body : {}
   assert.equal(body.ctr, 10)
   assert.equal((body.res as { pcNow: number }).pcNow, 700)
+  assert.equal((body.res as { app: string }).app, '1.2.0')
   assert.match((body.res as { keysVersion: string }).keysVersion, /^[0-9a-f]{64}$/)
   assert.equal(r.state.devices[0].lastCtr, 10)
   assert.equal(r.state.devices[0].lastSeen, 700)

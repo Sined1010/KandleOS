@@ -95,7 +95,11 @@ export const BOOK_GIVE_UP = 60 * 86400
 export const LATE_MS = 5 * 86_400_000
 /** Days: the results count from the last bar, so an old one may stand for known results too. Exchanges have holidays, coins none. */
 const oldBar = (symbol: string): number => (isCrypto(symbol) ? 3 : 10)
-export const isLate = (e: BookEntry): boolean => e.gotAt !== undefined && (e.gotAt > e.decidedAt + LATE_MS || e.decidedAt - e.baseTime * 1000 > oldBar(e.symbol) * 86_400_000)
+/** Coins: the days between last bar and decision and those until the arrival must not add up either. */
+const COIN_LATE_MS = 7 * 86_400_000
+export const isLate = (e: BookEntry): boolean =>
+  e.gotAt !== undefined &&
+  (e.gotAt > e.decidedAt + LATE_MS || e.decidedAt - e.baseTime * 1000 > oldBar(e.symbol) * 86_400_000 || (isCrypto(e.symbol) && e.gotAt >= e.baseTime * 1000 + COIN_LATE_MS))
 
 const BOOKS: BookKind[] = ['live', 'replay', 'test']
 const METHODS: MethodId[] = ['technical', 'risk', 'compare', 'scenarios', 'rating', 'thesis']

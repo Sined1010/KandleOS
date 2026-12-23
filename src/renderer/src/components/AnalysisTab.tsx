@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { analysisLage, modelName, providerById, providerName } from '../../../shared/agents'
 import { locale, t } from '../../../shared/i18n'
 import { useAiRoute, useOwnWay } from '../../../mobile/aiRoute'
+import { useAiChanges } from '../lib/aiChanges'
 import { useAiLage } from '../lib/aiLage'
 import { usePcStatus } from '../lib/pcStatus'
 import { IS_MOBILE } from '../lib/platform'
@@ -30,6 +31,7 @@ export default function AnalysisTab({ symbol, onOpenAnalysis, onSetup, onClose }
   const config = useStore((s) => s.agentsConfig)
   const pcState = usePcStatus((s) => s.state)
   const pcId = usePcStatus((s) => s.pcId)
+  const changes = useAiChanges()
   // A run this window started: also while it still prepares (daily forecast, model download), before the PC knows it.
   const own = useRun((s) => s.running)
   const [status, setStatus] = useState<Status | null>(null)
@@ -46,9 +48,10 @@ export default function AnalysisTab({ symbol, onOpenAnalysis, onSetup, onClose }
   const ready = lage === 'ready'
   // Without a key the phone's saved analyses are still there to read.
   const listed = ready || lage === 'ownNoKey'
+  // Not for runs a phone handed over: the line would blink.
+  useEffect(() => setLastAt(undefined), [symbol, listed, pcState, pcId])
   useEffect(() => {
     let live = true
-    setLastAt(undefined)
     if (listed)
       void window.api.analysis.list(symbol).then(
         (l) => live && setLastAt(l.length ? Math.max(...l.map((a) => a.createdAt)) : null),
@@ -57,7 +60,7 @@ export default function AnalysisTab({ symbol, onOpenAnalysis, onSetup, onClose }
     return () => {
       live = false
     }
-  }, [symbol, listed, pcState, pcId])
+  }, [symbol, listed, pcState, pcId, changes])
 
   useEffect(() => {
     let live = true

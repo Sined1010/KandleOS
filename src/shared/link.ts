@@ -40,6 +40,8 @@ export interface SourceKeys {
 }
 
 export function toB64url(bytes: Uint8Array): string {
+  // On the PC: 40 times faster, and a list of runs would hold up its main process.
+  if (typeof Buffer !== 'undefined') return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64url')
   let s = ''
   // In chunks: spreading a large array into fromCharCode overflows the stack.
   for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
@@ -50,7 +52,10 @@ export function fromB64url(s: string): Uint8Array<ArrayBuffer> | null {
   if (typeof s !== 'string' || !/^[A-Za-z0-9_-]*$/.test(s)) return null
   try {
     const bin = atob(s.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (s.length % 4)) % 4))
-    return Uint8Array.from(bin, (ch) => ch.charCodeAt(0))
+    // Not Uint8Array.from: 40 times slower, and a transfer of 4 MB would hold up the PC's main process.
+    const out = new Uint8Array(bin.length)
+    for (let i = 0; i < out.length; i++) out[i] = bin.charCodeAt(i)
+    return out
   } catch {
     return null
   }

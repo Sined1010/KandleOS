@@ -87,6 +87,8 @@ let cancelOwn = false
 let inFlight: 'pc' | 'own' | null = null
 // The run in flight on the PC: a cancel goes there, never to another one paired meanwhile, and nowhere once the run is over.
 let analysisPc: PcRun | null = null
+// The newest search for peers: an older one stops waiting for its turn.
+let peerAsks = 0
 let agentsPc: PcRun | null = null
 // A TradingAgents run not started here (or before a restart) is shown from `job`: its cancel goes to the PC that named it.
 let jobPc: string | null = null
@@ -423,8 +425,18 @@ export async function createMobileApi(): Promise<Api> {
         const gap = (reason: string) => ({ what: t('Ähnliche Firmen'), reason })
         if (ownWay()) return (await ownRun()).ownPeers(symbol, await ownOpts(() => false))
         if (pcOff()) return gap(t('PC nicht erreichbar'))
+        const ask = ++peerAsks
         try {
-          return checkPreview(await pc('analysis.peers', { symbol }, 60_000))
+          // The PC searches once at a time for a phone: the search for the value shown before may still be going on.
+          for (let i = 0; ; i++) {
+            try {
+              return checkPreview(await pc('analysis.peers', { symbol }, 60_000))
+            } catch (e) {
+              if ((e as Error).message !== 'busy' || i >= 30) throw e
+              await new Promise((ok) => setTimeout(ok, 2000))
+              if (ask !== peerAsks) throw e
+            }
+          }
         } catch (e) {
           return gap((e as Error).message === 'unknown-op' ? t('Der PC kennt diese Analyse noch nicht') : t('Quelle hat nicht geantwortet'))
         }
@@ -456,7 +468,8 @@ export async function createMobileApi(): Promise<Api> {
       listFolder: async (folderId) => (await view()).listFolder(folderId),
       book: async (kind) => (await view()).book(kind),
       settle: async (kind) => (await view()).settle(kind),
-      giveUp: async (kind, id) => (await view()).giveUp(kind, id)
+      giveUp: async (kind, id) => (await view()).giveUp(kind, id),
+      onChanged: noop
     },
     // Phone access is the PC's side of the link; the phone pairs through src/mobile/link.ts instead.
     link: {

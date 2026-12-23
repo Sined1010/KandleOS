@@ -26,6 +26,8 @@ export interface LinkState {
 
 export interface LinkContext {
   now: number
+  /** This app's version: a phone sends again what an older one refused. */
+  app: string
   keys: () => SourceKeys
   /** Ops the window answers (sync); throws Error('unknown-op') for anything it does not know. */
   forward: (op: string, args: unknown, device: string) => Promise<unknown>
@@ -112,7 +114,7 @@ export async function handleRequest(env: unknown, state: LinkState, ctx: LinkCon
   try {
     const res =
       op === 'hello'
-        ? { pcNow: ctx.now, keysVersion: await keysVersion(ctx.keys()) }
+        ? { pcNow: ctx.now, keysVersion: await keysVersion(ctx.keys()), app: ctx.app }
         : op === 'keys'
           ? ctx.keys()
           : await ctx.forward(String(op), args, device.id)

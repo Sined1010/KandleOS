@@ -218,7 +218,19 @@ export function createOwnStore(f: Files) {
         })
       ),
     readRun: (key: string, id: string): Promise<NewAnalysis | null> => serial(() => readRun(key, id)),
-    setPcRuns: (pcId: string, key: string, runs: NewAnalysis[]): Promise<void> => serial(() => write(`${PC_RUNS}/${key}.json`, { pcId, runs: checked(runs) })),
+    /**
+     * Keeps the PC's newest runs as the copy and gives it back. The PC leaves out older ones when all are too big for one answer
+     * (analysisFiles.ts listRuns): copies older than its oldest stay.
+     */
+    setPcRuns: (pcId: string, key: string, runs: NewAnalysis[]): Promise<NewAnalysis[]> =>
+      serial(async () => {
+        const got = checked(runs)
+        const oldest = got.at(-1)?.id
+        const older = oldest === undefined ? [] : (await pcRuns(pcId, key).catch(() => [])).filter((a) => a.id < oldest)
+        const all = [...got, ...older].slice(0, LIST_MAX)
+        await write(`${PC_RUNS}/${key}.json`, { pcId, runs: all })
+        return all
+      }),
     pcRuns: (pcId: string, key: string): Promise<NewAnalysis[]> => serial(() => pcRuns(pcId, key)),
     clearPc: (): Promise<void> =>
       serial(async () => {

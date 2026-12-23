@@ -34,8 +34,7 @@ export function createAnalysisView(d: { store: OwnStore; opts(): Promise<OwnOpts
       const runs = Array.isArray(v) ? v.map(checkSaved).filter((a): a is NewAnalysis => a !== null && keyOf(a) === key) : []
       if (!Array.isArray(v) || (v.length && !runs.length)) throw new Error(t('Dein PC hat nicht richtig geantwortet.'))
       // A full disk must not hide what the PC just sent.
-      await d.store.setPcRuns(pcId, key, runs).catch(() => {})
-      return runs
+      return d.store.setPcRuns(pcId, key, runs).catch(() => runs)
     }).catch(failed)
     const pcId = d.pcId()
     // A PC app before 1.2 has no such runs, and a phone without a PC misses none.

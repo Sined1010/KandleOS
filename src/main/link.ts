@@ -119,7 +119,7 @@ async function answer(raw: string, from: string, release: () => void): Promise<s
     await save(s.devices)
     release()
   }
-  const { state, reply, badCode } = await handleRequest(env, { pcId: f.pcId, pcName: hostname(), devices: before, removed: f.removed ?? [], pairing: open }, { now: Date.now(), keys, forward, accepted })
+  const { state, reply, badCode } = await handleRequest(env, { pcId: f.pcId, pcName: hostname(), devices: before, removed: f.removed ?? [], pairing: open }, { now: Date.now(), app: app.getVersion(), keys, forward, accepted })
   // `pairing` stays set after the code ran out, so a late scan counts too; with the wizard closed nothing is kept.
   if (badCode && open && pairing === open) knock = from.replace(/^::ffff:/, '')
   // The window may take seconds to answer a sync: meanwhile a phone may have been removed or a new QR shown.
@@ -245,6 +245,9 @@ export function cancelPairing(code: unknown): void {
 /** The code the wizard shows right now: the only one "Copy code" puts on the clipboard. */
 export const isCurrentPairing = (code: unknown): code is string =>
   !!pairing && typeof code === 'string' && decodePairing(code)?.key === pairing.key
+
+/** False from the moment a phone is removed, also for a request of it still running. */
+export const isPaired = (id: string): boolean => load().devices.some((d) => d.id === id)
 
 const KEEP_REMOVED = 20
 export async function removeDevice(id: unknown): Promise<LinkStatus> {

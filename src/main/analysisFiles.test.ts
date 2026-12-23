@@ -29,6 +29,16 @@ test('allRuns reads symbol and folder runs, skips tool-models.json and broken fi
   assert.deepEqual(await allRuns(join(root, 'nope')), [])
 })
 
+test('listRuns stops at the number of bytes a phone may get: the newest first, always one', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'kandleos-runs-'))
+  for (const n of [1, 2, 3, 4]) await saveRunIfNew(root, run(`2026-01-0${n}_${n}`, { report: 'ä'.repeat(n === 1 ? 10 : 5000) }))
+  const ids = async (bytes?: number) => (await listRuns(join(root, 'AAPL'), 20, bytes)).map((a) => a.id.slice(-1)).join('')
+  assert.equal(await ids(), '4321')
+  // The small oldest one would fit, but a phone must be able to tell what is missing: only older ones.
+  assert.equal(await ids(25_000), '43')
+  assert.equal(await ids(10), '4')
+})
+
 test('saveRunIfNew never overwrites', async () => {
   const root = await mkdtemp(join(tmpdir(), 'kandleos-runs-'))
   const a = run('2026-01-01_1')

@@ -5,13 +5,14 @@ import { localContextOf, modelName, providerName, serverUrlOf } from '../../../.
 import { costLine, costText, startLine } from '../../../../shared/analysis/cost'
 import type { CoverageRow, MethodId } from '../../../../shared/analysis/coverage'
 import { HORIZON_LABEL } from '../../../../shared/analysis/rating'
-import { counterLine, dataNote, headlineOf, placeOf, plainSentence, replayAsk, runsInView, shownFor, takenOver, tally, tallyLine } from '../../../../shared/analysis/simple'
+import { counterLine, dataNote, headlineOf, holdShown, placeOf, plainSentence, replayAsk, runsInView, shownFor, takenOver, tally, tallyLine } from '../../../../shared/analysis/simple'
 import { locale, t } from '../../../../shared/i18n'
 import { ask } from '../../../../mobile/MessageBox'
 import { KEEP_OPEN, useAiRoute, useOwnWay } from '../../../../mobile/aiRoute'
 import { beginAiRun, endAiRun, endInView, stepAiRun, useAiRun } from '../../lib/aiRun'
 import { useAiLage } from '../../lib/aiLage'
 import { fixed, ipcError } from '../../lib/format'
+import { useAiChanges } from '../../lib/aiChanges'
 import { usePcStatus } from '../../lib/pcStatus'
 import { IS_MOBILE, PANEL_CLOSE, SIDE_PANEL } from '../../lib/platform'
 import { useStore } from '../../store/useStore'
@@ -52,6 +53,7 @@ export default function AiAnalysisPanel({ symbol, open, setupOpen, replayTime, o
   const ai = useAiLage(open, setupOpen)
   // On the phone the lists hold the paired PC's runs too: another PC, or none, starts them over.
   const pcId = usePcStatus((s) => s.pcId)
+  const changes = useAiChanges()
   const { lage, model, keys } = ai
   const provider = ai.provider.id
   const finnhubKey = useStore((s) => s.finnhubKey)
@@ -80,6 +82,8 @@ export default function AiAnalysisPanel({ symbol, open, setupOpen, replayTime, o
   const [toReport, setToReport] = useState(0)
   // Set in „Weitere Analysen“, it applies to every run started here, the simple part's included.
   const [test, setTest] = useState(false)
+  // PC only: a rating a phone hands over after this waits in the list (holdShown).
+  const [since, setSince] = useState(0)
   const current = useRef(symbol)
   const running = step !== null
   const replay = replayTime !== undefined
@@ -88,6 +92,7 @@ export default function AiAnalysisPanel({ symbol, open, setupOpen, replayTime, o
   const asOfDay = asOf === undefined ? undefined : Math.floor(asOf / 86400)
 
   useEffect(() => window.api.analysis.onStep(stepAiRun), [])
+  useEffect(() => setSince(Date.now()), [open, symbol])
   useEffect(() => {
     current.current = symbol
     setSaved([])
@@ -145,7 +150,7 @@ export default function AiAnalysisPanel({ symbol, open, setupOpen, replayTime, o
     return () => {
       live = false
     }
-  }, [open, symbol, running, route, pcId])
+  }, [open, symbol, running, route, pcId, changes])
 
   // A picked run counts only while it belongs to this symbol. The simple part always shows a rating with a headline
   // (the newest unless one is picked) and notes a newest one without; the tabs show the picked run of any method.
@@ -153,7 +158,8 @@ export default function AiAnalysisPanel({ symbol, open, setupOpen, replayTime, o
   const view = runsInView(saved, replayTime)
   const picked = view.listed.find((a) => a.id === pickedId && a.symbols[0] === symbol)
   // The finished run is in `saved` too (run() adds it): the same rule decides whether it may be the headline.
-  const own = shownFor(symbol, view.forHeadline.find((a) => a.id === finished?.id) ?? null, view.forHeadline, replayTime !== undefined)
+  const forHeadline = IS_MOBILE ? view.forHeadline : holdShown(view.forHeadline, since)
+  const own = shownFor(symbol, forHeadline.find((a) => a.id === finished?.id) ?? null, forHeadline, replayTime !== undefined)
   const pickedShown = !!picked && headlineOf(picked) !== null
   const shown = pickedShown ? picked : own.shown
   const noUse = !pickedShown && own.newest !== own.shown
@@ -181,6 +187,7 @@ export default function AiAnalysisPanel({ symbol, open, setupOpen, replayTime, o
     setError('')
     setPickedId(null)
     setFolderRun(null)
+    setSince(Date.now())
     beginAiRun(symbol)
     try {
       const a = await window.api.analysis.run({ ...req, provider, model, calibrate, ...(asOf !== undefined && replay ? { asOf, book: 'replay' as const } : test ? { book: 'test' as const } : {}), ...(config.followUp !== false ? {} : { followUp: false }), ...(!ownWay && { ...serverUrlOf(config), localContext: localContextOf(config) }) }, route)
@@ -293,6 +300,7 @@ export default function AiAnalysisPanel({ symbol, open, setupOpen, replayTime, o
       onChange={(e) => {
         const a = e.target.value === 'newest' ? undefined : listed.find((x) => x.id === e.target.value)
         setPickedId(a?.id ?? null)
+        if (!a) setSince(Date.now())
         setFolderRun(null)
         // Without a headline the simple part has nothing to show for it: its report does.
         if (a && !headlineOf(a)) {

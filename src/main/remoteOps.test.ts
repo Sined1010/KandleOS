@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { homedir } from 'node:os'
 import { modelsFor } from '../shared/agents.ts'
 import { createRemoteOps, type RemoteDeps } from './remoteOps.ts'
 
@@ -163,15 +164,101 @@ function analysisDeps(over: Record<string, unknown> = {}) {
     settle: rec('settle'),
     giveUp: rec('giveUp', true),
     importFromPhone: rec('importFromPhone', { runs: {}, entries: {} }),
-    bookText: rec('bookText', ''),
     ...over
   }
   return { calls, analysis: analysis as unknown as RemoteDeps['analysis'] }
 }
 
-test('without its deps a phone cannot hand over runs (the packaged app)', async () => {
-  const op = createRemoteOps(deps({ analysis: analysisDeps({ importFromPhone: undefined, bookText: undefined }).analysis }))
-  for (const n of ['import', 'bookText']) await assert.rejects(op(`analysis.${n}`, null, 'dev'), /unknown-op/)
+test('analysis.bookText is an unknown op', async () => {
+  await assert.rejects(createRemoteOps(deps())('analysis.bookText', 'live', 'dev'), /^Error: unknown-op$/)
+})
+
+test('a second analysis.peers or analysis.import of the same phone is busy while the first runs; another phone is served', async () => {
+  for (const [name, dep] of [['analysis.peers', 'peers'], ['analysis.import', 'importFromPhone']]) {
+    const waiting: { ok(v: unknown): void; fail(e: Error): void }[] = []
+    const op = createRemoteOps(deps({ analysis: analysisDeps({ [dep]: () => new Promise((ok, fail) => waiting.push({ ok, fail })) }).analysis }))
+    const first = op(name, { symbol: 'AAPL' }, 'phone-1')
+    await assert.rejects(op(name, { symbol: 'MSFT' }, 'phone-1'), /^Error: busy$/)
+    const other = op(name, { symbol: 'MSFT' }, 'phone-2')
+    assert.equal(waiting.length, 2)
+    // Its other questions are not held up.
+    assert.deepEqual(await op('analysis.list', 'AAPL', 'phone-1'), [])
+    // However it ended, the next one is let in.
+    waiting[0].fail(new Error('no answer'))
+    await assert.rejects(first, /no answer/)
+    const next = op(name, { symbol: 'MSFT' }, 'phone-1')
+    waiting[1].ok(1)
+    waiting[2].ok(2)
+    assert.deepEqual([await other, await next], [1, 2])
+  }
+})
+
+test('lists are read one after the other for a phone, another phone is served; the wait has an end', async (ctx) => {
+  ctx.mock.timers.enable({ apis: ['setTimeout'] })
+  const asked: string[] = []
+  const ends: ((v: unknown) => void)[] = []
+  const slow = (arg: unknown) => (asked.push(String(arg)), new Promise((ok) => ends.push(ok)))
+  const op = createRemoteOps(deps({ analysis: analysisDeps({ list: slow, listFolder: slow }).analysis }))
+  const turn = () => new Promise((ok) => setImmediate(ok))
+  const a = op('analysis.list', 'A', 'phone-1')
+  const b = op('analysis.listFolder', 'B', 'phone-1')
+  const other = op('analysis.list', 'C', 'phone-2')
+  await turn()
+  assert.deepEqual(asked, ['A', 'C'])
+  ends[0](['a'])
+  ends[1](['c'])
+  assert.deepEqual([await a, await other], [['a'], ['c']])
+  await turn()
+  assert.deepEqual(asked, ['A', 'C', 'B'])
+  // B hangs: the next gives up, is never read, and the one after it still waits for B.
+  const late = assert.rejects(op('analysis.list', 'D', 'phone-1'), /^Error: busy$/)
+  await turn()
+  ctx.mock.timers.tick(10_000)
+  await late
+  const next = op('analysis.list', 'E', 'phone-1')
+  await turn()
+  assert.deepEqual(asked, ['A', 'C', 'B'])
+  ends[2](['b'])
+  await b
+  await turn()
+  ends[3](['e'])
+  assert.deepEqual(await next, ['e'])
+  assert.deepEqual(asked, ['A', 'C', 'B', 'E'])
+})
+
+test('a file error of analysis.* names no path', async () => {
+  const errors = [
+    `EACCES: permission denied, open '${homedir()}/.config/kandleos/analysis/AAPL/x.json'`,
+    "ENOSPC: no space left on device, rename '/data/a b/x.json.tmp' -> '/data/a b/x.json'",
+    String.raw`EPERM: operation not permitted, open 'C:\Users\Max Muster\AppData\Roaming\kandleos\decisions\live\book.jsonl'`,
+    String.raw`[Errno 13] Permission denied: 'C:\\Users\\Max Muster\\x'`,
+    `spawn ${homedir()}/.config/kandleos/agents/venv/bin/python ENOENT`,
+    String.raw`EACCES: denied, open D:\Daten\Max Muster\AppData\x`,
+    String.raw`EACCES: denied, open c:\users\max muster\x.json (again)`,
+    'EACCES: denied, open file:///C:/Users/Max%20Muster/x',
+    String.raw`EACCES: denied, open \\server\Max Muster\x`,
+    'EACCES: denied, cwd=/srv/Max Muster/x',
+    "EACCES: denied, open '../Max Muster/x'"
+  ]
+  for (const text of errors) {
+    const analysis = { ...analysisDeps().analysis, list: async () => { throw new Error(text) }, job: () => ({ running: null, last: { started: 1, error: text }, now: 5 }) }
+    const agents = { ...deps().agents, job: () => ({ running: null, last: { started: 1, error: text }, now: 5 }) }
+    const op = createRemoteOps(deps({ analysis, agents }))
+    const said = [await op('analysis.list', 'AAPL', 'p').then(() => '', (e: Error) => e.message)]
+    // A run that failed while nobody waited: its error is part of an answer.
+    for (const job of ['analysis.job', 'agents.job']) {
+      const j = (await op(job, 1, 'p')) as { last: { started: number; error: string }; now: number }
+      assert.deepEqual([j.last.started, j.now], [1, 5])
+      said.push(j.last.error)
+    }
+    for (const s of said) {
+      assert.doesNotMatch(s, /[\\/]|Muster/i)
+      assert.match(s, /^(E[A-Z]+: |\[Errno 13\] Permission |spawn ).*…$/)
+    }
+  }
+  // Anything else stays as it is, an address too.
+  const plain = 'Keine Antwort von http://localhost:11434/v1 (1/2)'
+  await assert.rejects(createRemoteOps(deps({ analysis: { ...analysisDeps().analysis, list: async () => { throw new Error(plain) } } }))('analysis.list', 'AAPL', 'p'), { message: plain })
 })
 
 test('analysis.available tells the phone that this PC has the analysis', async () => {
@@ -241,11 +328,10 @@ test('analysis ops pass only what they need and take no asOf from the phone', as
   await op('analysis.giveUp', { kind: 'test', id: 'a1', extra: 1 }, 'p')
   await op('analysis.cancel', null, 'p')
   await op('analysis.import', { runs: [], books: {} }, 'p')
-  await op('analysis.bookText', 'live', 'p')
   assert.deepEqual(calls, [
     ['job', 1700], ['job', undefined], ['coverage', 'single', ['AAPL']], ['peers', 'AAPL'], ['list', 'AAPL'], ['listFolder', 'f1'],
     ['book', 'test'], ['settle', 'test'], ['giveUp', 'test', 'a1'], ['cancel'],
-    ['importFromPhone', { runs: [], books: {} }], ['bookText', 'live']
+    ['importFromPhone', { runs: [], books: {} }, 'p']
   ])
 })
 

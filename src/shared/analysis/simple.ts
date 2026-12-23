@@ -114,6 +114,16 @@ export function runsInView(saved: NewAnalysis[], replayTime: number | undefined)
   return { listed, forHeadline: listed }
 }
 
+/**
+ * The PC's runs for the headline without the ratings a phone handed over after `since` (ms), when the panel began to show
+ * them: one that arrives must not take the place of the one being read. With none before, the first to arrive counts.
+ */
+export function holdShown(runs: NewAnalysis[], since: number): NewAnalysis[] {
+  const upTo = (at: number) => runs.filter((a) => a.method !== 'rating' || (a.gotAt ?? 0) <= at)
+  const ratings = runs.filter((a) => a.method === 'rating')
+  return upTo(Math.max(since, Math.min(...ratings.map((a) => a.gotAt ?? 0))))
+}
+
 /** „ · Handy“ or „ · PC“ behind a run in the phone's lists, only when a list has runs of both. */
 export function placeOf(list: NewAnalysis[]): (a: NewAnalysis) => string {
   const phone = (a: NewAnalysis) => a.from === 'phone'

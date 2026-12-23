@@ -7,6 +7,7 @@ import { WATCH_MAX, WATCH_MIN } from '../../../../shared/analysis/watchlist'
 import { locale, msg, t } from '../../../../shared/i18n'
 import { KEEP_OPEN, useAiRoute, useOwnWay } from '../../../../mobile/aiRoute'
 import { fixed } from '../../lib/format'
+import { useAiChanges } from '../../lib/aiChanges'
 import { usePcStatus } from '../../lib/pcStatus'
 import { IS_MOBILE } from '../../lib/platform'
 import { useStore } from '../../store/useStore'
@@ -35,6 +36,7 @@ export default function MoreAnalyses({ symbol, running, notReady, test, onTest, 
   const folders = useStore((s) => s.folders)
   const route = useAiRoute((s) => s.route)
   const pcId = usePcStatus((s) => s.pcId)
+  const changes = useAiChanges()
   // The phone's own run has no forecast model.
   const pcOnly = useOwnWay()
   const [chosen, setMethod] = useState<MethodId>('technical')
@@ -92,7 +94,7 @@ export default function MoreAnalyses({ symbol, running, notReady, test, onTest, 
     return () => {
       live = false
     }
-  }, [symbol, running, route, pcId])
+  }, [symbol, running, route, pcId, changes])
   const folderKey = method === 'watchlist' ? folder?.id : undefined
   useEffect(() => {
     if (!folderKey || running) return
@@ -104,7 +106,7 @@ export default function MoreAnalyses({ symbol, running, notReady, test, onTest, 
     return () => {
       live = false
     }
-  }, [folderKey, running, route, pcId])
+  }, [folderKey, running, route, pcId, changes])
 
   // The way shown must have the run it reviews: the PC may lack one of the phone's, the phone has its own and the copies.
   const reviewable = (saved ?? []).filter((a) => a.raw && REVIEWABLE.includes(a.method) && (!IS_MOBILE || pcOnly || a.atPc))
