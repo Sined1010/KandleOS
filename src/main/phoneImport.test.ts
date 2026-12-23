@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { appendFile, chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asOfDay } from '../shared/analysis/asof.ts'
@@ -1175,9 +1175,11 @@ test('removing a phone without its data leaves the wish for another phone alone,
   await rm(list + '.tmp', { recursive: true })
   assert.deepEqual([pc.link.now, await pc.purges.list()], [[B], [B]])
   // Not readable now: nobody knows whether it holds a wish for this phone, and an empty list would lose the others.
-  await chmod(list, 0o200)
-  await assert.rejects(pc.purges.done(A))
-  await chmod(list, 0o600)
+  await rename(list, list + '.kept')
+  await mkdir(list)
+  await assert.rejects(pc.purges.done(A), /unread/)
+  await rm(list, { recursive: true })
+  await rename(list + '.kept', list)
   assert.deepEqual(await pc.purges.list(), [B])
 })
 

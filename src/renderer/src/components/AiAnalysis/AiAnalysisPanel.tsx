@@ -95,7 +95,11 @@ export default function AiAnalysisPanel({ symbol, open, setupOpen, replayTime, o
   const asOfDay = asOf === undefined ? undefined : Math.floor(asOf / 86400)
 
   useEffect(() => window.api.analysis.onStep(stepAiRun), [])
-  useEffect(() => setSince(Date.now()), [open, symbol])
+  useEffect(() => {
+    setSince(Date.now())
+    // Read when the panel was closed: „läuft dort vielleicht weiter“ must not stand beside the result that came since. An end not shown yet is set below.
+    setError('')
+  }, [open, symbol])
   useEffect(() => {
     current.current = symbol
     setSaved([])
