@@ -87,3 +87,14 @@ test('rating: runs without a final report (before stage 2-5, two calls) do not c
   const local = old.map((a) => ({ ...a, provider: 'lmstudio', model: 'qwen' }) as NewAnalysis)
   assert.equal(durationText('lmstudio', 'qwen', local, 'rating'), 'dauert etwa 60 s')
 })
+
+test('runs taken over from a phone do not count', () => {
+  setLang('en')
+  const phone = { ...run(9, { in: 9e6, out: 9e6 }), gotAt: 10 }
+  assert.equal(costText('anthropic', 'claude-sonnet-5', [phone], 'risk'), 'Cost not known (no run yet)')
+  assert.equal(durationText('anthropic', 'claude-sonnet-5', [phone], 'risk'), '')
+  const own = run(1, { in: 1e6, out: 0 })
+  assert.equal(costText('anthropic', 'claude-sonnet-5', [phone, own], 'risk'), costText('anthropic', 'claude-sonnet-5', [own], 'risk'))
+  // A review made here of such a run was paid here.
+  assert.equal(costText('anthropic', 'claude-sonnet-5', [{ ...own, from: 'phone' }], 'risk'), costText('anthropic', 'claude-sonnet-5', [own], 'risk'))
+})

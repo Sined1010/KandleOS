@@ -3,29 +3,36 @@ import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { allRuns, listRuns, phoneRuns, runDir, saveRunIfNew } from './analysisFiles.ts'
+import { listRuns, phoneRuns, runDir, saveRunIfNew, storedRuns } from './analysisFiles.ts'
 import type { NewAnalysis } from './analysisRun.ts'
 
 const FOLDER = '12345678-1234-1234-1234-123456789abc'
 const run = (id: string, over: Record<string, unknown> = {}): NewAnalysis =>
   ({ format: 1, method: 'technical', id, symbols: ['AAPL'], report: 'r', check: { untagged: 0, mismatched: 0 }, sheet: { method: 'technical', lang: 'de', notes: [], facts: [], gaps: [] }, asOf: 1, createdAt: 1, model: 'm', provider: 'anthropic', ...over }) as unknown as NewAnalysis
 
+const allRuns = async (root: string): Promise<NewAnalysis[]> => (await Promise.all((await storedRuns(root)).map((r) => r.text()))).flatMap((x) => (x === null ? [] : [JSON.parse(x)]))
+
 test('runDir: a folder run lives in _folder-<id>, others under the first symbol', () => {
   assert.equal(runDir('r', run('2026-01-01_1')), join('r', 'AAPL'))
   assert.equal(runDir('r', run('2026-01-01_1', { folderId: FOLDER })), join('r', `_folder-${FOLDER}`))
 })
 
-test('allRuns reads symbol and folder runs, skips tool-models.json and broken files', async () => {
+test('storedRuns has symbol and folder runs, own ones first, then the newest; no tool-models.json, no broken or deleted file', async () => {
   const root = await mkdtemp(join(tmpdir(), 'kandleos-runs-'))
   const a = run('2026-01-01_1')
   const b = run('2026-01-02_2', { folderId: FOLDER })
+  const p = run('2026-01-09_9', { from: 'phone', gotAt: 5 })
+  assert.ok(await saveRunIfNew(root, p))
   assert.ok(await saveRunIfNew(root, a))
   assert.ok(await saveRunIfNew(root, b))
   await writeFile(join(root, 'tool-models.json'), JSON.stringify(run('2026-01-03_3')))
   await writeFile(join(root, 'AAPL', '2026-01-04_4.json'), '{broken')
-  const all = await allRuns(root)
-  assert.deepEqual(all.map((x) => x.id).sort(), [a.id, b.id])
-  assert.deepEqual((await listRuns(join(root, 'AAPL'))).map((x) => x.id), [a.id])
+  assert.deepEqual(await allRuns(root), [b, a, p])
+  assert.deepEqual((await storedRuns(root)).map((r) => r.size), [b, a, p].map((x) => Buffer.byteLength(JSON.stringify(x))))
+  assert.deepEqual((await listRuns(join(root, 'AAPL'))).map((x) => x.id), [p.id, a.id])
+  // Broken since the last count: the index still has it.
+  await writeFile(join(root, 'AAPL', `${p.id}.json`), '{broken')
+  assert.deepEqual(await allRuns(root), [b, a])
   assert.deepEqual(await allRuns(join(root, 'nope')), [])
 })
 
@@ -77,7 +84,7 @@ test('saveRunIfNew refuses runs the panel would crash on, takes a complete one',
 test('phoneRuns counts the runs of phones and their bytes: after a deletion, without its index, with a broken one', async () => {
   const root = await mkdtemp(join(tmpdir(), 'kandleos-runs-'))
   const index = join(root, 'phone-runs.json')
-  const phone = [run('2026-01-01_1', { from: 'phone', report: 'ä' }), run('2026-01-02_2', { from: 'phone', folderId: FOLDER }), run('2026-01-03_3', { from: 'phone' })]
+  const phone = [run('2026-01-01_1', { from: 'phone', gotAt: 5, report: 'ä' }), run('2026-01-02_2', { from: 'phone', gotAt: 5, folderId: FOLDER }), run('2026-01-03_3', { from: 'phone', gotAt: 5 })]
   const bytes = (rs: NewAnalysis[]) => ({ n: rs.length, bytes: rs.reduce((n, a) => n + Buffer.byteLength(JSON.stringify(a)), 0) })
   assert.deepEqual(await phoneRuns(join(root, 'nope')), bytes([]))
   for (const a of [...phone.slice(0, 2), run('2026-01-04_4')]) await saveRunIfNew(root, a)
@@ -97,11 +104,11 @@ test('phoneRuns counts the runs of phones and their bytes: after a deletion, wit
 
 test('phoneRuns reads a run once, not at every transfer', async () => {
   const root = await mkdtemp(join(tmpdir(), 'kandleos-runs-'))
-  const [a, own] = [run('2026-01-01_1', { from: 'phone' }), run('2026-01-02_2')]
+  const [a, own] = [run('2026-01-01_1', { from: 'phone', gotAt: 5 }), run('2026-01-02_2')]
   for (const r of [a, own]) await saveRunIfNew(root, r)
   const before = await phoneRuns(root)
   // Read again, these would count differently.
   await writeFile(join(root, 'AAPL', a.id + '.json'), '{}')
-  await writeFile(join(root, 'AAPL', own.id + '.json'), JSON.stringify({ from: 'phone' }))
+  await writeFile(join(root, 'AAPL', own.id + '.json'), JSON.stringify({ from: 'phone', gotAt: 5 }))
   assert.deepEqual(await phoneRuns(root), before)
 })

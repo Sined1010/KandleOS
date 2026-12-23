@@ -1,24 +1,28 @@
 // The decision book without Node: the logic works on a BookIo (a file on the PC, a file on the phone, memory in tests).
-import { expectedEnd, horizonsOf, isH, parseBookEntry, parseBookSettlement, type BookData, type BookEntry, type BookKind, type BookSettlement, type H } from './book.ts'
+import { expectedEnd, horizonsOf, isDevice, isH, parseBookEntry, parseBookSettlement, type BookData, type BookEntry, type BookKind, type BookSettlement, type H } from './book.ts'
 import { acceptLesson, lessonHorizonBy } from './lessons.ts'
 
 /** Where the book text lives. `read` gives '' for a missing book and throws on any other error. */
 export interface BookIo {
   read(): Promise<string>
   append(text: string): Promise<void>
+  /** Puts this text in the place of the whole book, or leaves that as it was. Only the PC's book has it. */
+  replace?(text: string): Promise<void>
 }
 
 type Lesson = { text: string; model: string; writtenAt: number }
 export type Line =
   | { entry: BookEntry }
   | { settled: string; s: BookSettlement }
-  | { dropped: string; h: H; manual?: true }
+  | { dropped: string; h: H; manual?: true; device?: string }
   | ({ lesson: string } & Lesson)
 
 const LESSON_MAX = 800
 
 /** A result line counts only for a horizon its entry has: 60 or 120 of an entry without company data is foreign. */
 const fits = (e: BookEntry | undefined, h: H): e is BookEntry => !!e && horizonsOf(e).includes(h)
+
+const manualOf = ({ manual, device }: { manual?: unknown; device?: unknown }) => (manual === true ? { manual, ...(isDevice(device) && { device }) } : {})
 
 /** One checked line of a book text; null for anything else. */
 export function parseLine(text: string): Line | null {
@@ -37,7 +41,7 @@ export function parseLine(text: string): Line | null {
     const s = parseBookSettlement(v.s, v.settled)
     return s && { settled: v.settled, s }
   }
-  if (typeof v.dropped === 'string') return isH(v.h) ? { dropped: v.dropped, h: v.h, ...(v.manual === true && { manual: true as const }) } : null
+  if (typeof v.dropped === 'string') return isH(v.h) ? { dropped: v.dropped, h: v.h, ...manualOf(v) } : null
   const { text: t, model, writtenAt } = v
   if (typeof v.lesson === 'string' && typeof t === 'string' && t.length >= 1 && t.length <= LESSON_MAX && typeof model === 'string' && model.length <= 200 && typeof writtenAt === 'number' && Number.isFinite(writtenAt) && writtenAt >= 0)
     return { lesson: v.lesson, text: t, model, writtenAt }
@@ -47,7 +51,7 @@ export function parseLine(text: string): Line | null {
 export function bookOn(io: BookIo) {
   const entries = new Map<string, BookEntry>()
   // Keyed `${id}#${h}`: a settlement or a give-up, whichever came first.
-  const results = new Map<string, { s: BookSettlement } | { dropped: true; manual?: true }>()
+  const results = new Map<string, { s: BookSettlement } | { dropped: true; manual?: true; device?: string }>()
   const lessons = new Map<string, Lesson>()
   let endsWithNewline = true
   let loaded: Promise<void> | null = null
@@ -60,10 +64,14 @@ export function bookOn(io: BookIo) {
     return run
   }
 
-  /** A lesson fits an entry that is there, has the result its lesson is about (see lessonHorizonBy) and has no lesson yet. */
+  type Result = typeof results extends Map<string, infer R> ? R : never
+  /** The result a lesson on this entry is about (lessonHorizonBy), of those that count. */
+  const lessonOn = (e: BookEntry, counts: (r: Result) => boolean = () => true) =>
+    lessonHorizonBy(e, (h) => { const r = results.get(`${e.id}#${h}`); return r && counts(r) ? ('s' in r ? 'settled' : 'dropped') : undefined })
+  /** A lesson fits an entry that is there, has the result its lesson is about and has no lesson yet. */
   const lessonOk = (id: string) => {
     const e = entries.get(id)
-    return !!e && !lessons.has(id) && lessonHorizonBy(e, (h) => { const r = results.get(`${id}#${h}`); return r && ('s' in r ? 'settled' : 'dropped') }) !== null
+    return !!e && !lessons.has(id) && lessonOn(e) !== null
   }
 
   function apply(line: Line): void {
@@ -72,7 +80,7 @@ export function bookOn(io: BookIo) {
     } else if ('settled' in line) {
       if (fits(entries.get(line.settled), line.s.h) && !results.has(`${line.settled}#${line.s.h}`)) results.set(`${line.settled}#${line.s.h}`, { s: line.s })
     } else if ('dropped' in line) {
-      if (fits(entries.get(line.dropped), line.h) && !results.has(`${line.dropped}#${line.h}`)) results.set(`${line.dropped}#${line.h}`, { dropped: true, ...(line.manual && { manual: true as const }) })
+      if (fits(entries.get(line.dropped), line.h) && !results.has(`${line.dropped}#${line.h}`)) results.set(`${line.dropped}#${line.h}`, { dropped: true, ...manualOf(line) })
     } else if (lessonOk(line.lesson)) {
       lessons.set(line.lesson, { text: line.text, model: line.model, writtenAt: line.writtenAt })
     }
@@ -140,6 +148,27 @@ export function bookOn(io: BookIo) {
         const line = parseLine(JSON.stringify({ lesson: id, text: t, model, writtenAt }))
         if (line) await append(line)
       }),
+    /**
+     * Removes for good what came from this phone: its entries with their results and lessons, and its results and give-ups at
+     * other entries, which are open again, with a lesson about them. Every other line stays letter by letter.
+     */
+    drop: (device: string) =>
+      serial(async () => {
+        const ids = new Set([...entries.values()].filter((e) => e.device === device).map((e) => e.id))
+        const from = (r: Result) => ('s' in r ? r.s : r).device === device
+        if (!ids.size && ![...results.values()].some(from)) return
+        const lost = new Set([...lessons.keys()].filter((id) => lessonOn(entries.get(id)!) !== lessonOn(entries.get(id)!, (r) => !from(r))))
+        const gone = (l: string) => {
+          const line = parseLine(l)
+          if (!line) return false
+          if ('entry' in line) return line.entry.device === device
+          if ('lesson' in line) return ids.has(line.lesson) || lost.has(line.lesson)
+          return 'settled' in line ? ids.has(line.settled) || line.s.device === device : ids.has(line.dropped) || line.device === device
+        }
+        await io.replace!((await io.read()).split('\n').filter((l) => !gone(l)).join('\n'))
+        for (const m of [entries, results, lessons]) m.clear()
+        loaded = null
+      }),
     /** The file text as it is, for a backup; '' without a file. */
     exportData: () =>
       serial(() => io.read()),
@@ -189,7 +218,7 @@ export function bookOn(io: BookIo) {
           for (const h of horizonsOf(e)) {
             const r = results.get(`${e.id}#${h}`)
             if (r && 's' in r) data.settled.push({ ...r.s })
-            else if (r) data.dropped.push({ id: e.id, h, ...(r.manual && { manual: true as const }) })
+            else if (r) data.dropped.push({ id: e.id, h, ...manualOf(r) })
           }
           const l = lessons.get(e.id)
           if (l) data.lessons[e.id] = { ...l }
@@ -199,4 +228,5 @@ export function bookOn(io: BookIo) {
   }
 }
 
-export type Book = ReturnType<typeof bookOn>
+export type PcBook = ReturnType<typeof bookOn>
+export type Book = Omit<PcBook, 'drop'>

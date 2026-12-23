@@ -29,7 +29,7 @@ const entry = (k: number): BookEntry => ({
   model: 'm', source: 'yahoo', bench: null, benchSource: null, basis: { methods: ['technical'], parts: ['a'], version: 2 }, appVersion: '0.4.0'
 })
 const [e1, e2, e3, e4] = [1, 2, 3, 4].map(entry)
-const res = (e: BookEntry, ret: number, h: H = 20): BookSettlement => ({ id: e.id, h, entryTime: 1, entry: 100, exitTime: 2, exit: 100 + ret, ret, benchRet: null, excess: null })
+const res = (e: BookEntry, ret: number, h: H = 20): BookSettlement => ({ id: e.id, h, entryTime: e.asOf + 86400, entry: 100, exitTime: e.asOf + 86400 * (h + 1), exit: 100 + ret, ret, benchRet: null, excess: null })
 const data = (entries: BookEntry[], over: Partial<BookData> = {}): BookData => ({ entries, settled: [], dropped: [], lessons: {}, ...over })
 const lesson = (text: string) => ({ text, model: 'm', writtenAt: 5 })
 const side = (pcId: string | null, over: Partial<PcSide> = {}): PcSide => ({ pcId, refused: new Set(), taken: new Set(), ...over })
@@ -194,7 +194,7 @@ test('forRun: due() and lessons only for entries the PC lacks', async () => {
   assert.deepEqual((await book.read('MSFT')).entries, [])
 })
 
-test('a lesson paid for while the PC took the entry over is kept: hidden behind the PC\'s state, there again unpaired', async () => {
+test('a lesson the phone paid for shows until the PC has one, and again unpaired', async () => {
   const { f, b } = setup()
   await b.add(e1)
   const { book } = b.forRun(side('A'))
@@ -203,9 +203,11 @@ test('a lesson paid for while the PC took the entry over is kept: hidden behind 
   await b.setPc('A', data([e1]))
   await book.addLesson(e1.id, 'Paid for.', 'm', 6)
   const paired = await b.view(side('A'))
-  assert.deepEqual([paired.settled, paired.lessons], [[], {}])
+  assert.deepEqual([paired.settled, paired.lessons[e1.id].text], [[], 'Paid for.'])
   await createOwnStore(f).clearPc()
   assert.equal((await createOwnStore(f).book('live').view(ALONE)).lessons[e1.id].text, 'Paid for.')
+  await b.setPc('A', data([e1], { settled: [res(e1, 5)], lessons: { [e1.id]: { text: 'Of the PC.', model: 'm', writtenAt: 7 } } }))
+  assert.equal((await b.view(side('A'))).lessons[e1.id].text, 'Of the PC.')
 })
 
 test('forRun: add() only holds the entry; a bad or known one is refused', async () => {
@@ -243,4 +245,18 @@ test('a book file that cannot be read is an error, never an empty book, and is n
     if (file !== 'ai/pc/book-live.json') await assert.rejects(bad.add(e2), /io/, file)
     assert.deepEqual(f.disk, before)
   }
+})
+
+test('a result of the PC that does not fit its entry shows while paired, but is not kept for good', async () => {
+  const { b } = setup()
+  await b.add(e1)
+  await b.add(e2)
+  const good = res(e1, 5)
+  for (const bad of [{ ...good, ret: 50 }, { ...good, exit: 1e6, ret: 999900 }, { ...good, entryTime: e1.baseTime }, { ...good, exitTime: 4e9 }]) {
+    await b.setPc('A', data([e1, e2], { settled: [bad, res(e2, 3)] }))
+    assert.equal((await b.view(side('A'))).settled.length, 2)
+    assert.deepEqual(rets(await b.view(ALONE)), [[e2.id, 3]])
+  }
+  await b.setPc('A', data([e1, e2], { settled: [good] }))
+  assert.deepEqual(rets(await b.view(ALONE)).sort(), [[e1.id, 5], [e2.id, 3]])
 })

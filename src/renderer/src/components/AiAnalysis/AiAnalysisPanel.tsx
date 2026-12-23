@@ -346,6 +346,7 @@ export default function AiAnalysisPanel({ symbol, open, setupOpen, replayTime, o
               <div className="rounded-xl bg-accent/10 p-3.5 ring-1 ring-accent/35">
                 <p className="text-[11px] text-accent-soft">
                   {t('KI-Einschätzung')}
+                  {!IS_MOBILE && takenOver(shown)}
                   {shown.book === 'test' && <span className="ml-1.5 rounded bg-bg px-1 text-muted ring-1 ring-line">{t('Test-Lauf (eigenes Buch)')}</span>}
                 </p>
                 <p className="mt-1 text-lg font-semibold leading-tight text-white">{headline}</p>
@@ -409,7 +410,7 @@ export default function AiAnalysisPanel({ symbol, open, setupOpen, replayTime, o
           {advanced ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
           {t('Erweitert')}
         </button>
-        {advanced && <AdvancedTabs symbol={symbol} shown={(folderRun && runsInView([folderRun], replayTime).listed[0]) ?? picked ?? own.newest} toReport={toReport} running={running} none={none} pick={IS_MOBILE && listed.length > 0} notReady={lageText(ai)} test={test} onTest={setTest} onRun={run} line={line} replayTime={replayTime} modelLoads={modelLoads} />}
+        {advanced && <AdvancedTabs symbol={symbol} shown={(folderRun && runsInView([folderRun], replayTime).listed[0]) ?? picked ?? own.newest} toReport={toReport} running={running} none={none} pick={IS_MOBILE && listed.length > 0} notReady={lageText(ai)} test={test} onTest={setTest} onRun={run} line={line} replayTime={replayTime} modelLoads={modelLoads} onLive={(b) => setBilanz(tallyLine(tally(b)))} />}
       </div>
     </aside>
   )

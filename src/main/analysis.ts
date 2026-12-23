@@ -31,11 +31,12 @@ import { checkRunRequest, checkSaved, FOLDER_ID_RE, METHODS, runAnalysis, settle
 import { atMostEvery } from './atMostEvery'
 import { writeFileAtomic } from './atomicFile'
 import { finnhubKey } from './keys'
-import { createBook, type Book } from './decisionsFile'
+import { createBook, type PcBook } from './decisionsFile'
 import { fileCache } from './secCache'
 import { archive } from './archive'
-import { hasRun, listRuns, phoneRuns, readRun, runDir, saveRunIfNew, watchDir } from './analysisFiles'
-import { importBatch, noSourceIds } from './phoneImport'
+import { hasRun, listRuns, phoneRuns, readRun, removeRun, runDir, runsOf, saveRunIfNew, watchDir } from './analysisFiles'
+import { dropPhone, importBatch, noSourceIds, takenFrom } from './phoneImport'
+import { createPurges } from './purges'
 import { forecast, modelReady } from './forecast'
 import { chat, chatTools, contextLength, waitForPause } from './llm'
 import { createToolModels, PROBE, PROBE_TOOL, probeMessages } from './toolModels'
@@ -81,10 +82,10 @@ const secOpts = (): SecOpts => ({ cache: fileCache(join(app.getPath('userData'),
 // The same folder as the SEC answers: rate keys start with treasury- or ecb- and never meet an SEC key.
 const rateOpts = (): RateOpts => ({ cache: fileCache(join(app.getPath('userData'), 'sec')), now: () => Date.now(), version: app.getVersion() })
 
-const books = new Map<BookKind, Book>()
+const books = new Map<BookKind, PcBook>()
 
 /** The decision book of one kind in the app data folder; created on first use. */
-export const book = (kind: BookKind): Book => {
+export const book = (kind: BookKind): PcBook => {
   let b = books.get(kind)
   if (!b) books.set(kind, (b = createBook(join(app.getPath('userData'), 'decisions', kind))))
   return b
@@ -242,6 +243,7 @@ export const importIo = () => {
     // A rating (the only method that writes an entry) is never a folder run, so it lies under its symbol.
     runOf: (symbol: string, id: string) => readRun(analysisRoot(), { symbols: [symbol] }, id),
     phoneRuns: () => phoneRuns(analysisRoot()),
+    forgetPurges: () => purges().clear(),
     hasSource: (e: BookEntry) => !noSourceIds([e], () => true, (s) => sourcesOf(s, hasFinnhub)).length,
     book
   }
@@ -252,9 +254,19 @@ const tellWindows = atMostEvery(2000, () => {
   for (const w of BrowserWindow.getAllWindows()) w.webContents.send('analysis:changed')
 })
 
-/** Takes a phone's runs and book lines while it is `paired`. */
-export const importFromPhone = (batch: unknown, paired: () => boolean) =>
-  importBatch(batch, { ...importIo(), ownStart: () => jobs.view().running?.started ?? null }, Date.now(), paired, tellWindows)
+/** Takes the runs and book lines of the phone `device` while it is `paired`. */
+export const importFromPhone = (batch: unknown, device: string, paired: () => boolean) =>
+  importBatch(batch, { ...importIo(), device, ownStart: () => jobs.view().running?.started ?? null }, Date.now(), paired, tellWindows)
+
+let purgeList: ReturnType<typeof createPurges> | null = null
+/** The removed phones whose analyses are still to be deleted (index.ts). */
+export const purges = () => (purgeList ??= createPurges(join(app.getPath('userData'), 'link-purge.json')))
+
+const dropIo = { runsOf: (device: string) => runsOf(analysisRoot(), device), removeRun, book }
+/** How much came from this phone. */
+export const takenFromPhone = (device: string) => takenFrom(device, dropIo)
+/** Deletes them for good. */
+export const dropFromPhone = (device: string): Promise<void> => dropPhone(device, dropIo).finally(tellWindows)
 
 /** Settles the due entries of one kind (a failure leaves them for the next time), then returns the book. */
 export async function settleView(kind: unknown): Promise<BookView> {
@@ -263,7 +275,7 @@ export async function settleView(kind: unknown): Promise<BookView> {
     const b = watch.book(book(kind))
     try {
       const nowSec = Math.floor(Date.now() / 1000)
-      await settleDue(b, await b.due(), (s) => dailyCandles(s, nowSec, watch.load), nowSec)
+      await settleDue(b, await b.due(), (s) => dailyCandles(s, nowSec, watch.load), nowSec, undefined, importIo().hasSource)
     } catch {
       // Shown as it is.
     }

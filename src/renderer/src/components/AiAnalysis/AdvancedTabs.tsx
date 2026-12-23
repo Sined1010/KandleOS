@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { NewAnalysis, RunRequest } from '../../../../main/analysisRun'
 import { modelName, providerName } from '../../../../shared/agents'
-import { BOOK_VERSION } from '../../../../shared/analysis/book'
+import { BOOK_VERSION, type BookView } from '../../../../shared/analysis/book'
 import type { MethodId } from '../../../../shared/analysis/coverage'
 import { HORIZON_LABEL, RATING_LABEL } from '../../../../shared/analysis/rating'
-import { plainSentence, runsInView } from '../../../../shared/analysis/simple'
+import { plainSentence, runsInView, takenOver } from '../../../../shared/analysis/simple'
 import { locale, msg, t } from '../../../../shared/i18n'
+import { useAiChanges } from '../../lib/aiChanges'
 import { fixed } from '../../lib/format'
 import { renderMarkdown } from '../../lib/markdown'
+import { IS_MOBILE } from '../../lib/platform'
 import Book from './Book'
 import { METHOD, OUTCOME } from './labels'
 import MoreAnalyses from './MoreAnalyses'
@@ -42,11 +44,18 @@ function Line({ label, text, missing }: { label: string; text: string | null | u
 }
 
 /** „Erweitert“: report, its fact sheet, the decision book and the other methods. */
-export default function AdvancedTabs({ symbol, shown, toReport, running, none, pick, notReady, test, onTest, onRun, line, replayTime, modelLoads }: { symbol: string; shown: NewAnalysis | null; toReport: number; running: boolean; /** The saved runs have come, and there is none to name. */ none: boolean; /** The phone: there are runs to pick above. */ pick: boolean; /** Why no run can start now; empty when one can. */ notReady: string; test: boolean; onTest(on: boolean): void; onRun(req: Omit<RunRequest, 'provider' | 'model'>, past?: NewAnalysis[]): Promise<NewAnalysis | null>; line(method: MethodId, past: NewAnalysis[]): string; replayTime?: number; modelLoads: number }) {
+export default function AdvancedTabs({ symbol, shown, toReport, running, none, pick, notReady, test, onTest, onRun, line, replayTime, modelLoads, onLive }: { symbol: string; shown: NewAnalysis | null; toReport: number; running: boolean; /** The saved runs have come, and there is none to name. */ none: boolean; /** The phone: there are runs to pick above. */ pick: boolean; /** Why no run can start now; empty when one can. */ notReady: string; test: boolean; onTest(on: boolean): void; onRun(req: Omit<RunRequest, 'provider' | 'model'>, past?: NewAnalysis[]): Promise<NewAnalysis | null>; line(method: MethodId, past: NewAnalysis[]): string; replayTime?: number; modelLoads: number; onLive(b: BookView): void }) {
   const [tab, setTab] = useState<Tab>('report')
   // A watchlist run is not listed under the chart's symbol: it overrides `shown` until that changes.
   const [folderShown, setFolderShown] = useState<NewAnalysis | null>(null)
   useEffect(() => setFolderShown(null), [symbol, shown?.id])
+  const changes = useAiChanges()
+  // Its phone may have been removed together with its runs; every other run shown here comes from a list loaded again.
+  useEffect(() => {
+    if (IS_MOBILE || folderShown?.from !== 'phone' || !folderShown.folderId) return
+    const { id, folderId } = folderShown
+    void window.api.analysis.listFolder(folderId).then((l) => l.some((x) => x.id === id) || setFolderShown((x) => (x?.id === id ? null : x)), () => {})
+  }, [changes]) // eslint-disable-line react-hooks/exhaustive-deps -- only a change at the PC takes a run away
   // A pick in the simple part asks for its report, also when the same run is picked again.
   useEffect(() => {
     if (!toReport) return
@@ -80,6 +89,7 @@ export default function AdvancedTabs({ symbol, shown, toReport, running, none, p
         <div className="space-y-1.5">
           <p className="text-[11px] text-muted">
             {t(METHOD[a.method])} · {new Date(a.createdAt).toLocaleString(locale(), { dateStyle: 'short', timeStyle: 'short' })} · {a.symbols.join(', ')}
+            {!IS_MOBILE && takenOver(a)}
           </p>
           {r && (
             <div>
@@ -169,7 +179,7 @@ export default function AdvancedTabs({ symbol, shown, toReport, running, none, p
         </div>
       )}
 
-      {tab === 'book' && (replayTime === undefined ? <Book running={running} /> : <p className="text-muted">{t('Im Replay ausgeblendet – das Buch enthält Ergebnisse nach dem Stichtag.')}</p>)}
+      {tab === 'book' && (replayTime === undefined ? <Book running={running} onLive={onLive} /> : <p className="text-muted">{t('Im Replay ausgeblendet – das Buch enthält Ergebnisse nach dem Stichtag.')}</p>)}
 
       {/* Stays mounted, so the choices made here survive a look at another tab. */}
       <div hidden={tab !== 'more'}>

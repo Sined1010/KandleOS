@@ -6,6 +6,7 @@ import type { EventsResult, Filing, InsiderDeal, NewsItem, SourceNote } from '..
 import { t } from '../shared/i18n.ts'
 import { cryptoQuoteAsset, isCrypto, stockRoute, type Candle, type CandleData } from '../shared/types.ts'
 import { FILING_DAYS, INSIDER_DAYS } from '../shared/analysis/methods.ts'
+import type { BookEntry } from '../shared/analysis/book.ts'
 import type { Book } from '../shared/analysis/bookStore.ts'
 import { finnhubHasNone, stockSourceNow } from './stocks.ts'
 
@@ -66,14 +67,24 @@ export function sourceWatch(via: Loader) {
   return {
     load,
     /** `stopped`: the sources may be other ones by now. */
-    book: (b: Book, stopped = () => false): Book => ({
-      ...b,
-      settle: async (id, h, r) => {
-        const e = r === 'unsettleable' && (await b.due()).find((x) => x.id === id)
-        if (e && (stopped() || !(clear(e.symbol, e.source) && (e.bench === null || clear(e.bench, e.benchSource))))) return
-        await b.settle(id, h, r)
+    book: (b: Book, stopped = () => false): Book => {
+      // Each call of `due` copies all open entries: asked again for every one given up, a full book took half a minute.
+      const open = new Map<string, BookEntry>()
+      const due: Book['due'] = async (symbol) => {
+        const es = await b.due(symbol)
+        for (const e of es) open.set(e.id, e)
+        return es
       }
-    })
+      return {
+        ...b,
+        due,
+        settle: async (id, h, r) => {
+          const e = r === 'unsettleable' && (open.get(id) ?? (await due()).find((x) => x.id === id))
+          if (e && (stopped() || !(clear(e.symbol, e.source) && (e.bench === null || clear(e.bench, e.benchSource))))) return
+          await b.settle(id, h, r)
+        }
+      }
+    }
   }
 }
 

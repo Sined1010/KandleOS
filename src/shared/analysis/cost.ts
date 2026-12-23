@@ -51,7 +51,8 @@ export function startLine(provider: ProviderId, model: string, past: NewAnalysis
 
 const recent = (provider: ProviderId, model: string, past: NewAnalysis[], method: MethodId): NewAnalysis[] =>
   past
-    .filter((a) => a.method === method && a.provider === provider && a.model === model)
+    // Runs of a phone (gotAt, set by the PC; a review made here of one has only `from`) were paid there and say nothing about this device.
+    .filter((a) => a.gotAt === undefined && a.method === method && a.provider === provider && a.model === model)
     .filter((a) => Number.isFinite(a.tokens?.in) && Number.isFinite(a.tokens?.out))
     // A paid rating without a final report is a run before stage 2-5 (two calls, not three) or one whose last step failed.
     // Local models keep them: at the standard 16k they always skip the final report, and their duration is still right.

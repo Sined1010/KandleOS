@@ -151,7 +151,10 @@ const api = {
     startPairing: (): Promise<string> => ipcRenderer.invoke('link:start-pairing'),
     cancelPairing: (code: string): Promise<void> => ipcRenderer.invoke('link:cancel-pairing', code),
     copyPairing: (code: string): Promise<void> => ipcRenderer.invoke('link:copy-pairing', code),
-    remove: (id: string): Promise<LinkStatus> => ipcRenderer.invoke('link:remove', id),
+    /** What the PC took over from this phone and still has. */
+    taken: (id: string): Promise<{ runs: number; entries: number; results: number; unsure: boolean }> => ipcRenderer.invoke('link:taken', id),
+    /** `withData`: deletes that too, for good. Fails when not all could be deleted; the phone is removed all the same. */
+    remove: (id: string, withData: boolean): Promise<LinkStatus> => ipcRenderer.invoke('link:remove', id, withData),
     setVpnHost: (host: string): Promise<LinkStatus> => ipcRenderer.invoke('link:set-vpn-host', host),
     setAutostart: (on: boolean): Promise<LinkStatus> => ipcRenderer.invoke('link:set-autostart', on),
     /** Windows: whether KandleOS's own firewall rule exists (null elsewhere); adding asks for admin rights once. */

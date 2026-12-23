@@ -4,7 +4,7 @@ import { getLang, setLang } from '../i18n.ts'
 import type { NewAnalysis } from '../../main/analysisRun.ts'
 import { BOOK_VERSION, type BookData, type BookEntry, type BookSettlement } from './book.ts'
 import type { RatingResult } from './rating.ts'
-import { counterLine, dataNote, directionOf, directionSummary, headlineOf, holdShown, placeOf, plainSentence, replayAsk, runsInView, shownFor, takenOver, tally, tallyLine } from './simple.ts'
+import { counterLine, dataNote, directionOf, directionSummary, headlineOf, holdShown, inDirections, inRatings, phoneShare, placeOf, plainSentence, replayAsk, runsInView, shownFor, takenOver, tally, tallyLine } from './simple.ts'
 
 const both = (fn: (lang: 'de' | 'en') => void): void => {
   const before = getLang()
@@ -271,4 +271,19 @@ test('dataNote says where the data goes: a provider, a cloud behind Ollama, or t
     assert.match(dataNote('lmstudio', 'x', 'http://192.0.2.7:1234'), /http:\/\/192\.0\.2\.7:1234/)
     assert.match(dataNote('ollama', 'qwen3:8b'), /http:\/\/localhost:11434/)
   })
+})
+
+test('phoneShare counts what each table counts: results for a phone\'s ratings, and those a phone worked out', () => {
+  const phone = (id: string, version?: 1): BookEntry => ({ ...entry(id, 'Buy'), from: 'phone', ...(version && { basis: { ...entry(id, 'Buy').basis, version } }) })
+  const b = book(
+    [entry('own', 'Buy'), phone('p'), phone('q'), phone('old', 1), phone('open')],
+    [settle('own', 20, 1, 1), settle('p', 5, 1, 1), settle('p', 20, 1, 1), { ...settle('q', 20, 1, null), by: 'phone' }, { ...settle('q', 5, 1, null), by: 'phone' }, settle('old', 20, 1, 1)]
+  )
+  both((l) => {
+    assert.equal(phoneShare(b, inDirections), l === 'de' ? 'davon 2 vom Handy, 1 vom Handy berechnet' : '2 of them from phone, 1 calculated on the phone')
+    // Without an index only the 20-day result is in the table.
+    assert.equal(phoneShare(b, inRatings), l === 'de' ? 'davon 4 vom Handy, 1 vom Handy berechnet' : '4 of them from phone, 1 calculated on the phone')
+    assert.equal(phoneShare(book([phone('p')], [settle('p', 20, 1, 1)]), inDirections), l === 'de' ? 'davon 1 vom Handy' : '1 of them from phone')
+  })
+  assert.equal(phoneShare(book([entry('own', 'Buy'), phone('open')], [settle('own', 20, 1, 1)]), inRatings), null)
 })

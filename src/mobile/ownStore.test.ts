@@ -228,11 +228,18 @@ test('sent notes are kept per PC; a new PC starts empty', async () => {
   await s.noteSent('A', { runs: { r1: { ok: true }, r2: no }, entries: {} })
   await s.noteSent('A', { runs: { r2: { ok: true } }, entries: { r1: no } })
   await s.noteSent('B', { runs: { r3: { ok: true } }, entries: {} })
-  await s.clearPc()
   const again = createOwnStore(f)
   assert.deepEqual(await again.sent('A'), { runs: { r1: { ok: true }, r2: { ok: true } }, entries: { r1: no } })
   assert.deepEqual(await again.sent('B'), { runs: { r3: { ok: true } }, entries: {} })
   assert.deepEqual(await again.sent('C'), { runs: {}, entries: {} })
+})
+
+test('unpairing forgets that the PC has a run without an entry, or the results of one; refusals and entries stay noted', async () => {
+  const s = createOwnStore(memFiles())
+  const no = { why: 'size', app: '1.2.0', at: 5 }
+  await s.noteSent('A', { runs: { r1: { ok: true }, r2: { ok: true }, r3: no }, entries: { r1: { ok: true, h: [5] }, r4: no } })
+  await s.clearPc()
+  assert.deepEqual(await s.sent('A'), { runs: { r1: { ok: true }, r3: no }, entries: { r1: { ok: true }, r4: no } })
 })
 
 test('clearPc removes copies of runs and books, own files stay', async () => {
@@ -270,7 +277,7 @@ test('a PC that sends only its newest runs takes no older copy away; what it no 
 })
 
 test('old debug files (outbox.json, runs/<key>.json, pc-book) are taken over once, unsent runs and lines included', async () => {
-  const ret = { h: 20, entryTime: 1, entry: 100, exitTime: 2, exit: 103, ret: 3, benchRet: null, excess: null }
+  const ret = { h: 20, entryTime: entry(1).asOf + 86400, entry: 100, exitTime: entry(1).asOf + 86400 * 21, exit: 103, ret: 3, benchRet: null, excess: null }
   const old = () => {
     const f = memFiles()
     // Run 1 went to the PC (its line is in the PC's book only), run 2 still waited; entry 3 is the PC's own.

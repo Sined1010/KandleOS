@@ -1,6 +1,6 @@
 // What the phone shows of its analyses and its decision book: its own and the paired PC's as one, the same whether the PC is
 // on or off, as every answer of the PC is kept as a copy. No Capacitor here (api.ts wires it).
-import { checkSaved, FOLDER_ID_RE, type NewAnalysis } from '../main/analysisRun.ts'
+import { checkImported, FOLDER_ID_RE, type NewAnalysis } from '../main/analysisRun.ts'
 import type { BookKind, BookView } from '../shared/analysis/book.ts'
 import { t } from '../shared/i18n.ts'
 import { SYMBOL_RE, symbolFolder } from '../shared/types.ts'
@@ -31,7 +31,7 @@ export function createAnalysisView(d: { store: OwnStore; opts(): Promise<OwnOpts
     const errors: unknown[] = []
     const failed = (e: unknown): NewAnalysis[] => (errors.push(e), [])
     let theirs = await fresh(op, arg, 15_000, async (v, pcId) => {
-      const runs = Array.isArray(v) ? v.map(checkSaved).filter((a): a is NewAnalysis => a !== null && keyOf(a) === key) : []
+      const runs = Array.isArray(v) ? v.map(checkImported).filter((a): a is NewAnalysis => a !== null && keyOf(a) === key) : []
       if (!Array.isArray(v) || (v.length && !runs.length)) throw new Error(t('Dein PC hat nicht richtig geantwortet.'))
       // A full disk must not hide what the PC just sent.
       return d.store.setPcRuns(pcId, key, runs).catch(() => runs)

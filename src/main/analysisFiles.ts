@@ -1,9 +1,10 @@
 // Saved own-analysis runs on disk, without electron so tests and the backup can use them: one folder per symbol,
 // one per watchlist folder, one file per run.
-import { mkdir, readdir, readFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { mkdir, readdir, readFile, rm, stat } from 'node:fs/promises'
+import { basename, join } from 'node:path'
+import type { StoredRun } from '../shared/backup.ts'
 import { isObj, symbolFolder } from '../shared/types.ts'
-import { checkImported, checkSaved, type NewAnalysis } from './analysisRun.ts'
+import { checkImported, checkSaved, SOURCE_ID_RE, type NewAnalysis } from './analysisRun.ts'
 import { writeFileAtomic } from './atomicFile.ts'
 
 // The "_" prefix cannot come from symbolFolder (SYMBOL_RE starts with a letter, digit or ^), so a folder never meets a symbol.
@@ -35,39 +36,52 @@ export async function listRuns(dir: string, max = 20, maxBytes = Infinity): Prom
   }
 }
 
-/** Every run in every subfolder of the analysis root (tool-models.json is a file there, not a folder). */
-export async function allRuns(root: string): Promise<NewAnalysis[]> {
-  try {
-    const dirs = (await readdir(root, { withFileTypes: true })).filter((d) => d.isDirectory())
-    return (await Promise.all(dirs.map((d) => listRuns(join(root, d.name), Infinity)))).flat()
-  } catch {
-    return []
+/** Every run for the backup, the first to go into it first: the PC's own before those of a phone, the newest first. */
+export async function storedRuns(root: string): Promise<StoredRun[]> {
+  const runs: (StoredRun & { id: string; phone: boolean })[] = []
+  for (const [name, bytes] of (await sizesIn(root)).sizes) {
+    const path = join(root, name)
+    const size = await stat(path).then((s) => s.size, () => 0)
+    const text = async (): Promise<string | null> => {
+      const a = checkSaved(runIn(await readFile(path, 'utf8').catch(() => '')))
+      return a && JSON.stringify(a)
+    }
+    if (size) runs.push({ size, text, id: basename(name), phone: bytes > 0 })
   }
+  // The id starts with the day and ends with the time.
+  return runs.sort((x, y) => Number(x.phone) - Number(y.phone) || (x.id < y.id ? 1 : -1))
 }
 
 /**
- * How many saved runs came from a phone, and their bytes. The index beside the folders holds the size of every file seen
+ * Every run's file with its size when a phone sent it. The index beside the folders holds the size of every file seen
  * (0: a run of the PC itself), so each is read once: a deleted one drops out, a new one is read, without a usable index
- * all are. A folder or file that cannot be read now, or holds no run, counts as none and is looked at again next time.
+ * all are. A folder or file that cannot be read now (`unread`), or holds no run, counts as none and is looked at again next time.
  */
-export async function phoneRuns(root: string): Promise<{ n: number; bytes: number }> {
+async function sizesIn(root: string): Promise<{ sizes: Map<string, number>; unread: number }> {
   const index = join(root, 'phone-runs.json')
   const old: unknown = await readFile(index, 'utf8').then(JSON.parse).catch(() => null)
   const known = new Map(isObj(old) ? Object.entries(old) : [])
   const sizes = new Map<string, number>()
   let fresh = false
-  for (const d of await readdir(root, { withFileTypes: true }).catch(() => [])) {
+  let unread = 0
+  const failed = <T>(none: T) => (e: NodeJS.ErrnoException): T => {
+    if (e.code !== 'ENOENT') unread++
+    return none
+  }
+  for (const d of await readdir(root, { withFileTypes: true }).catch(failed([]))) {
     if (!d.isDirectory()) continue
-    for (const f of await readdir(join(root, d.name)).catch(() => [])) {
+    for (const f of await readdir(join(root, d.name)).catch(failed([]))) {
       if (!f.endsWith('.json')) continue
       const name = `${d.name}/${f}`
       let size = known.get(name)
       if (typeof size !== 'number') {
         // One at a time: together they may be hundreds of MB.
-        const text = await readFile(join(root, d.name, f), 'utf8').catch(() => '')
+        // A run is named by its id: any other file is none a phone sent, so nothing has to wait for it.
+        const text = await readFile(join(root, d.name, f), 'utf8').catch(SOURCE_ID_RE.test(basename(f, '.json')) ? failed('') : () => '')
         const run = runIn(text)
         if (!run) continue
-        size = run.from === 'phone' ? Buffer.byteLength(text) : 0
+        // Not `from`: a thesis review of a phone's run has it too, but is the PC's own.
+        size = run.gotAt !== undefined ? Buffer.byteLength(text) : 0
         fresh = true
       }
       sizes.set(name, size as number)
@@ -75,9 +89,39 @@ export async function phoneRuns(root: string): Promise<{ n: number; bytes: numbe
   }
   // Only a memory: without it the next count reads the files again.
   if (fresh || sizes.size !== known.size) await writeFileAtomic(index, JSON.stringify(Object.fromEntries(sizes))).catch(() => {})
-  const phones = [...sizes.values()].filter((n) => n > 0)
+  return { sizes, unread }
+}
+
+/** How many saved runs came from a phone, and their bytes. */
+export async function phoneRuns(root: string): Promise<{ n: number; bytes: number }> {
+  const phones = [...(await sizesIn(root)).sizes.values()].filter((n) => n > 0)
   return { n: phones.length, bytes: phones.reduce((a, b) => a + b, 0) }
 }
+
+/**
+ * The files of the runs that came from this phone, as each file itself says; `unread`: how many could not be read now, so
+ * nobody knows.
+ */
+// shortcut: reads every run of every phone (at most 500 MB, phoneImport.ts LIMITS), keep the phone in the index if that gets slow.
+export async function runsOf(root: string, device: string): Promise<{ files: string[]; unread: number }> {
+  const all = await sizesIn(root)
+  let { unread } = all
+  const files: string[] = []
+  for (const [name, size] of all.sizes) {
+    if (!size) continue
+    const path = join(root, name)
+    const text = await readFile(path, 'utf8').catch((e: NodeJS.ErrnoException) => {
+      if (e.code !== 'ENOENT') unread++
+      return ''
+    })
+    const run = runIn(text)
+    if (run?.from === 'phone' && run.device === device) files.push(path)
+  }
+  return { files, unread }
+}
+
+/** For good; one that is gone already is fine. */
+export const removeRun = (path: string): Promise<void> => rm(path, { force: true })
 
 /** What claims to be a run in a file's text, unchecked; null for an empty, cut-off or foreign file. */
 function runIn(text: string): Record<string, unknown> | null {

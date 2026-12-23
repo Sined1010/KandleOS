@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
 import type { LinkStatus } from '../../../main/link'
 import { t } from '../../../shared/i18n'
-import { ask } from '../../../mobile/MessageBox'
+import { ask, askAlso } from '../../../mobile/MessageBox'
 import { ipcError } from '../lib/format'
+import { amountText } from '../lib/importNotes'
 import { forgetPartner } from '../services/sync'
 import PairWizard from './PairWizard'
 
@@ -46,6 +47,36 @@ export default function PhoneAccess() {
     if (!wizard) void window.api.link.firewall().then(setFirewall)
   }, [wizard])
 
+  const remove = async (d: LinkStatus['devices'][number]) => {
+    // Taking a phone's access away must not wait for a book that cannot be read: then nothing is deleted.
+    const taken = await window.api.link.taken(d.id).catch(() => null)
+    const question = t('„{name}“ entkoppeln? Das Handy verliert sofort den Zugang.', { name: d.name })
+    const danger = { danger: true }
+    const amount = taken ? amountText(taken.runs, taken.entries, taken.results) : ''
+    const { yes, also } =
+      taken && (taken.runs || taken.entries || taken.results)
+        ? await askAlso(
+            question,
+            t('Entfernen'),
+            t('Auch löschen, was von diesem Handy kam: {what}. Das lässt sich nicht rückgängig machen. Gelöscht wird nur auf diesem PC; ob das Handy es noch hat, weiß der PC nicht. Was hier bleibt, lässt sich später nicht mehr auf diesem Weg löschen.', {
+              what: taken.unsure ? t('mindestens {what}', { what: amount }) : amount
+            }),
+            danger
+          )
+        : { yes: await ask(taken && !taken.unsure ? question : `${question}\n\n${t('Ob dieser PC Analysen von ihm hat, ließ sich nicht prüfen; sie bleiben hier.')}`, t('Entfernen'), danger), also: false }
+    if (!yes) return
+    await run(async () => {
+      forgetPartner(d.id)
+      try {
+        return await window.api.link.remove(d.id, also)
+      } catch (e) {
+        // Removed all the same.
+        setStatus(await window.api.link.status())
+        throw e
+      }
+    })
+  }
+
   if (!status) return null
   const paired = status.devices.length > 0
 
@@ -66,13 +97,7 @@ export default function PhoneAccess() {
               <button
                 type="button"
                 className="ml-auto text-muted hover:text-down"
-                onClick={async () =>
-                  (await ask(t('„{name}“ entkoppeln? Das Handy verliert sofort den Zugang.', { name: d.name }), t('Entfernen'), { danger: true })) &&
-                  run(async () => {
-                    forgetPartner(d.id)
-                    return window.api.link.remove(d.id)
-                  })
-                }
+                onClick={() => void remove(d)}
               >
                 {t('Entfernen')}
               </button>

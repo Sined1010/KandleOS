@@ -63,7 +63,8 @@ interface Hello {
 
 /** Copies the phone's own analyses to the PC, beside everything else. A PC app before 1.2 names no version: it takes none. */
 async function sendOwn(pcId: string, { app, pcNow }: Hello): Promise<void> {
-  if (!app) return
+  // It is noted beside every id sent.
+  if (typeof app !== 'string' || !app || app.length > 40) return
   // Loaded only here: it pulls in the analysis code, which the start does without.
   const { transfer } = await import('./transfer')
   await transfer((op, args, ms) => call(op, args, ms, pcId), await appOwnStore(), { pcId, app }, pcNow)

@@ -261,6 +261,21 @@ test('a file error of analysis.* names no path', async () => {
   await assert.rejects(createRemoteOps(deps({ analysis: { ...analysisDeps().analysis, list: async () => { throw new Error(plain) } } }))('analysis.list', 'AAPL', 'p'), { message: plain })
 })
 
+test('no phone hears from which phone a run or an entry came, nor who started a run', async () => {
+  const [mine, other] = ['a', 'b'].map((c) => c.repeat(36))
+  const run = { id: 'r', from: 'phone', gotAt: 5, device: other }
+  const view = { rows: [], entries: [run, { id: 'own' }], settled: [{ id: 'own', h: 5, by: 'phone', device: other }], dropped: [{ id: 'own', h: 20, manual: true, device: other }], lessons: {} }
+  const job = { running: { started: 1, by: other }, last: { started: 0, by: mine }, now: 5 }
+  const analysis = { ...analysisDeps().analysis, list: async () => [run], listFolder: async () => [run], book: async () => view, settle: async () => view, job: () => job }
+  const op = createRemoteOps(deps({ analysis, agents: { ...deps().agents, job: () => job } }))
+  const said = []
+  for (const name of ['analysis.list', 'analysis.listFolder', 'analysis.book', 'analysis.settle', 'analysis.job', 'agents.job']) said.push(await op(name, 'x', mine))
+  assert.equal(JSON.stringify(said).includes(other), false)
+  const { device: _, ...rest } = run
+  assert.deepEqual(said.slice(1, 3), [[rest], { ...view, entries: [rest, { id: 'own' }], settled: [{ id: 'own', h: 5, by: 'phone' }], dropped: [{ id: 'own', h: 20, manual: true }] }])
+  assert.deepEqual(said[4], { running: { started: 1, by: 'phone' }, last: { started: 0, by: mine }, now: 5 })
+})
+
 test('analysis.available tells the phone that this PC has the analysis', async () => {
   assert.equal(await createRemoteOps(deps())('analysis.available', null, 'dev'), true)
 })

@@ -3,7 +3,7 @@ import type { NewAnalysis } from '../../main/analysisRun.ts'
 import { fixed } from '../../renderer/src/lib/format.ts'
 import { LMSTUDIO_URL, OLLAMA_URL, providerName, runsLocally, type ProviderId, type Rating } from '../agents.ts'
 import { t } from '../i18n.ts'
-import { BOOK_VERSION, type BookData } from './book.ts'
+import { BOOK_VERSION, type BookData, type BookEntry, type BookSettlement } from './book.ts'
 import type { RatingResult } from './rating.ts'
 
 export type Direction = 'up' | 'flat' | 'down'
@@ -51,6 +51,11 @@ export function counterLine(r: RatingResult, failed?: string): string {
     : t('Eine zweite Runde hat die Einschätzung hinterfragt und sie geändert (vorher: {kurz}).', { kurz: shortWord(before) })
 }
 
+/** What the direction table and the tally count. */
+export const inDirections = (e: BookEntry, s: BookSettlement): boolean => s.h === 20 && e.basis.version === BOOK_VERSION && directionOf(e.rating) !== null
+/** What the table by rating counts (book.ts bookSummary). */
+export const inRatings = (_: BookEntry, s: BookSettlement): boolean => s.excess !== null || s.h === 20
+
 /** Settled 20-day results of current-version entries, with the direction of each. */
 function settled20(book: BookData): { dir: Direction; ret: number; excess: number | null }[] {
   const byId = new Map(book.entries.map((e) => [e.id, e]))
@@ -58,7 +63,7 @@ function settled20(book: BookData): { dir: Direction; ret: number; excess: numbe
   for (const s of book.settled) {
     const e = byId.get(s.id)
     const dir = e && directionOf(e.rating)
-    if (s.h === 20 && dir && e.basis.version === BOOK_VERSION) out.push({ dir, ret: s.ret, excess: s.excess })
+    if (dir && inDirections(e, s)) out.push({ dir, ret: s.ret, excess: s.excess })
   }
   return out
 }
@@ -134,6 +139,18 @@ export function placeOf(list: NewAnalysis[]): (a: NewAnalysis) => string {
 
 /** „ · vom Handy“ behind a run the PC took over from a phone (the PC's lists). */
 export const takenOver = (a: NewAnalysis): string => (a.from === 'phone' ? ` · ${t('vom Handy')}` : '')
+
+/** Above a table of the PC's book: how many of the results it `counts` are for a phone's rating, and worked out by a phone. */
+export function phoneShare(book: BookData, counts: (e: BookEntry, s: BookSettlement) => boolean): string | null {
+  const byId = new Map(book.entries.map((e) => [e.id, e]))
+  const theirs = book.settled.filter((s) => {
+    const e = byId.get(s.id)
+    return e?.from === 'phone' && counts(e, s)
+  })
+  const m = theirs.filter((s) => s.by === 'phone').length
+  const n = fixed(theirs.length, 0)
+  return !theirs.length ? null : m ? t('davon {n} vom Handy, {m} vom Handy berechnet', { n, m: fixed(m, 0) }) : t('davon {n} vom Handy', { n })
+}
 
 /** Where a run sends its data. A local server may stand on another machine, so its address is named. */
 export function dataNote(provider: ProviderId, model: string, serverUrl?: string): string {

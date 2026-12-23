@@ -533,6 +533,89 @@ test('settleDue asks each symbol once and swallows errors', async () => {
   await settleDue(b, [{ ...due, id: '2026-11-10_3' }], async () => { throw new Error('down') }, NOW / 1000)
 })
 
+test('settleDue asks at most 50 values at once, the longest due first; every value gets its turn, however many never settle', async () => {
+  const b = books()('test')
+  // 60 without a source any more, 30 that settle, 40 decided only now.
+  const add = (k: number, name: string, baseTime: number) => b.add({ ...due, id: `2026-11-10_${k}`, symbol: `${name}${k}USDT`, baseTime, book: 'test' })
+  for (let k = 0; k < 60; k++) await add(k, 'GONE', DUE_AT - 3600 * (60 - k))
+  for (let k = 60; k < 90; k++) await add(k, 'OK', DUE_AT + k)
+  for (let k = 90; k < 130; k++) await add(k, 'NEW', NOW / 1000 - 86400)
+  const first: string[] = []
+  const load = (asked: string[]) => async (s: string) => (asked.push(s), s.startsWith('GONE') ? { what: 'Prices', reason: 'HTTP 503' } : daily(s))
+  await settleDue(b, await b.due(), load(first), NOW / 1000)
+  const values = first.filter((s) => s !== 'BTCUSDT')
+  assert.equal(values.length, 50)
+  assert.deepEqual([values.filter((s) => s.startsWith('NEW')).length, Array.from({ length: 40 }, (_, k) => `GONE${k}USDT`).every((s) => values.includes(s))], [0, true])
+  for (let i = 0; i < 200; i++) await settleDue(b, await b.due(), load([]), NOW / 1000)
+  const settled = new Set((await b.read()).settled.map((s) => s.id))
+  assert.deepEqual([settled.size, (await b.read()).dropped], [30, []])
+})
+
+/** The book with `n` long due entries of a phone, all of other values, and one of the PC that has only just become due. */
+async function crowded(n: number, over: Partial<BookEntry> = {}) {
+  const b = books()('test')
+  const lines = Array.from({ length: n }, (_, k) => JSON.stringify({ entry: { ...due, id: `2026-11-10_${k + 10}`, symbol: `THEIRS${k}USDT`, baseTime: DUE_AT - 86400 * (k % 90), book: 'test', from: 'phone', gotAt: 1, ...over } }))
+  await b.merge(lines.join('\n'), 'test')
+  await b.add({ ...due, id: '2026-11-10_1', symbol: 'MINEUSDT', book: 'test' })
+  return b
+}
+
+for (const [what, over] of [['whose source this device does not use', { source: 'Alpaca' }], ['nobody knows', {}]] as const)
+  test(`1990 values of a phone ${what} do not keep the PC's own from its result, not even once`, async () => {
+    const b = await crowded(1990, over)
+    const asked: string[] = []
+    await settleDue(b, await b.due(), async (s) => (asked.push(s), s.startsWith('THEIRS') ? { what: 'Prices', reason: 'HTTP 404' } : daily(s)), NOW / 1000, undefined, (e) => e.source === 'Binance')
+    assert.deepEqual([asked.includes('MINEUSDT'), new Set(asked).size <= 51], [true, true])
+    assert.deepEqual((await b.read()).settled.map((s) => [s.id, s.h]), [['2026-11-10_1', 5], ['2026-11-10_1', 20]])
+  })
+
+test('after a change of the price source the values without one wait for those with one, and come when there is room', async (t) => {
+  // Chance always takes the last.
+  t.mock.method(Math, 'random', () => 0.999)
+  const b = await crowded(44)
+  for (let k = 0; k < 60; k++) await b.add({ ...due, id: `2026-11-10_${k + 10}`, symbol: `WAS${k}USDT`, baseTime: DUE_AT - 86400, source: 'Alpaca', book: 'test' })
+  const asked: string[] = []
+  await settleDue(b, await b.due(), async (s) => (asked.push(s), daily(s)), NOW / 1000, undefined, (e) => e.source === 'Binance')
+  const n = (name: string) => asked.filter((s) => s.startsWith(name)).length
+  assert.deepEqual([n('MINE'), n('THEIRS'), n('WAS')], [1, 44, 5])
+})
+
+test('of many values those asked in vain go behind the others: each is asked before one is asked again by turn', async (t) => {
+  const b = books()('live')
+  // The device's own, all delisted but the last, which is due the shortest.
+  for (let k = 0; k < 100; k++) await b.add({ ...due, id: `2026-11-10_${k}`, symbol: `OLD${k}USDT`, baseTime: DUE_AT + k })
+  // Chance always takes the first of the rest.
+  t.mock.method(Math, 'random', () => 0)
+  const load = async (s: string) => (s === 'OLD99USDT' || s === 'BTCUSDT' ? daily(s) : { what: 'Prices', reason: 'HTTP 404' })
+  for (let i = 0; i < 2; i++) await settleDue(b, await b.due(), load, NOW / 1000)
+  assert.deepEqual((await b.read()).settled.map((s) => s.id), ['2026-11-10_99', '2026-11-10_99'])
+})
+
+test('settleDue ends when it is stopped: no further value is asked, and nothing is given up over the ones not asked', async () => {
+  const b = books()('test')
+  for (let k = 0; k < 12; k++) await b.add({ ...due, id: `2026-11-10_${k}`, symbol: `C${k}USDT`, book: 'test' })
+  const asked: string[] = []
+  await settleDue(b, await b.due(), async (s) => (asked.push(s), daily(s)), DUE_AT + 200 * 86400, () => asked.length >= 4)
+  assert.equal(asked.length, 4)
+  const { settled, dropped } = await b.read()
+  assert.deepEqual([settled, dropped], [[], []])
+})
+
+test('giving up many entries looks them up once', async () => {
+  const b = books()('test')
+  for (let k = 0; k < 20; k++) await b.add({ ...due, id: `2026-11-10_${k}`, book: 'test', bench: null, benchSource: null })
+  let asked = 0
+  const watch = sourceWatch({ stock: async () => { throw new Error('no stock here') }, binance: async () => { throw new Error('HTTP 404') } })
+  const guarded = watch.book({ ...b, due: (s) => (asked++, b.due(s)) })
+  await watch.load.binance('ETHUSDT', 1).catch(() => {})
+  for (const e of await guarded.due()) await guarded.settle(e.id, 5, 'unsettleable')
+  assert.deepEqual([asked, (await b.read()).dropped.length], [1, 20])
+  // One it was not asked for is looked up all the same: over a source that did not answer nothing is given up.
+  await b.add({ ...due, id: '2026-11-10_99', symbol: 'SOLUSDT', book: 'test', bench: null, benchSource: null })
+  await guarded.settle('2026-11-10_99', 5, 'unsettleable')
+  assert.equal((await b.read()).dropped.length, 20)
+})
+
 test('offline past the deadline drops nothing', async () => {
   const b = books()('test')
   await b.add({ ...due, book: 'test' })
@@ -1167,6 +1250,14 @@ test('a thesis review of a replay run is a replay run too', async () => {
   const plain = await runAnalysis({ ...req, method: 'thesis', sourceId: '2026-12-05_1' }, deps({ saved: async () => ({ ...saved, replay: undefined }) }))
   assert.equal(plain.replay, undefined)
   assert.doesNotMatch(plain.report, PAST_NOTE)
+})
+
+test('a thesis review of a run a phone sent is marked as such, but is one of this device, not the phone\'s', async () => {
+  const own: NewAnalysis = { ...(await runAnalysis(req, deps())), method: 'technical' }
+  const origin = { from: 'phone' as const, gotAt: 5, device: 'a'.repeat(36) }
+  const review = (saved: NewAnalysis) => runAnalysis({ ...req, method: 'thesis', sourceId: '2026-12-05_1' }, deps({ saved: async () => saved }))
+  const marks = (a: NewAnalysis) => Object.keys(a).filter((k) => ['from', 'gotAt', 'device'].includes(k))
+  assert.deepEqual([marks(await review({ ...own, ...origin })), marks(await review(own))], [['from'], []])
 })
 
 test('checkSaved takes replay only as true or absent', () => {

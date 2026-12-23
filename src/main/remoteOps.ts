@@ -5,8 +5,9 @@ import { homedir } from 'node:os'
 import type { importBatch } from './phoneImport.ts'
 import { isinValid } from '../data/isin.ts'
 import { localContextOf, modelsFor, serverUrlFor, serverUrlOf, type ProviderId } from '../shared/agents.ts'
+import { withoutDevice } from '../shared/analysis/book.ts'
 import { t } from '../shared/i18n.ts'
-import { TF_SECONDS, type Timeframe } from '../shared/types.ts'
+import { isObj, TF_SECONDS, type Timeframe } from '../shared/types.ts'
 
 // The longest forecast KandleOS makes: 60 months (forecastSteps), with room for long months.
 const MAX_HORIZON = 61 * 31 * 86400
@@ -82,11 +83,17 @@ function withoutPaths(text: string): string {
   return at.length ? `${text.slice(0, Math.min(...at)).replace(/[\s'"`(]+$/, '')} …`.trim() : text
 }
 
-/** The same for how a run ended: that error is part of an answer. */
-function jobWithoutPaths(job: unknown): unknown {
-  const j = job as { last?: { error?: string } | null } | null
-  return j?.last?.error ? { ...j, last: { ...j.last, error: withoutPaths(j.last.error) } } : job
+type Job = { running?: { by?: string } | null; last?: { by?: string; error?: string } | null } | null
+/** The same for how a run ended: that error is part of an answer. Another phone that started a run stays without its id. */
+function jobFor(job: unknown, device: string): unknown {
+  const j = job as Job
+  const by = <T extends { by?: string }>(x: T): T => (x.by === undefined || x.by === 'pc' || x.by === device ? x : { ...x, by: 'phone' })
+  return j && { ...j, ...(j.running && { running: by(j.running) }), ...(j.last && { last: { ...by(j.last), ...(j.last.error && { error: withoutPaths(j.last.error) }) } }) }
 }
+
+/** Which phone a run, entry or result came from is the PC's own note. */
+const noDevices = (v: unknown): unknown => (Array.isArray(v) ? v.map((x) => (isObj(x) ? withoutDevice(x) : x)) : v)
+const bookWithout = (v: unknown): unknown => (isObj(v) ? { ...v, entries: noDevices(v.entries), settled: noDevices(v.settled), dropped: noDevices(v.dropped) } : v)
 
 export function createRemoteOps(deps: RemoteDeps): (op: string, args: unknown, device: string) => Promise<unknown> {
   // The download takes minutes: the phone starts it and then asks for the progress.
@@ -187,7 +194,7 @@ export function createRemoteOps(deps: RemoteDeps): (op: string, args: unknown, d
         device
       )
     },
-    'agents.job': (started) => jobWithoutPaths(deps.agents.job(Number.isFinite(started) ? (started as number) : undefined)),
+    'agents.job': (started, device) => jobFor(deps.agents.job(Number.isFinite(started) ? (started as number) : undefined), device),
     'agents.cancel': () => deps.agents.cancel(),
     'agents.results': (symbol) => deps.agents.results(symbol),
     'events.bafin': (isin) => {
@@ -228,12 +235,12 @@ export function createRemoteOps(deps: RemoteDeps): (op: string, args: unknown, d
         device
       )
     },
-    'analysis.job': (started: unknown) => jobWithoutPaths(an.job(Number.isFinite(started) ? (started as number) : undefined)),
+    'analysis.job': (started: unknown, device: string) => jobFor(an.job(Number.isFinite(started) ? (started as number) : undefined), device),
     'analysis.cancel': () => an.cancel(),
-    'analysis.list': inTurn((symbol) => an.list(symbol)),
-    'analysis.listFolder': inTurn((id) => an.listFolder(id)),
-    'analysis.book': (kind: unknown) => an.book(kind),
-    'analysis.settle': (kind: unknown) => an.settle(kind),
+    'analysis.list': inTurn(async (symbol) => noDevices(await an.list(symbol))),
+    'analysis.listFolder': inTurn(async (id) => noDevices(await an.listFolder(id))),
+    'analysis.book': async (kind: unknown) => bookWithout(await an.book(kind)),
+    'analysis.settle': async (kind: unknown) => bookWithout(await an.settle(kind)),
     'analysis.giveUp': (a: unknown) => an.giveUp(o(a).kind, o(a).id),
     'analysis.import': oneEach('import', (batch, device) => an.importFromPhone(batch, device))
   })

@@ -38,10 +38,10 @@ const bytesOf = (v: unknown) => new TextEncoder().encode(JSON.stringify(v)).leng
 const tries = (m: Mark | undefined): number => (m && 'silent' in m && m.silent) || 0
 const rested = (at: number, now: number): boolean => Math.abs(now - at) >= REST_MS
 
-/** The results and give-ups by hand of each entry, the only ones the PC takes; it takes a give-up once the time is over on its clock. */
+/** The results and give-ups by hand of each entry, the only ones the PC takes; both only once their time is over on its clock. */
 function closedOf(b: BookData, now: number): Map<string, Pick<BookData, 'settled' | 'dropped'>> {
   const byId = new Map(b.entries.map((e) => [e.id, { e, settled: [] as BookData['settled'], dropped: [] as BookData['dropped'] }]))
-  for (const s of b.settled) byId.get(s.id)?.settled.push(s)
+  for (const s of b.settled) if (s.exitTime * 1000 <= now) byId.get(s.id)?.settled.push(s)
   for (const d of b.dropped) {
     const x = byId.get(d.id)
     if (x && d.manual && now / 1000 > expectedEnd(x.e, d.h)) x.dropped.push(d)
@@ -93,15 +93,20 @@ async function sendDue(call: Call, store: OwnStore, { pcId, app }: Pc, now: numb
   }
 
   const todo: { id: string; key: string | null; line: Item['line']; again: boolean }[] = []
+  const here = new Set<string>()
   // shortcut: lists every folder of runs at each connection; keep the ids in the store once hundreds of values make that slow.
   for (const { origin, key, id } of await store.ownIds()) {
     // The id holds the time of the run; the PC gives no answer to one after its clock.
-    if (origin !== 'own' || Number(id.split('_')[1]) > now) continue
+    if (origin !== 'own') continue
+    here.add(id)
+    if (Number(id.split('_')[1]) > now) continue
     const run = isDue(runs[id], app, now)
     const line = lines.get(id) ?? null
     // The PC takes an entry only with its run, or once it has that.
     if (run || (line && 'ok' in runs[id])) todo.push({ id, key: run ? key : null, line, again: tries((run ? runs : entries)[id]) > 0 })
   }
+  // Its run did not fit into the backup file this phone was set up from: the PC has it from before, or says what is missing.
+  for (const [id, line] of lines) if (!here.has(id) && Number(id.split('_')[1]) <= now) todo.push({ id, key: null, line, again: tries(entries[id]) > 0 })
   // What got no answer goes last and alone: whatever is wrong with it holds up nothing else.
   todo.sort((a, b) => Number(a.again) - Number(b.again) || (a.id < b.id ? -1 : 1))
 
@@ -170,11 +175,11 @@ async function sendDue(call: Call, store: OwnStore, { pcId, app }: Pc, now: numb
   if (items.length) await send(items)
 }
 
-/** The PC's state of what it took counts from now on. */
+/** The PC's state of what it took counts from now on, so it settles first: else results the phone had would be gone for a while. */
 async function fetchBooks(call: Call, store: OwnStore, { pcId }: Pc): Promise<void> {
   for (const kind of state.stale) {
     const asked = await store.side(pcId)
-    const answer = await call('analysis.book', kind, 15_000)
+    const answer = await call('analysis.settle', kind, 60_000)
     // As analysisView.ts `fresh`: nothing is awaited between this and the store.
     if (usePcStatus.getState().pcId !== pcId) throw new Error('not-paired')
     await store.takeBook(kind, pcId, answer, asked)
@@ -182,20 +187,30 @@ async function fetchBooks(call: Call, store: OwnStore, { pcId }: Pc): Promise<vo
   }
 }
 
-/** The app may have ended between a sending and its fetch: books whose copy lacks an open entry the PC took. */
-async function staleBooks(store: OwnStore, pcId: string): Promise<Set<Kind>> {
+/**
+ * Books to fetch although nothing goes over. Without a copy, as after pairing with the same PC again: the user may have
+ * deleted there what it took. At the `start` of the app, which may have ended between a sending and its fetch: the copy lacks
+ * an open entry the PC took.
+ */
+async function staleBooks(store: OwnStore, pcId: string, start: boolean): Promise<Kind[]> {
   const { taken } = await store.side(pcId)
-  const stale = new Set<Kind>()
+  const stale: Kind[] = []
   for (const kind of KINDS) {
-    const lacking = await store.book(kind).forRun({ pcId, refused: new Set(), taken: new Set() }).book.due().catch(() => [])
-    if (lacking.some((e) => taken.has(e.id))) stale.add(kind)
+    const book = store.book(kind)
+    const lacking = async () => {
+      if (!(await book.hasPc(pcId))) return (await book.own()).entries
+      return start ? book.forRun({ pcId, refused: new Set(), taken: new Set() }).book.due() : []
+    }
+    if ((await lacking().catch(() => [])).some((e) => taken.has(e.id))) stale.push(kind)
   }
   return stale
 }
 
 async function round(call: Call, store: OwnStore, pc: Pc, now: number): Promise<Result> {
   const res: Result = { sent: 0, refused: 0 }
-  if (state.pcId !== pc.pcId) state = { pcId: pc.pcId, fails: 0, until: 0, stale: await staleBooks(store, pc.pcId) }
+  const start = state.pcId !== pc.pcId
+  if (start) state = { pcId: pc.pcId, fails: 0, until: 0, stale: new Set() }
+  for (const kind of await staleBooks(store, pc.pcId, start)) state.stale.add(kind)
   // Only a pause that can be one: the clock of the PC may have been ahead and set back.
   if (state.until > now && state.until - now <= PAUSE_MS) return res
   // The books also after a failed sending: part of it may have gone over.

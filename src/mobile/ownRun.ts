@@ -217,7 +217,8 @@ export async function ownSettle(o: OwnOpts, kind: unknown, over: Partial<RunDeps
       const deps = { ...ownDeps(o, await o.side()), ...over }
       const book = deps.book(kind)
       const now = Math.floor(deps.now() / 1000)
-      await settleDue(book, await book.due(), (s) => deps.daily(s, now), now)
+      const hasFinnhub = !!o.finnhub()
+      await settleDue(book, await book.due(), (s) => deps.daily(s, now), now, deps.cancelled, (e) => !noSourceIds([e], () => true, (s) => sourcesOf(s, hasFinnhub)).length)
     } catch {
       // Shown as it is.
     }

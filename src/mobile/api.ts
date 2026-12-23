@@ -477,6 +477,7 @@ export async function createMobileApi(): Promise<Api> {
       startPairing: notHere,
       cancelPairing: notHere,
       copyPairing: notHere,
+      taken: notHere,
       remove: notHere,
       setVpnHost: notHere,
       setAutostart: notHere,

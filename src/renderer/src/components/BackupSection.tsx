@@ -191,14 +191,12 @@ export default function BackupSection({ paired = false }: { paired?: boolean }) 
         // Below the buttons and, on the phone, often below the screen: brought into view as it appears.
         <div ref={intoView} className="mt-3 rounded-lg p-3 text-xs leading-relaxed text-slate-300 ring-1 ring-line">
           <p>
-            {!IS_MOBILE && picked.from === 'phone'
-              ? t('Sicherung vom {date} (KandleOS {version}): {symbols} Werte in der Watchlist.', { date, version: picked.appVersion || '?', symbols: String(picked.symbols) })
-              : t('Sicherung vom {date} (KandleOS {version}): {symbols} Werte in der Watchlist, {analyses} gespeicherte Analysen.', {
-                  date,
-                  version: picked.appVersion || '?',
-                  symbols: String(picked.symbols),
-                  analyses: String(picked.analyses)
-                })}
+            {t('Sicherung vom {date} (KandleOS {version}): {symbols} Werte in der Watchlist, {analyses} gespeicherte Analysen.', {
+              date,
+              version: picked.appVersion || '?',
+              symbols: String(picked.symbols),
+              analyses: String(picked.analyses)
+            })}
           </p>
           {!IS_MOBILE && picked.hasKeys && (
             <>

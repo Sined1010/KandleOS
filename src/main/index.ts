@@ -20,7 +20,7 @@ import { setLang, t } from '../shared/i18n'
 import { FINNHUB_KEY_RE } from '../shared/types'
 import { VERSION_RE } from '../shared/version'
 import { archive } from './archive'
-import { bookView, cancelRun, coverage, giveUp, importFromPhone, jobView, list, listFolder, peers, registerAnalysisIpc, settleView, startRun } from './analysis'
+import { bookView, cancelRun, coverage, dropFromPhone, giveUp, importFromPhone, jobView, list, listFolder, peers, purges, registerAnalysisIpc, settleView, startRun, takenFromPhone } from './analysis'
 import { practice } from './practice'
 import { isBusy, readForImport, readOrSetAside, writeFileAtomic } from './atomicFile'
 import { checkName, checkRect, holdPicture, takePicture } from './chartImage'
@@ -31,7 +31,7 @@ import { quietConsole } from './quietConsole'
 import { alpacaHasKeys, setAlpacaKeys, useAlpacaKeyStore } from '../data/alpaca'
 import { alpacaKeysFromDisk, finnhubKey, saveAlpacaKeysToDisk, saveFinnhubKey } from './keys'
 import { linuxFirewall, addFirewallRule, hasFirewallRule, otherFirewalls } from './firewall'
-import { cancelPairing, configureLink, isCurrentPairing, isPaired, linkStatus, removeDevice, resumeLink, setLinkEnabled, setVpnHost, startPairing } from './link'
+import { cancelPairing, configureLink, isCurrentPairing, isGone, isPaired, linkStatus, removeDevice, resumeLink, setLinkEnabled, setVpnHost, startPairing } from './link'
 import { decodePairing } from '../shared/link'
 import { hiddenStart, keepRunning, notify, setAutostart, showWindow, syncTray } from './tray'
 import { createWindowCalls } from './windowCalls'
@@ -136,7 +136,7 @@ const remote = createRemoteOps({
     book: bookView,
     settle: settleView,
     giveUp,
-    importFromPhone: (batch, device) => importFromPhone(batch, () => isPaired(device))
+    importFromPhone: (batch, device) => importFromPhone(batch, device, () => isPaired(device))
   }
 })
 configureLink({
@@ -167,7 +167,29 @@ ipcMain.handle('link:cancel-pairing', async (_e, code) => {
     // No readable clipboard (e.g. some Linux setups): the code is dead already, it was only tidying up.
   }
 })
-ipcMain.handle('link:remove', (_e, id) => removeDevice(id))
+ipcMain.handle('link:taken', (_e, id) => (isListed(id) ? takenFromPhone(id) : { runs: 0, entries: 0, results: 0, unsure: false }))
+const isListed = (id: unknown): id is string => linkStatus().devices.some((d) => d.id === id)
+const purge = async (id: string): Promise<void> => {
+  await dropFromPhone(id)
+  await purges().done(id)
+}
+ipcMain.handle('link:remove', async (_e, id, withData) => {
+  const known = isListed(id)
+  // Locked out first, or a transfer still running would write it all again.
+  const status = await removeDevice(id)
+  if (known && withData === true) {
+    const noted = await purges().add(id).then(() => true, () => false)
+    await purge(id).catch((e) => {
+      console.error('Löschen der Handy-Analysen:', e)
+      throw new Error(
+        noted
+          ? t('Das Handy ist entfernt, aber seine Analysen ließen sich nicht alle löschen. KandleOS versucht es beim nächsten Start noch einmal.')
+          : t('Das Handy ist entfernt, aber seine Analysen ließen sich nicht alle löschen.')
+      )
+    })
+  }
+  return status
+})
 ipcMain.handle('link:set-vpn-host', (_e, host) => setVpnHost(host))
 ipcMain.handle('link:firewall', () => hasFirewallRule())
 ipcMain.handle('link:add-firewall', () => addFirewallRule())
@@ -247,14 +269,18 @@ ipcMain.handle('backup:pick', (e) => pickBackup(e.sender))
 ipcMain.handle('backup:apply', async (e, password) => {
   let wrote = false
   try {
-    const refused = await applyBackup(password, async (build) => {
+    const done = await applyBackup(password, async (build) => {
       importing = true
       // The current store is read only after its last save: the import keeps its sync memory.
       await writeQueue
       await writeFileAtomic(storeFile(), build(readForImport(storeFile(), storeLocked)))
       wrote = true
     })
-    if (refused) notify(t('Daten importieren'), refusedNote(refused))
+    const notes = [
+      ...(done.runs || done.entries ? [refusedNote(done.runs, done.entries)] : []),
+      ...(done.unpurged ? [t('Das Löschen der Daten eines entfernten Handys wurde abgebrochen. Reste davon können noch da sein.')] : [])
+    ]
+    if (notes.length) notify(t('Daten importieren'), notes.join(' '))
   } catch (err) {
     // Before the store: nothing changed, the page may save again. After it: the old page must not save over the
     // imported store, so it reloads anyway and the error goes out as a notice.
@@ -465,6 +491,11 @@ else {
     // own app id the button takes the window's icon. The installed KandleOS.exe carries its icon itself.
     if (process.platform === 'win32' && !app.isPackaged) app.setAppUserModelId('KandleOS.Source')
     createWindow()
+    // What an error or a crash left over. Asked for already; a second failure waits for the next start.
+    void purges().list().then((ids) => {
+      // Never of a phone that is paired; such a wish must not come true later either.
+      for (const id of ids) void (isPaired(id) ? purges().done(id) : isGone(id) ? purge(id) : Promise.resolve()).catch((e) => console.error('Löschen der Handy-Analysen:', e))
+    })
     resumeLink()
     syncTray()
     app.on('activate', () => BrowserWindow.getAllWindows().length === 0 && createWindow())

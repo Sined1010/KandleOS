@@ -1,5 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { saveRunIfNew, storedRuns } from '../main/analysisFiles.ts'
 import type { NewAnalysis } from '../main/analysisRun.ts'
 import { backupName, fitRuns, importedStore, MAX_BACKUP_BYTES, parseBackup, pcBackup, PHONE_BACKUP_BYTES, phoneBackup, summaryOf, type Backup } from './backup.ts'
 import { checkAnalyses, checkAnalysis } from './savedAnalysis.ts'
@@ -205,24 +209,47 @@ test('over the phone limit: the book and the newest runs stay, left names the re
   assert.equal(parseBackup(text).decisions?.live, 'book\n')
 })
 
-test('the PC over 50 MB: raw archive goes first, then the oldest phone runs, then the oldest others', () => {
+test('the PC over 50 MB: raw archive goes first, then the oldest phone runs, then the oldest others; none is read that cannot fit, none twice', async () => {
   const MB = 1024 * 1024
-  const pc = (aiAnalyses: NewAnalysis[], over: Partial<Backup> = {}) =>
-    pcBackup({ app: 'KandleOS', format: 1, appVersion: '1.2.0', exportedAt: '', store: null, analyses: [], keys: null, archive: { archive: 'x'.repeat(15 * MB), summary: { a: 1 } }, ...over, aiAnalyses })
-  const run = (id: string, mb: number, over = {}) => aiRun(id, { report: 'x'.repeat(mb * MB), ...over })
-  const phone = { from: 'phone' }
-  const small = pc([run('2026-12-01_1', 1)])
+  const root = await mkdtemp(join(tmpdir(), 'kandleos-backup-'))
+  let read: string[] = []
+  const pc = async (runs: NewAnalysis[], over: Partial<Backup> = {}) => {
+    const dir = join(root, String(Math.random()))
+    for (const a of runs) assert.ok(await saveRunIfNew(dir, a))
+    read = []
+    const stored = (await storedRuns(dir)).map((r) => ({ ...r, text: () => (read.push((r as unknown as { id: string }).id.slice(0, -5)), r.text()) }))
+    const b: Backup = { app: 'KandleOS', format: 1, appVersion: '1.2.0', exportedAt: '', store: null, analyses: [], keys: null, archive: { archive: 'x'.repeat(15 * MB), summary: { a: 1 } }, aiAnalyses: [], ...over, decisions: { live: 'b\n' } }
+    const made = await pcBackup(b, stored)
+    // As one JSON.stringify of the whole would give it, and no more than fits.
+    assert.equal(made.text, JSON.stringify(JSON.parse(made.text)))
+    assert.deepEqual(Object.keys(JSON.parse(made.text)), Object.keys(b).filter((k) => b[k as 'practice'] !== undefined))
+    assert.ok(bytes(made.text) <= MAX_BACKUP_BYTES)
+    return made
+  }
+  const run = (id: string, mb: number, over = {}) =>
+    aiRun(id, { format: 1, method: 'technical', symbols: ['AAPL'], report: 'x'.repeat(mb * MB), check: { untagged: 0, mismatched: 0 }, sheet: { method: 'technical', lang: 'de', notes: [], facts: [], gaps: [] }, asOf: 1, createdAt: 1, model: 'm', provider: 'anthropic', ...over })
+  const phone = { from: 'phone', gotAt: 5 }
+  const small = await pc([run('2026-12-01_1', 1)])
   assert.deepEqual([small.left, small.noArchive, parseBackup(small.text).archive?.archive.length], [0, false, 15 * MB])
-  const noArchive = pc([run('2026-12-01_1', 20), run('2026-12-02_2', 20, phone)])
+  const noArchive = await pc([run('2026-12-01_1', 20), run('2026-12-02_2', 20, phone)])
   assert.deepEqual([noArchive.left, noArchive.noArchive, idsOf(noArchive.text).length, parseBackup(noArchive.text).archive], [0, true, 2, { archive: '', summary: { a: 1 } }])
   // The PC's own old runs outlast newer ones from the phone.
-  const cut = pc([run('2026-12-01_1', 20), run('2026-12-02_2', 20), run('2026-12-03_3', 4, phone), run('2026-12-04_4', 4, phone), run('2026-12-05_5', 4, phone)].reverse())
+  const cut = await pc([run('2026-12-01_1', 20), run('2026-12-02_2', 20), run('2026-12-03_3', 4, phone), run('2026-12-04_4', 4, phone), run('2026-12-05_5', 4, phone)].reverse())
   assert.deepEqual([cut.left, idsOf(cut.text)], [1, ['2026-12-02_2', '2026-12-01_1', '2026-12-05_5', '2026-12-04_4']])
-  assert.ok(bytes(cut.text) <= MAX_BACKUP_BYTES)
-  const own = pc([run('2026-12-01_1', 20), run('2026-12-02_2', 20), run('2026-12-03_3', 20), run('2026-12-04_4', 1, phone)])
+  assert.deepEqual(read, idsOf(cut.text))
+  const own = await pc([run('2026-12-01_1', 20), run('2026-12-02_2', 20), run('2026-12-03_3', 20), run('2026-12-04_4', 1, phone)])
   assert.deepEqual([own.left, idsOf(own.text)], [1, ['2026-12-03_3', '2026-12-02_2', '2026-12-04_4']])
   // Too big without a single run: an error, not a file that never loads.
-  assert.throws(() => pc([run('2026-12-01_1', 1)], { practice: 'x'.repeat(51 * MB) }), /50 MB/)
+  await assert.rejects(pc([run('2026-12-01_1', 1)], { practice: 'x'.repeat(51 * MB) }), /50 MB/)
+  // To the byte: two-byte letters, and a run that fits exactly.
+  const none = bytes((await pc([], { archive: undefined })).text)
+  const last = (over: number) => {
+    const a = run('2026-12-01_1', 0)
+    return { ...a, report: 'ä' + 'x'.repeat(MAX_BACKUP_BYTES - none - 1 - bytes(JSON.stringify(a)) - 2 + over) }
+  }
+  const [fits, over] = [await pc([last(0)], { archive: undefined }), await pc([last(1)], { archive: undefined })]
+  assert.deepEqual([fits.left, fits.noArchive, over.left, over.noArchive], [0, false, 1, false])
+  await rm(root, { recursive: true })
 })
 
 test('the sync memory of a file never comes in; the own one stays', () => {

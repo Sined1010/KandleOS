@@ -37,7 +37,14 @@ export interface BookEntry {
   /** Taken over from a phone, and when it arrived (ms): only the PC sets both (phoneImport.ts). */
   from?: 'phone'
   gotAt?: number
+  /** Which phone: its pairing id, or FROM_FILE. Only the PC sets it, and no phone hears of it (remoteOps.ts). */
+  device?: string
 }
+
+/** `device` of what came from a phone's backup file. */
+export const FROM_FILE = 'file'
+export const isDevice = (v: unknown): v is string => typeof v === 'string' && (v === FROM_FILE || /^[0-9a-f-]{36}$/.test(v))
+export const withoutDevice = <T extends { device?: string }>({ device: _, ...rest }: T): Omit<T, 'device'> => rest
 
 /** All returns in percent. */
 export interface BookSettlement {
@@ -50,8 +57,9 @@ export interface BookSettlement {
   ret: number
   benchRet: number | null
   excess: number | null
-  /** Worked out by a phone, as the PC lacks the source; only the PC sets it. */
+  /** Worked out by a phone, as the PC lacks the source, and which one (as BookEntry.device); only the PC sets both. */
   by?: 'phone'
+  device?: string
 }
 
 export interface BookRow {
@@ -75,7 +83,8 @@ export interface BookRow {
 export interface BookData {
   entries: BookEntry[]
   settled: BookSettlement[]
-  dropped: { id: string; h: H; manual?: true }[]
+  /** `device`: the phone a give-up by hand came from. */
+  dropped: { id: string; h: H; manual?: true; device?: string }[]
   /** `writtenAt` in milliseconds, as `decidedAt`. */
   lessons: Record<string, { text: string; model: string; writtenAt: number }>
 }
@@ -261,7 +270,7 @@ export function parseBookEntry(v: unknown): BookEntry | null {
     id, book, symbol, asOf, decidedAt, baseTime, timeZone, rating: e.rating, draft, horizon, reason, provider, model, source, bench, benchSource,
     basis: { methods: [...methods], parts: [...parts], version: b.version },
     appVersion,
-    ...(e.from === 'phone' && { from: e.from, ...(finite(e.gotAt, 0) && { gotAt: e.gotAt }) })
+    ...(e.from === 'phone' && { from: e.from, ...(finite(e.gotAt, 0) && { gotAt: e.gotAt }), ...(isDevice(e.device) && { device: e.device }) })
   } as BookEntry
 }
 
@@ -279,5 +288,5 @@ export function parseBookSettlement(v: unknown, id: string): BookSettlement | nu
     s.exit > 0 &&
     finite(s.ret) &&
     ((s.benchRet === null && s.excess === null) || (finite(s.benchRet) && finite(s.excess)))
-  return ok ? { id, h: s.h, entryTime: s.entryTime, entry: s.entry, exitTime: s.exitTime, exit: s.exit, ret: s.ret, benchRet: s.benchRet, excess: s.excess, ...(s.by === 'phone' && { by: s.by }) } : null
+  return ok ? { id, h: s.h, entryTime: s.entryTime, entry: s.entry, exitTime: s.exitTime, exit: s.exit, ret: s.ret, benchRet: s.benchRet, excess: s.excess, ...(s.by === 'phone' && { by: s.by, ...(isDevice(s.device) && { device: s.device }) }) } : null
 }

@@ -767,8 +767,15 @@ export const EN: Record<string, string> = {
     '{n} analyses were not imported: they are already on this phone but cannot be read.',
   '1 Analyse in der Datei ist beschädigt und wurde nicht übernommen.':
     '1 analysis in the file is damaged and was not imported.',
-  '1 Analyse konnte nicht übernommen werden.': '1 analysis could not be imported.',
-  '{n} Analysen konnten nicht übernommen werden.': '{n} analyses could not be imported.',
+  'davon {n} vom Handy': '{n} of them from phone',
+  'davon {n} vom Handy, {m} vom Handy berechnet': '{n} of them from phone, {m} calculated on the phone',
+  '1 Analyse': '1 analysis',
+  '{n} Analysen': '{n} analyses',
+  '1 Buch-Eintrag': '1 book entry',
+  '{n} Buch-Einträge': '{n} book entries',
+  '{a} und {b}': '{a} and {b}',
+  '{what} konnte nicht übernommen werden.': '{what} could not be imported.',
+  '{what} konnten nicht übernommen werden.': '{what} could not be imported.',
   '{n} Analysen in der Datei sind beschädigt und wurden nicht übernommen.':
     '{n} analyses in the file are damaged and were not imported.',
   'Das Entscheidungs-Buch auf diesem Handy lässt sich nicht lesen. Es bleibt, wie es ist; Einträge aus der Datei fehlen darin.':
@@ -817,8 +824,6 @@ export const EN: Record<string, string> = {
     'Alarms in the file whose level has been reached meanwhile will then go off.',
   'Watchlist, Zeichnungen, Chart-Stände, Alarme, Indikatoren, Chart-Tabs, Einstellungen, KI-Analysen und das Entscheidungs-Buch als Datei sichern, z. B. für ein neues Handy. Die Datei passt auch am PC. API-Keys sind nicht enthalten.':
     'Save the watchlist, drawings, saved charts, alarms, indicators, chart tabs, settings, AI analyses and the decision book to a file, e.g. for a new phone. The file also works on the PC. API keys are not included.',
-  'Sicherung vom {date} (KandleOS {version}): {symbols} Werte in der Watchlist.':
-    'Backup from {date} (KandleOS {version}): {symbols} symbols in the watchlist.',
   'Gespeichert':
     'Saved',
   'Bereiche anpassen':
@@ -1211,6 +1216,19 @@ export const EN: Record<string, string> = {
   'VPN-Adresse oder Hostname (optional, kommt mit in den QR-Code)': 'VPN address or host name (optional, goes into the QR code)',
   'zuletzt gesehen {when}': 'last seen {when}',
   '„{name}“ entkoppeln? Das Handy verliert sofort den Zugang.': 'Unpair “{name}”? The phone loses access at once.',
+  'Auch löschen, was von diesem Handy kam: {what}. Das lässt sich nicht rückgängig machen. Gelöscht wird nur auf diesem PC; ob das Handy es noch hat, weiß der PC nicht. Was hier bleibt, lässt sich später nicht mehr auf diesem Weg löschen.':
+    'Also delete what came from this phone: {what}. This cannot be undone. It is deleted on this PC only; the PC does not know whether the phone still has it. What stays here cannot be deleted this way later.',
+  'mindestens {what}': 'at least {what}',
+  'Das Löschen der Daten eines entfernten Handys wurde abgebrochen. Reste davon können noch da sein.':
+    'Deleting the data of a removed phone was cancelled. Some of it may still be there.',
+  '1 Ergebnis an einem anderen Eintrag': '1 result at another entry',
+  '{n} Ergebnisse an anderen Einträgen': '{n} results at other entries',
+  'Ob dieser PC Analysen von ihm hat, ließ sich nicht prüfen; sie bleiben hier.': 'Whether this PC has analyses from it could not be checked; they stay here.',
+  'Das Handy ist entfernt, aber seine Analysen ließen sich nicht alle löschen. KandleOS versucht es beim nächsten Start noch einmal.':
+    'The phone is removed, but not all of its analyses could be deleted. KandleOS tries again at the next start.',
+  'Das Handy ist entfernt, aber seine Analysen ließen sich nicht alle löschen.': 'The phone is removed, but not all of its analyses could be deleted.',
+  'Das Handy ist nur bis zum nächsten Start von KandleOS gesperrt und danach wieder gekoppelt: Die Änderung ließ sich nicht speichern. Bitte entferne es noch einmal.':
+    'The phone is blocked only until the next start of KandleOS and is then paired again: the change could not be saved. Please remove it once more.',
   'Beim Anmelden starten (im Infobereich)': 'Start at login (in the notification area)',
   'Mit Windows starten (im Infobereich)': 'Start with Windows (in the notification area)',
   'PC nicht erreichbar': 'PC not reachable',

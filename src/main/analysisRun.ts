@@ -6,7 +6,7 @@ import { eventsAsOf } from '../data/analysisData.ts'
 import { answerTokens, isLocalContext, LOCAL_CONTEXT, MODEL_RE, PROVIDERS, RATINGS, runsLocally, SERVER_URL_RE, type ProviderId, type Rating } from '../shared/agents.ts'
 import type { SummaryRow } from '../shared/archive.ts'
 import { asOfDay, isGap, type Daily, type Gap } from '../shared/analysis/asof.ts'
-import { BOOK_VERSION, giveUpAt, horizonsOf, settleBook, type BookData, type BookEntry, type BookKind } from '../shared/analysis/book.ts'
+import { BOOK_VERSION, giveUpAt, horizonsOf, isDevice, settleBook, type BookData, type BookEntry, type BookKind } from '../shared/analysis/book.ts'
 import { fillBalance, fillBalanceShort } from '../shared/analysis/balance.ts'
 import { fillKeyFigures } from '../shared/analysis/keyFigures.ts'
 import { benchmarkFor, commonBenchmark, GERMAN, secEligible, type MethodId } from '../shared/analysis/coverage.ts'
@@ -169,6 +169,8 @@ export interface NewAnalysis {
   from?: 'phone'
   /** PC: when it took the run over (ms). */
   gotAt?: number
+  /** PC: from which phone, as BookEntry.device. */
+  device?: string
   /** Only in the phone's lists (analysisView.ts), never saved: whether the paired PC has this run. */
   atPc?: boolean
 }
@@ -281,7 +283,11 @@ export function checkImported(v: unknown): NewAnalysis | null {
     Number.isFinite(a.createdAt) &&
     typeof a.model === 'string' &&
     PROVIDERS.some((p) => p.id === a.provider)
-  return ok ? a : null
+  if (!ok) return null
+  if ((a.gotAt === undefined || Number.isFinite(a.gotAt)) && (a.device === undefined || isDevice(a.device))) return a
+  // The PC's own notes: a broken one is no reason to lose the run.
+  const { gotAt, device, ...rest } = a
+  return { ...rest, ...(Number.isFinite(gotAt) && { gotAt }), ...(isDevice(device) && { device }) }
 }
 
 /** 2000-01-01: a cut-off before it is no date a person means. */
@@ -347,18 +353,60 @@ export function checkRunRequest(v: unknown): RunRequest {
   }
 }
 
+/** Values asked in one settling; their indexes come on top. */
+const SETTLE_VALUES = 50
+/** Of these, so many by chance: values that never settle (delisted) must not keep all others waiting. */
+const SETTLE_ANY = 10
+/** When a value had its turn, of many: one still open goes behind those that had none since. */
+// shortcut: forgotten at the end of the app, keep it on disk if someone has over 40 own values that never settle.
+const turns = new Map<string, number>()
+let turnNo = 0
+
+/**
+ * The entries of the values whose turn it is; a result cannot be due before `h` days are over. Values this device has the
+ * source of (`able`) before others, its own before those of phones, then the longest without a turn, then the longest due.
+ */
+async function itsTurn(book: Book, open: BookEntry[], now: number, able: (e: BookEntry) => boolean): Promise<BookEntry[]> {
+  if (new Set(open.map((e) => e.symbol)).size <= SETTLE_VALUES) return open
+  const { settled, dropped } = await book.read()
+  const closed = new Set([...settled, ...dropped].map((r) => `${r.id}#${r.h}`))
+  const due = new Map<string, { rank: number; at: number }>()
+  for (const e of open) {
+    const at = Math.min(...horizonsOf(e).filter((h) => !closed.has(`${e.id}#${h}`)).map((h) => e.baseTime + h * 86400))
+    if (at > now) continue
+    const rank = !able(e) ? 2 : e.from === 'phone' ? 1 : 0
+    const v = due.get(e.symbol)
+    due.set(e.symbol, { rank: Math.min(rank, v?.rank ?? rank), at: Math.min(at, v?.at ?? at) })
+  }
+  const key = (symbol: string) => `${open[0].book}#${symbol}`
+  const last = (symbol: string) => turns.get(key(symbol)) ?? 0
+  const values = [...due].sort(([a, x], [b, y]) => x.rank - y.rank || last(a) - last(b) || x.at - y.at).map(([symbol]) => symbol)
+  const turn = new Set(values.splice(0, SETTLE_VALUES - SETTLE_ANY))
+  while (turn.size < SETTLE_VALUES && values.length) {
+    // By chance too, one without a source comes only when no other is left.
+    const n = values.findIndex((s) => due.get(s)!.rank === 2)
+    turn.add(values.splice(Math.floor(Math.random() * (n > 0 ? n : values.length)), 1)[0])
+  }
+  turnNo++
+  for (const s of turn) turns.set(key(s), turnNo)
+  return open.filter((e) => turn.has(e.symbol))
+}
+
 /**
  * Settles the due entries of a book against fresh candles; `now` in Unix seconds, as the book's times. Each symbol
- * (value or index) is asked once; an error leaves its entry pending for the next run.
+ * (value or index) is asked once, of many values only some (itsTurn); an error leaves its entry pending for the next run.
+ * `stopped`: ends it early, what is written stays. `able`: whether this device has the source of an entry.
  */
-export async function settleDue(book: Book, due: BookEntry[], daily: (symbol: string) => Promise<Daily | Gap>, now: number): Promise<void> {
+export async function settleDue(book: Book, open: BookEntry[], daily: (symbol: string) => Promise<Daily | Gap>, now: number, stopped: () => boolean = () => false, able: (e: BookEntry) => boolean = () => true): Promise<void> {
+  const due = await itsTurn(book, open, now, able)
   // All loads first: a failed symbol only counts as gone when another symbol of its own source loaded, so being
   // offline, or one source being down while another answers, drops nothing.
   const loaded = new Map<string, Daily | null>()
   const symbols = [...new Set(due.flatMap((e) => (e.bench ? [e.symbol, e.bench] : [e.symbol])))]
-  await inGroups(symbols, 4, async (s) => void loaded.set(s, await daily(s).then((d) => (isGap(d) ? null : d), () => null)))
+  await inGroups(symbols, 4, async (s) => void (stopped() || loaded.set(s, await daily(s).then((d) => (isGap(d) ? null : d), () => null))))
   const reachable = (source: string | null) => [...loaded.values()].some((d) => d?.source === source)
   for (const e of due) {
+    if (stopped()) return
     try {
       const value = loaded.get(e.symbol)
       if (!value) {
@@ -485,7 +533,13 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
     step('write')
     const answer = await ask(messages)
     step('check')
-    return single(saved.asOf, sheet, answer, ALLOWED[sheet.method], { symbols: saved.symbols, sourceId: req.sourceId, ...(saved.replay && { replay: true as const }) })
+    return single(saved.asOf, sheet, answer, ALLOWED[sheet.method], {
+      symbols: saved.symbols,
+      sourceId: req.sourceId,
+      ...(saved.replay && { replay: true as const }),
+      // Marked as about a phone's run, but made and paid for here: without `gotAt` and `device` it is none the phone sent.
+      ...(saved.from && { from: saved.from })
+    })
   }
 
   const asOf = req.asOf ?? Math.floor(createdAt / 1000)
@@ -529,7 +583,7 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
     try {
       // The value and its index are loaded already; the book is not allowed to stop the analysis.
       const loaded = new Map<string, Daily | Gap>([[symbol, first], ...(benchSymbol ? [[benchSymbol, bench] as const] : [])])
-      await settleDue(book, await book.due(symbol), (s) => loaded.get(s) ? Promise.resolve(loaded.get(s)!) : deps.daily(s, asOf), asOf)
+      await settleDue(book, await book.due(symbol), (s) => loaded.get(s) ? Promise.resolve(loaded.get(s)!) : deps.daily(s, asOf), asOf, deps.cancelled)
     } catch {
       // Settled again next run.
     }

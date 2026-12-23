@@ -96,9 +96,9 @@ install and update it: add `https://github.com/Sined1010/kandleos` as a new app 
 `KandleOS-.*[.]apk`. Android asks once to allow installing apps from Obtainium (or your browser). Every APK is
 signed with the same KandleOS key, so updates install over the previous version and keep your data.
 
-**AI analysis without a PC:** long-press the **AI** button, then **AI analysis → Set up**, and enter your own API key
-of Anthropic, OpenAI, Google, DeepSeek or Alibaba. While a paired PC is reachable, the PC runs the analysis with its
-own AI settings instead.
+**AI analysis without a PC:** tap the **AI** button (once the phone is paired with a PC: long-press it), then
+**AI analysis → Set up**, and enter your own API key of Anthropic, OpenAI, Google, DeepSeek or Alibaba. While a paired
+PC is reachable, the PC runs the analysis with its own AI settings instead.
 
 **Pair it with your PC** to sync watchlist, drawings, saved charts and alarms, to share AI analyses and their decision
 book between both, and to use the AI forecast, price scenarios, the analysis of risks in the annual report and

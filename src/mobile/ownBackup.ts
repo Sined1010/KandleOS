@@ -1,7 +1,7 @@
 // The phone's own runs and decision book in a backup file, and back. No Capacitor here. Loaded on first use (backup.ts):
 // it pulls in the checks of a run.
 import { checkImported, type NewAnalysis } from '../main/analysisRun.ts'
-import type { BookData } from '../shared/analysis/book.ts'
+import { withoutDevice, type BookData } from '../shared/analysis/book.ts'
 import type { Backup, PhoneAi } from '../shared/backup.ts'
 import { t } from '../shared/i18n.ts'
 import { dataOf, joined, linesOf, type Kind, type Origin } from './ownBook.ts'
@@ -9,8 +9,12 @@ import type { OwnStore } from './ownStore.ts'
 
 const KINDS: Kind[] = ['live', 'test']
 
-/** The runs of a file that can be shown. */
-export const readable = (runs: unknown[] = []): NewAnalysis[] => runs.map(checkImported).filter((a): a is NewAnalysis => a !== null)
+/** The runs of a file that can be shown. Which phone the PC had one from is only for the PC. */
+export const readable = (runs: unknown[] = []): NewAnalysis[] =>
+  runs.flatMap((r) => {
+    const a = checkImported(r)
+    return a ? [withoutDevice(a)] : []
+  })
 
 /** What is on this phone, and where each run and entry belongs. An id names one analysis: own as a run or an entry, it is own as both. */
 async function look(own: OwnStore) {
@@ -42,8 +46,9 @@ export async function ownParts(own: OwnStore): Promise<PhoneAi & { notes: string
 }
 
 const only = (b: BookData, of: (id: string) => boolean): BookData => ({
-  entries: b.entries.filter((e) => of(e.id)),
-  settled: b.settled.filter((s) => of(s.id)),
+  entries: b.entries.filter((e) => of(e.id)).map(withoutDevice),
+  settled: b.settled.filter((s) => of(s.id)).map(withoutDevice),
+  // linesOf writes none for these.
   dropped: b.dropped.filter((d) => of(d.id)),
   lessons: Object.fromEntries(Object.entries(b.lessons).filter(([id]) => of(id)))
 })

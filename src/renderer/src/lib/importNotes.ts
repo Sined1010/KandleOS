@@ -2,8 +2,20 @@ import type { Device } from '../../../shared/backup.ts'
 import { t } from '../../../shared/i18n.ts'
 import { fixed } from './format.ts'
 
-/** After an import: how many analyses did not come in (main/index.ts shows it as a notice, the window reloads). */
-export const refusedNote = (n: number): string => (n === 1 ? t('1 Analyse konnte nicht übernommen werden.') : t('{n} Analysen konnten nicht übernommen werden.', { n: fixed(n, 0) }))
+/** „3 Analysen und 1 Buch-Eintrag“; without what there is none of. `results`: those a phone added to entries of others. */
+export function amountText(runs: number, entries: number, results = 0): string {
+  const parts = [
+    (runs || (!entries && !results)) && (runs === 1 ? t('1 Analyse') : t('{n} Analysen', { n: fixed(runs, 0) })),
+    entries && (entries === 1 ? t('1 Buch-Eintrag') : t('{n} Buch-Einträge', { n: fixed(entries, 0) })),
+    results && (results === 1 ? t('1 Ergebnis an einem anderen Eintrag') : t('{n} Ergebnisse an anderen Einträgen', { n: fixed(results, 0) }))
+  ].filter((x) => typeof x === 'string')
+  const b = parts.pop()!
+  return parts.length ? t('{a} und {b}', { a: parts.join(', '), b }) : b
+}
+
+/** After an import: what did not come in (main/index.ts shows it as a notice, the window reloads). */
+export const refusedNote = (runs: number, entries: number): string =>
+  runs + entries === 1 ? t('{what} konnte nicht übernommen werden.', { what: amountText(runs, entries) }) : t('{what} konnten nicht übernommen werden.', { what: amountText(runs, entries) })
 
 /** What an import does, shown before it starts. `from`: which device wrote the file, `on`: this one (shared/backup.ts importedStore). */
 export function importNotes(from: Device, on: Device, paired: boolean): string[] {

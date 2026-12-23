@@ -8,7 +8,7 @@ import { allAnalyses, readKeys, saveAnalysis, writeKeys } from './agents'
 import { saveAlpacaKeys } from '../data/alpaca'
 import { archive } from './archive'
 import { analysisRoot, book, importIo } from './analysis'
-import { allRuns } from './analysisFiles'
+import { storedRuns } from './analysisFiles'
 import type { BookKind } from '../shared/analysis/book'
 import { importBackup } from './phoneImport'
 import { practice } from './practice'
@@ -43,7 +43,7 @@ export async function exportBackup(wc: WebContents, store: string | null, opts: 
     throw new Error(t('Die gespeicherten API-Keys lassen sich gerade nicht lesen (gesperrter Schlüsselbund?). Es wurde keine Datei geschrieben.'))
   const keys = withKeys === true ? currentKeys() : null
   const exportedAt = new Date().toISOString()
-  const { text, left, noArchive } = pcBackup({
+  const { text, left, noArchive } = await pcBackup({
     app: 'KandleOS',
     format: 1,
     appVersion: app.getVersion(),
@@ -53,9 +53,10 @@ export async function exportBackup(wc: WebContents, store: string | null, opts: 
     keys: keys && Object.keys(keys).length ? sealKeys(keys, password as string) : null,
     archive: await archive().exportData(),
     practice: await practice().exportData(),
-    aiAnalyses: await allRuns(analysisRoot()),
+    // The place of the runs in the file.
+    aiAnalyses: [],
     decisions: Object.fromEntries(await Promise.all(KINDS.map(async (k) => [k, await book(k).exportData()])))
-  })
+  }, await storedRuns(analysisRoot()))
   const { canceled, filePath } = await dialog.showSaveDialog(BrowserWindow.fromWebContents(wc)!, {
     title: t('Daten exportieren'),
     defaultPath: backupName(exportedAt),
@@ -103,9 +104,9 @@ export async function pickBackup(wc: WebContents): Promise<BackupSummary | Picke
 /**
  * Applies the picked backup: the store first (index.ts writes it and hands in the current one), then keys (only with the right password; empty
  * skips them), analyses and the archive. Nothing is written if the password is wrong; a store that cannot be written
- * stops it before anything else changed. Returns how many analyses of a phone's file did not come in.
+ * stops it before anything else changed. Returns what did not come in, as importBackup.
  */
-export async function applyBackup(password: unknown, writeStore: (build: (own: string | null) => string) => Promise<void>): Promise<number> {
+export async function applyBackup(password: unknown, writeStore: (build: (own: string | null) => string) => Promise<void>): ReturnType<typeof importBackup> {
   const backup = pending
   if (!backup) throw new Error(t('Keine Sicherung ausgewählt'))
   const keys = backup.keys && typeof password === 'string' && password ? openKeys(backup.keys, password) : null

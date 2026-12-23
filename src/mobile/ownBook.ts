@@ -1,6 +1,7 @@
 // The phone's decision book: its own lines, lines from a restored PC backup and the last copy of the PC's book, shown as
 // one. An entry the PC has counts with the PC's state only. No Capacitor and no node here.
 import type { BookData, BookEntry, BookKind, H } from '../shared/analysis/book.ts'
+import { consistent } from '../main/phoneImport.ts'
 import { horizonsOf, parseBookEntry } from '../shared/analysis/book.ts'
 import { bookOn, type Book } from '../shared/analysis/bookStore.ts'
 import { t } from '../shared/i18n.ts'
@@ -46,6 +47,8 @@ export interface OwnBook {
   paysLesson(id: string, side: PcSide): Promise<boolean>
 }
 
+/** The PC's clock may be ahead. */
+const DAY_MS = 86_400_000
 export const EMPTY: BookData = { entries: [], settled: [], dropped: [], lessons: {} }
 
 export const joined = (a: string, b: string) => (a && !a.endsWith('\n') ? `${a}\n${b}` : a + b)
@@ -79,7 +82,7 @@ export async function checkBook(v: unknown, kind: BookKind): Promise<BookData> {
 export function mergeBooks(p: { pc: BookData | null; kept: BookData; own: BookData; backup: BookData; refused: Set<string> }): BookData {
   const out: BookData = { entries: [], settled: [], dropped: [], lessons: {} }
   const seen = new Set<string>()
-  const take = (entries: BookEntry[], from: BookData[], leave?: Set<string>) => {
+  const take = (entries: BookEntry[], from: BookData[], leave?: Set<string>, lessons = from) => {
     const settled = from.map((b) => new Map(b.settled.map((s) => [`${s.id}#${s.h}`, s])))
     const dropped = from.map((b) => new Map(b.dropped.map((d) => [`${d.id}#${d.h}`, d])))
     for (const e of entries) {
@@ -95,18 +98,19 @@ export function mergeBooks(p: { pc: BookData | null; kept: BookData; own: BookDa
         if (s) out.settled.push(s)
         else out.dropped.push(dropped[i].get(k)!)
       }
-      const lesson = from.find((b) => b.lessons[e.id])?.lessons[e.id]
+      const lesson = lessons.find((b) => b.lessons[e.id])?.lessons[e.id]
       if (lesson) out.lessons[e.id] = lesson
     }
   }
-  if (p.pc) take(p.pc.entries, [p.pc])
+  // The phone's own lesson is paid for: it shows until the PC has one.
+  if (p.pc) take(p.pc.entries, [p.pc], undefined, [p.pc, p.kept, p.own])
   take(p.own.entries, [p.kept, p.own], p.refused)
   take(p.backup.entries, [p.backup])
   return out
 }
 
 /** The files of one book kind. Not queued: the store calls it from inside its queue. */
-export function bookFiles(f: Files, kind: Kind) {
+export function bookFiles(f: Files, kind: Kind, clock: () => number = Date.now) {
   const OWN = `ai/book-${kind}.txt`
   const KEPT = `ai/kept-${kind}.txt`
   const BACKUP = `ai/backup-book-${kind}.txt`
@@ -166,11 +170,15 @@ export function bookFiles(f: Files, kind: Kind) {
       const theirs = new Set([...(a.pc?.entries.map((e) => e.id) ?? []), ...side.taken])
       return new Set([...a.own.entries, ...a.backup.entries].map((e) => e.id).filter((id) => !theirs.has(id)))
     },
-    /** Keeps the PC's state of own entries for good: it stays valid without this PC. */
+    /** Keeps the PC's state of own entries for good: it stays valid without this PC, so its results pass the PC's own check. */
     keep: async (pc: BookData) => {
-      const ids = new Set((await own.read()).entries.map((e) => e.id))
+      const mine = new Map((await own.read()).entries.map((e) => [e.id, e]))
+      const settled = pc.settled.filter((s) => {
+        const e = mine.get(s.id)
+        return e && consistent(s, e, clock() + DAY_MS)
+      })
       // Results of an entry that is not there are ignored by merge.
-      if (await kept.merge(linesOf({ ...pc, entries: pc.entries.filter((e) => ids.has(e.id)) }), kind)) own = openOwn()
+      if (await kept.merge(linesOf({ ...pc, settled, entries: pc.entries.filter((e) => mine.has(e.id)) }), kind)) own = openOwn()
     },
     setPc: async (pcId: string, answer: unknown) => {
       // Before any write: an answer that is no book throws here.

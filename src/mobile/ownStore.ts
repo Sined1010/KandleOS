@@ -40,11 +40,11 @@ interface Marker {
 export const keyOf = (a: NewAnalysis): string => (a.folderId ? `_folder-${a.folderId}` : symbolFolder(a.symbols[0]))
 
 const runFile = (origin: Origin, key: string, id: string) => `${DIR[origin]}/${key}/${id}.json`
-const checked = (v: unknown): NewAnalysis[] => (Array.isArray(v) ? v.map(checkSaved).filter((a): a is NewAnalysis => a !== null) : [])
+const checked = (v: unknown, check = checkSaved): NewAnalysis[] => (Array.isArray(v) ? v.map((x) => check(x)).filter((a): a is NewAnalysis => a !== null) : [])
 
 // One instance for the whole app: the queue is per instance.
 export function createOwnStore(f: Files, clock: () => number = Date.now) {
-  const books = { live: bookFiles(f, 'live'), test: bookFiles(f, 'test') }
+  const books = { live: bookFiles(f, 'live', clock), test: bookFiles(f, 'test', clock) }
   const json = (path: string) => readJsonFile(f, path)
   const write = (path: string, v: unknown) => writeFileAtomic(f, path, JSON.stringify(v))
   // The temp file too: it would stand in for the file. Deleting a missing file fails, so errors do not count here.
@@ -147,7 +147,7 @@ export function createOwnStore(f: Files, clock: () => number = Date.now) {
   /** The copy of this PC's runs; another PC's counts as none. */
   async function pcRuns(pcId: string | null, key: string): Promise<NewAnalysis[]> {
     const v = (await json(`${PC_RUNS}/${key}.json`)) as { pcId?: unknown; runs?: unknown } | null
-    return v && v.pcId === pcId ? checked(v.runs) : []
+    return v && v.pcId === pcId ? checked(v.runs, checkImported) : []
   }
 
   const readAsked = async (): Promise<string[]> => {
@@ -242,7 +242,7 @@ export function createOwnStore(f: Files, clock: () => number = Date.now) {
      */
     setPcRuns: (pcId: string, key: string, runs: NewAnalysis[]): Promise<NewAnalysis[]> =>
       serial(async () => {
-        const got = checked(runs)
+        const got = checked(runs, checkImported)
         const oldest = got.at(-1)?.id
         const older = oldest === undefined ? [] : (await pcRuns(pcId, key).catch(() => [])).filter((a) => a.id < oldest)
         const all = [...got, ...older].slice(0, LIST_MAX)
@@ -253,6 +253,17 @@ export function createOwnStore(f: Files, clock: () => number = Date.now) {
     clearPc: (): Promise<void> =>
       serial(async () => {
         for (const dir of ['ai/pc', PC_RUNS]) for (const n of await f.list(dir)) if (/\.(json|tmp)$/.test(n)) await f.remove(`${dir}/${n}`)
+        // Pairing again is the user's doing: what is found missing then may go again at once. No book shows a run without an
+        // entry, or a result at an entry the PC still has, to be missing: these go once more, and the PC says if it has them.
+        const again = ({ runs = {}, entries = {} }: { runs?: Sent; entries?: Sent } = {}) => {
+          const has = (m: Mark | undefined) => !!m && 'ok' in m
+          return {
+            runs: Object.fromEntries(Object.entries(runs).filter(([id, m]) => !has(m) || has(entries[id]))),
+            entries: Object.fromEntries(Object.entries(entries).map(([id, m]) => [id, has(m) ? { ok: true as const } : m]))
+          }
+        }
+        const all = await readSent()
+        if (Object.keys(all).length) await write(SENT, Object.fromEntries(Object.entries(all).map(([id, v]) => [id, again(v)])))
       }),
     sent: (pcId: string): Promise<{ runs: Sent; entries: Sent }> =>
       serial(async () => {

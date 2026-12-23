@@ -2,7 +2,7 @@ import { Fragment, useEffect, useRef, useState } from 'react'
 import type { Why } from '../../../../main/phoneImport'
 import { canGiveUp, FUNDAMENTALS_KEY, givesUpAll, horizonsOf, isLate, type BookEntry, type BookKind, type BookView, type H } from '../../../../shared/analysis/book'
 import { RATING_LABEL } from '../../../../shared/analysis/rating'
-import { directionSummary, type Direction } from '../../../../shared/analysis/simple'
+import { directionSummary, inDirections, inRatings, phoneShare, type Direction } from '../../../../shared/analysis/simple'
 import { locale, msg, t } from '../../../../shared/i18n'
 import { ask } from '../../../../mobile/MessageBox'
 import { useAiRoute } from '../../../../mobile/aiRoute'
@@ -43,7 +43,7 @@ function refusedText(refused: { why: string; n: number }[]): string {
 }
 
 /** The decision book: the direction table, the table by basis and rating, then the entries, newest first. */
-export default function Book({ running }: { running: boolean }) {
+export default function Book({ running, onLive }: { running: boolean; /** Each state of the live book shown here. */ onLive(b: BookView): void }) {
   const [kind, setKind] = useState<BookKind>('live')
   const [book, setBook] = useState<BookView | null>(null)
   const [error, setError] = useState('')
@@ -59,12 +59,16 @@ export default function Book({ running }: { running: boolean }) {
     if (k !== kind) setBook(null)
     setKind(k)
     setError('')
+    const show = (b: BookView) => {
+      setBook(b)
+      if (k === 'live') onLive(b)
+    }
     window.api.analysis.book(k).then(
       (b) => {
         if (n !== req.current) return
-        setBook(b)
+        show(b)
         // A failed settling keeps the book shown.
-        if (settle) window.api.analysis.settle(k).then((s) => n === req.current && setBook(s), () => {})
+        if (settle) window.api.analysis.settle(k).then((s) => n === req.current && show(s), () => {})
       },
       (e) => n === req.current && setError(ipcError(e))
     )
@@ -105,6 +109,10 @@ export default function Book({ running }: { running: boolean }) {
     const hs = IS_MOBILE ? [] : horizonsOf(e).filter((h) => settled(e.id, h)?.by)
     return hs.length > 0 && ` · ${t('vom Handy berechnet')} (${t('{h} Tage', { h: hs.map((h) => fixed(h, 0)).join(', ') })})`
   }
+  const share = (counts: typeof inRatings) => {
+    const s = book && !IS_MOBILE && phoneShare(book, counts)
+    return s && <p className="text-[11px] text-muted">{s}</p>
+  }
   const dirs = book ? directionSummary(book) : []
   // The company data group has 60 and 120 days too: their columns only when it is there.
   const long = !!book?.rows.some((r) => r.basis === FUNDAMENTALS_KEY)
@@ -130,6 +138,7 @@ export default function Book({ running }: { running: boolean }) {
           {dirs.length > 0 && (
             <div className="overflow-x-auto">
               <p className="text-[11px] text-muted">{t('{h} Tage', { h: fixed(20, 0) })}</p>
+              {share(inDirections)}
               <table className="w-full whitespace-nowrap text-left text-[11px] [&_td]:pr-3 [&_th]:pr-3">
                 <thead className="text-muted">
                   <tr>
@@ -157,6 +166,7 @@ export default function Book({ running }: { running: boolean }) {
           )}
           {book.rows.length > 0 && (
             <div className="overflow-x-auto">
+              {share(inRatings)}
               <table className="w-full whitespace-nowrap text-left text-[11px] [&_td]:pr-2 [&_th]:pr-2 [&_th]:whitespace-normal">
                 <thead className="text-muted">
                   <tr>

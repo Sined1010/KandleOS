@@ -4,10 +4,10 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setHttp, type HttpRes } from '../data/http.ts'
-import { hasRun, phoneRuns, readRun, runDir, saveRunIfNew } from '../main/analysisFiles.ts'
+import { hasRun, phoneRuns, readRun, removeRun, runDir, runsOf, saveRunIfNew } from '../main/analysisFiles.ts'
 import type { NewAnalysis } from '../main/analysisRun.ts'
 import { createBook } from '../main/decisionsFile.ts'
-import { importBatch } from '../main/phoneImport.ts'
+import { dropPhone, importBatch, takenFrom } from '../main/phoneImport.ts'
 import { switchPc, usePcStatus } from '../renderer/src/lib/pcStatus.ts'
 import { asOfDay } from '../shared/analysis/asof.ts'
 import type { BookEntry, BookSettlement } from '../shared/analysis/book.ts'
@@ -81,12 +81,15 @@ async function pairedPc(over: Record<string, (args: unknown, real: () => Promise
     hasRun: (a: NewAnalysis) => hasRun(root, a),
     runOf: (symbol: string, runId: string) => readRun(root, { symbols: [symbol] }, runId),
     phoneRuns: () => phoneRuns(root),
+    runsOf: (device: string) => runsOf(root, device),
+    removeRun,
     hasSource: () => true,
     book: (kind: 'live' | 'test') => books[kind]
   }
   const ops: Record<string, (args: unknown) => Promise<unknown>> = {
     'analysis.import': (b) => importBatch(b, io, clock.now),
     'analysis.book': async (kind) => ({ ...(await books[kind as 'live'].read()), rows: [] }),
+    'analysis.settle': async (kind) => ({ ...(await books[kind as 'live'].read()), rows: [] }),
     'analysis.list': async () => []
   }
   const calls: { op: string; args: unknown }[] = []
@@ -139,7 +142,7 @@ test('after the transfer runs and lines are still on the phone; a run and its en
   assert.deepEqual(await taken(store, pc.pcId), { runs: span(1, 23).map(id), entries: [id(22), id(23)] })
   assert.deepEqual(ids((await pc.books.live.read()).entries), [id(22), id(23)])
   // The book is fetched once after it, that of the other kind had nothing to send.
-  assert.deepEqual(pc.calls.slice(3), [{ op: 'analysis.book', args: 'live' }])
+  assert.deepEqual(pc.calls.slice(3), [{ op: 'analysis.settle', args: 'live' }])
   await transfer(pc.call, store, pc.pc, NOW + MIN)
   assert.equal(pc.calls.length, 4)
 })
@@ -231,7 +234,7 @@ test('right after the transfer the phone shows the PC state of the entry', async
 test('entry taken, fetching the book fails: it still shows, but the next rating asks no lesson for it and does not settle it', async () => {
   const { store } = await phone([], [1])
   let off = true
-  const pc = await pairedPc({ 'analysis.book': (_a, real) => (off ? Promise.reject(new Error('offline')) : real()) })
+  const pc = await pairedPc({ 'analysis.settle': (_a, real) => (off ? Promise.reject(new Error('offline')) : real()) })
   await transfer(pc.call, store, pc.pc, NOW)
   const side = await store.side(pc.pcId)
   assert.deepEqual(ids((await shown(store, pc.pcId)).entries), [id(1)])
@@ -361,7 +364,8 @@ test('the PC says have but its book lacks the entry: sent again at most once in 
   await store.saveRun(rated(1), entry(1))
   const pc = await pairedPc({
     'analysis.import': () => ({ runs: { [id(1)]: 'have' }, entries: { [id(1)]: 'have' } }),
-    'analysis.book': () => ({ entries: [], settled: [], dropped: [], lessons: {} })
+    'analysis.book': () => ({ entries: [], settled: [], dropped: [], lessons: {} }),
+    'analysis.settle': () => ({ entries: [], settled: [], dropped: [], lessons: {} })
   })
   const connect = async (ms: number) => {
     clock.now = ms
@@ -432,10 +436,84 @@ test('a line that comes after its run goes alone', async () => {
   await transfer(pc.call, store, pc.pc, NOW + MIN)
   assert.deepEqual(pc.batches()[1].runs, [])
   assert.deepEqual(await taken(store, pc.pcId), { runs: [id(1)], entries: [id(1)] })
-  // An entry whose run is not on the phone at all is not sent: the PC would refuse it.
-  await store.book('live').add(entry(2))
-  await transfer(pc.call, store, pc.pc, NOW + 2 * MIN)
-  assert.equal(pc.batches().length, 2)
+})
+
+test('an entry whose run is not on the phone (a cut backup file) goes to the PC, which has the run or says that it is missing; the book names it', async () => {
+  const { store } = await phone([1])
+  for (const k of [2, 3]) await store.book('live').add(entry(k))
+  const pc = await pairedPc()
+  await pc.io.saveRun(rated(2))
+  await transfer(pc.call, store, pc.pc, NOW)
+  assert.deepEqual(ids((await pc.books.live.read()).entries), [id(2)])
+  const o = opts(store, () => usePcStatus.getState().pcId)
+  const b = await ownBook(o, 'live')
+  assert.deepEqual([ids(b.entries), b.refused], [[id(2)], [{ why: 'noRun', n: 1 }]])
+  await transfer(pc.call, store, pc.pc, NOW + 30 * DAY)
+  assert.equal(pc.batches().length, 1)
+  // Alone it counts.
+  await switchPc(null, async () => store)
+  assert.deepEqual(ids((await ownBook(o, 'live')).entries), [id(2), id(3)])
+})
+
+test('a result from after the clock of the PC waits: it would drop it, and the phone would not send it again', async () => {
+  const { store } = await phone([])
+  await store.saveRun(rated(1), aged(1))
+  const own = store.book('live')
+  await own.forRun(await store.side(null)).book.settle(id(1), 5, { ...agedResult(1), exitTime: at(61) / 1000 })
+  const pc = await pairedPc()
+  pc.io.hasSource = () => false
+  pc.clock.now = at(60)
+  await transfer(pc.call, store, pc.pc, pc.clock.now)
+  assert.deepEqual([ids((await pc.books.live.read()).entries), pc.batches()[0].books.live.includes('settled')], [[id(1)], false])
+  pc.clock.now = at(61)
+  await transfer(pc.call, store, pc.pc, pc.clock.now)
+  assert.deepEqual((await pc.books.live.read()).settled.map((s) => [s.id, s.ret]), [[id(1), 7]])
+})
+
+test('removed at the PC with everything deleted there, then paired again: all of the phone comes back once, also twice a day', async () => {
+  const { f, store } = await phone([1], [2])
+  await store.saveRun(rated(3), aged(3))
+  const pc = await pairedPc()
+  pc.io.hasSource = () => false
+  // Nothing open any more: the copy alone would not tell.
+  await store.saveRun(rated(4), entry(4))
+  const mine = async () => new Map([...f.disk].filter(([p]) => /^ai\/(runs|book)/.test(p)))
+  const before = await mine()
+  for (const n of [1, 2, 3]) {
+    Object.assign(pc.io, { device: String(n).repeat(36) })
+    for (const min of [0, 1, 2, 3]) await transfer(pc.call, store, pc.pc, NOW + (n * 10 + min) * MIN)
+    const there = (await pc.books.live.read()).entries
+    assert.deepEqual([ids(there).sort(), there.map((e) => e.device)], [[id(2), id(3), id(4)], Array(3).fill(String(n).repeat(36))], String(n))
+    assert.deepEqual(await takenFrom(String(n).repeat(36), pc.io), { runs: 4, entries: 3, results: 0, unsure: false })
+    assert.deepEqual(ids((await shown(store, pc.pcId)).entries).sort(), [id(2), id(3), id(4)])
+    await switchPc(null, async () => store)
+    await dropPhone(String(n).repeat(36), pc.io)
+    assert.deepEqual((await pc.books.live.read()).entries, [])
+    assert.equal((await phoneRuns(pc.root)).n, 0)
+    // Untouched on the phone, and it counts there.
+    assert.deepEqual(await mine(), before)
+    assert.deepEqual(ids((await shown(store, null)).entries), [id(2), id(3), id(4)])
+    usePcStatus.setState({ state: 'online', pcId: pc.pcId })
+  }
+})
+
+test('runs without an entry deleted at the PC come back once after pairing again, never at a mere connection; one still there is not doubled', async () => {
+  const { store } = await phone([1, 2, 3])
+  const pc = await pairedPc()
+  const [A, B] = ['a', 'b'].map((c) => c.repeat(36))
+  Object.assign(pc.io, { device: A })
+  await transfer(pc.call, store, pc.pc, NOW)
+  await dropPhone(A, pc.io)
+  // Still paired, as far as the phone knows.
+  for (const min of [1, 2, 3]) await transfer(pc.call, store, pc.pc, NOW + min * MIN)
+  assert.equal(pc.batches().length, 1)
+  await saveRunIfNew(pc.root, run(2))
+  await switchPc(null, async () => store)
+  usePcStatus.setState({ state: 'online', pcId: pc.pcId })
+  Object.assign(pc.io, { device: B })
+  for (const min of [4, 5, 6]) await transfer(pc.call, store, pc.pc, NOW + min * MIN)
+  assert.deepEqual(pc.sentIds(), [[1, 2, 3].map(id), [1, 2, 3].map(id)])
+  assert.deepEqual([(await phoneRuns(pc.root)).n, await takenFrom(B, pc.io)], [3, { runs: 2, entries: 0, results: 0, unsure: false }])
 })
 
 test('ten runs the PC cannot tell about hold up no later one; they are sent once more, then rest for 24 hours', async () => {
@@ -491,7 +569,7 @@ test('only ids of the call with a valid answer are noted', async () => {
     { runs: { ...Object.fromEntries(span(3, 11).map((k) => [id(k), 'new'])), [id(2)]: 'maybe' }, entries: { [id(3)]: 'new', [id(12)]: 'new' } },
     { runs: 'all' }
   ]
-  const pc = await pairedPc({ 'analysis.import': () => answers.shift(), 'analysis.book': () => Promise.reject(new Error('offline')) })
+  const pc = await pairedPc({ 'analysis.import': () => answers.shift(), 'analysis.settle': () => Promise.reject(new Error('offline')) })
   await transfer(pc.call, store, pc.pc, NOW)
   assert.deepEqual(await taken(store, pc.pcId), { runs: span(3, 10).map(id), entries: [id(3)] })
 })
@@ -550,7 +628,7 @@ test('two transfers at once send once; one for another PC does not get the answe
 })
 
 test('unpaired, or paired with another PC, during the transfer: nothing of the old PC is kept as a copy, no entry is lost or doubled', async () => {
-  for (const op of ['analysis.import', 'analysis.book'])
+  for (const op of ['analysis.import', 'analysis.settle'])
     for (const next of [null, 'other']) {
       const { f, store } = await phone([], [1])
       const pc = await pairedPc({ [op]: async (_a, real) => {

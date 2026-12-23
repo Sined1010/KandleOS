@@ -202,7 +202,7 @@ const entry = (k: number, over: Partial<BookEntry> = {}): BookEntry => ({
   timeZone: 'America/New_York', rating: 'Buy', draft: null, horizon: 'MEDIUM', reason: 'because', provider: 'anthropic',
   model: 'm', source: 'yahoo', bench: null, benchSource: null, basis: { methods: ['technical'], parts: ['a'], version: 1 }, appVersion: '1.2.0', ...over
 })
-const res = (e: BookEntry, ret: number): BookSettlement => ({ id: e.id, h: 20, entryTime: 1, entry: 100, exitTime: 2, exit: 100 + ret, ret, benchRet: null, excess: null })
+const res = (e: BookEntry, ret: number): BookSettlement => ({ id: e.id, h: 20, entryTime: e.asOf + 86400, entry: 100, exitTime: e.asOf + 86400 * 21, exit: 100 + ret, ret, benchRet: null, excess: null })
 const ALONE: PcSide = { pcId: null, refused: new Set(), taken: new Set() }
 const lesson = { text: 'Learned.', model: 'm', writtenAt: 5 }
 const [e1, e2, e3] = [1, 2, 3].map((k) => entry(k))
@@ -255,8 +255,8 @@ test('a PC file on the phone: runs and book show, are marked restored and keep t
   const file = pcFile({
     analyses: [{ any: 1 }],
     // The second is not well-formed: neither counted nor taken.
-    aiAnalyses: [run(e1.id), { ...run(e2.id), sheet: null }],
-    decisions: { live: linesOf({ ...EMPTY, entries: [e1], settled: [res(e1, 4)] }), test: '', replay: linesOf({ ...EMPTY, entries: [entry(4, { book: 'replay' })] }) }
+    aiAnalyses: [{ ...run(e1.id), from: 'phone', gotAt: 5, device: 'd'.repeat(36) }, { ...run(e2.id), sheet: null }],
+    decisions: { live: linesOf({ ...EMPTY, entries: [{ ...e1, from: 'phone', gotAt: 5, device: 'd'.repeat(36) }], settled: [{ ...res(e1, 4), by: 'phone', device: 'd'.repeat(36) }] }) + JSON.stringify({ dropped: e1.id, h: 5, manual: true, device: 'd'.repeat(36) }) + '\n', test: '', replay: linesOf({ ...EMPTY, entries: [entry(4, { book: 'replay' })] }) }
   })
   const picked = await bring(a, file)
   assert.equal(picked && 'analyses' in picked && picked.analyses, 1)
@@ -269,9 +269,11 @@ test('a PC file on the phone: runs and book show, are marked restored and keep t
   assert.deepEqual(await known(b), marks)
   // The note on where the data goes shows again on another phone.
   assert.deepEqual([await a.own.asked(), await b.own.asked()], [['anthropic'], []])
+  // Which phone it came from stays at the PC.
+  assert.equal([...disk(a).values(), ...disk(b).values()].join('').includes('d'.repeat(36)), false)
   for (const { own } of [a, b]) {
     const view = await own.book('live').view(ALONE)
-    assert.deepEqual([view.entries.map((e) => e.id), view.settled], [[e3.id, e1.id], [res(e1, 4)]])
+    assert.deepEqual([view.entries.map((e) => e.id), view.settled, view.dropped], [[e3.id, e1.id], [{ ...res(e1, 4), by: 'phone' }], [{ id: e1.id, h: 5, manual: true }]])
     assert.ok((await own.book('live').backupText()).includes(e1.id))
     assert.ok(!(await own.book('live').ownText()).includes(e1.id))
   }

@@ -71,7 +71,13 @@ function load(): LinkFile {
   return file
 }
 
-const persist = () => save(...FILES, JSON.stringify(load()))
+// Removed, but the file still has them: locked out until the next start, and in the list for another try.
+let stuck: LinkDevice[] = []
+const persist = async (): Promise<void> => {
+  const before = stuck
+  await save(...FILES, JSON.stringify(load()))
+  stuck = stuck.filter((d) => !before.includes(d))
+}
 
 export function linkStatus(): LinkStatus {
   const f = load()
@@ -81,7 +87,7 @@ export function linkStatus(): LinkStatus {
     error,
     vpnHost: f.vpnHost,
     autostart: f.autostart,
-    devices: f.devices.map(({ id, name, lastSeen }) => ({ id, name, lastSeen })),
+    devices: [...f.devices, ...stuck].map(({ id, name, lastSeen }) => ({ id, name, lastSeen })),
     pairingUntil: pairing && pairing.exp > Date.now() ? pairing.exp : null,
     knock,
     addrs: addresses()
@@ -249,13 +255,22 @@ export const isCurrentPairing = (code: unknown): code is string =>
 /** False from the moment a phone is removed, also for a request of it still running. */
 export const isPaired = (id: string): boolean => load().devices.some((d) => d.id === id)
 
+/** Not while the list cannot be read (keyring locked): then every phone would look removed. */
+export const isGone = (id: string): boolean => !isPaired(id) && !unread
+
 const KEEP_REMOVED = 20
 export async function removeDevice(id: unknown): Promise<LinkStatus> {
   const f = load()
   const gone = f.devices.find((d) => d.id === id)
   f.devices = f.devices.filter((d) => d.id !== id)
   if (gone) f.removed = [{ id: gone.id, key: gone.key }, ...(f.removed ?? [])].slice(0, KEEP_REMOVED)
-  await persist()
+  try {
+    await persist()
+  } catch (e) {
+    console.error('Kopplung löschen:', e)
+    if (gone) stuck = [...stuck, gone]
+    throw new Error(t('Das Handy ist nur bis zum nächsten Start von KandleOS gesperrt und danach wieder gekoppelt: Die Änderung ließ sich nicht speichern. Bitte entferne es noch einmal.'))
+  }
   return linkStatus()
 }
 

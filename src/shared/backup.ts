@@ -219,15 +219,46 @@ function loadable<T extends { text: string }>(file: T): T {
 // The id starts with the day and ends with the time.
 const newestFirst = (a: NewAnalysis, b: NewAnalysis): number => (a.id < b.id ? 1 : -1)
 
+/** A run on the PC's disk. `size`: the bytes of its file. `text`: its JSON; null when the file holds no run any more. */
+export interface StoredRun {
+  size: number
+  text(): Promise<string | null>
+}
+
 /**
  * The PC's file; `left`: runs that did not fit, `noArchive`: the raw archive did not. Over the limit the raw archive goes first (its summary stays), then the
- * oldest runs taken over from a phone, then the oldest others.
+ * last of `runs` (analysisFiles.ts storedRuns). Reads them one by one, and none that cannot fit: together they may be 500 MB.
  */
-export function pcBackup(b: Backup & { aiAnalyses: NewAnalysis[] }): { text: string; left: number; noArchive: boolean } {
-  const runs = [...b.aiAnalyses].sort((x, y) => Number(x.from === 'phone') - Number(y.from === 'phone') || newestFirst(x, y))
-  const all = fitted(b, runs, MAX_BACKUP_BYTES)
-  if (!all.left && bytes(all.text) <= MAX_BACKUP_BYTES) return { ...all, noArchive: false }
-  return { ...loadable(fitted({ ...b, archive: b.archive && { ...b.archive, archive: '' } }, runs, MAX_BACKUP_BYTES)), noArchive: !!b.archive?.archive }
+export async function pcBackup(b: Backup, runs: StoredRun[]): Promise<{ text: string; left: number; noArchive: boolean }> {
+  const read = new Map<StoredRun, string | null>()
+  /** Null: it does not all fit, and `whole` asks for all. */
+  const build = async (from: Backup, whole: boolean): Promise<{ text: string; left: number } | null> => {
+    // Each part becomes text once, the runs apart from the rest.
+    const parts = Object.entries({ ...from, aiAnalyses: [] }).flatMap(([k, v]) => (v === undefined ? [] : [{ k, json: JSON.stringify(v) }]))
+    let room = MAX_BACKUP_BYTES - 1 - parts.reduce((n, p) => n + bytes(p.k) + bytes(p.json) + 4, 0)
+    const tooBig = room < 0
+    const kept: string[] = []
+    let left = 0
+    for (const r of runs) {
+      if (whole && (left || tooBig)) return null
+      // Read now or in the round before; the app writes a run as this same JSON, so its size on disk counts.
+      const text = r.size + 1 > room ? undefined : read.has(r) ? read.get(r)! : await r.text()
+      if (text === null) continue
+      const n = text === undefined ? Infinity : bytes(text) + 1
+      if (n > room) left++
+      else {
+        read.set(r, text!)
+        room -= n
+        kept.push(text!)
+      }
+    }
+    if (whole && (left || tooBig)) return null
+    if (tooBig) throw new Error(t('Die Sicherung wäre größer als 50 MB (zu viele gespeicherte Analysen).'))
+    return { text: `{${parts.map((p) => `"${p.k}":${p.k === 'aiAnalyses' ? `[${kept.join(',')}]` : p.json}`).join(',')}}`, left }
+  }
+  const all = await build(b, !!b.archive?.archive)
+  if (all) return { ...all, noArchive: false }
+  return { ...(await build({ ...b, archive: { ...b.archive!, archive: '' } }, false))!, noArchive: true }
 }
 
 /**
