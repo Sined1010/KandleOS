@@ -47,7 +47,7 @@ https://github.com/user-attachments/assets/190602e1-6977-4591-a630-35bef87aa1ed
 - **Watchlist:** folders as a list or as tiles, drag & drop, sorting by daily change
 - **Events:** insider deals (BaFin, Finnhub), 8-K filings and news for US stocks, exchange flows for BTC and ETH (off by default)
 - **Search** by name, ticker, ISIN or WKN, up to 3 chart tabs, saved charts, chart as an image, backup to one file
-- **Optional [TradingAgents](https://github.com/TauricResearch/TradingAgents) analysis:** AI agents with your own API keys, or locally with Ollama or LM Studio
+- **Optional AI analysis:** a language model of your choice reads price, forecast, company figures and news, with your own API key or locally with Ollama or LM Studio; [TradingAgents](https://github.com/TauricResearch/TradingAgents) as an alternative
 - **Android app** with background alarms. Paired with your PC, it syncs watchlist, drawings and alarms end-to-end encrypted without a server, and gets the AI forecast from your PC
 - English and German interface
 
@@ -97,7 +97,7 @@ install and update it: add `https://github.com/Sined1010/kandleos` as a new app 
 signed with the same KandleOS key, so updates install over the previous version and keep your data.
 
 **Pair it with your PC** to sync watchlist, drawings, saved charts and alarms, and to use the AI forecast and the
-TradingAgents analysis on the phone (your PC computes them, so it needs to be on):
+AI analyses on the phone (your PC runs them, so it needs to be on):
 
 1. On the PC: **Settings → Pair a phone → Pair now**. On Windows, KandleOS asks once for admin rights to add its own
    firewall rule (only KandleOS, only TCP port 47321, only from your local network).
@@ -135,10 +135,17 @@ otherwise in a file readable only by you).
 
 - **Chronos-2 forecast:** on the first click KandleOS downloads a fixed version of the model (about 480 MB) from
   Hugging Face and verifies its SHA-256 checksum. After that, forecasts run offline on your CPU.
-- **TradingAgents analysis (optional):** when you set it up, KandleOS downloads Python (via
+- **AI analysis (optional):** nothing goes to an AI provider until you start an analysis. Then the symbol (for comparisons and
+  the check of a watchlist folder, all symbols in it), the collected market, news and company data and earlier results
+  of the analysis go to the AI provider you choose (Anthropic, OpenAI, Google, DeepSeek or Alibaba with your own API
+  key, or Ollama with one of its cloud models), or only to your local model in Ollama or LM Studio. The data comes from
+  your price source and, depending on the symbol, from Finnhub, BaFin, Deutsche Börse, Wikidata, SEC EDGAR, the US
+  Treasury, the European Central Bank and, with your own key, FRED. The result is an AI assessment that can be wrong,
+  not a recommendation.
+- **TradingAgents analysis (optional alternative):** when you set it up, KandleOS downloads Python (via
   [uv](https://github.com/astral-sh/uv)) and TradingAgents into its own data folder, with all dependencies pinned
   by hash. Each analysis sends the symbol and the collected market and news data to the AI provider you choose,
-  unless you use Ollama or LM Studio locally. TradingAgents fetches its own data from Yahoo Finance, SEC EDGAR,
+  unless you use a local model in Ollama or LM Studio. TradingAgents fetches its own data from Yahoo Finance, SEC EDGAR,
   Reddit, StockTwits, Polymarket and, with your own key, FRED, among others; this does not depend on the stock
   source you chose for the charts.
 

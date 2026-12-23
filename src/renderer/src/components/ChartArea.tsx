@@ -261,7 +261,7 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
   // Comprehensive analysis with TradingAgents (opened from the KI-Prognose menu): side panel, its setup
   // dialog and the levels of the analysis shown.
   const [agentsOpen, setAgentsOpen] = useState(false)
-  // The own AI analysis: opened from the analysis tab. Each of the three side panels closes the other two.
+  // The AI analysis: opened from the KI button, the analysis tab and the forecast's summary. Each of the three side panels closes the other two.
   const [aiOpen, setAiOpen] = useState(false)
   const aiRun = useAiRun()
   useEffect(() => {
@@ -288,7 +288,8 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
   useEffect(() => {
     if (IS_MOBILE) setKiSlot(document.getElementById('mobile-ki'))
   }, [])
-  const [agentsSetup, setAgentsSetup] = useState(false)
+  // The setup window; 'agents' opens it with TradingAgents' part unfolded.
+  const [agentsSetup, setAgentsSetup] = useState<false | 'ai' | 'agents'>(false)
   const [agentLevels, setAgentLevels] = useState<Decision | null>(null)
   // Bumped whenever a forecast becomes stale, so a late result is dropped instead of drawn on the wrong chart.
   const fcRun = useRef(0)
@@ -1863,6 +1864,8 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
           'Statistische Prognose der nächsten {n} Kerzen mit Chronos-2, lokal berechnet: Median (gestrichelt) mit Fächer aus 50/80/90 %-Bereichen, Werte beim Überfahren, dazu ein Rückblick auf die Treffsicherheit. Keine Anlageberatung.',
           { n: forecastSteps(timeframe, data.length, maxSteps) }
         ) + (fc.state === 'idle' ? ' ' + t('Beim ersten Mal wird das Modell geladen (ca. 480 MB).') : '')
+  const openAi = () => window.dispatchEvent(new Event(OPEN_AI_ANALYSIS))
+  // TradingAgents, the alternative.
   const openAnalysis = () => {
     if (replayOn) return notice(t('Im Replay nicht verfügbar'))
     setQualityOpen(false)
@@ -1878,7 +1881,7 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
       <button
         onClick={() => {
           if (sign.other) useStore.getState().setSymbol(sign.other)
-          window.dispatchEvent(new Event(OPEN_AI_ANALYSIS))
+          openAi()
         }}
         onPointerDown={(e) => e.stopPropagation()}
         className={`flex items-center gap-2 whitespace-nowrap rounded-lg bg-panel px-3 text-xs font-semibold text-slate-200 ring-1 ring-accent/60 transition hover:bg-line ${IS_MOBILE ? 'min-h-10 max-w-[270px]' : 'max-w-[223px] py-1.5'}`}
@@ -1894,7 +1897,7 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
     <ForecastSettings
       symbol={symbol}
       onForecastOff={fc.state === 'shown' ? () => void toggleForecast() : undefined}
-      onSetup={() => setAgentsSetup(true)}
+      onSetup={() => setAgentsSetup('ai')}
       onClose={() => setFcMenu(false)}
       onOpenAnalysis={openAnalysis}
     />
@@ -1912,7 +1915,7 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
         setAiOpen(false)
         setQualityOpen(true)
       }}
-      onOpenAnalysis={openAnalysis}
+      onOpenAnalysis={openAi}
     />
   )
   return (
@@ -2052,7 +2055,7 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
           <div className="flex flex-col items-end gap-2">
           <div className="snap-hide relative flex">
             <button
-              onClick={() => (ki.tap === 'analysis' ? openAnalysis() : void toggleForecast())}
+              onClick={() => (ki.tap === 'analysis' ? openAi() : void toggleForecast())}
               aria-label={kiLabel}
               disabled={ki.tap === null}
               data-hint={kiLabel}
@@ -2114,7 +2117,7 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
               pct={fc.pct}
               pcOff={pcOff}
               onToggle={() => void toggleForecast()}
-              onAnalysis={openAnalysis}
+              onAnalysis={openAi}
               onSettings={() => setFcMenu(true)}
               settings={settingsMenu}
             />,
@@ -2185,15 +2188,14 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
         )}
         <AgentsPanel
           open={agentsOpen && !replayOn}
-          setupOpen={agentsSetup}
+          setupOpen={!!agentsSetup}
           symbol={symbol}
           price={quote?.price ?? data[data.length - 1]?.close}
           onClose={() => setAgentsOpen(false)}
-          onSetup={() => setAgentsSetup(true)}
+          onSetup={() => setAgentsSetup('agents')}
           onLevels={setAgentLevels}
         />
-        {/* The own analysis: development builds only (main offers it only unpackaged). */}
-        <AiAnalysisPanel symbol={symbol} open={aiOpen} replayTime={until} onClose={() => setAiOpen(false)} />
+        <AiAnalysisPanel symbol={symbol} open={aiOpen} setupOpen={!!agentsSetup} replayTime={until} onSetup={() => setAgentsSetup('ai')} onClose={() => setAiOpen(false)} />
         <ForecastQuality
           open={qualityOpen && !replayOn}
           symbol={symbol}
@@ -2202,7 +2204,7 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
           onClose={() => setQualityOpen(false)}
         />
       </div>
-      {agentsSetup && <AgentsSetup onClose={() => setAgentsSetup(false)} />}
+      {agentsSetup && <AgentsSetup agents={agentsSetup === 'agents'} onClose={() => setAgentsSetup(false)} />}
       {/* mobile-ranges: hidden in the phone's full screen (mobile.css). */}
       <div className="mobile-ranges relative flex h-8 shrink-0 items-center border-t border-line bg-panel px-2">
         {/* The picture's footer (lib/chartSnap.ts fills in the text): over the bar, only while a picture is taken; it's cut like the picture when the side panel is open. */}

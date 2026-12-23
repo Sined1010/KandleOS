@@ -35,10 +35,11 @@ test('reason is read', () => {
 })
 test('labels follow the language at call time', () => {
   setLang('en')
-  assert.equal(RATING_LABEL.Buy(), 'Buy')
+  assert.deepEqual(Object.values(RATING_LABEL).map((l) => l()), ['clearly up', 'leaning up', 'no clear direction', 'leaning down', 'clearly down'])
   assert.equal(HORIZON_LABEL.MEDIUM(), 'one to three months')
   setLang('de')
-  assert.equal(RATING_LABEL.Buy(), 'Kaufen')
+  // A direction, never an action: "Kaufen", "Halten" and "Verkaufen" are what BaFin calls a recommendation.
+  assert.deepEqual(Object.values(RATING_LABEL).map((l) => l()), ['deutlich steigend', 'eher steigend', 'keine klare Richtung', 'eher fallend', 'deutlich fallend'])
   assert.equal(HORIZON_LABEL.SHORT(), 'Wochen')
   assert.equal(t('Blick über {horizon}', { horizon: HORIZON_LABEL.LONG() }), 'Blick über länger als drei Monate')
 })

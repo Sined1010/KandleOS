@@ -88,7 +88,7 @@ export interface ForecastRun {
   archive: boolean
 }
 
-/** Choices for the analysis with TradingAgents; the API keys themselves live encrypted in the main process. */
+/** Choices for the AI analysis and TradingAgents; the API keys themselves live encrypted in the main process. */
 export interface AgentsConfig {
   provider: ProviderId
   /** Chosen models per provider, so switching providers keeps each one's choice. */

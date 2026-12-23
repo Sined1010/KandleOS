@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { agentsTicker, analysisLage, bridgeLlm, serverUrlFor, MODEL_RE, modelNames, serverRoot, SERVER_URL_RE, checkAgentsConfig, decisionOf, localContextOf, hideSecrets, doneFromBridge, keyEnvFor, parseDecision, parseStructured, stageOf, structuredFromBridge } from './agents.ts'
+import { aiLage, agentsTicker, analysisLage, bridgeLlm, serverUrlFor, MODEL_RE, modelNames, serverRoot, SERVER_URL_RE, checkAgentsConfig, decisionOf, localContextOf, hideSecrets, doneFromBridge, keyEnvFor, parseDecision, parseStructured, stageOf, structuredFromBridge } from './agents.ts'
 
 // Shapes as TradingAgents 0.7.1 renders them (agents/schemas.py), German body text, English labels.
 const DECISION = `**Rating**: Overweight
@@ -157,6 +157,23 @@ test('analysisLage picks what the analysis tab shows, phone link first', () => {
   assert.equal(analysisLage({ ...base, hasKey: false }), 'noKey')
   assert.equal(analysisLage(base), 'ready')
   assert.equal(analysisLage({ ...base, mobile: false, pc: 'none' }), 'ready')
+})
+
+test('aiLage: a run, then the phone link, then the key', () => {
+  const base = { mobile: true, pc: 'online' as const, own: false, pcOld: false, hasKey: true, running: false }
+  assert.equal(aiLage(base), 'ready')
+  assert.equal(aiLage({ ...base, pc: 'offline', running: true }), 'running')
+  assert.equal(aiLage({ ...base, pc: 'none', own: true, hasKey: false }), 'ready')
+  assert.equal(aiLage({ ...base, pc: 'none', hasKey: undefined }), 'pair')
+  // Never "no key" while the PC is away or did not answer.
+  assert.equal(aiLage({ ...base, pc: 'offline', hasKey: false }), 'pcOff')
+  assert.equal(aiLage({ ...base, hasKey: null }), 'pcOff')
+  assert.equal(aiLage({ ...base, pcOld: true, hasKey: null }), 'pcOld')
+  assert.equal(aiLage({ ...base, hasKey: undefined }), 'checking')
+  assert.equal(aiLage({ ...base, hasKey: false }), 'noKey')
+  // The PC window has no link to itself.
+  assert.equal(aiLage({ ...base, mobile: false, pc: 'none' }), 'ready')
+  assert.equal(aiLage({ ...base, mobile: false, pc: 'none', hasKey: false }), 'noKey')
 })
 
 test('local server addresses: host and port, optionally /v1, nothing else', () => {

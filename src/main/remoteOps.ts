@@ -39,8 +39,8 @@ export interface RemoteDeps {
     cancel(): void
     results(symbol: unknown): Promise<unknown[]>
   }
-  /** Own AI analysis (development builds only); without it every analysis.* op is unknown. */
-  analysis?: {
+  /** The own AI analysis. */
+  analysis: {
     /** The PC window's forecast setting "calibrate". */
     calibrate(): boolean
     start(req: unknown, device: string): { started: number }
@@ -53,9 +53,9 @@ export interface RemoteDeps {
     book(kind: unknown): Promise<unknown>
     settle(kind: unknown): Promise<unknown>
     giveUp(kind: unknown, id: unknown): Promise<unknown>
-    /** A phone's own runs and book lines; checked by the callee. */
-    importFromPhone(batch: unknown): Promise<{ kept: string[]; refused: string[]; lines: number }>
-    bookText(kind: unknown): Promise<string>
+    /** A phone's own runs and book lines, checked by the callee. Only for a phone that analyses itself (debug builds until part 2); without these two their ops are unknown. */
+    importFromPhone?(batch: unknown): Promise<{ kept: string[]; refused: string[]; lines: number }>
+    bookText?(kind: unknown): Promise<string>
   }
   /** BaFin's insider dealings of a German ISIN, fetched for a phone whose own request BaFin's headers break. */
   bafin(isin: string): Promise<unknown>
@@ -147,46 +147,44 @@ export function createRemoteOps(deps: RemoteDeps): (op: string, args: unknown, d
   }
 
   const an = deps.analysis
-  if (an) {
-    const o = (v: unknown) => (v ?? {}) as Record<string, unknown>
-    Object.assign(ops, {
-      'analysis.available': () => true,
-      'analysis.coverage': (a: unknown) => an.coverage(o(a).method, o(a).symbols),
-      'analysis.peers': (a: unknown) => an.peers(o(a).symbol),
-      'analysis.start': (req: unknown, device: string) => {
-        // Provider, model, server, follow-up and calibration are the PC's; replay dates and the live book never come from a phone.
-        const c = deps.agents.config() as PcAgentsConfig | null
-        if (!c?.provider) throw new Error(t('KI-Analyse am PC noch nicht eingerichtet'))
-        const r = o(req)
-        return an.start(
-          {
-            method: r.method,
-            symbols: r.symbols,
-            sourceId: r.sourceId,
-            folderId: r.folderId,
-            ...(r.method === 'peers' && r.peers !== undefined && { peers: r.peers }),
-            ...(r.book === 'test' && { book: 'test' }),
-            provider: c.provider,
-            model: modelsFor(c.provider, c.models?.[c.provider]).deep,
-            ...serverUrlOf({ ...c, provider: c.provider }),
-            ...(c.followUp === false && { followUp: false }),
-            localContext: localContextOf(c),
-            calibrate: an.calibrate()
-          },
-          device
-        )
-      },
-      'analysis.job': (started: unknown) => an.job(Number.isFinite(started) ? (started as number) : undefined),
-      'analysis.cancel': () => an.cancel(),
-      'analysis.list': (symbol: unknown) => an.list(symbol),
-      'analysis.listFolder': (id: unknown) => an.listFolder(id),
-      'analysis.book': (kind: unknown) => an.book(kind),
-      'analysis.settle': (kind: unknown) => an.settle(kind),
-      'analysis.giveUp': (a: unknown) => an.giveUp(o(a).kind, o(a).id),
-      'analysis.import': (batch: unknown) => an.importFromPhone(batch),
-      'analysis.bookText': (kind: unknown) => an.bookText(kind)
-    })
-  }
+  const o = (v: unknown) => (v ?? {}) as Record<string, unknown>
+  Object.assign(ops, {
+    'analysis.available': () => true,
+    'analysis.coverage': (a: unknown) => an.coverage(o(a).method, o(a).symbols),
+    'analysis.peers': (a: unknown) => an.peers(o(a).symbol),
+    'analysis.start': (req: unknown, device: string) => {
+      // Provider, model, server, follow-up and calibration are the PC's; replay dates never come from a phone. It may choose the test book; without that a run goes into the live one.
+      const c = deps.agents.config() as PcAgentsConfig | null
+      if (!c?.provider) throw new Error(t('KI-Analyse am PC noch nicht eingerichtet'))
+      const r = o(req)
+      return an.start(
+        {
+          method: r.method,
+          symbols: r.symbols,
+          sourceId: r.sourceId,
+          folderId: r.folderId,
+          ...(r.method === 'peers' && r.peers !== undefined && { peers: r.peers }),
+          ...(r.book === 'test' && { book: 'test' }),
+          provider: c.provider,
+          model: modelsFor(c.provider, c.models?.[c.provider]).deep,
+          ...serverUrlOf({ ...c, provider: c.provider }),
+          ...(c.followUp === false && { followUp: false }),
+          localContext: localContextOf(c),
+          calibrate: an.calibrate()
+        },
+        device
+      )
+    },
+    'analysis.job': (started: unknown) => an.job(Number.isFinite(started) ? (started as number) : undefined),
+    'analysis.cancel': () => an.cancel(),
+    'analysis.list': (symbol: unknown) => an.list(symbol),
+    'analysis.listFolder': (id: unknown) => an.listFolder(id),
+    'analysis.book': (kind: unknown) => an.book(kind),
+    'analysis.settle': (kind: unknown) => an.settle(kind),
+    'analysis.giveUp': (a: unknown) => an.giveUp(o(a).kind, o(a).id),
+    ...(an.importFromPhone && { 'analysis.import': (batch: unknown) => an.importFromPhone!(batch) }),
+    ...(an.bookText && { 'analysis.bookText': (kind: unknown) => an.bookText!(kind) })
+  })
 
   return async (op, args, device) => {
     const fn = Object.hasOwn(ops, op) ? ops[op] : undefined

@@ -44,8 +44,8 @@ export const EN: Record<string, string> = {
   'Version, Updates, Haftung, Datenschutz, Lizenzen': 'Version, updates, disclaimer, privacy, licenses',
   Schließen: 'Close',
   'Keine Anlageberatung': 'Not investment advice',
-  'KandleOS ist ein Werkzeug zur technischen Chartanalyse. Indikatoren, Zeichnungen, die Kursprognose (Chronos-2) und die umfassende Analyse mit TradingAgents (Texte von Sprachmodellen, die irren können) sind Hilfsmittel und':
-    'KandleOS is a tool for technical chart analysis. Indicators, drawings, the price forecast (Chronos-2) and the comprehensive analysis with TradingAgents (texts from language models, which can be wrong) are aids and',
+  'KandleOS ist ein Werkzeug zur technischen Chartanalyse. Indikatoren, Zeichnungen, die Kursprognose (Chronos-2), die KI-Analyse und die Analyse mit TradingAgents (Texte von Sprachmodellen, die irren können) sind Hilfsmittel und':
+    'KandleOS is a tool for technical chart analysis. Indicators, drawings, the price forecast (Chronos-2), the AI analysis and the analysis with TradingAgents (texts from language models, which can be wrong) are aids and',
   'keine Anlageberatung': 'not investment advice',
   'und keine Kauf- oder Verkaufsempfehlung. Alle Kurse ohne Gewähr: Daten können verzögert, unvollständig oder fehlerhaft sein. Die Nutzung erfolgt auf eigenes Risiko; Anlageentscheidungen triffst du selbst.':
     'or a recommendation to buy or sell. All prices without guarantee: data may be delayed, incomplete or wrong. Use at your own risk; investment decisions are yours alone.',
@@ -55,10 +55,10 @@ export const EN: Record<string, string> = {
     'Deutsche Börse and Wikidata – ISIN and WKN in the info on a symbol; the Xetra list loads once you type a digit into the search or, with events switched on, open a German stock (if it is not on the list, Wikidata is asked); with events switched on, the app also asks Wikidata for a US listing of stocks without an insider source',
   'Hugging Face – einmaliger Download des Prognosemodells beim ersten Klick auf „Prognose“':
     'Hugging Face – one-time download of the forecast model on the first click on “Forecast”',
-  'Nur wenn du die': 'Only when you set up and start the',
+  'Nur wenn du die': 'Only when you use the',
   'umfassende Analyse mit TradingAgents': 'comprehensive analysis with TradingAgents',
-  'einrichtest und startest: Beim Einrichten lädt KandleOS Python und TradingAgents von GitHub und dem Python-Paketindex (PyPI). Bei jeder Analyse gehen das Symbol und die gesammelten Markt-, Nachrichten- und Unternehmensdaten an den von dir gewählten KI-Anbieter (Anthropic, OpenAI, Google, DeepSeek oder Alibaba; mit Ollama oder LM Studio bleibt die KI auf deinem Rechner). Die Daten holt TradingAgents u. a. von Yahoo Finance, SEC EDGAR, Reddit, StockTwits, Polymarket und – mit eigenem Key – FRED. Deine API-Keys werden verschlüsselt gespeichert und nur an das lokale Analyseprogramm übergeben.':
-    'does more data leave your computer. During setup, KandleOS downloads Python and TradingAgents from GitHub and the Python Package Index (PyPI). With each analysis, the symbol and the collected market, news and company data go to the AI provider you chose (Anthropic, OpenAI, Google, DeepSeek or Alibaba; with Ollama or LM Studio the AI stays on your computer). TradingAgents gets its data from Yahoo Finance, SEC EDGAR, Reddit, StockTwits, Polymarket and, with your own key, FRED, among others. Your API keys are stored encrypted and only passed to the local analysis program.',
+  'einrichtest und startest: Beim Einrichten lädt KandleOS Python und TradingAgents von GitHub und dem Python-Paketindex (PyPI). Bei jeder Analyse gehen das Symbol und die gesammelten Markt-, Nachrichten- und Unternehmensdaten an den von dir gewählten KI-Anbieter (Anthropic, OpenAI, Google, DeepSeek, Alibaba oder, bei einem Cloud-Modell, Ollama; ein lokales Modell in Ollama oder LM Studio läuft bei dir). Die Daten holt TradingAgents u. a. von Yahoo Finance, SEC EDGAR, Reddit, StockTwits, Polymarket und – mit eigenem Key – FRED. Deine API-Keys werden verschlüsselt gespeichert und nur an den jeweiligen Anbieter geschickt; für TradingAgents gehen sie dafür an das lokale Analyseprogramm.':
+    'does more data leave your computer. When you set it up, KandleOS downloads Python and TradingAgents from GitHub and the Python Package Index (PyPI). With each analysis, the symbol and the collected market, news and company data go to the AI provider you chose (Anthropic, OpenAI, Google, DeepSeek, Alibaba or, for a cloud model, Ollama; a local model in Ollama or LM Studio runs on your side). TradingAgents gets its data from Yahoo Finance, SEC EDGAR, Reddit, StockTwits, Polymarket and, with your own key, FRED, among others. Your API keys are stored encrypted and only sent to the provider they belong to; for TradingAgents they are handed to the local analysis program for that.',
   'Datenquellen und Marken': 'Data sources and trademarks',
   'Kursdaten stammen von den genannten Anbietern und unterliegen deren Nutzungsbedingungen. Charts: TradingView Lightweight Charts™, Copyright (c) 2025 TradingView, Inc. (Apache-2.0),':
     'Price data comes from the providers named above and is subject to their terms of use. Charts: TradingView Lightweight Charts™, Copyright (c) 2025 TradingView, Inc. (Apache-2.0),',
@@ -180,10 +180,6 @@ export const EN: Record<string, string> = {
   '{label} entfernen': 'Remove {label}',
   'Python-Umgebung der umfassenden Analyse entfernen? Gespeicherte Keys und Analysen bleiben erhalten.':
     'Remove the Python environment of the comprehensive analysis? Saved keys and analyses are kept.',
-  'Umfassende Analyse mit TradingAgents einrichten': 'Set up comprehensive analysis with TradingAgents',
-  'Ein Team aus KI-Agenten (TradingAgents, Open Source) analysiert Technik, Stimmung, Nachrichten und Fundamentaldaten, diskutiert Chancen und Risiken und gibt eine Einschätzung mit Kursziel. Keine Anlageberatung.':
-    'A team of AI agents (TradingAgents, open source) analyzes technicals, sentiment, news and fundamentals, debates opportunities and risks and gives a rating with a price target. Not investment advice.',
-  '1 · Programm': '1 · Program',
   'TradingAgents {version} ist eingerichtet': 'TradingAgents {version} is set up',
   Entfernen: 'Remove',
   'Lade Installationsprogramm (uv) …': 'Downloading installer (uv) …',
@@ -192,11 +188,8 @@ export const EN: Record<string, string> = {
   'Einmalig wird eine eigene Python-Umgebung mit TradingAgents im Datenordner von KandleOS angelegt (rund 350 MB, je nach Verbindung ein paar Minuten). Am System wird nichts installiert.':
     'A separate Python environment with TradingAgents is created once in the KandleOS data folder (about 350 MB, a few minutes depending on your connection). Nothing is installed on the system.',
   'Jetzt einrichten': 'Set up now',
-  '2 · KI-Anbieter': '2 · AI provider',
   'Key gespeichert': 'Key saved',
   'API-Key für {provider}': 'API key for {provider}',
-  'Wird verschlüsselt gespeichert und nur an das lokale Analyseprogramm übergeben. Key erstellen:':
-    'Stored encrypted and only passed to the local analysis program. Create a key:',
   'Jede Analyse kostet beim Anbieter Guthaben (viele Modellaufrufe).':
     'Each analysis uses credit at the provider (many model calls).',
   'Ollama-Adresse': 'Ollama address',
@@ -216,11 +209,9 @@ export const EN: Record<string, string> = {
     'Ollama is running, but no model is installed yet (“ollama pull qwen3”).',
   'Modell für Entscheidungen': 'Model for decisions',
   'Modell für Datensammlung': 'Model for data gathering',
-  '3 · Zusätzliche Daten': '3 · Additional data',
   'FRED API-Key (optional, kostenlos)': 'FRED API key (optional, free)',
   'Makrodaten der US-Notenbank (Zinsen, Inflation, Arbeitsmarkt). Ohne Key fehlen sie nur. Key:':
     'Macro data from the US Federal Reserve (interest rates, inflation, labor market). Without a key it is simply left out. Key:',
-  '4 · Analyse': '4 · Analysis',
   Debattenrunden: 'Debate rounds',
   'mehr Runden = gründlicher, aber länger und teurer': 'more rounds = more thorough, but slower and more expensive',
   Fertig: 'Done',
@@ -349,7 +340,6 @@ export const EN: Record<string, string> = {
     'Accuracy of earlier forecasts (the latest gray in the chart): more is more meaningful but takes longer',
   'Automatisch aktualisieren': 'Update automatically',
   'Neu berechnen, sobald eine neue Kerze beginnt': 'Recompute as soon as a new candle begins',
-  'Umfassende Analyse mit TradingAgents': 'Comprehensive analysis with TradingAgents',
 
   // Market hours badge
   Geöffnet: 'Open',
@@ -1444,22 +1434,15 @@ export const EN: Record<string, string> = {
   'Bitte KandleOS aktualisieren. Änderungen werden in dieser Sitzung nicht gespeichert.': 'Please update KandleOS. Changes are not saved in this session.',
   'Teilen hat nicht geklappt: {error}': 'Sharing did not work: {error}',
   'Chronos-2 · statistische Prognose aus dem Kursverlauf, lokal berechnet. Keine Anlageberatung.': 'Chronos-2 · statistical forecast from the price history, computed locally. Not investment advice.',
-  Stand: 'Status',
-  'Mehrere KI-Agenten werten Nachrichten, Unternehmenszahlen und Stimmung aus und wägen ab. Dauert einige Minuten.': 'Several AI agents evaluate news, company figures and sentiment and weigh them up. Takes a few minutes.',
   'Einrichten geht nur am PC: Pfeil am KI-Knopf → Reiter „KI-Analyse“ → Einrichten.': 'Setup is only possible on the PC: arrow on the AI button → “AI analysis” tab → Set up.',
   'Die Analyse rechnet dein PC. Dafür das Handy einmal mit dem PC koppeln.': 'Your PC runs the analysis. Pair the phone with the PC once for this.',
   Koppeln: 'Pair',
   'PC nicht erreichbar – ist er an und im selben WLAN oder VPN?': 'PC not reachable. Is it on and on the same Wi-Fi or VPN?',
   'Analyse öffnen': 'Open analysis',
-  'Noch nicht eingerichtet.': 'Not set up yet.',
   'Analyse läuft seit {n} Min.': 'Analysis running for {n} min.',
   Ansehen: 'View',
-  'Eingerichtet · {provider}': 'Set up · {provider}',
-  '{model} · {n} Analysten · {r} Debattenrunde(n)': '{model} · {n} analysts · {r} debate round(s)',
-  'Letzte Analyse zu {symbol}: {date} · KI-Einschätzung {rating}': 'Last analysis of {symbol}: {date} · AI rating {rating}',
   'Noch keine Analyse zu {symbol}': 'No analysis of {symbol} yet',
   'Einrichtung ändern': 'Change setup',
-  'Mit TradingAgents prüfen': 'Check with TradingAgents',
   'Adresse ungültig, Beispiel: {url}': 'Invalid address, for example: {url}',
   'Positionsgröße': 'Position size',
   'Ende setzen': 'Set an end',
@@ -1708,7 +1691,7 @@ export const EN: Record<string, string> = {
   'kaum bewegt': 'barely moved',
   '{name}: Ergebnis in 1 Kerze': '{name}: result in 1 candle',
   '{name}: Ergebnis in {n} Kerzen': '{name}: result in {n} candles',
-  // Own AI analysis (development build only until stage 2)
+  // Own AI analysis
   'Die gewählte Kursquelle hat diesen Wert nicht': 'The chosen price source does not carry this symbol',
   'Kein Vergleichsindex für diesen Markt': 'No benchmark index for this market',
   'Die gewählte Kursquelle hat diesen Index nicht': 'The chosen price source does not carry this index',
@@ -2040,7 +2023,6 @@ export const EN: Record<string, string> = {
   'Nachholen (Modell holt Daten nach)': 'Follow-up (the model fetches more data)',
   'Nachgeholt: {n} von {m} Aufrufen': 'Followed up: {n} of {m} calls',
   'Nachholen': 'Follow-up',
-  'Gilt für die eigene KI-Analyse (in Entwicklung)': 'Applies to the own AI analysis (in development)',
   'hinzugefügt': 'added',
   'nichts Neues': 'nothing new',
   'abgelehnt': 'refused',
@@ -2055,13 +2037,12 @@ export const EN: Record<string, string> = {
   'Eine zweite Runde hat die Einschätzung hinterfragt und sie geändert (vorher: {kurz}).': 'A second round questioned the assessment and changed it (before: {kurz}).',
   '{n} Einschätzungen abgerechnet – Auswertung im Reiter Buch.': '{n} assessments settled – results in the Book tab.',
   'Noch zu wenige abgerechnete Einschätzungen ({n}), um etwas zu sagen.': 'Still too few settled assessments ({n}) to say anything.',
-  'Kostenlos, läuft auf deinem Rechner': 'Free, runs on your computer',
+  'Kostenlos, lokales Modell': 'Free, local model',
   'Kosten nicht bekannt': 'Cost not known',
   'Kosten nicht bekannt (noch kein Lauf)': 'Cost not known (no run yet)',
   'etwa {x} $ je Analyse': 'about ${x} per analysis',
   'dauert etwa {n} s': 'takes about {n} s',
   'dauert etwa {n} min': 'takes about {n} min',
-  'KI-Analyse öffnen (in Entwicklung)': 'Open AI analysis (in development)',
   'Die KI liest Kursverlauf, Schwankungen, die Prognose und Meldungen und fasst zusammen, was diese Daten zeigen.':
     'The AI reads the price history, volatility, the forecast and filings, and sums up what this data shows.',
   'Verwendete Daten': 'Data used',
@@ -2487,5 +2468,37 @@ export const EN: Record<string, string> = {
   'Das Quartal ist länger als das Vorjahresquartal': 'The quarter is longer than the same quarter a year earlier',
   'Das Quartal ist kürzer als das Vorjahresquartal': 'The quarter is shorter than the same quarter a year earlier',
   'für den Quartals-Rückblick nicht gebraucht': 'not needed for the quarterly review',
-  'Quartalszahlen nur von Firmen mit US-Quartalsbericht (10-Q)': 'Quarterly figures only from companies with a US quarterly report (10-Q)'
+  'Quartalszahlen nur von Firmen mit US-Quartalsbericht (10-Q)': 'Quarterly figures only from companies with a US quarterly report (10-Q)',
+
+  // AI analysis in the built app (menu, setup, first run)
+  'nur für die KI-Analyse': 'only for the AI analysis',
+  'Am PC ist inzwischen eine andere KI eingestellt. Bitte prüfen und noch einmal starten.': 'The PC now has a different AI set up. Please check and start again.',
+  'benutzt, verlassen weitere Daten deinen Rechner: Das Symbol (bei Vergleichen und der Prüfung eines Watchlist-Ordners alle Symbole darin), die gesammelten Markt-, Nachrichten- und Unternehmensdaten und frühere Ergebnisse der KI-Analyse gehen an den von dir gewählten KI-Anbieter (Anthropic, OpenAI, Google, DeepSeek, Alibaba oder, bei einem Cloud-Modell, Ollama; mit einem lokalen Modell in Ollama oder LM Studio nur an dieses). Die Daten kommen von deiner Kursquelle und je nach Wert von Finnhub, BaFin, Deutsche Börse, Wikidata, der US-Börsenaufsicht SEC, dem US-Finanzministerium, der Europäischen Zentralbank und – mit eigenem Key – FRED.': 'does more data leave your computer: the symbol (for comparisons and the check of a watchlist folder, all symbols in it), the collected market, news and company data and earlier results of the AI analysis go to the AI provider you chose (Anthropic, OpenAI, Google, DeepSeek, Alibaba or, for a cloud model, Ollama; with a local model in Ollama or LM Studio only to that model). The data comes from your price source and, depending on the symbol, from Finnhub, BaFin, Deutsche Börse, Wikidata, the US Securities and Exchange Commission (SEC), the US Treasury, the European Central Bank and, with your own key, FRED.',
+  'Dein PC kennt diese Analyse noch nicht. Bitte KandleOS am PC aktualisieren.': 'Your PC does not know this analysis yet. Please update KandleOS on the PC.',
+  'Einrichten geht nur am PC: Pfeil am KI-Knopf → Reiter „KI-Analyse“ → Alternative: TradingAgents.': 'Setup is only possible on the PC: arrow on the AI button → “AI analysis” tab → Alternative: TradingAgents.',
+  'KI einrichten': 'Set up AI',
+  'Einmal wählen, welche KI die Analyse schreibt. Keine Anlageberatung.': 'Choose once which AI writes the analysis. Not investment advice.',
+  '1 · KI-Anbieter': '1 · AI provider',
+  'Wird verschlüsselt gespeichert und nur an diesen Anbieter geschickt. Key erstellen:': 'Stored encrypted and only sent to this provider. Create a key:',
+  Modell: 'Model',
+  '2 · Zusätzliche Daten': '2 · Additional data',
+  'TradingAgents (Alternative)': 'TradingAgents (alternative)',
+  'Ein Team aus KI-Agenten (Open Source) mit eigenem Download von rund 350 MB. Für die KI-Analyse nicht nötig. Nutzt Anbieter, Modell und Keys von oben.': 'A team of AI agents (open source) with its own download of about 350 MB. Not needed for the AI analysis. Uses the provider, model and keys from above.',
+  Programm: 'Program',
+  Analysten: 'Analysts',
+  Ändern: 'Change',
+  'Berichte zu {symbol}: {n}': 'Reports on {symbol}: {n}',
+  'Nicht eingerichtet': 'Not set up',
+  'API-Key fehlt': 'API key missing',
+  Eingerichtet: 'Set up',
+  'Wertet Kurs, Schwankungen, Prognose, Firmenzahlen und Meldungen aus. Dauert einige Minuten.': 'Evaluates price, volatility, forecast, company figures and news. Takes a few minutes.',
+  'Analyse läuft': 'Analysis running',
+  'Letzte Analyse zu {symbol}: {date}': 'Last analysis of {symbol}: {date}',
+  'Alternative: TradingAgents': 'Alternative: TradingAgents',
+  'Mit KI-Analyse prüfen': 'Check with AI analysis',
+  'deutlich steigend': 'clearly up',
+  'deutlich fallend': 'clearly down',
+  'Die gesammelten Daten gehen an keine Cloud-KI, nur an dein lokales Modell ({url}).': 'The collected data goes to no cloud AI, only to your local model ({url}).',
+  'Das Symbol und die gesammelten Daten gehen über Ollama in die Cloud.': 'The symbol and the collected data go to the cloud through Ollama.',
+  'Das Symbol und die gesammelten Daten gehen an {provider}.': 'The symbol and the collected data go to {provider}.'
 }

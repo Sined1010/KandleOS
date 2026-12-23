@@ -57,7 +57,7 @@ is announced in the release notes of a version signed with the old key.
 
 ## Scope
 
-In scope: the KandleOS app, its installers and the bundled TradingAgents bridge (`resources/agents/`).
+In scope: the KandleOS app with its AI analysis, its installers and the bundled TradingAgents bridge (`resources/agents/`).
 
 Out of scope: vulnerabilities in third-party services (Binance, Alpaca, Yahoo Finance, Finnhub, BaFin, Deutsche Börse,
-Wikidata, Coin Metrics, Hugging Face, AI providers) and in TradingAgents itself; please report those to the respective projects.
+Wikidata, Coin Metrics, Hugging Face, SEC, US Treasury, ECB, FRED, AI providers) and in TradingAgents itself; please report those to the respective projects.

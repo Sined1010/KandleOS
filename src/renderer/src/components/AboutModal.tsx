@@ -72,7 +72,7 @@ export default function AboutModal({ onClose }: { onClose: () => void }) {
         <h3 className={h}>{t('Keine Anlageberatung')}</h3>
         <p>
           {t(
-            'KandleOS ist ein Werkzeug zur technischen Chartanalyse. Indikatoren, Zeichnungen, die Kursprognose (Chronos-2) und die umfassende Analyse mit TradingAgents (Texte von Sprachmodellen, die irren können) sind Hilfsmittel und'
+            'KandleOS ist ein Werkzeug zur technischen Chartanalyse. Indikatoren, Zeichnungen, die Kursprognose (Chronos-2), die KI-Analyse und die Analyse mit TradingAgents (Texte von Sprachmodellen, die irren können) sind Hilfsmittel und'
           )}{' '}
           <strong className="text-white">{t('keine Anlageberatung')}</strong>{' '}
           {t(
@@ -99,9 +99,15 @@ export default function AboutModal({ onClose }: { onClose: () => void }) {
           <li>{t('GitHub – Suche nach neuen Versionen, nur wenn in den Einstellungen eingeschaltet (1× täglich) oder per Klick auf „Nach Updates suchen“')}</li>
         </ul>
         <p className="mt-2">
+          {t('Nur wenn du die')} <strong className="text-white">{t('KI-Analyse')}</strong>{' '}
+          {t(
+            'benutzt, verlassen weitere Daten deinen Rechner: Das Symbol (bei Vergleichen und der Prüfung eines Watchlist-Ordners alle Symbole darin), die gesammelten Markt-, Nachrichten- und Unternehmensdaten und frühere Ergebnisse der KI-Analyse gehen an den von dir gewählten KI-Anbieter (Anthropic, OpenAI, Google, DeepSeek, Alibaba oder, bei einem Cloud-Modell, Ollama; mit einem lokalen Modell in Ollama oder LM Studio nur an dieses). Die Daten kommen von deiner Kursquelle und je nach Wert von Finnhub, BaFin, Deutsche Börse, Wikidata, der US-Börsenaufsicht SEC, dem US-Finanzministerium, der Europäischen Zentralbank und – mit eigenem Key – FRED.'
+          )}
+        </p>
+        <p className="mt-2">
           {t('Nur wenn du die')} <strong className="text-white">{t('umfassende Analyse mit TradingAgents')}</strong>{' '}
           {t(
-            'einrichtest und startest: Beim Einrichten lädt KandleOS Python und TradingAgents von GitHub und dem Python-Paketindex (PyPI). Bei jeder Analyse gehen das Symbol und die gesammelten Markt-, Nachrichten- und Unternehmensdaten an den von dir gewählten KI-Anbieter (Anthropic, OpenAI, Google, DeepSeek oder Alibaba; mit Ollama oder LM Studio bleibt die KI auf deinem Rechner). Die Daten holt TradingAgents u. a. von Yahoo Finance, SEC EDGAR, Reddit, StockTwits, Polymarket und – mit eigenem Key – FRED. Deine API-Keys werden verschlüsselt gespeichert und nur an das lokale Analyseprogramm übergeben.'
+            'einrichtest und startest: Beim Einrichten lädt KandleOS Python und TradingAgents von GitHub und dem Python-Paketindex (PyPI). Bei jeder Analyse gehen das Symbol und die gesammelten Markt-, Nachrichten- und Unternehmensdaten an den von dir gewählten KI-Anbieter (Anthropic, OpenAI, Google, DeepSeek, Alibaba oder, bei einem Cloud-Modell, Ollama; ein lokales Modell in Ollama oder LM Studio läuft bei dir). Die Daten holt TradingAgents u. a. von Yahoo Finance, SEC EDGAR, Reddit, StockTwits, Polymarket und – mit eigenem Key – FRED. Deine API-Keys werden verschlüsselt gespeichert und nur an den jeweiligen Anbieter geschickt; für TradingAgents gehen sie dafür an das lokale Analyseprogramm.'
           )}
         </p>
 

@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { t } from '../shared/i18n.ts'
+import { msg, t } from '../shared/i18n.ts'
 
 // Kept tiny: the panel and the settings import this file, never ownRun.ts (that would pull the analysis into the PC window).
 
@@ -10,8 +10,10 @@ export const CLOUD: CloudProvider[] = ['anthropic', 'openai', 'google', 'deepsee
 /** Where an AI analysis runs: on the paired PC, on this phone, or nowhere. */
 export type Route = 'pc' | 'own' | 'none'
 
-/** The way the panel shows; set only by analysis.available() (api.ts). */
-export const useAiRoute = create<{ route: Route }>(() => ({ route: 'none' }))
+/** The way the panel shows, and whether the paired PC's app is too old for this analysis; set only by analysis.available() (api.ts). */
+export const useAiRoute = create<{ route: Route; pcOld: boolean }>(() => ({ route: 'none', pcOld: false }))
+
+export const PC_OLD = msg('Dein PC kennt diese Analyse noch nicht. Bitte KandleOS am PC aktualisieren.')
 
 /** The PC when it offers the analysis; else this phone, but only in a debug build. */
 export async function chooseRoute(pcOnline: boolean, pcOffers: () => Promise<boolean>, own: () => Promise<boolean>): Promise<Route> {
@@ -20,9 +22,10 @@ export async function chooseRoute(pcOnline: boolean, pcOffers: () => Promise<boo
 }
 
 /** The way a run takes: always the one shown, so a run shown as "on your PC" never becomes a paid run here. */
-export function runPath(route: Route, pcOff: boolean): 'pc' | 'own' | Error {
+export function runPath(route: Route, pcOff: boolean, pcOld = false): 'pc' | 'own' | Error {
   if (route === 'own') return 'own'
   if (route === 'pc' && !pcOff) return 'pc'
+  if (pcOld && !pcOff) return new Error(t(PC_OLD))
   return new Error(t('PC nicht erreichbar'))
 }
 

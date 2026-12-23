@@ -5,18 +5,19 @@ import { localContextOf, modelsFor, providerById, serverUrlOf } from '../../../.
 import { costText, startLine } from '../../../../shared/analysis/cost'
 import type { CoverageRow, MethodId } from '../../../../shared/analysis/coverage'
 import { HORIZON_LABEL } from '../../../../shared/analysis/rating'
-import { counterLine, headlineOf, plainSentence, replayAsk, runsInView, shownFor, tally, tallyLine } from '../../../../shared/analysis/simple'
+import { counterLine, dataNote, headlineOf, plainSentence, replayAsk, runsInView, shownFor, tally, tallyLine } from '../../../../shared/analysis/simple'
 import { locale, t } from '../../../../shared/i18n'
 import { ask } from '../../../../mobile/MessageBox'
 import { CLOUD, useAiRoute } from '../../../../mobile/aiRoute'
 import PhoneAiSettings from '../../../../mobile/PhoneAiSettings'
 import { beginAiRun, endAiRun, endInView, stepAiRun, useAiRun } from '../../lib/aiRun'
-import { usePcStatus } from '../../lib/pcStatus'
+import { useAiLage } from '../../lib/aiLage'
 import { fixed, ipcError } from '../../lib/format'
 import { IS_MOBILE, PANEL_CLOSE, SIDE_PANEL } from '../../lib/platform'
 import { useStore } from '../../store/useStore'
 import { BrandLoader } from '../ForecastLoader'
 import AdvancedTabs from './AdvancedTabs'
+import AiNeeds, { lageText } from './AiNeeds'
 import { METHOD, PART, STEP } from './labels'
 
 const dateTime = (ms: number, dateStyle: 'short' | 'medium' = 'short') => new Date(ms).toLocaleString(locale(), { dateStyle, timeStyle: 'short' })
@@ -32,14 +33,23 @@ function Row({ label, text }: { label: string; text: string | null }) {
   )
 }
 
-/** The own AI analysis (development builds only, PC only): one start button, then a plain sentence; details fold away. */
-export default function AiAnalysisPanel({ symbol, open, replayTime, onClose }: { symbol: string; open: boolean; replayTime?: number; onClose(): void }) {
+/** The AI analysis: one start button, then a plain sentence; details fold away. */
+export default function AiAnalysisPanel({ symbol, open, setupOpen, replayTime, onSetup, onClose }: {
+  symbol: string
+  open: boolean
+  /** The setup window lies over the panel: once it closes, the panel asks again whether a key is there. */
+  setupOpen: boolean
+  replayTime?: number
+  onSetup(): void
+  onClose(): void
+}) {
   const config = useStore((s) => s.agentsConfig)
   const calibrate = useStore((s) => s.forecastRun.calibrate)
   const phoneAi = useStore((s) => s.phoneAi)
   // The phone's way (api.ts sets it); the PC window stays at 'none'.
   const route = useAiRoute((s) => s.route)
-  const pcState = usePcStatus((s) => s.state)
+  const { lage, provider: pcProvider } = useAiLage(open, setupOpen)
+  const ready = lage === 'ready' || lage === 'running'
   const ownWay = IS_MOBILE && route === 'own'
   const [settings, setSettings] = useState(false)
   const [rows, setRows] = useState<CoverageRow[]>([])
@@ -47,6 +57,8 @@ export default function AiAnalysisPanel({ symbol, open, replayTime, onClose }: {
   const { step, symbol: runFor, ended } = aiRun
   const endShows = endInView(aiRun, replayTime)
   const [error, setError] = useState('')
+  // A start under „Für Fortgeschrittene“ was refused: say why until it is possible.
+  const [refused, setRefused] = useState(false)
   const [saved, setSaved] = useState<NewAnalysis[]>([])
   const [finished, setFinished] = useState<NewAnalysis | null>(null)
   const [pickedId, setPickedId] = useState<string | null>(null)
@@ -66,10 +78,7 @@ export default function AiAnalysisPanel({ symbol, open, replayTime, onClose }: {
   const asOfDay = asOf === undefined ? undefined : Math.floor(asOf / 86400)
 
   useEffect(() => window.api.analysis.onStep(stepAiRun), [])
-  // The phone asks again when its PC comes or goes; during a run api.ts keeps the run's way.
-  useEffect(() => {
-    if (IS_MOBILE && open && !running) void window.api.analysis.available().catch(() => {})
-  }, [open, pcState, running])
+  useEffect(() => setRefused(false), [ready, symbol])
   useEffect(() => {
     current.current = symbol
     setSaved([])
@@ -111,7 +120,8 @@ export default function AiAnalysisPanel({ symbol, open, replayTime, onClose }: {
     if (!open) return
     let live = true
     void window.api.analysis.list(symbol).then(
-      (l) => live && setSaved(l),
+      // A phone whose PC went away gets an empty list: the report being read stays.
+      (l) => live && !(IS_MOBILE && useAiRoute.getState().route === 'none') && setSaved(l),
       () => {}
     )
     void window.api.analysis.book('live').then(
@@ -144,10 +154,24 @@ export default function AiAnalysisPanel({ symbol, open, replayTime, onClose }: {
   // The result only when it is now on top here; null when it failed, was cancelled, or belongs elsewhere.
   // `past` gives the cost in the replay question (a watchlist's runs are listed under its folder).
   const run = async (req: Omit<RunRequest, 'provider' | 'model'>, past = saved): Promise<NewAnalysis | null> => {
+    // Also for the start buttons under „Für Fortgeschrittene“: without a key no run begins.
+    if (lage !== 'ready') {
+      setRefused(true)
+      return null
+    }
+    // The PC runs with its own settings, which may have changed since this panel showed them (another provider, now with costs).
+    if (IS_MOBILE && !ownWay) {
+      await window.api.agents.status()
+      const now = useStore.getState().agentsConfig
+      if (now.provider !== provider || modelsFor(now.provider, now.models[now.provider]).deep !== model) {
+        setError(t('Am PC ist inzwischen eine andere KI eingestellt. Bitte prüfen und noch einmal starten.'))
+        return null
+      }
+    }
     // The own way skips the question but still sends the replay request, so ownRun refuses it before any paid call. On the PC way a route flip during the question stops the run.
     const replayHere = replay && !ownWay
     const routeThen = useAiRoute.getState().route
-    const question = replayHere ? replayAsk(provider, costText(provider, model, past, req.method)) : null
+    const question = replayHere ? replayAsk(provider, model, costText(provider, model, past, req.method)) : null
     if (question && (!(await ask(question, t('Starten'))) || useAiRoute.getState().route !== routeThen)) return null
     // Main saves a run under its own symbol: after a switch it belongs to that list, not to this one.
     const mine = () => current.current === symbol
@@ -201,11 +225,27 @@ export default function AiAnalysisPanel({ symbol, open, replayTime, onClose }: {
     </div>
   )
   const line = (method: MethodId, past: NewAnalysis[]) => startLine(provider, model, past, method)
-  const modelLine = (
+  // While the PC is away the phone does not know its provider and model.
+  const modelLine = (ready || lage === 'noKey') && (
     <>
-      <p className="text-[11px] leading-snug text-muted">{line('rating', saved)}</p>
+      <p className="text-[11px] leading-snug text-muted">
+        {line('rating', saved)}
+        {!IS_MOBILE && (
+          <>
+            {' · '}
+            <button onClick={onSetup} disabled={running} className="text-accent-soft hover:underline disabled:opacity-50" aria-label={t('Einrichtung ändern')}>
+              {t('Ändern')}
+            </button>
+          </>
+        )}
+      </p>
       {IS_MOBILE && route !== 'none' && <p className="text-[11px] text-muted">{route === 'own' ? t('Rechnet auf diesem Handy') : t('Rechnet auf deinem PC')}</p>}
     </>
+  )
+  const needs = !ready && (
+    <div className="rounded-lg bg-bg p-2 ring-1 ring-line">
+      <AiNeeds lage={lage} provider={pcProvider} onSetup={onSetup} onClose={onClose} />
+    </div>
   )
   // The phone's own run needs the app open (the screen stays on), and its own provider and key.
   const ownNote = ownWay && (
@@ -290,8 +330,9 @@ export default function AiAnalysisPanel({ symbol, open, replayTime, onClose }: {
               {progress}
               {replayNote}
               {!progress && ownNote}
+              {needs}
               <div className="flex flex-wrap items-center gap-1.5">
-                {!progress && (
+                {!progress && !needs && (
                   <button onClick={() => void start()} className={GHOST}>
                     {t('Neu analysieren')}
                   </button>
@@ -306,7 +347,7 @@ export default function AiAnalysisPanel({ symbol, open, replayTime, onClose }: {
               {progress || (
                 <>
                   <p className="leading-snug text-slate-200">{t('Die KI liest Kursverlauf, Schwankungen, die Prognose und Meldungen und fasst zusammen, was diese Daten zeigen.')}</p>
-                  <div className="rounded-lg bg-bg p-2 ring-1 ring-line">
+                  {rows.length > 0 && <div className="rounded-lg bg-bg p-2 ring-1 ring-line">
                     <p className="mb-1 font-semibold text-slate-200">{t('Verwendete Daten')}</p>
                     {rows.map((r, i) => (
                       <p key={i} className="leading-snug">
@@ -315,24 +356,28 @@ export default function AiAnalysisPanel({ symbol, open, replayTime, onClose }: {
                         {r.reason && <span className="text-muted"> · {r.reason}</span>}
                       </p>
                     ))}
-                  </div>
+                  </div>}
                 </>
               )}
               {modelLine}
               {replayNote}
               {!progress && ownNote}
-              {!progress && (
-                <button onClick={() => void start()} className="w-full rounded-lg bg-brand px-3 py-1.5 font-semibold text-white shadow-glow hover:brightness-110">
-                  {t('Analyse starten')}
-                </button>
-              )}
+              {needs ||
+                (!progress && (
+                  <>
+                    <p className="text-[11px] leading-snug text-slate-300">{dataNote(provider, model, ownWay ? undefined : serverUrlOf(config).serverUrl)}</p>
+                    <button onClick={() => void start()} className="w-full rounded-lg bg-brand px-3 py-1.5 font-semibold text-white shadow-glow hover:brightness-110">
+                      {t('Analyse starten')}
+                    </button>
+                  </>
+                ))}
               {testNote}
               {/* Here no rating run of this symbol exists; a picked run of another method is in the tabs. */}
               {!picked && !progress && <p className="text-[11px] text-muted">{t('Noch keine Analyse für {symbol}.', { symbol })}</p>}
               {picker}
             </>
           )}
-          {error && <p className="whitespace-pre-wrap text-down">{error}</p>}
+          {(error || (refused && !ready)) && <p className="whitespace-pre-wrap text-down">{error || lageText(lage, pcProvider)}</p>}
           <div className="border-t border-line pt-2 text-[11px] leading-snug text-muted">
             {headline && shown && <p>{t('KI-Einschätzung · {model} über {provider}', { model: shown.model, provider: t(providerById(shown.provider).label) })}</p>}
             <p>{t('KI-erzeugt, kann falsch sein. Keine Anlageberatung und keine auf dich zugeschnittene Empfehlung.')}</p>

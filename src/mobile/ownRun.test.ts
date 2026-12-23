@@ -235,14 +235,14 @@ test('ownDeps: the SEC data with the app version as User-Agent, cached in the ph
   answers = [seen(json({ 0: { cik_str: 789019, ticker: 'MSFT' } })), seen(json({ name: 'MICROSOFT CORP', sic: '7372' })), seen(json({ facts: {} }))]
   const c = await ownDeps(o).company('MSFT')
   assert.ok(!('reason' in c))
-  assert.deepEqual([...agents], ['KandleOS/0.0.0-test (contact@example.com)'])
+  assert.deepEqual([...agents], ['KandleOS/0.0.0-test'])
   assert.equal(keys.length, 3)
   assert.ok(keys.includes('tickers'))
   // The Treasury gets the same app version.
   agents.clear()
   answers = [seen({ ...json({}), text: async () => '<feed></feed>' }), seen({ ...json({}), text: async () => '<feed></feed>' })]
   await ownDeps(o).tenYear(Date.UTC(2024, 5, 4, 16) / 1000, 'USD')
-  assert.deepEqual([...agents], ['KandleOS/0.0.0-test (contact@example.com)'])
+  assert.deepEqual([...agents], ['KandleOS/0.0.0-test'])
   // The rates too: the phone has a risk-free rate without any key.
   agents.clear()
   const urls: string[] = []
@@ -250,7 +250,7 @@ test('ownDeps: the SEC data with the app version as User-Agent, cached in the ph
   const rates = await ownDeps(o).rates(Date.UTC(2024, 5, 4, 16) / 1000, 'USD')
   assert.ok('reason' in rates, 'empty year files: a gap')
   assert.ok(urls.length > 0 && urls.every((u) => u.includes('home.treasury.gov')), urls.join())
-  assert.deepEqual([...agents], ['KandleOS/0.0.0-test (contact@example.com)'])
+  assert.deepEqual([...agents], ['KandleOS/0.0.0-test'])
 })
 
 test('ownDeps: the company description only with Yahoo as the source or extra, without a key', async () => {

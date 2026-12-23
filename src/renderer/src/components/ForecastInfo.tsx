@@ -121,7 +121,7 @@ export function ForecastSummary({ result, intraday, showCheck, symbol, timeframe
   timeframe: Timeframe
   /** Opens the "Prognose-Qualität" panel. */
   onDetails: () => void
-  /** Opens the TradingAgents analysis panel. */
+  /** Opens the AI analysis panel. */
   onOpenAnalysis: () => void
 }) {
   // Starts folded each time a forecast is shown.
@@ -209,13 +209,13 @@ export function ForecastSummary({ result, intraday, showCheck, symbol, timeframe
               {t('Was bedeutet das?')}
             </button>
           </div>
-          {/* After the whole summary: a second opinion from the AI agents on this value. */}
+          {/* After the whole summary: the AI analysis of this value. */}
           <button
             onClick={onOpenAnalysis}
             className={`mt-2 flex w-full items-center gap-1.5 border-t border-line pt-1.5 text-left font-semibold text-indigo-300 hover:text-white ${IS_MOBILE ? 'min-h-11' : ''}`}
           >
             <BrainCircuit size={13} className="shrink-0" />
-            <span className="flex-1">{t('Mit TradingAgents prüfen')}</span>
+            <span className="flex-1">{t('Mit KI-Analyse prüfen')}</span>
             <ChevronRight size={13} className="shrink-0" />
           </button>
         </>

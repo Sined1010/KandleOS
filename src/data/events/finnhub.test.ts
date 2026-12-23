@@ -42,8 +42,8 @@ test('filings and news: 8-K with an https link only, newest news first', async (
   reply([{ form: '8-K', filedDate: '2026-11-09 00:00:00', filingUrl: 'http://sec.gov/a' }, { form: '10-Q', filedDate: '2026-11-01 00:00:00', filingUrl: 'https://sec.gov/b' },
     { form: '8-K', filedDate: '2026-10-01 00:00:00', filingUrl: 'javascript:x', reportUrl: 'https://sec.gov/c' }, { form: '8-K', filedDate: '2026-09-01 00:00:00' }])
   assert.deepEqual(await finnhubFilings('AAPL', 'k'), [{ form: '8-K', date: '2026-11-09', url: 'https://sec.gov/a' }, { form: '8-K', date: '2026-10-01', url: 'https://sec.gov/c' }])
-  reply([{ datetime: 1, headline: 'Old', source: 'S', url: 'https://x/1' }, { datetime: 2, headline: 'New', source: 'S', url: 'https://x/2' }, { datetime: 3, headline: '', url: 'https://x/3' }, { datetime: 4, headline: 'No link' }])
-  assert.deepEqual((await finnhubNews('AAPL', 'k')).map((n) => n.headline), ['New', 'Old'])
+  reply([{ datetime: 1, headline: 'Old' + '„'.repeat(100_000), source: 'S', url: 'https://x/1' }, { datetime: 2, headline: 'New', source: 'S', url: 'https://x/2' }, { datetime: 3, headline: '', url: 'https://x/3' }, { datetime: 4, headline: 'No link' }])
+  assert.deepEqual((await finnhubNews('AAPL', 'k')).map((n) => n.headline), ['New', 'Old' + '„'.repeat(297)])
   setHttp(fetchHttp)
 })
 test('a share class is written with a dot at Finnhub', async () => {

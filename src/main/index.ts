@@ -114,30 +114,28 @@ const remote = createRemoteOps({
     results: listAnalyses
   },
   bafin: (isin) => bafinDeals(isin),
-  analysis: app.isPackaged
-    ? undefined
-    : {
-        // The window keeps the forecast setting in its store file, like the analysis settings above.
-        calibrate: () => {
-          try {
-            return JSON.parse(readStore() ?? 'null')?.state?.forecastRun?.calibrate === true
-          } catch {
-            return false
-          }
-        },
-        start: startRun,
-        job: jobView,
-        cancel: cancelRun,
-        coverage: (method, symbols) => coverage(method, symbols),
-        peers: (symbol) => peers(symbol),
-        list,
-        listFolder,
-        book: bookView,
-        settle: settleView,
-        giveUp,
-        importFromPhone,
-        bookText
+  analysis: {
+    // The window keeps the forecast setting in its store file, like the analysis settings above.
+    calibrate: () => {
+      try {
+        return JSON.parse(readStore() ?? 'null')?.state?.forecastRun?.calibrate === true
+      } catch {
+        return false
       }
+    },
+    start: startRun,
+    job: jobView,
+    cancel: cancelRun,
+    coverage: (method, symbols) => coverage(method, symbols),
+    peers: (symbol) => peers(symbol),
+    list,
+    listFolder,
+    book: bookView,
+    settle: settleView,
+    giveUp,
+    // A phone may hand over finished runs only in development, until part 2 limits their size, dates and number.
+    ...(!app.isPackaged && { importFromPhone, bookText })
+  }
 })
 configureLink({
   keys: () => ({ finnhub: finnhubKey(), alpaca: alpacaKeysFromDisk(), ...source }),
@@ -359,8 +357,7 @@ ipcMain.handle('agents:cancel', () => cancelAgents())
 ipcMain.handle('agents:job', () => agentsJob())
 ipcMain.handle('agents:results', (_e, symbol) => listAnalyses(symbol))
 ipcMain.handle('agents:local-models', (_e, provider, url) => localModels(provider, url))
-// The own analysis (stage 1a): development builds only until it ships after stage 2.
-if (!app.isPackaged) registerAnalysisIpc()
+registerAnalysisIpc()
 
 function createWindow(): void {
   const hidden = hiddenStart()

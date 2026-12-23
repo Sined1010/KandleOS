@@ -31,7 +31,7 @@ const arg = (n) => { const i = process.argv.indexOf(n); return i > 0 ? process.a
 const cache = arg('--cache')
 if (!cache) throw new Error('--cache <dir> is required')
 mkdirSync(cache, { recursive: true })
-const UA = 'KandleOS/dev (contact@example.com)'
+const UA = 'KandleOS/dev'
 const CORE = ['revenue', 'cfo', 'capex', 'netIncome', 'shares', 'assets']
 const firms = JSON.parse(readFileSync(new URL(foreign ? './sec-bench-foreign.json' : './sec-bench-firms.json', import.meta.url), 'utf8'))
 
@@ -49,7 +49,7 @@ async function get(name, url, ua = UA) {
   return JSON.parse(text)
 }
 
-const UA_YAHOO = 'KandleOS/dev (contact@example.com)'
+const UA_YAHOO = 'KandleOS/dev'
 const dailyOf = (j, symbol) => {
   const r = j?.chart?.result?.[0]
   const q = r?.indicators?.quote?.[0]

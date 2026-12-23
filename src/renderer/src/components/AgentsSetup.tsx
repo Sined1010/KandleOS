@@ -79,8 +79,8 @@ function KeyField({ name, label, hint, stored, onSaved }: {
   )
 }
 
-/** Setup for the TradingAgents analysis: Python environment, AI provider with key and models, FRED key, analysts. */
-export default function AgentsSetup({ onClose }: { onClose: () => void }) {
+/** Setup of the AI: provider with key and model, FRED key; folded away what only TradingAgents needs (`agents` unfolds it). */
+export default function AgentsSetup({ agents, onClose }: { agents: boolean; onClose: () => void }) {
   const config = useStore((s) => s.agentsConfig)
   const setConfig = useStore((s) => s.setAgentsConfig)
   const [status, setStatus] = useState<Status | null>(null)
@@ -100,12 +100,10 @@ export default function AgentsSetup({ onClose }: { onClose: () => void }) {
   // Models the local server (Ollama or LM Studio) offers; undefined while asking, null without an answer.
   const local = answer?.asked === asked ? answer.models : undefined
   const models = modelsFor(config.provider, config.models[config.provider])
-  const [ownAnalysis, setOwnAnalysis] = useState(false)
 
   // Once per opening: the caller passes a new onClose on every chart render (several a second on a busy chart),
   // and each keys() call decrypts the key file in main.
   useEffect(() => {
-    window.api.analysis.available().then(setOwnAnalysis)
     window.api.agents.status().then(setStatus)
     window.api.agents.keys().then(setKeys)
   }, [])
@@ -152,6 +150,27 @@ export default function AgentsSetup({ onClose }: { onClose: () => void }) {
     setConfig({ models: { ...config.models, [config.provider]: { ...models, [tier]: value.trim() } } })
   const suggestions = (tier: 'deep' | 'quick') => [...new Set([...(local ?? []), ...provider[tier]])]
 
+  const modelField = (tier: 'deep' | 'quick', label: string) => (
+    <div>
+      <label className="mb-1 block text-xs text-muted" htmlFor={`model-${tier}`}>
+        {label}
+      </label>
+      <input
+        id={`model-${tier}`}
+        list={`models-${tier}`}
+        value={models[tier]}
+        onChange={(e) => setModel(tier, e.target.value)}
+        spellCheck={false}
+        className={field}
+      />
+      <datalist id={`models-${tier}`}>
+        {suggestions(tier).map((m) => (
+          <option key={m} value={m} />
+        ))}
+      </datalist>
+    </div>
+  )
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm" {...backdropClose(onClose)}>
       <div
@@ -163,67 +182,17 @@ export default function AgentsSetup({ onClose }: { onClose: () => void }) {
       >
         <div className="mb-1 flex items-center justify-between">
           <h2 id="agents-title" className="text-base font-semibold text-white">
-            {t('Umfassende Analyse mit TradingAgents einrichten')}
+            {t('KI einrichten')}
           </h2>
           <button type="button" onClick={onClose} className="text-muted hover:text-white" aria-label={t('Schließen')}>
             <X size={18} />
           </button>
         </div>
         <p className="text-xs leading-relaxed text-muted">
-          {t('Ein Team aus KI-Agenten (TradingAgents, Open Source) analysiert Technik, Stimmung, Nachrichten und Fundamentaldaten, diskutiert Chancen und Risiken und gibt eine Einschätzung mit Kursziel. Keine Anlageberatung.')}
+          {t('Einmal wählen, welche KI die Analyse schreibt. Keine Anlageberatung.')}
         </p>
 
-        <p className={heading}>{t('1 · Programm')}</p>
-        {!status ? (
-          <p className="text-xs text-muted">{t('Prüfe …')}</p>
-        ) : !status.supported ? (
-          <p className="text-xs text-down">{t('Die umfassende Analyse gibt es nur für Windows und Linux (x64).')}</p>
-        ) : status.installed ? (
-          <div className="flex items-center justify-between rounded-lg bg-bg px-3 py-2 ring-1 ring-line">
-            <span className="flex items-center gap-1.5 text-xs text-slate-200">
-              <Check size={14} className="text-up" /> {t('TradingAgents {version} ist eingerichtet', { version: status.version ?? '' })}
-            </span>
-            <button type="button" onClick={remove} className="text-xs text-muted hover:text-down">
-              {t('Entfernen')}
-            </button>
-          </div>
-        ) : setup ? (
-          <div className="rounded-lg bg-bg px-3 py-2 ring-1 ring-line">
-            <p className="text-xs text-slate-200">
-              {setup.step === 'uv'
-                ? t('Lade Installationsprogramm (uv) …')
-                : setup.step === 'python'
-                  ? t('Lade Python …')
-                  : t('Installiere TradingAgents …')}
-            </p>
-            <div className="mt-1.5 h-1 overflow-hidden rounded bg-line">
-              <div
-                className={`h-full bg-brand ${setup.share === undefined ? 'w-1/3 animate-pulse' : ''}`}
-                style={setup.share !== undefined ? { width: `${Math.round(setup.share * 100)}%` } : undefined}
-              />
-            </div>
-            <p className="mt-1 truncate text-[11px] text-muted" data-hint={setup.message}>
-              {setup.message}
-            </p>
-          </div>
-        ) : (
-          <div className="rounded-lg bg-bg px-3 py-2 ring-1 ring-line">
-            <p className="text-xs text-muted">
-              {t('Einmalig wird eine eigene Python-Umgebung mit TradingAgents im Datenordner von KandleOS angelegt (rund 350 MB, je nach Verbindung ein paar Minuten). Am System wird nichts installiert.')}
-            </p>
-            <button
-              type="button"
-              onClick={install}
-              className="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-brand px-3 py-1.5 text-xs font-medium text-white shadow-glow hover:brightness-110"
-            >
-              <Download size={14} /> {t('Jetzt einrichten')}
-            </button>
-          </div>
-        )}
-        {/* Below every state: removing fails while installed too (an analysis runs). */}
-        {setupError && <p className="whitespace-pre-wrap text-xs text-down">{setupError}</p>}
-
-        <p className={heading}>{t('2 · KI-Anbieter')}</p>
+        <p className={heading}>{t('1 · KI-Anbieter')}</p>
         <div className="grid grid-cols-3 gap-1.5">
           {PROVIDERS.map((p) => (
             <button
@@ -250,7 +219,7 @@ export default function AgentsSetup({ onClose }: { onClose: () => void }) {
               onSaved={setKeys}
               hint={
                 <>
-                  {t('Wird verschlüsselt gespeichert und nur an das lokale Analyseprogramm übergeben. Key erstellen:')}{' '}
+                  {t('Wird verschlüsselt gespeichert und nur an diesen Anbieter geschickt. Key erstellen:')}{' '}
                   <a href={provider.keyUrl} target="_blank" rel="noreferrer" className="text-accent hover:underline">
                     {provider.keyUrl?.replace(/^https:\/\//, '').split('/')[0]}
                   </a>
@@ -289,59 +258,34 @@ export default function AgentsSetup({ onClose }: { onClose: () => void }) {
                         ? t('Ollama läuft, {n} Modell(e) verfügbar. Kostenlos und offline, aber deutlich langsamer und schwächer als Cloud-Modelle.', { n: local.length })
                         : t('Ollama läuft, aber es ist noch kein Modell installiert („ollama pull qwen3“).')}
               </p>
-              {ownAnalysis && (
-                <>
-                  <label className="mb-1 mt-2 block text-xs text-muted" htmlFor="local-context">
-                    {t('Kontextlänge des lokalen Modells')}
-                  </label>
-                  {/* Saved on leaving the field, and only in range: a half-typed number never reaches a run. */}
-                  <input
-                    id="local-context"
-                    key={config.localContext}
-                    type="number"
-                    min={LOCAL_CONTEXT.min}
-                    max={LOCAL_CONTEXT.max}
-                    step={1000}
-                    defaultValue={config.localContext}
-                    onBlur={(e) => {
-                      const n = Number(e.target.value)
-                      if (isLocalContext(n)) setConfig({ localContext: n })
-                      else e.target.value = String(config.localContext)
-                    }}
-                    className={field}
-                  />
-                  <p className="mt-1 text-[11px] leading-snug text-muted">{t('Wie in LM Studio/Ollama beim Laden eingestellt. Wird automatisch erkannt, wenn der Server sie meldet.')}{' '}
-                    {t('Für Firmendaten in der Bewertung mindestens {n}.', { n: fixed(LOCAL_CONTEXT.standard, 0) })}
-                  </p>
-                </>
-              )}
+              <label className="mb-1 mt-2 block text-xs text-muted" htmlFor="local-context">
+                {t('Kontextlänge des lokalen Modells')}
+              </label>
+              {/* Saved on leaving the field, and only in range: a half-typed number never reaches a run. */}
+              <input
+                id="local-context"
+                key={config.localContext}
+                type="number"
+                min={LOCAL_CONTEXT.min}
+                max={LOCAL_CONTEXT.max}
+                step={1000}
+                defaultValue={config.localContext}
+                onBlur={(e) => {
+                  const n = Number(e.target.value)
+                  if (isLocalContext(n)) setConfig({ localContext: n })
+                  else e.target.value = String(config.localContext)
+                }}
+                className={field}
+              />
+              <p className="mt-1 text-[11px] leading-snug text-muted">{t('Wie in LM Studio/Ollama beim Laden eingestellt. Wird automatisch erkannt, wenn der Server sie meldet.')}{' '}
+                {t('Für Firmendaten in der Bewertung mindestens {n}.', { n: fixed(LOCAL_CONTEXT.standard, 0) })}
+              </p>
             </div>
           )}
-          <div className="grid grid-cols-2 gap-2">
-            {(['deep', 'quick'] as const).map((tier) => (
-              <div key={tier}>
-                <label className="mb-1 block text-xs text-muted" htmlFor={`model-${tier}`}>
-                  {tier === 'deep' ? t('Modell für Entscheidungen') : t('Modell für Datensammlung')}
-                </label>
-                <input
-                  id={`model-${tier}`}
-                  list={`models-${tier}`}
-                  value={models[tier]}
-                  onChange={(e) => setModel(tier, e.target.value)}
-                  spellCheck={false}
-                  className={field}
-                />
-                <datalist id={`models-${tier}`}>
-                  {suggestions(tier).map((m) => (
-                    <option key={m} value={m} />
-                  ))}
-                </datalist>
-              </div>
-            ))}
-          </div>
+          {modelField('deep', t('Modell'))}
         </div>
 
-        <p className={heading}>{t('3 · Zusätzliche Daten')}</p>
+        <p className={heading}>{t('2 · Zusätzliche Daten')}</p>
         <KeyField
           name="fred"
           label={t('FRED API-Key (optional, kostenlos)')}
@@ -357,45 +301,105 @@ export default function AgentsSetup({ onClose }: { onClose: () => void }) {
           }
         />
 
-        <p className={heading}>{t('4 · Analyse')}</p>
-        <div className="grid grid-cols-2 gap-1">
-          {ANALYSTS.map(([id, label]) => (
-            <label key={id} className="flex cursor-pointer items-center gap-2 rounded-md px-1 py-1 text-xs hover:bg-bg">
-              <input
-                type="checkbox"
-                checked={config.analysts.includes(id)}
-                disabled={config.analysts.length === 1 && config.analysts.includes(id)}
-                onChange={(e) =>
-                  setConfig({ analysts: e.target.checked ? [...config.analysts, id] : config.analysts.filter((a) => a !== id) })
-                }
-                className="accent-accent"
-              />
-              <span className="text-slate-200">{t(label)}</span>
-            </label>
-          ))}
-        </div>
-        <label className="mt-2 flex items-center gap-2 text-xs text-muted">
-          {t('Debattenrunden')}
-          <select
-            value={config.debateRounds}
-            onChange={(e) => setConfig({ debateRounds: Number(e.target.value) })}
-            className="rounded-md bg-bg px-1.5 py-0.5 text-slate-200 outline-none ring-1 ring-line"
-          >
-            {[1, 2, 3].map((n) => (
-              <option key={n} value={n}>
-                {n}
-              </option>
-            ))}
-          </select>
-          <span className="text-[11px]">{t('mehr Runden = gründlicher, aber länger und teurer')}</span>
+        <label className="mt-2 flex cursor-pointer items-center gap-2 text-xs text-slate-200">
+          <input type="checkbox" checked={config.followUp !== false} onChange={(e) => setConfig({ followUp: e.target.checked })} className="accent-accent" />
+          {t('Nachholen (Modell holt Daten nach)')}
+          <span className="text-[11px] text-muted">{t('nur für die KI-Analyse')}</span>
         </label>
-        {ownAnalysis && (
-          <label className="mt-2 flex cursor-pointer items-center gap-2 text-xs text-slate-200">
-            <input type="checkbox" checked={config.followUp !== false} onChange={(e) => setConfig({ followUp: e.target.checked })} className="accent-accent" />
-            {t('Nachholen (Modell holt Daten nach)')}
-            <span className="text-[11px] text-muted">{t('Gilt für die eigene KI-Analyse (in Entwicklung)')}</span>
+
+        {/* Its download and settings are not needed for the AI analysis above. */}
+        <details open={agents} className="mt-5 rounded-lg px-3 py-2 ring-1 ring-line">
+          <summary className="cursor-pointer text-xs text-slate-200">
+            {t('TradingAgents (Alternative)')}
+            <span className="mt-0.5 block text-[11px] leading-snug text-muted">
+              {t('Ein Team aus KI-Agenten (Open Source) mit eigenem Download von rund 350 MB. Für die KI-Analyse nicht nötig. Nutzt Anbieter, Modell und Keys von oben.')}
+            </span>
+          </summary>
+          <p className={heading}>{t('Programm')}</p>
+          {!status ? (
+            <p className="text-xs text-muted">{t('Prüfe …')}</p>
+          ) : !status.supported ? (
+            <p className="text-xs text-down">{t('Die umfassende Analyse gibt es nur für Windows und Linux (x64).')}</p>
+          ) : status.installed ? (
+            <div className="flex items-center justify-between rounded-lg bg-bg px-3 py-2 ring-1 ring-line">
+              <span className="flex items-center gap-1.5 text-xs text-slate-200">
+                <Check size={14} className="text-up" /> {t('TradingAgents {version} ist eingerichtet', { version: status.version ?? '' })}
+              </span>
+              <button type="button" onClick={remove} className="text-xs text-muted hover:text-down">
+                {t('Entfernen')}
+              </button>
+            </div>
+          ) : setup ? (
+            <div className="rounded-lg bg-bg px-3 py-2 ring-1 ring-line">
+              <p className="text-xs text-slate-200">
+                {setup.step === 'uv'
+                  ? t('Lade Installationsprogramm (uv) …')
+                  : setup.step === 'python'
+                    ? t('Lade Python …')
+                    : t('Installiere TradingAgents …')}
+              </p>
+              <div className="mt-1.5 h-1 overflow-hidden rounded bg-line">
+                <div
+                  className={`h-full bg-brand ${setup.share === undefined ? 'w-1/3 animate-pulse' : ''}`}
+                  style={setup.share !== undefined ? { width: `${Math.round(setup.share * 100)}%` } : undefined}
+                />
+              </div>
+              <p className="mt-1 truncate text-[11px] text-muted" data-hint={setup.message}>
+                {setup.message}
+              </p>
+            </div>
+          ) : (
+            <div className="rounded-lg bg-bg px-3 py-2 ring-1 ring-line">
+              <p className="text-xs text-muted">
+                {t('Einmalig wird eine eigene Python-Umgebung mit TradingAgents im Datenordner von KandleOS angelegt (rund 350 MB, je nach Verbindung ein paar Minuten). Am System wird nichts installiert.')}
+              </p>
+              <button
+                type="button"
+                onClick={install}
+                className="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-brand px-3 py-1.5 text-xs font-medium text-white shadow-glow hover:brightness-110"
+              >
+                <Download size={14} /> {t('Jetzt einrichten')}
+              </button>
+            </div>
+          )}
+          {/* Below every state: removing fails while installed too (an analysis runs). */}
+          {setupError && <p className="whitespace-pre-wrap text-xs text-down">{setupError}</p>}
+
+          <div className="mt-3">{modelField('quick', t('Modell für Datensammlung'))}</div>
+
+          <p className={heading}>{t('Analysten')}</p>
+          <div className="grid grid-cols-2 gap-1">
+            {ANALYSTS.map(([id, label]) => (
+              <label key={id} className="flex cursor-pointer items-center gap-2 rounded-md px-1 py-1 text-xs hover:bg-bg">
+                <input
+                  type="checkbox"
+                  checked={config.analysts.includes(id)}
+                  disabled={config.analysts.length === 1 && config.analysts.includes(id)}
+                  onChange={(e) =>
+                    setConfig({ analysts: e.target.checked ? [...config.analysts, id] : config.analysts.filter((a) => a !== id) })
+                  }
+                  className="accent-accent"
+                />
+                <span className="text-slate-200">{t(label)}</span>
+              </label>
+            ))}
+          </div>
+          <label className="mt-2 flex items-center gap-2 text-xs text-muted">
+            {t('Debattenrunden')}
+            <select
+              value={config.debateRounds}
+              onChange={(e) => setConfig({ debateRounds: Number(e.target.value) })}
+              className="rounded-md bg-bg px-1.5 py-0.5 text-slate-200 outline-none ring-1 ring-line"
+            >
+              {[1, 2, 3].map((n) => (
+                <option key={n} value={n}>
+                  {n}
+                </option>
+              ))}
+            </select>
+            <span className="text-[11px]">{t('mehr Runden = gründlicher, aber länger und teurer')}</span>
           </label>
-        )}
+        </details>
 
         <div className="mt-5 flex justify-end">
           <button type="button" onClick={onClose} className="rounded-lg bg-brand px-4 py-1.5 text-sm font-medium text-white shadow-glow hover:brightness-110">

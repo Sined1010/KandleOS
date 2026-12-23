@@ -13,12 +13,11 @@ export interface SecOpts {
   cache: SecCache
   now(): number
   version: string
-  contact?: string
   /** Waits for the throttle; tests fake it together with `now`. */
   sleep?(ms: number): Promise<void>
 }
 
-export const secUserAgent = (version: string, contact = 'contact@example.com'): string => `KandleOS/${version} (${contact})`
+export const secUserAgent = (version: string): string => `KandleOS/${version}`
 
 // The limit is the SEC's per client, so the stamps are shared by all callers; one chain keeps the checks in order.
 const stamps: number[] = []
@@ -56,7 +55,7 @@ export async function secFetch(
     }
   }
   await throttle(o)
-  const res = await http(url, { headers: { 'User-Agent': secUserAgent(o.version, o.contact) }, timeoutMs: 30_000 })
+  const res = await http(url, { headers: { 'User-Agent': secUserAgent(o.version) }, timeoutMs: 30_000 })
   if (!res.ok) throw new Error(`SEC HTTP ${res.status}`)
   const v = parse(await res.text())
   const out = shape ? shape(v) : v

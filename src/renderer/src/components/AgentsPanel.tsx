@@ -53,7 +53,7 @@ const errorText = (e: unknown) => {
 
 ${message}` : message
 }
-export const PC_SETUP = msg('Einrichten geht nur am PC: Pfeil am KI-Knopf → Reiter „KI-Analyse“ → Einrichten.')
+export const PC_SETUP = msg('Einrichten geht nur am PC: Pfeil am KI-Knopf → Reiter „KI-Analyse“ → Alternative: TradingAgents.')
 const RUN_TITLE = {
   own: msg('Analyse von {symbol} läuft · {time}'),
   pc: msg('Am PC gestartet: Analyse von {symbol} läuft · {time}'),

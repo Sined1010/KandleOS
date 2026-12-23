@@ -1,6 +1,5 @@
 // The own analysis in the main process: wires runAnalysis to the real sources, the stored keys and the data
-// folder, and offers it to the window. Development builds only until stage 2 ships (design 2026-12-10): index.ts
-// registers these handlers only when the app is not packaged, so a release has no way in.
+// folder, and offers it to the window.
 import { app, ipcMain, net } from 'electron'
 import { readFile, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -26,8 +25,9 @@ import { WATCH_MAX } from '../shared/analysis/watchlist'
 import { getLang, t } from '../shared/i18n'
 import { isCrypto, stockRoute, SYMBOL_RE } from '../shared/types'
 import { agentsBusy, readKeys, setOtherRun } from './agents'
+import { providerById } from '../shared/agents'
 import { createJobs } from './analysisJob'
-import { checkRunRequest, checkSaved, FOLDER_ID_RE, METHODS, runAnalysis, settleDue, SOURCE_ID_RE, type NewAnalysis, type Step } from './analysisRun'
+import { checkRunRequest, checkSaved, FOLDER_ID_RE, METHODS, runAnalysis, settleDue, SOURCE_ID_RE, type NewAnalysis, type RunRequest, type Step } from './analysisRun'
 import { writeFileAtomic } from './atomicFile'
 import { finnhubKey } from './keys'
 import { createBook, type Book } from './decisionsFile'
@@ -95,10 +95,17 @@ const refuseIfBusy = (): void => {
   if (analysisRunning() || agentsBusy()) throw new Error(t('Es läuft bereits eine Analyse'))
 }
 
+/** Also without a key: the request would still carry the data to the provider before it refuses. */
+const refuseStart = (req: RunRequest): void => {
+  refuseIfBusy()
+  const p = providerById(req.provider)
+  if (p.keyEnv && !readKeys()[p.id]) throw new Error(t('Für {provider} ist noch kein API-Key hinterlegt.', { provider: t(p.label) }))
+}
+
 /** Starts a run for a phone: checks the request and the busy state first, then the run goes on alone. */
 export function startRun(reqArg: unknown, by: string): { started: number } {
   const req = checkRunRequest(reqArg)
-  refuseIfBusy()
+  refuseStart(req)
   // The error is recorded in the job's end; nobody is left waiting for it.
   void run(req, () => {}, by).catch(() => {})
   return { started: jobs.view().running!.started }
@@ -106,7 +113,7 @@ export function startRun(reqArg: unknown, by: string): { started: number } {
 
 async function run(reqArg: unknown, onStep: (s: Step) => void, by: string): Promise<NewAnalysis> {
   const req = checkRunRequest(reqArg)
-  refuseIfBusy()
+  refuseStart(req)
   const started = jobs.begin(req, by)
   cancel = false
   try {

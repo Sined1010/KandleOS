@@ -21,8 +21,7 @@ const opts = (cache: SecCache, clock = now): SecOpts & { clock: { t: number } } 
 })
 
 test('secUserAgent', () => {
-  assert.equal(secUserAgent('1.1.0'), 'KandleOS/1.1.0 (contact@example.com)')
-  assert.equal(secUserAgent('1.1.0', 'a@b.c'), 'KandleOS/1.1.0 (a@b.c)')
+  assert.equal(secUserAgent('1.1.0'), 'KandleOS/1.1.0')
 })
 
 test('secJson sends the User-Agent and caches; a fresh entry needs no request, an old one does', async () => {
@@ -32,7 +31,7 @@ test('secJson sends the User-Agent and caches; a fresh entry needs no request, a
   const c = memCache()
   const o = opts(c)
   assert.deepEqual(await secJson('https://data.sec.gov/x.json', 1000, o), { a: 1 })
-  assert.equal(agent, 'KandleOS/1.1.0 (contact@example.com)')
+  assert.equal(agent, 'KandleOS/1.1.0')
   assert.deepEqual(await secJson('https://data.sec.gov/x.json', 1000, o), { a: 1 })
   assert.equal(n, 1)
   c.m.set([...c.m.keys()][0], { savedAt: o.clock.t - 5000, body: '{"a":0}' })

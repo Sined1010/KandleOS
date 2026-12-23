@@ -124,7 +124,7 @@ const api = {
     results: (symbol: string): Promise<SavedAnalysis[]> => ipcRenderer.invoke('agents:results', symbol),
     localModels: (provider: 'ollama' | 'lmstudio', url: string): Promise<string[] | null> => ipcRenderer.invoke('agents:local-models', provider, url)
   },
-  /** The own analysis (development builds only: without its handlers `available` is false and the rest fails). */
+  /** The own AI analysis. */
   analysis: {
     available: (): Promise<boolean> => ipcRenderer.invoke('analysis:available').catch(() => false),
     coverage: (method: MethodId, symbols: string[], asOf?: number): Promise<CoverageRow[]> => ipcRenderer.invoke('analysis:coverage', method, symbols, asOf),

@@ -10,12 +10,12 @@ const run = (createdAt: number, tokens: { in: number; out: number }, model = 'cl
 
 test('local models are free', () => {
   setLang('de')
-  assert.equal(costText('ollama', 'llama3', [], 'risk'), 'Kostenlos, läuft auf deinem Rechner')
-  assert.equal(costText('lmstudio', 'x', [], 'risk'), 'Kostenlos, läuft auf deinem Rechner')
+  assert.equal(costText('ollama', 'llama3', [], 'risk'), 'Kostenlos, lokales Modell')
+  assert.equal(costText('lmstudio', 'x', [], 'risk'), 'Kostenlos, lokales Modell')
   // Ollama passes these names on to its own servers.
   for (const model of ['gpt-oss:120b-cloud', 'glm-4.6:cloud']) assert.equal(costText('ollama', model, [], 'risk'), 'Kosten nicht bekannt')
   setLang('en')
-  assert.equal(costText('ollama', 'llama3', [], 'risk'), 'Free, runs on your computer')
+  assert.equal(costText('ollama', 'llama3', [], 'risk'), 'Free, local model')
 })
 
 test('unknown model', () => {

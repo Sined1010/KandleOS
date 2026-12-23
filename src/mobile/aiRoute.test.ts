@@ -31,10 +31,14 @@ test('runPath keeps the shown way: pc never turns into own', () => {
   assert.equal(runPath('own', true), 'own')
   assert.ok(runPath('none', false) instanceof Error)
   assert.ok(runPath('none', true) instanceof Error)
+  const old = runPath('none', false, true)
+  assert.ok(old instanceof Error)
+  assert.match(old.message, /aktualisieren|update/i)
+  assert.match((runPath('none', true, true) as Error).message, /PC nicht erreichbar|PC not reachable/)
 })
 
 test('the route store starts at none', () => {
-  assert.equal(useAiRoute.getState().route, 'none')
+  assert.deepEqual(useAiRoute.getState(), { route: 'none', pcOld: false })
 })
 
 test('a run in flight keeps its way: the route stays, and cancel goes where the run goes', () => {

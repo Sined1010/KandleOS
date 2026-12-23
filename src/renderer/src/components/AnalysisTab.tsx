@@ -1,22 +1,25 @@
-import { BrainCircuit } from 'lucide-react'
-import { useEffect, useState, type ReactNode } from 'react'
-import { analysisLage, modelsFor, providerById } from '../../../shared/agents'
+import { BrainCircuit, ChevronRight } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { analysisLage, providerById } from '../../../shared/agents'
 import { locale, t } from '../../../shared/i18n'
+import { useAiRoute } from '../../../mobile/aiRoute'
+import { useAiLage } from '../lib/aiLage'
 import { usePcStatus } from '../lib/pcStatus'
 import { IS_MOBILE } from '../lib/platform'
 import { useStore } from '../store/useStore'
-import { PC_SETUP, ratingLabel, useRun } from './AgentsPanel'
+import { useRun } from './AgentsPanel'
+import AiNeeds, { aiButton } from './AiAnalysis/AiNeeds'
 
-/** Opens the own AI analysis panel (from this tab, whose menu closes meanwhile); ChartArea holds the open state. */
-export const OPEN_AI_ANALYSIS = 'kandleos:analysis-dev'
+/** Opens the AI analysis panel (from this tab, whose menu closes meanwhile, or the KI button); ChartArea holds the open state. */
+export const OPEN_AI_ANALYSIS = 'kandleos:analysis'
 
 type Status = Awaited<ReturnType<typeof window.api.agents.status>>
 type Saved = Awaited<ReturnType<typeof window.api.agents.results>>
 type Job = Awaited<ReturnType<typeof window.api.agents.job>>
 
 /**
- * The KI menu's "KI-Analyse" tab: where TradingAgents stands for this value, and the way into its panel. Asks once
- * when shown (and when the phone's link changes), never in a loop; an unpaired phone asks nothing.
+ * The KI menu's "KI-Analyse" tab: the own analysis with its state and the way into its panel, below it one row for
+ * TradingAgents. Asks once when shown (and when the phone's link changes), never in a loop.
  */
 export default function AnalysisTab({ symbol, onOpenAnalysis, onSetup, onClose }: {
   symbol: string
@@ -32,15 +35,23 @@ export default function AnalysisTab({ symbol, onOpenAnalysis, onSetup, onClose }
   const [keys, setKeys] = useState<Record<string, boolean>>({})
   const [saved, setSaved] = useState<Saved>([])
   const [job, setJob] = useState<Job | null>(null)
-  // The own analysis while it is built: offered only where main has it (development builds); the phone asks its PC.
-  const [dev, setDev] = useState(false)
+  const { lage, provider: aiProvider, model } = useAiLage(true)
+  const route = useAiRoute((s) => s.route)
+  // undefined until the list has come: then nothing is said about it.
+  const [lastAt, setLastAt] = useState<number | null | undefined>(undefined)
+  const ready = lage === 'ready'
   useEffect(() => {
     let live = true
-    void window.api.analysis.available().then((a) => live && setDev(a))
+    setLastAt(undefined)
+    if (ready)
+      void window.api.analysis.list(symbol).then(
+        (l) => live && setLastAt(l.length ? Math.max(...l.map((a) => a.createdAt)) : null),
+        () => {}
+      )
     return () => {
       live = false
     }
-  }, [pcState])
+  }, [symbol, ready])
 
   useEffect(() => {
     let live = true
@@ -76,121 +87,92 @@ export default function AnalysisTab({ symbol, onOpenAnalysis, onSetup, onClose }
   }, [symbol, pcState])
 
   const provider = providerById(config.provider)
-  const lage = analysisLage({
+  const agents = analysisLage({
     mobile: IS_MOBILE,
     pc: pcState,
     installed: status?.installed,
     hasKey: !provider.keyEnv || !!keys[provider.id],
     running: !!own || !!job?.running
   })
-  const last = saved[0]
-  const lastLine = (
-    <p className="text-[11px] leading-snug text-muted">
-      {last
-        ? t('Letzte Analyse zu {symbol}: {date} · KI-Einschätzung {rating}', {
-            symbol,
-            date: new Date(last.createdAt).toLocaleDateString(locale()),
-            rating: ratingLabel(last.rating)
-          })
-        : t('Noch keine Analyse zu {symbol}', { symbol })}
-    </p>
-  )
-  const button = (label: string, onClick: () => void, quiet = false) => (
-    <button
-      onClick={onClick}
-      className={`mt-2 w-full rounded-lg px-3 font-semibold ${IS_MOBILE ? 'min-h-11' : 'py-1.5'} ${
-        quiet ? 'font-normal text-slate-300 ring-1 ring-line hover:text-white' : 'bg-brand text-white shadow-glow hover:brightness-110'
-      }`}
-    >
-      {label}
-    </button>
-  )
-  const setup = IS_MOBILE ? <p className="mt-2 text-[11px] leading-snug text-muted">{t(PC_SETUP)}</p> : button(t('Einrichten'), onSetup)
-
-  let body: ReactNode
-  if (lage === 'pair')
-    body = (
-      <>
-        <p className="text-slate-200">{t('Die Analyse rechnet dein PC. Dafür das Handy einmal mit dem PC koppeln.')}</p>
-        {button(t('Koppeln'), () => {
-          onClose()
-          window.dispatchEvent(new Event('kandleos:pair'))
-        })}
-      </>
-    )
-  else if (lage === 'pcOff')
-    body = (
-      <>
-        <p className="text-slate-200">{t('PC nicht erreichbar – ist er an und im selben WLAN oder VPN?')}</p>
-        {last && <div className="mt-1 opacity-60">{lastLine}</div>}
-        {button(t('Analyse öffnen'), onOpenAnalysis)}
-      </>
-    )
-  else if (lage === 'checking') body = <p className="text-muted">{t('Prüfe …')}</p>
-  else if (lage === 'notInstalled')
-    body = (
-      <>
-        <p className="text-slate-200">{t('Noch nicht eingerichtet.')}</p>
-        {setup}
-      </>
-    )
-  else if (lage === 'noKey')
-    body = (
-      <>
-        <p className="text-slate-200">{t('Für {provider} ist noch kein API-Key hinterlegt.', { provider: t(provider.label) })}</p>
-        {setup}
-      </>
-    )
-  else if (lage === 'running') {
-    const ms = own ? Date.now() - own.started : job?.running ? job.now - job.running.started : 0
-    const min = Math.max(1, Math.round(ms / 60000))
-    body = (
-      <>
-        <p className="text-slate-200">{t('Analyse läuft seit {n} Min.', { n: min })}</p>
-        {button(t('Ansehen'), onOpenAnalysis)}
-      </>
-    )
-  } else
-    body = (
-      <>
-        <p className="text-slate-200">{t('Eingerichtet · {provider}', { provider: t(provider.label) })}</p>
-        <p className="mb-1 text-[11px] leading-snug text-muted">
-          {t('{model} · {n} Analysten · {r} Debattenrunde(n)', {
-            model: modelsFor(config.provider, config.models[config.provider]).deep,
-            n: config.analysts.length,
-            r: config.debateRounds
-          })}
-        </p>
-        {lastLine}
-        {button(t('Analyse öffnen'), onOpenAnalysis)}
-        {!IS_MOBILE && button(t('Einrichtung ändern'), onSetup, true)}
-      </>
-    )
+  // The row says where TradingAgents stands; its panel explains the rest, sets it up and keeps the saved reports.
+  const reports = saved.length ? t('Berichte zu {symbol}: {n}', { symbol, n: saved.length }) : ''
+  const started = own ? Date.now() - own.started : job?.running ? job.now - job.running.started : 0
+  const state = {
+    pair: t('Rechnet auf deinem PC'),
+    pcOff: t('PC nicht erreichbar'),
+    checking: t('Prüfe …'),
+    notInstalled: t('Nicht eingerichtet'),
+    noKey: t('API-Key fehlt'),
+    running: t('Analyse läuft seit {n} Min.', { n: Math.max(1, Math.round(started / 60000)) }),
+    ready: t('Eingerichtet')
+  }[agents]
+  const openAi = () => {
+    onClose()
+    window.dispatchEvent(new Event(OPEN_AI_ANALYSIS))
+  }
 
   return (
     <div>
-      <div className="flex items-start gap-2 px-1 pb-1">
+      <div className="flex items-start gap-2 px-1 pb-2">
         <BrainCircuit size={14} className="mt-0.5 shrink-0 text-indigo-300" />
         <span>
-          <span className="font-semibold text-slate-200">{t('Umfassende Analyse mit TradingAgents')}</span>
+          <span className="font-semibold text-slate-200">{t('KI-Analyse')}</span>
           <span className="block text-[11px] leading-snug text-muted">
-            {t('Mehrere KI-Agenten werten Nachrichten, Unternehmenszahlen und Stimmung aus und wägen ab. Dauert einige Minuten.')}
+            {t('Wertet Kurs, Schwankungen, Prognose, Firmenzahlen und Meldungen aus. Dauert einige Minuten.')}
           </span>
         </span>
       </div>
-      <p className="px-1 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-wider text-muted">{t('Stand')}</p>
-      <div className="rounded-lg bg-bg p-2 ring-1 ring-line">{body}</div>
-      {dev && (
-        <button
-          onClick={() => {
-            onClose()
-            window.dispatchEvent(new Event(OPEN_AI_ANALYSIS))
-          }}
-          className="mt-2 w-full rounded-lg px-3 py-1.5 text-slate-300 ring-1 ring-line hover:bg-line hover:text-white"
-        >
-          {t('KI-Analyse öffnen (in Entwicklung)')}
-        </button>
-      )}
+      <div className="rounded-lg bg-bg p-2 ring-1 ring-line">
+        {lage === 'running' ? (
+          <>
+            <p className="text-slate-200">{t('Analyse läuft')}</p>
+            <button onClick={openAi} className={aiButton()}>
+              {t('Ansehen')}
+            </button>
+          </>
+        ) : ready ? (
+          <>
+            {/* A phone that runs it itself has its own provider, shown in the panel. */}
+            {route !== 'own' && (
+              <>
+                <p className="text-slate-200">{t(aiProvider.label)}</p>
+                <p className="text-[11px] leading-snug text-muted">{model}</p>
+              </>
+            )}
+            <p className="text-[11px] leading-snug text-muted">
+              {lastAt === undefined ? '\u00a0' : lastAt === null ? t('Noch keine Analyse zu {symbol}', { symbol }) : t('Letzte Analyse zu {symbol}: {date}', { symbol, date: new Date(lastAt).toLocaleDateString(locale()) })}
+            </p>
+            <button onClick={openAi} className={aiButton()}>
+              {t('Analyse öffnen')}
+            </button>
+            {!IS_MOBILE && (
+              <button onClick={onSetup} className={aiButton(true)}>
+                {t('Einrichtung ändern')}
+              </button>
+            )}
+          </>
+        ) : (
+          <>
+            <AiNeeds lage={lage} provider={aiProvider} onSetup={onSetup} onClose={onClose} />
+            {/* The saved analyses need no key. */}
+            {lage === 'noKey' && (
+              <button onClick={openAi} className={aiButton(true)}>
+                {t('Analyse öffnen')}
+              </button>
+            )}
+          </>
+        )}
+      </div>
+      <button
+        onClick={onOpenAnalysis}
+        className={`mt-3 flex w-full items-center gap-1.5 border-t border-line px-1 pt-2 text-left hover:text-white ${IS_MOBILE ? 'min-h-11' : ''}`}
+      >
+        <span className="flex-1">
+          <span className="block text-slate-200">{t('Alternative: TradingAgents')}</span>
+          <span className="block text-[11px] leading-snug text-muted">{[state, reports].filter(Boolean).join(' · ')}</span>
+        </span>
+        <ChevronRight size={13} className="shrink-0 text-muted" />
+      </button>
     </div>
   )
 }

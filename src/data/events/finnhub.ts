@@ -79,7 +79,8 @@ export async function finnhubNews(symbol: string, key: string): Promise<NewsItem
   for (const n of body) {
     const headline = text(n?.headline)
     const url = https(n?.url)
-    if (headline && url && typeof n.datetime === 'number' && Number.isFinite(n.datetime)) out.push({ time: n.datetime, headline, source: text(n.source) ?? '', url })
+    // Cut: it goes into the model's text, and the number check there grows with the square of a quote.
+    if (headline && url && typeof n.datetime === 'number' && Number.isFinite(n.datetime)) out.push({ time: n.datetime, headline: headline.slice(0, 300), source: text(n.source)?.slice(0, 100) ?? '', url })
   }
   return out.sort((a, b) => b.time - a.time).slice(0, 50)
 }

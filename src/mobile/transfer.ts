@@ -61,7 +61,7 @@ async function copiesFrom(call: Call): Promise<Record<Kind, string> | null> {
   }
 }
 
-// When a PC last answered unknown-op (a release PC): every hello would upload up to 3 MB again only to be refused.
+// When a PC last answered unknown-op (its packaged app takes no runs yet): every hello would upload up to 3 MB again only to be refused.
 let refusedAt: number | null = null
 
 async function round(pc: Call, store: OwnStore, now: number): Promise<Result> {

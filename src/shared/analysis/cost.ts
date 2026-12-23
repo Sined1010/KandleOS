@@ -22,7 +22,7 @@ export const PRICES: Record<string, { in: number; out: number; asOf: string; sou
 
 /** The cost of one analysis, estimated as the mean of the (up to 5) newest earlier runs of the same method and model. */
 export function costText(provider: ProviderId, model: string, past: NewAnalysis[], method: MethodId): string {
-  if (runsLocally(provider, model)) return t('Kostenlos, läuft auf deinem Rechner')
+  if (runsLocally(provider, model)) return t('Kostenlos, lokales Modell')
   const p = PRICES[`${provider}/${model}`]
   if (!p) return t('Kosten nicht bekannt')
   const runs = recent(provider, model, past, method)

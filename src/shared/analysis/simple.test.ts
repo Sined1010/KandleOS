@@ -4,7 +4,7 @@ import { getLang, setLang } from '../i18n.ts'
 import type { NewAnalysis } from '../../main/analysisRun.ts'
 import { BOOK_VERSION, type BookData, type BookEntry, type BookSettlement } from './book.ts'
 import type { RatingResult } from './rating.ts'
-import { counterLine, directionOf, directionSummary, headlineOf, plainSentence, replayAsk, runsInView, shownFor, tally, tallyLine } from './simple.ts'
+import { counterLine, dataNote, directionOf, directionSummary, headlineOf, plainSentence, replayAsk, runsInView, shownFor, tally, tallyLine } from './simple.ts'
 
 const both = (fn: (lang: 'de' | 'en') => void): void => {
   const before = getLang()
@@ -215,12 +215,25 @@ test('shownFor in replay: the latest cut-off leads, not the newest run', () => {
 test('replayAsk: a question for cloud providers, null for local ones', () => {
   both((l) => {
     assert.equal(
-      replayAsk('anthropic', 'Kosten nicht bekannt'),
+      replayAsk('anthropic', 'claude-opus-5-5', 'Kosten nicht bekannt'),
       l === 'de'
         ? 'Replay-Analyse starten? Das ist nur ein Backtest, kostet mit Claude (Anthropic) aber echtes Geld (Kosten nicht bekannt).'
         : 'Start replay analysis? It is only a backtest, but costs real money with Claude (Anthropic) (Kosten nicht bekannt).'
     )
-    assert.equal(replayAsk('ollama', 'x'), null)
-    assert.equal(replayAsk('lmstudio', 'x'), null)
+    assert.equal(replayAsk('ollama', 'qwen3:8b', 'x'), null)
+    assert.equal(replayAsk('lmstudio', 'x', 'x'), null)
+    // Ollama also passes on to its cloud, which costs money.
+    assert.match(replayAsk('ollama', 'gpt-oss:120b-cloud', 'x') ?? '', /Ollama/)
+  })
+})
+
+test('dataNote says where the data goes: a provider, a cloud behind Ollama, or the address of the local server', () => {
+  both((l) => {
+    const de = l === 'de'
+    assert.equal(dataNote('anthropic', 'claude-opus-5-5'), de ? 'Das Symbol und die gesammelten Daten gehen an Claude (Anthropic).' : 'The symbol and the collected data go to Claude (Anthropic).')
+    assert.match(dataNote('ollama', 'gpt-oss:120b-cloud', 'http://localhost:11434'), de ? /in die Cloud/ : /to the cloud/)
+    // The server may stand on another machine: name it instead of claiming "on your computer".
+    assert.match(dataNote('lmstudio', 'x', 'http://192.0.2.7:1234'), /http:\/\/192\.0\.2\.7:1234/)
+    assert.match(dataNote('ollama', 'qwen3:8b'), /http:\/\/localhost:11434/)
   })
 })

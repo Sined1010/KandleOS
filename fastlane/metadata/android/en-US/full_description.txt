@@ -13,7 +13,7 @@ KandleOS is a free, open-source app for technical chart analysis. The Android ap
 </ul>
 
 <b>Paired with your PC</b>
-Watchlist, drawings, saved charts and alarms stay in sync, directly over your home network or VPN, end-to-end encrypted, without a server in between. The AI price forecast (Chronos-2) and the optional TradingAgents analysis are computed by your PC, which needs to be on. Every forecast comes with a backtest that shows how accurate past forecasts were, and whether they beat simply assuming "the price stays the same".
+Watchlist, drawings, saved charts and alarms stay in sync, directly over your home network or VPN, end-to-end encrypted, without a server in between. The AI price forecast (Chronos-2) and the optional AI analyses run on your PC, which needs to be on. An AI analysis sends the symbols, the collected market, company and news data and its earlier results to the AI provider you set up there, or only to your local model. Every forecast comes with a backtest that shows how accurate past forecasts were, and whether they beat simply assuming "the price stays the same".
 
 <b>Data sources</b>
 Crypto from Binance. Stocks from Alpaca (your own free key), from Yahoo Finance only if you opt in for private use, and optionally Finnhub. Exchange flows are Coin Metrics Community estimates under CC BY-NC 4.0 (non-commercial use).
@@ -21,4 +21,4 @@ Crypto from Binance. Stocks from Alpaca (your own free key), from Yahoo Finance 
 <b>Private</b>
 No account, no ads, no tracking. Your watchlist and drawings stay on your devices.
 
-License: GPL-3.0-or-later. Not investment advice: prices may be delayed or wrong, and forecasts are statistical aids, not recommendations.
+License: GPL-3.0-or-later. Not investment advice: prices may be delayed or wrong, forecasts are statistical aids and AI analyses can be wrong; neither is a recommendation.

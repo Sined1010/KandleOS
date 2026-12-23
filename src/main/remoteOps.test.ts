@@ -23,6 +23,7 @@ function deps(over: Partial<RemoteDeps> = {}): RemoteDeps & { loads: number; pro
       results: async () => []
     },
     bafin: async () => ({ deals: [], hidden: 0 }),
+    analysis: analysisDeps().analysis,
     ...over
   }
   return d
@@ -161,17 +162,16 @@ function analysisDeps(over: Record<string, unknown> = {}) {
     bookText: rec('bookText', ''),
     ...over
   }
-  return { calls, analysis: analysis as unknown as NonNullable<RemoteDeps['analysis']> }
+  return { calls, analysis: analysis as unknown as RemoteDeps['analysis'] }
 }
 
-test('without analysis deps every analysis op is unknown', async () => {
-  const op = createRemoteOps(deps())
-  for (const n of ['available', 'start', 'job', 'cancel', 'coverage', 'peers', 'list', 'listFolder', 'book', 'settle', 'giveUp', 'import', 'bookText'])
-    await assert.rejects(op(`analysis.${n}`, null, 'dev'), /unknown-op/)
+test('without its deps a phone cannot hand over runs (the packaged app)', async () => {
+  const op = createRemoteOps(deps({ analysis: analysisDeps({ importFromPhone: undefined, bookText: undefined }).analysis }))
+  for (const n of ['import', 'bookText']) await assert.rejects(op(`analysis.${n}`, null, 'dev'), /unknown-op/)
 })
 
-test('analysis.available is true when the deps exist', async () => {
-  assert.equal(await createRemoteOps(deps({ analysis: analysisDeps().analysis }))('analysis.available', null, 'dev'), true)
+test('analysis.available tells the phone that this PC has the analysis', async () => {
+  assert.equal(await createRemoteOps(deps())('analysis.available', null, 'dev'), true)
 })
 
 test('analysis.start takes provider, model, server, follow-up and context length from the PC', async () => {

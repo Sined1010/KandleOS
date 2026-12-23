@@ -193,6 +193,33 @@ export function analysisLage(o: {
   return o.hasKey ? 'ready' : 'noKey'
 }
 
+/** Where the own AI analysis stands, for the KI menu and its panel. */
+export type AiLage = 'pair' | 'pcOff' | 'pcOld' | 'checking' | 'noKey' | 'running' | 'ready'
+
+/**
+ * `own`: the phone runs it itself, with its own key (its panel asks for it). `pcOld`: the paired PC's app has no such
+ * analysis yet. `hasKey` is undefined while asking and null when the PC gave no answer.
+ */
+export function aiLage(o: {
+  mobile: boolean
+  pc: 'none' | 'online' | 'offline'
+  own: boolean
+  pcOld: boolean
+  hasKey: boolean | undefined | null
+  running: boolean
+}): AiLage {
+  if (o.running) return 'running'
+  if (o.mobile) {
+    if (o.own) return 'ready'
+    if (o.pc === 'none') return 'pair'
+    if (o.pc === 'offline') return 'pcOff'
+    if (o.pcOld) return 'pcOld'
+  }
+  if (o.hasKey === undefined) return 'checking'
+  if (o.hasKey === null) return 'pcOff'
+  return o.hasKey ? 'ready' : 'noKey'
+}
+
 /** Keys KandleOS can store besides the providers' own: FRED (free macro data). */
 export const EXTRA_KEYS = { fred: 'FRED_API_KEY' } as const
 

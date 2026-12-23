@@ -336,17 +336,25 @@ export async function createMobileApi(): Promise<Api> {
       results: (symbol) => results(symbol),
       localModels: async () => null
     },
-    // The own analysis runs on the PC, as TradingAgents above (a release PC answers unknown-op), or, in a debug build
-    // without such a PC, on this phone. `available` chooses the way and the panel shows it; every call below follows it.
+    // The own analysis runs on the PC, as TradingAgents above (a PC app before 1.2 answers unknown-op), or, in a debug
+    // build without such a PC, on this phone. `available` chooses the way and the panel shows it; every call below follows it.
     analysis: {
       available: async () => {
+        let pcOld = false
         const route = await chooseRoute(
           !pcOff(),
-          async () => (await pc('analysis.available')) === true,
+          async () => {
+            try {
+              return (await pc('analysis.available')) === true
+            } catch (e) {
+              pcOld = (e as Error).message === 'unknown-op'
+              return false
+            }
+          },
           () => ownAllowed(() => KandleNative.buildInfo())
         )
         const shown = keptRoute(useAiRoute.getState().route, route, inFlight)
-        useAiRoute.setState({ route: shown })
+        useAiRoute.setState({ route: shown, pcOld })
         return shown !== 'none'
       },
       coverage: async (method, symbols) =>
@@ -367,7 +375,8 @@ export async function createMobileApi(): Promise<Api> {
       },
       run: async (req) => {
         // The way shown, never chosen again: a run shown as "on your PC" must not become a paid run here.
-        const path = runPath(useAiRoute.getState().route, pcOff())
+        const way = useAiRoute.getState()
+        const path = runPath(way.route, pcOff(), way.pcOld)
         if (path instanceof Error) throw path
         // Before anything else: a refused second run must not reset the first one's cancel or end its progress.
         if (inFlight) throw new Error(t('Es läuft bereits eine Analyse'))
@@ -386,7 +395,7 @@ export async function createMobileApi(): Promise<Api> {
         cancelOwn = true
         if (cancelsPc(inFlight, useAiRoute.getState().route)) await pc('analysis.cancel').catch(() => {})
       },
-      // On the own way a reachable PC is a release PC without analysis.*: the lists are the phone's own.
+      // On the own way a reachable PC is one whose app has no analysis.* yet: the lists are the phone's own.
       list: async (symbol) =>
         ownWay() ? (await ownRun()).ownList(await appOwnStore(), symbol) : pcOff() ? [] : ((await pc('analysis.list', symbol, 15_000)) as NewAnalysis[]),
       listFolder: async (folderId) =>

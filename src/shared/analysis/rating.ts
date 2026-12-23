@@ -20,12 +20,13 @@ export interface RatingResult {
   risk: string | null
 }
 
+/** The rating states an expected price direction; it never tells the reader to buy, hold or sell. */
 export const RATING_LABEL: Record<Rating, () => string> = {
-  Buy: () => t('Kaufen'),
-  Overweight: () => t('Übergewichten'),
-  Hold: () => t('Halten'),
-  Underweight: () => t('Untergewichten'),
-  Sell: () => t('Verkaufen')
+  Buy: () => t('deutlich steigend'),
+  Overweight: () => t('eher steigend'),
+  Hold: () => t('keine klare Richtung'),
+  Underweight: () => t('eher fallend'),
+  Sell: () => t('deutlich fallend')
 }
 export const HORIZON_LABEL: Record<Horizon, () => string> = {
   SHORT: () => t('Wochen'),
