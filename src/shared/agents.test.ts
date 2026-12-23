@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { aiLage, agentsTicker, analysisLage, bridgeLlm, serverUrlFor, MODEL_RE, modelNames, serverRoot, SERVER_URL_RE, checkAgentsConfig, decisionOf, localContextOf, hideSecrets, doneFromBridge, keyEnvFor, parseDecision, parseStructured, stageOf, structuredFromBridge } from './agents.ts'
+import { aiLage, modelName, PROVIDERS, agentsTicker, analysisLage, bridgeLlm, serverUrlFor, MODEL_RE, modelNames, serverRoot, SERVER_URL_RE, checkAgentsConfig, decisionOf, localContextOf, hideSecrets, doneFromBridge, keyEnvFor, parseDecision, parseStructured, stageOf, structuredFromBridge } from './agents.ts'
 
 // Shapes as TradingAgents 0.7.1 renders them (agents/schemas.py), German body text, English labels.
 const DECISION = `**Rating**: Overweight
@@ -25,6 +25,13 @@ const TRADER = `**Action**: Buy
 **Position Sizing**: 4 % des Portfolios
 
 FINAL TRANSACTION PROPOSAL: **BUY**`
+
+test('every suggested cloud model has a name, any other keeps its ID', () => {
+  for (const p of PROVIDERS.filter((x) => x.keyEnv)) for (const m of [...p.deep, ...p.quick]) assert.notEqual(modelName(m), m, m)
+  assert.equal(modelName('gemini-4-neon'), 'Gemini Neon')
+  assert.equal(modelName('qwen/qwen3-30b-a3b'), 'qwen/qwen3-30b-a3b')
+  assert.equal(modelName('constructor'), 'constructor')
+})
 
 test('parseDecision reads rating, texts, target and the trade proposal', () => {
   const d = parseDecision(DECISION, TRADER, 'Overweight')

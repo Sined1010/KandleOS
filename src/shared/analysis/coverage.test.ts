@@ -66,6 +66,14 @@ test('US events without a Finnhub key are partial', () => {
   ])
 })
 
+test('a gap the user can close names the way: Finnhub key and forecast model, nothing else', () => {
+  const fixes = (symbol: string, c = ctx) => coverageOf('rating', [symbol], c).flatMap((r) => (r.fix ? [[r.part, r.fix]] : []))
+  assert.deepEqual(fixes('AAPL'), [['events', 'finnhub'], ['forecast', 'model']])
+  // A Finnhub key brings nothing for these.
+  for (const s of ['SAP.DE', 'BTCUSDT']) assert.deepEqual(fixes(s), [['forecast', 'model']], s)
+  assert.deepEqual(fixes('AAPL', { ...ctx, hasFinnhub: true, hasModel: true }), [])
+})
+
 test('coverage of scenarios without model says why', () => {
   setLang('de')
   const rows = coverageOf('scenarios', ['AAPL'], ctx)

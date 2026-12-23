@@ -5,7 +5,7 @@ import { alpacaKnows, cryptoQuoteAsset, isCrypto, stockRoute, type StockSource }
 import { rateCurrency } from './rateCurrency.ts'
 
 export type MethodId = 'technical' | 'risk' | 'compare' | 'watchlist' | 'scenarios' | 'rating' | 'thesis' | 'balance' | 'valuation' | 'profile' | 'peers' | 'quarter' | 'filing'
-export type CoverageRow = { part: 'candles' | 'benchmark' | 'events' | 'riskFree' | 'forecast' | 'company' | 'peers' | 'description'; symbol?: string; state: 'full' | 'partial' | 'none'; reason?: string }
+export type CoverageRow = { part: 'candles' | 'benchmark' | 'events' | 'riskFree' | 'forecast' | 'company' | 'peers' | 'description'; symbol?: string; state: 'full' | 'partial' | 'none'; reason?: string; /** What the user can do about it here. */ fix?: 'finnhub' | 'model' }
 export type SourceChoice = { source: StockSource | null; yahooExtra: boolean }
 
 export const GERMAN = /\.(DE|F)$/
@@ -55,7 +55,7 @@ export function coverageOf(method: MethodId, symbols: string[], ctx: SourceChoic
   )
   const forecast: CoverageRow = ctx.hasModel
     ? { part: 'forecast', state: 'full' }
-    : { part: 'forecast', state: 'none', reason: t('Prognosemodell noch nicht geladen – einmal eine Prognose im Chart starten') }
+    : { part: 'forecast', state: 'none', reason: t('Prognosemodell noch nicht geladen – einmal eine Prognose im Chart starten'), fix: 'model' }
   if (method === 'scenarios') return [...rows, forecast]
   const company: CoverageRow = secHome(symbols[0])
     ? { part: 'company', state: 'partial', reason: t('Firmendaten nur bei Firmen mit SEC-Meldung (z. B. SAP, ASML)') }
@@ -99,7 +99,7 @@ export function coverageOf(method: MethodId, symbols: string[], ctx: SourceChoic
       : alpacaKnows(s)
         ? ctx.hasFinnhub
           ? { part: 'events', state: 'full' }
-          : { part: 'events', state: 'partial', reason: t('Insider von der SEC, falls gemeldet; für Nachrichten und 8-K fehlt der Finnhub-Schlüssel') }
+          : { part: 'events', state: 'partial', reason: t('Insider von der SEC, falls gemeldet; für Nachrichten und 8-K fehlt der Finnhub-Schlüssel'), fix: 'finnhub' }
         : secHome(s)
           ? { part: 'events', state: 'partial', reason: t('Insider nur, wenn die Firma sie der SEC meldet; keine Schlagzeilen') }
           : { part: 'events', state: 'none', reason: t('Für diese Börse gibt es keine offene Quelle.') }

@@ -15,7 +15,7 @@ import {
   type Time,
   type UTCTimestamp
 } from 'lightweight-charts'
-import { BrainCircuit, ChevronDown, Moon, Sparkles, Sunrise, X } from 'lucide-react'
+import { Moon, Sunrise } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { barZone, futureTimes, wall } from '../../../shared/calendar'
@@ -31,6 +31,7 @@ import { barsKey, regularBars, regularTail, RESULT_TAIL, settledAt, type Pattern
 import { entryContext } from '../lib/entryContext'
 import { aiRunSign, useAiRun } from '../lib/aiRun'
 import { kiButton } from '../lib/kiButton'
+import KiButton from './KiButton'
 import { setSnapChart, snapAiNote } from '../lib/chartSnap'
 import { pageUse, tickTime, wantsAlpaca } from '../lib/chartSource'
 import {
@@ -101,8 +102,6 @@ const SESSION_TITLE = { pre: msg('Vorbörse'), post: msg('Nachbörse'), close: m
 const SESSION_TAG = { pre: { color: '#fb923c', ink: '#0a0c16' }, post: { color: '#a5b4fc', ink: '#0a0c16' }, close: { color: '#5d6375', ink: '#fff' } }
 /** The sign for the own analysis while its panel is closed (lib/aiRun.ts); never a verdict. */
 const AI_SIGN = { running: msg('KI-Analyse läuft …'), done: msg('KI-Analyse fertig'), failed: msg('KI-Analyse: Fehler') } as const
-/** The KI button's two labels: stacked in one grid cell, the chosen one rolls in from below or above. */
-const KI_ROLL = 'col-start-1 row-start-1 inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition duration-[420ms] ease-[cubic-bezier(.34,1.45,.64,1)] motion-reduce:transition-none'
 
 const FORECAST = '#ffd54f'
 const ALARM = '#a78bfa'
@@ -194,6 +193,7 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
   const quote = useQuotes((s) => s.quotes[symbol])
   const forecastView = useStore((s) => s.forecastView)
   const aiMode = useStore((s) => s.aiMode)
+  const setAiMode = useStore((s) => s.setAiMode)
   const forecastRun = useStore((s) => s.forecastRun)
   const maxSteps = forecastRun.horizon === 'auto' ? 64 : forecastRun.horizon
   const containerRef = useRef<HTMLDivElement>(null)
@@ -947,8 +947,9 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
       }
       if (e.key === 'Escape') {
         if (help) setHelp(false)
-        // A draft, tool, selection, pattern card, fullscreen or popup takes Esc first.
-        else if (s.tool !== 'cursor' || s.selectedId !== null || document.fullscreenElement || usePatternsUi.getState().open || popup) return
+        // A draft, tool, selection, pattern card, fullscreen or popup takes Esc first; so does the KI button's switcher,
+        // which only the resting mouse opened: Space and arrows stay the replay's.
+        else if (s.tool !== 'cursor' || s.selectedId !== null || document.fullscreenElement || usePatternsUi.getState().open || popup || document.querySelector('[data-ki-switch]')) return
         // A held Esc that just closed a window or menu must not go on to end the replay: repeats only swallow the key.
         else if (s.replayPick) { if (!e.repeat) s.setReplayPick(false) }
         else if (replayOf(s)) { if (!e.repeat) s.endReplay() }
@@ -1854,16 +1855,20 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
           ? t('Lade Modell {pct} %', { pct: fc.pct })
           : t('Rechne …')
         : t('KI-Prognose')
-  const fcDetail =
-    data.length && data.length < FORECAST_MIN_BARS
+  const tooFew =
+    data.length > 0 && data.length < FORECAST_MIN_BARS
       ? t('Zu wenige Kerzen für eine Prognose: {n} von mindestens {min}. Eine kürzere Kerzengröße wählen.', {
           n: data.length,
           min: FORECAST_MIN_BARS
         })
-      : t(
-          'Statistische Prognose der nächsten {n} Kerzen mit Chronos-2, lokal berechnet: Median (gestrichelt) mit Fächer aus 50/80/90 %-Bereichen, Werte beim Überfahren, dazu ein Rückblick auf die Treffsicherheit. Keine Anlageberatung.',
-          { n: forecastSteps(timeframe, data.length, maxSteps) }
-        ) + (fc.state === 'idle' ? ' ' + t('Beim ersten Mal wird das Modell geladen (ca. 480 MB).') : '')
+      : ''
+  const firstLoad = fc.state === 'idle' ? t('Beim ersten Mal wird das Modell geladen (ca. 480 MB).') : ''
+  const fcDetail =
+    tooFew ||
+    t(
+      'Statistische Prognose der nächsten {n} Kerzen mit Chronos-2, lokal berechnet: Median (gestrichelt) mit Fächer aus 50/80/90 %-Bereichen, Werte beim Überfahren, dazu ein Rückblick auf die Treffsicherheit. Keine Anlageberatung.',
+      { n: forecastSteps(timeframe, data.length, maxSteps) }
+    ) + (firstLoad && ' ' + firstLoad)
   const openAi = () => window.dispatchEvent(new Event(OPEN_AI_ANALYSIS))
   // TradingAgents, the alternative.
   const openAnalysis = () => {
@@ -1873,7 +1878,6 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
     setAgentsOpen(true)
   }
   const ki = kiButton(aiMode, fc.state, data.length < FORECAST_MIN_BARS)
-  const kiLabel = aiMode === 'analysis' ? t('KI-Analyse') : fcLabel
   const kiDetail = aiMode === 'analysis' ? t('Öffnet das Analyse-Fenster. Die Analyse startet erst dort.') : fcDetail
   const sign = aiOpen ? null : aiRunSign(aiRun, symbol, until)
   const aiSign = sign && (
@@ -2053,52 +2057,22 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
         >
           {summary}
           <div className="flex flex-col items-end gap-2">
-          <div className="snap-hide relative flex">
-            <button
-              onClick={() => (ki.tap === 'analysis' ? openAi() : void toggleForecast())}
-              aria-label={kiLabel}
-              disabled={ki.tap === null}
-              data-hint={kiLabel}
-              data-hint-detail={kiDetail}
-              aria-description={kiDetail}
-              // Both labels share one grid cell: the button keeps its width while they roll past each other.
-              className={`grid overflow-hidden rounded-l-lg px-3 py-1.5 text-sm font-semibold transition disabled:opacity-40 ${
-                ki.shown
-                  ? 'bg-panel/90 text-slate-200 ring-1 ring-accent/60 backdrop-blur hover:bg-line'
-                  : 'bg-brand text-white shadow-glow enabled:hover:brightness-110'
-              } ${ki.loading ? 'animate-pulse disabled:cursor-wait disabled:opacity-90' : 'disabled:cursor-not-allowed'}`}
-            >
-              <span aria-hidden={aiMode !== 'forecast'} className={`${KI_ROLL} ${aiMode === 'forecast' ? '' : '-translate-y-[180%] opacity-0'}`}>
-                {fc.state === 'shown' ? <X size={15} /> : <Sparkles size={15} className="text-amber-200" />}
-                {fcLabel}
-              </span>
-              <span aria-hidden={aiMode !== 'analysis'} className={`${KI_ROLL} ${aiMode === 'analysis' ? '' : 'translate-y-[180%] opacity-0'}`}>
-                <BrainCircuit size={15} />
-                {t('KI-Analyse')}
-              </span>
-            </button>
-            <button
-              onClick={() => {
-                // The shortcut overview would close together with the menu on Esc.
-                setHelp(false)
-                setFcMenu((o) => !o)
-              }}
-              aria-expanded={fcMenu}
-              aria-haspopup="dialog"
-              data-hint={t('KI-Funktion wählen')}
-              data-hint-detail={t('KI-Prognose oder KI-Analyse für diesen Knopf, dazu die Einstellungen der Prognose')}
-              aria-description={t('KI-Prognose oder KI-Analyse für diesen Knopf, dazu die Einstellungen der Prognose')}
-              aria-label={t('KI-Funktion wählen')}
-              className={`rounded-r-lg border-l border-white/20 px-3.5 transition ${
-                ki.shown
-                  ? 'bg-panel/90 text-slate-200 ring-1 ring-accent/60 backdrop-blur hover:bg-line'
-                  : 'bg-brand text-white shadow-glow hover:brightness-110'
-              }`}
-            >
-              <ChevronDown size={18} className={`transition-transform motion-reduce:transition-none ${fcMenu ? 'rotate-180' : ''}`} />
-            </button>
-            {settingsMenu}
-          </div>
+          <KiButton
+            ki={ki}
+            mode={aiMode}
+            forecastLabel={fcLabel}
+            detail={kiDetail}
+            note={aiMode === 'forecast' ? tooFew || firstLoad : undefined}
+            menuOpen={fcMenu}
+            menu={settingsMenu}
+            onTap={() => (ki.tap === 'analysis' ? openAi() : void toggleForecast())}
+            onMenu={() => {
+              // The shortcut overview would close together with the menu on Esc.
+              setHelp(false)
+              setFcMenu((o) => !o)
+            }}
+            onMode={setAiMode}
+          />
           {aiSign}
           </div>
         </div>

@@ -279,14 +279,17 @@ setCsvLoader(async (url) => {
   if (!res.ok) throw new Error(`BaFin HTTP ${res.status}`)
   return res.text()
 })
-ipcMain.handle('forecast:run', (e, series, groups) => {
+const downloadProgress = (e: Electron.IpcMainInvokeEvent) => {
   let last = -1
-  return forecast(series, groups, (share) => {
+  return (share: number) => {
     // Report whole percents only; the download emits thousands of chunks.
     const pct = Math.floor(share * 100)
     if (pct !== last && !e.sender.isDestroyed()) e.sender.send('forecast:progress', (last = pct))
-  })
-})
+  }
+}
+ipcMain.handle('forecast:run', (e, series, groups) => forecast(series, groups, downloadProgress(e)))
+// The session itself cannot cross to the window.
+ipcMain.handle('forecast:load-model', async (e) => void (await loadModel(downloadProgress(e))))
 ipcMain.handle('forecast:model-ready', () => modelReady())
 // Forecast archive (see archiveFile.ts); every input is checked there.
 ipcMain.handle('archive:add', (_e, entry) => archive().add(entry))

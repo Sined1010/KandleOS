@@ -115,7 +115,11 @@ export function createRemoteOps(deps: RemoteDeps): (op: string, args: unknown, d
     'archive.summary': (key) => deps.archive.summary(typeof key === 'string' ? key : undefined),
     'agents.status': () => deps.agents.status(),
     'agents.keys': () => deps.agents.keys(),
-    'agents.config': () => deps.agents.config(),
+    'agents.config': () => {
+      // The set provider's models spelled out: a phone of another version has other defaults, and analysis.start refuses a model that is not the PC's.
+      const c = deps.agents.config() as PcAgentsConfig | null
+      return c?.provider ? { ...c, models: { ...c.models, [c.provider]: modelsFor(c.provider, c.models?.[c.provider]) } } : c
+    },
     'agents.start': (req, device) => {
       // The phone picks only the value and its forecast. Provider, models (paid calls) and the local server address are
       // the PC's own settings, as the window would run them; runAgents checks the result as usual.

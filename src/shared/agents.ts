@@ -13,7 +13,7 @@ export interface Provider {
   keyEnv: string | null
   /** Where to get a key. */
   keyUrl?: string
-  /** Suggestions, the first is the default; any other ID can be typed in. `quick` follows TradingAgents 0.7.1 (model_catalog.py), `deep` also serves the own analysis and has newer models (providers' lists, 2026-12-22). */
+  /** Suggestions, the first is the default; any other ID can be typed in. `quick` follows TradingAgents 0.7.1 (model_catalog.py), `deep` also serves the own analysis and has newer models (providers' lists, 2026-12-23). */
   quick: string[]
   deep: string[]
 }
@@ -25,7 +25,7 @@ export const PROVIDERS: Provider[] = [
     keyEnv: 'ANTHROPIC_API_KEY',
     keyUrl: 'https://console.anthropic.com/settings/keys',
     quick: ['claude-sonnet-5', 'claude-haiku-4-5'],
-    deep: ['claude-opus-5-5', 'claude-opus-5-6', 'claude-fable-5-2', 'claude-fable-5-1', 'claude-sonnet-5-6', 'claude-sonnet-5-5', 'claude-sonnet-5']
+    deep: ['claude-opus-5-6', 'claude-opus-5-5', 'claude-fable-5-2', 'claude-sonnet-5-6', 'claude-fable-5-1', 'claude-sonnet-5-5', 'claude-sonnet-5']
   },
   {
     id: 'openai',
@@ -33,7 +33,7 @@ export const PROVIDERS: Provider[] = [
     keyEnv: 'OPENAI_API_KEY',
     keyUrl: 'https://platform.openai.com/api-keys',
     quick: ['gpt-6-luna', 'gpt-5.6-luna', 'gpt-5.6-terra'],
-    deep: ['gpt-6-sol', 'gpt-6.2-sol', 'gpt-6.3-astra', 'gpt-6-astra', 'gpt-5.6', 'gpt-5.5']
+    deep: ['gpt-6-sol', 'gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6-astra', 'gpt-5.6-sol', 'gpt-5.5']
   },
   {
     id: 'google',
@@ -41,7 +41,7 @@ export const PROVIDERS: Provider[] = [
     keyEnv: 'GOOGLE_API_KEY',
     keyUrl: 'https://aistudio.google.com/apikey',
     quick: ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'],
-    deep: ['gemini-3.8-flash', 'gemini-4-carbon', 'gemini-4-neon', 'gemini-3.1-pro-preview', 'gemini-3.6-flash']
+    deep: ['gemini-3.8-flash', 'gemini-4-carbon', 'gemini-4-neon', 'gemini-helium', 'gemini-4-hydrogen', 'gemini-3.1-pro-preview', 'gemini-3.6-flash']
   },
   {
     id: 'deepseek',
@@ -75,6 +75,45 @@ export const PROVIDERS: Provider[] = [
     deep: ['qwen/qwen3-30b-a3b', 'openai/gpt-oss-20b', 'google/gemma-3-12b']
   }
 ]
+
+/** The providers' own names for the suggested cloud models. */
+const MODEL_NAMES: Record<string, string> = {
+  'claude-opus-5-6': 'Claude Opus 5.6',
+  'claude-opus-5-5': 'Claude Opus 5.5',
+  'claude-fable-5-2': 'Claude Fable 5.2',
+  'claude-fable-5-1': 'Claude Fable 5.1',
+  'claude-sonnet-5-6': 'Claude Sonnet 5.6',
+  'claude-sonnet-5-5': 'Claude Sonnet 5.5',
+  'claude-sonnet-5': 'Claude Sonnet 5',
+  'gpt-6-sol': 'GPT-6 Sol',
+  'gpt-6.3-astra': 'GPT-6.3 Astra',
+  'gpt-6.2-sol': 'GPT-6.2 Sol',
+  'gpt-6.1-terra': 'GPT-6.1 Terra',
+  'gpt-6-astra': 'GPT-6 Astra',
+  'gpt-5.6-sol': 'GPT-5.6 Sol',
+  'gpt-5.5': 'GPT-5.5',
+  'gemini-3.8-flash': 'Gemini 3.8 Flash',
+  'gemini-4-carbon': 'Gemini Carbon',
+  'gemini-4-neon': 'Gemini Neon',
+  'gemini-helium': 'Gemini Helium',
+  'gemini-4-hydrogen': 'Gemini Hydrogen',
+  'gemini-3.1-pro-preview': 'Gemini 3.1 Pro (Preview)',
+  'gemini-3.6-flash': 'Gemini 3.6 Flash',
+  'deepseek-v4-pro': 'DeepSeek V4 Pro',
+  'deepseek-flash': 'DeepSeek Flash',
+  'qwen3.8-max': 'Qwen3.8 Max',
+  'qwen4-max': 'Qwen4 Max',
+  'qwen3.8-flash': 'Qwen3.8 Flash',
+  // Data collection of TradingAgents (`quick`).
+  'claude-haiku-4-5': 'Claude Haiku 4.5',
+  'gpt-6-luna': 'GPT-6 Luna',
+  'gpt-5.6-luna': 'GPT-5.6 Luna',
+  'gpt-5.6-terra': 'GPT-5.6 Terra',
+  'gemini-3.5-flash-lite': 'Gemini 3.5 Flash-Lite',
+  'gemini-3.1-flash-lite': 'Gemini 3.1 Flash-Lite'
+}
+/** A model as people know it; a typed or local one keeps its ID. */
+export const modelName = (id: string): string => (Object.hasOwn(MODEL_NAMES, id) ? MODEL_NAMES[id] : id)
 
 /** Free and on this computer: Ollama passes models named "…-cloud" or "…:cloud" on to its own servers. */
 export const runsLocally = (provider: ProviderId, model: string): boolean => provider === 'lmstudio' || (provider === 'ollama' && !/[:-]cloud$/i.test(model))
@@ -146,6 +185,9 @@ export function modelNames(provider: 'ollama' | 'lmstudio', body: unknown): stri
     return typeof name === 'string' && !(provider === 'lmstudio' && /embed/i.test(name)) ? [name] : []
   })
 }
+
+/** Where a local provider's server listens: as set, else its default. */
+export const localUrlOf = (provider: ProviderId, c: { ollamaUrl?: string; lmstudioUrl?: string }): string => (provider === 'lmstudio' ? c.lmstudioUrl || LMSTUDIO_URL : c.ollamaUrl || OLLAMA_URL)
 
 /** The local server address a run takes along (PC window and phone alike); none when unset, so the default applies. */
 export function serverUrlFor(c: { provider: ProviderId; ollamaUrl?: string; lmstudioUrl?: string }): { ollamaUrl?: string; lmstudioUrl?: string } {

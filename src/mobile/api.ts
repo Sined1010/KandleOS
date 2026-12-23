@@ -277,6 +277,8 @@ export async function createMobileApi(): Promise<Api> {
     chartCapture: async () => {},
     chartImage: async () => null,
     modelReady: () => (pc('model.ready') as Promise<boolean>).catch(() => false),
+    // Offered in the PC window only.
+    loadModel: notHere,
     onForecastProgress: (cb) => {
       progress.add(cb)
       return () => void progress.delete(cb)

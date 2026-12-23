@@ -1,6 +1,6 @@
 import { BrainCircuit, ChevronRight } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { analysisLage, providerById, providerName } from '../../../shared/agents'
+import { analysisLage, modelName, providerById, providerName } from '../../../shared/agents'
 import { locale, t } from '../../../shared/i18n'
 import { useAiRoute } from '../../../mobile/aiRoute'
 import { useAiLage } from '../lib/aiLage'
@@ -136,7 +136,7 @@ export default function AnalysisTab({ symbol, onOpenAnalysis, onSetup, onClose }
             {route !== 'own' && (
               <>
                 <p className="text-slate-200">{providerName(aiProvider.id, model)}</p>
-                <p className="text-[11px] leading-snug text-muted">{model}</p>
+                <p className="text-[11px] leading-snug text-muted">{modelName(model)}</p>
               </>
             )}
             <p className="text-[11px] leading-snug text-muted">

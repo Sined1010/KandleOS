@@ -2,7 +2,7 @@
 // Only Anthropic models have a row; every other model gets "cost not known".
 import { fixed } from '../../renderer/src/lib/format.ts'
 import type { NewAnalysis } from '../../main/analysisRun.ts'
-import { providerName, runsLocally, type ProviderId } from '../agents.ts'
+import { modelName, providerName, runsLocally, type ProviderId } from '../agents.ts'
 import { t } from '../i18n.ts'
 import type { MethodId } from './coverage.ts'
 
@@ -39,10 +39,14 @@ export function durationText(provider: ProviderId, model: string, past: NewAnaly
   return sec >= 120 ? t('dauert etwa {n} min', { n: fixed(Math.round(sec / 60), 0) }) : t('dauert etwa {n} s', { n: fixed(Math.round(sec), 0) })
 }
 
+/** Cost and duration of one analysis of `method`. */
+export function costLine(provider: ProviderId, model: string, past: NewAnalysis[], method: MethodId): string {
+  return [costText(provider, model, past, method), durationText(provider, model, past, method)].filter(Boolean).join(' · ')
+}
+
 /** The line before every start: the model, the cost and the duration of one analysis of `method`. */
 export function startLine(provider: ProviderId, model: string, past: NewAnalysis[], method: MethodId): string {
-  const d = durationText(provider, model, past, method)
-  return `${t('Modell: {model} über {provider}', { model, provider: providerName(provider, model) })} · ${costText(provider, model, past, method)}${d ? ` · ${d}` : ''}`
+  return `${t('Modell: {model} über {provider}', { model: modelName(model), provider: providerName(provider, model) })} · ${costLine(provider, model, past, method)}`
 }
 
 const recent = (provider: ProviderId, model: string, past: NewAnalysis[], method: MethodId): NewAnalysis[] =>

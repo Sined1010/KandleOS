@@ -11,7 +11,7 @@ import { IS_MOBILE } from './platform'
  * changes, after a run and when `again` changes (the setup closed); not on every chart render, as each keys() call
  * decrypts the key file in main.
  */
-export function useAiLage(active: boolean, again?: unknown): { lage: AiLage; provider: Provider; model: string } {
+export function useAiLage(active: boolean, again?: unknown): { lage: AiLage; provider: Provider; model: string; /** Stored keys by provider. */ keys: Record<string, boolean> | null | undefined } {
   const config = useStore((s) => s.agentsConfig)
   const pc = usePcStatus((s) => s.state)
   const { route, pcOld } = useAiRoute()
@@ -43,6 +43,7 @@ export function useAiLage(active: boolean, again?: unknown): { lage: AiLage; pro
   return {
     lage: aiLage({ mobile: IS_MOBILE, pc, own: route === 'own', pcOld, hasKey: keys && (!provider.keyEnv || !!keys[provider.id]), running }),
     provider,
+    keys,
     model: modelsFor(config.provider, config.models[config.provider]).deep
   }
 }

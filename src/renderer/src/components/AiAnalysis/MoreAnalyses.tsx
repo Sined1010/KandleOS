@@ -29,7 +29,7 @@ const dateOf = (sec: number) => new Date(sec * 1000).toLocaleDateString(locale()
 const dateTime = (ms: number) => new Date(ms).toLocaleString(locale(), { dateStyle: 'short', timeStyle: 'short' })
 
 /** The other methods with their inputs; a watchlist run is listed under its folder, and picking one shows it. */
-export default function MoreAnalyses({ symbol, running, notReady, test, onTest, onRun, onShow, line, replayTime }: { symbol: string; running: boolean; notReady: string; test: boolean; onTest(on: boolean): void; onRun(req: Omit<RunRequest, 'provider' | 'model'>, past: NewAnalysis[]): void; onShow(a: NewAnalysis): void; line(method: MethodId, past: NewAnalysis[]): string; replayTime?: number }) {
+export default function MoreAnalyses({ symbol, running, notReady, test, onTest, onRun, onShow, line, replayTime, modelLoads }: { symbol: string; running: boolean; notReady: string; test: boolean; onTest(on: boolean): void; onRun(req: Omit<RunRequest, 'provider' | 'model'>, past: NewAnalysis[]): void; onShow(a: NewAnalysis): void; line(method: MethodId, past: NewAnalysis[]): string; replayTime?: number; /** Forecast model downloads finished in the panel: the coverage is asked again. */ modelLoads: number }) {
   const followUpOn = useStore((s) => s.agentsConfig.followUp !== false)
   const folders = useStore((s) => s.folders)
   const route = useAiRoute((s) => s.route)
@@ -42,6 +42,7 @@ export default function MoreAnalyses({ symbol, running, notReady, test, onTest, 
   const asOfDay = asOf === undefined ? undefined : Math.floor(asOf / 86400)
   // A thesis review keeps its source's cut-off, so there is none in replay (also when it was chosen before).
   const method = replay && chosen === 'thesis' ? 'technical' : chosen
+  const finnhubKey = useStore((s) => s.finnhubKey)
   const [others, setOthers] = useState('')
   const [folderId, setFolderId] = useState('')
   const [rows, setRows] = useState<CoverageRow[]>([])
@@ -68,7 +69,7 @@ export default function MoreAnalyses({ symbol, running, notReady, test, onTest, 
     return () => {
       live = false
     }
-  }, [method, symbols, asOfDay, route]) // eslint-disable-line react-hooks/exhaustive-deps -- asOf counts per day (asOfDay)
+  }, [method, symbols, asOfDay, route, finnhubKey, modelLoads]) // eslint-disable-line react-hooks/exhaustive-deps -- asOf counts per day (asOfDay)
   useEffect(() => {
     if (running) return
     let live = true

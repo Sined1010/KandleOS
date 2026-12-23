@@ -1,6 +1,6 @@
 import { Check } from 'lucide-react'
 import { useState } from 'react'
-import { modelsFor, providerById } from '../shared/agents'
+import { modelName, modelsFor, providerById } from '../shared/agents'
 import { t } from '../shared/i18n'
 import { ipcError } from '../renderer/src/lib/format'
 import { useStore } from '../renderer/src/store/useStore'
@@ -55,7 +55,7 @@ export default function PhoneAiSettings() {
       <select value={model} onChange={(e) => setPhoneAi({ provider, model: e.target.value })} className={FIELD} aria-label={t('Modell für Entscheidungen')}>
         {[...new Set([model, ...providerById(provider).deep])].map((m) => (
           <option key={m} value={m}>
-            {m}
+            {modelName(m)}
           </option>
         ))}
       </select>

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { NewAnalysis, RunRequest } from '../../../../main/analysisRun'
-import { providerName } from '../../../../shared/agents'
+import { modelName, providerName } from '../../../../shared/agents'
 import { BOOK_VERSION } from '../../../../shared/analysis/book'
 import type { MethodId } from '../../../../shared/analysis/coverage'
 import { HORIZON_LABEL, RATING_LABEL } from '../../../../shared/analysis/rating'
@@ -41,8 +41,8 @@ function Line({ label, text, missing }: { label: string; text: string | null | u
   )
 }
 
-/** „Für Fortgeschrittene“: report, its fact sheet, the decision book and the other methods. */
-export default function AdvancedTabs({ symbol, shown, toReport, running, loaded, notReady, test, onTest, onRun, line, replayTime }: { symbol: string; shown: NewAnalysis | null; toReport: number; running: boolean; /** The saved runs have come. */ loaded: boolean; /** Why no run can start now; empty when one can. */ notReady: string; test: boolean; onTest(on: boolean): void; onRun(req: Omit<RunRequest, 'provider' | 'model'>, past?: NewAnalysis[]): Promise<NewAnalysis | null>; line(method: MethodId, past: NewAnalysis[]): string; replayTime?: number }) {
+/** „Erweitert“: report, its fact sheet, the decision book and the other methods. */
+export default function AdvancedTabs({ symbol, shown, toReport, running, loaded, notReady, test, onTest, onRun, line, replayTime, modelLoads }: { symbol: string; shown: NewAnalysis | null; toReport: number; running: boolean; /** The saved runs have come. */ loaded: boolean; /** Why no run can start now; empty when one can. */ notReady: string; test: boolean; onTest(on: boolean): void; onRun(req: Omit<RunRequest, 'provider' | 'model'>, past?: NewAnalysis[]): Promise<NewAnalysis | null>; line(method: MethodId, past: NewAnalysis[]): string; replayTime?: number; modelLoads: number }) {
   const [tab, setTab] = useState<Tab>('report')
   // A watchlist run is not listed under the chart's symbol: it overrides `shown` until that changes.
   const [folderShown, setFolderShown] = useState<NewAnalysis | null>(null)
@@ -131,7 +131,7 @@ export default function AdvancedTabs({ symbol, shown, toReport, running, loaded,
                 <div className="md mt-1 select-text border-l border-line pl-2" dangerouslySetInnerHTML={{ __html: part }} />
               </details>
             ))}
-          <p className="text-[11px] text-muted">{t('KI-Einschätzung · {model} über {provider}', { model: a.model, provider: providerName(a.provider, a.model) })}</p>
+          <p className="text-[11px] text-muted">{t('KI-Einschätzung · {model} über {provider}', { model: modelName(a.model), provider: providerName(a.provider, a.model) })}</p>
         </div>
       )}
 
@@ -180,6 +180,7 @@ export default function AdvancedTabs({ symbol, shown, toReport, running, loaded,
           onTest={onTest}
           line={line}
           replayTime={replayTime}
+          modelLoads={modelLoads}
           // A failed or cancelled run leaves the tab as it is; a watchlist result comes through `shown`.
           onRun={(req, past) => void onRun(req, past).then((x) => x && setTab('report'))}
           onShow={(x) => {

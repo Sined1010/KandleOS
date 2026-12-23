@@ -1,7 +1,7 @@
 import { BrainCircuit, Check, Circle, Loader2, Settings2, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { create } from 'zustand'
-import { decisionOf, modelsFor, providerById, serverUrlFor, RATINGS, STAGES, stageOf, type Decision, type Rating } from '../../../shared/agents'
+import { decisionOf, modelName, modelsFor, providerById, serverUrlFor, RATINGS, STAGES, stageOf, type Decision, type Rating } from '../../../shared/agents'
 import { compareWithChronos, readWeighting, type ChronosSkip, type ChronosSnapshot } from '../../../shared/chronosLink'
 import { dailyForecast } from '../services/dailyForecast'
 import { locale, msg, t } from '../../../shared/i18n'
@@ -475,7 +475,7 @@ export default function AgentsPanel({ open, setupOpen, symbol, price, onClose, o
               </select>
             </div>
             <p className="px-3 pt-3 text-[11px] text-muted">
-              {t('KI-Einschätzung · {model} über {provider}', { model: shown.deepModel, provider: t(providerById(shown.provider).label) })}
+              {t('KI-Einschätzung · {model} über {provider}', { model: modelName(shown.deepModel), provider: t(providerById(shown.provider).label) })}
             </p>
             <div className="flex items-center gap-3 px-3 pt-1.5">
               {decision.rating ? (

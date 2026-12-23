@@ -35,6 +35,30 @@
 @utility shadow-glow {
   box-shadow: 0 0 14px -3px color-mix(in srgb, var(--color-brand-from) 70%, transparent);
 }
+/* The KI button's line before its arrow (KiButton.tsx, 32 px high): the light on it lies up for the forecast and glides
+   down for the analysis (`ki-line-low`), in the order of the switcher below. */
+.ki-line::before,
+.ki-line::after {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 -2px;
+  width: 12px;
+  border-radius: 9px 0 0 9px;
+  box-shadow: inset 2px 0 0 rgb(255 255 255 / 0.3);
+}
+.ki-line::after {
+  box-shadow: inset 2px 0 0 #fff;
+  mask: linear-gradient(transparent 12px, #000 27px 37px, transparent 52px) 0 -27px / 100% 64px no-repeat;
+  transition: mask-position 0.45s cubic-bezier(0.45, 0, 0.2, 1);
+}
+.ki-line-low::after {
+  mask-position: 0 -5px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ki-line::after {
+    transition: none;
+  }
+}
 /* Settings: section headings; every section after the first gets a line above it. */
 @utility settings-title {
   @apply mb-2 text-sm font-semibold text-white;

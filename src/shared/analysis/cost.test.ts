@@ -69,8 +69,8 @@ test('duration: mean of the same runs as the cost, none without a run', () => {
 
 test('startLine: model, cost and duration of the method', () => {
   setLang('de')
-  assert.equal(startLine('anthropic', 'claude-sonnet-5', [run(1, { in: 1e6, out: 0 }, 'claude-sonnet-5', 30)], 'risk'), 'Modell: claude-sonnet-5 über Claude (Anthropic) · etwa 2,00 $ je Analyse · dauert etwa 30 s')
-  assert.equal(startLine('anthropic', 'claude-sonnet-5', [], 'risk'), 'Modell: claude-sonnet-5 über Claude (Anthropic) · Kosten nicht bekannt (noch kein Lauf)')
+  assert.equal(startLine('anthropic', 'claude-sonnet-5', [run(1, { in: 1e6, out: 0 }, 'claude-sonnet-5', 30)], 'risk'), 'Modell: Claude Sonnet 5 über Claude (Anthropic) · etwa 2,00 $ je Analyse · dauert etwa 30 s')
+  assert.equal(startLine('anthropic', 'claude-sonnet-5', [], 'risk'), 'Modell: Claude Sonnet 5 über Claude (Anthropic) · Kosten nicht bekannt (noch kein Lauf)')
 })
 
 test('rating: runs without a final report (before stage 2-5, two calls) do not count', () => {

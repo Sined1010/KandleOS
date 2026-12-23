@@ -103,6 +103,8 @@ const api = {
   chartImage: (name: string, mode: 'copy' | 'save'): Promise<string | null> => ipcRenderer.invoke('chart:image', name, mode),
   /** Whether the forecast model is downloaded already (about 480 MB otherwise). */
   modelReady: (): Promise<boolean> => ipcRenderer.invoke('forecast:model-ready'),
+  /** Downloads the forecast model without making a forecast. */
+  loadModel: (): Promise<void> => ipcRenderer.invoke('forecast:load-model'),
   /** Model download progress in percent; returns an unsubscribe function. */
   onForecastProgress: (cb: (pct: number) => void): (() => void) => listen('forecast:progress', cb),
   /** System notification (price alarms, phone access hints); `silent` = without the system's sound (Windows, see main/tray.ts). */

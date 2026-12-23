@@ -1,4 +1,4 @@
-/** What the KI button (PC and phone) stands for; chosen in its menu. */
+/** What the KI button (PC and phone) stands for; chosen in its menu or, on the PC, in the switcher under it. */
 export type AiMode = 'forecast' | 'analysis'
 
 /** From a file: anything unknown means the forecast. */

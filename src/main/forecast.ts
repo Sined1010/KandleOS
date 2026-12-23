@@ -73,7 +73,7 @@ function getSession(onProgress: (share: number) => void): Promise<InferenceSessi
   return session.finally(() => listeners.delete(onProgress))
 }
 
-/** Downloads (if needed) and loads the model; a paired phone starts this and then asks for the progress. */
+/** Downloads (if needed) and loads the model, for the window's AI panel and a paired phone (which then asks for the progress). */
 export const loadModel = (onProgress: (share: number) => void): Promise<unknown> => getSession(onProgress)
 
 /**

@@ -201,6 +201,14 @@ test('analysis.start leaves follow-up out unless the PC turned it off, and lets 
   assert.equal(a.localContext, 16000)
 })
 
+test('agents.config names the model in use, so a phone with other defaults shows and sends the PC\'s', async () => {
+  const ask = (config: unknown) => createRemoteOps(deps({ agents: { ...deps().agents, config: () => config } }))('agents.config', undefined, 'phone-1')
+  const own = { google: { deep: 'mine', quick: 'mine-2' } }
+  assert.deepEqual(await ask({ provider: 'anthropic', models: own }), { provider: 'anthropic', models: { ...own, anthropic: modelsFor('anthropic') } })
+  assert.deepEqual(await ask({ provider: 'google', models: own }), { provider: 'google', models: own })
+  assert.equal(await ask(null), null)
+})
+
 test('analysis.start refuses when the PC has another AI than the phone showed: the run could now cost money', async () => {
   const { calls, analysis } = analysisDeps()
   const op = createRemoteOps(deps({ analysis, agents: { ...deps().agents, config: () => ({ provider: 'anthropic', models: { anthropic: { deep: 'claude-opus-5-5', quick: 'x' } } }) } }))

@@ -1,8 +1,9 @@
 import { Check, Download, Trash2, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { ANALYSTS, isLocalContext, LMSTUDIO_URL, LOCAL_CONTEXT, modelsFor, OLLAMA_URL, PROVIDERS, providerById, SERVER_URL_RE } from '../../../shared/agents'
+import { ANALYSTS, isLocalContext, LMSTUDIO_URL, LOCAL_CONTEXT, localUrlOf, modelName, modelsFor, OLLAMA_URL, PROVIDERS, providerById, SERVER_URL_RE } from '../../../shared/agents'
 import { t } from '../../../shared/i18n'
 import { fixed, ipcError } from '../lib/format'
+import { useLocalModels } from '../lib/localModels'
 import { useStore } from '../store/useStore'
 import { ask } from '../../../mobile/MessageBox'
 import { backdropClose } from '../lib/backdrop'
@@ -71,6 +72,30 @@ function KeyField({ name, label, hint, stored, value, error, onChange, onSave }:
   )
 }
 
+/** A model from the suggestions, or any other ID typed. A list instead of an input with suggestions: that one offers only what matches its text, so with a model set it showed no other. */
+function ModelSelect({ id, label, value, options, onChange }: { id: string; label: string; value: string; options: string[]; onChange: (v: string) => void }) {
+  const [typing, setTyping] = useState(false)
+  return (
+    <div>
+      <label className="mb-1 block text-xs text-muted" htmlFor={id}>
+        {label}
+      </label>
+      {typing ? (
+        <input id={id} autoFocus defaultValue={value} onChange={(e) => onChange(e.target.value)} onBlur={() => setTyping(false)} spellCheck={false} className={field} />
+      ) : (
+        <select id={id} value={value} onChange={(e) => (e.target.value ? onChange(e.target.value) : setTyping(true))} className={field}>
+          {[...new Set([value, ...options])].map((m) => (
+            <option key={m} value={m}>
+              {modelName(m)}
+            </option>
+          ))}
+          <option value="">{t('Anderes Modell eintippen …')}</option>
+        </select>
+      )}
+    </div>
+  )
+}
+
 /** Setup of the AI: provider with key and model, FRED key; folded away what only TradingAgents needs (`agents` unfolds it). */
 export default function AgentsSetup({ agents, onClose }: { agents: boolean; onClose: () => void }) {
   const config = useStore((s) => s.agentsConfig)
@@ -84,13 +109,9 @@ export default function AgentsSetup({ agents, onClose }: { agents: boolean; onCl
   const localUrl = lm ? config.lmstudioUrl : config.ollamaUrl
   const example = lm ? LMSTUDIO_URL : OLLAMA_URL
   // An emptied field runs with the server's default address (shared/agents.ts serverUrlFor), so the check asks there.
-  const askUrl = localUrl || example
+  const askUrl = localUrlOf(config.provider, config)
   const badUrl = !SERVER_URL_RE.test(askUrl)
-  // The local server's answer, kept with what was asked: after switching provider or address the old list never shows.
-  const [answer, setAnswer] = useState<{ asked: string; models: string[] | null } | null>(null)
-  const asked = `${config.provider}|${askUrl}`
-  // Models the local server (Ollama or LM Studio) offers; undefined while asking, null without an answer.
-  const local = answer?.asked === asked ? answer.models : undefined
+  const local = useLocalModels(config.provider, askUrl)
   const models = modelsFor(config.provider, config.models[config.provider])
 
   // Once per opening: the caller passes a new onClose on every chart render (several a second on a busy chart),
@@ -105,14 +126,6 @@ export default function AgentsSetup({ agents, onClose }: { agents: boolean; onCl
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [onClose])
-
-  // Which models the local server offers, to offer them by name.
-  useEffect(() => {
-    const p = config.provider
-    if ((p !== 'ollama' && p !== 'lmstudio') || badUrl) return
-    const timer = setTimeout(() => window.api.agents.localModels(p, askUrl).then((models) => setAnswer({ asked, models })), 400)
-    return () => clearTimeout(timer)
-  }, [config.provider, askUrl, badUrl, asked])
 
   const install = async () => {
     setSetupError('')
@@ -170,26 +183,8 @@ export default function AgentsSetup({ agents, onClose }: { agents: boolean; onCl
     if (ok) onClose()
   }
 
-  const modelField = (tier: 'deep' | 'quick', label: string) => (
-    <div>
-      <label className="mb-1 block text-xs text-muted" htmlFor={`model-${tier}`}>
-        {label}
-      </label>
-      <input
-        id={`model-${tier}`}
-        list={`models-${tier}`}
-        value={models[tier]}
-        onChange={(e) => setModel(tier, e.target.value)}
-        spellCheck={false}
-        className={field}
-      />
-      <datalist id={`models-${tier}`}>
-        {suggestions(tier).map((m) => (
-          <option key={m} value={m} />
-        ))}
-      </datalist>
-    </div>
-  )
+  // Per provider: switching it ends the typing.
+  const modelField = (tier: 'deep' | 'quick', label: string) => <ModelSelect key={`${provider.id}-${tier}`} id={`model-${tier}`} label={label} value={models[tier]} options={suggestions(tier)} onChange={(v) => setModel(tier, v)} />
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm" {...backdropClose(onClose)}>
