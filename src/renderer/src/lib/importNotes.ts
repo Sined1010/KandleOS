@@ -1,4 +1,5 @@
-import type { Device } from '../../../shared/backup.ts'
+import type { Imported } from '../../../main/phoneImport.ts'
+import { againNote, type Device } from '../../../shared/backup.ts'
 import { t } from '../../../shared/i18n.ts'
 import { fixed } from './format.ts'
 
@@ -13,9 +14,15 @@ export function amountText(runs: number, entries: number, results = 0): string {
   return parts.length ? t('{a} und {b}', { a: parts.join(', '), b }) : b
 }
 
-/** After an import: what did not come in (main/index.ts shows it as a notice, the window reloads). */
 export const refusedNote = (runs: number, entries: number): string =>
   runs + entries === 1 ? t('{what} konnte nicht übernommen werden.', { what: amountText(runs, entries) }) : t('{what} konnten nicht übernommen werden.', { what: amountText(runs, entries) })
+
+/** After an import on the PC: all that did not come in, and whether taking the file again helps (main/index.ts shows it, the window reloads). */
+export const doneNotes = (d: Imported & { failed: string[] }): string[] => [
+  ...(d.runs || d.entries ? [refusedNote(d.runs, d.entries)] : []),
+  ...(d.retry || d.failed.length ? [againNote(d.failed)] : []),
+  ...(d.unpurged ? [t('Das Löschen der Daten eines entfernten Handys wurde abgebrochen. Reste davon können noch da sein.')] : [])
+]
 
 /** What an import does, shown before it starts. `from`: which device wrote the file, `on`: this one (shared/backup.ts importedStore). */
 export function importNotes(from: Device, on: Device, paired: boolean): string[] {

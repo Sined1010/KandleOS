@@ -23,6 +23,8 @@ export default function PhoneAccess() {
   const [vpn, setVpn] = useState('')
   const [error, setError] = useState('')
   const [wizard, setWizard] = useState(false)
+  // The phone being removed: counting and deleting what came from it may take seconds.
+  const [removing, setRemoving] = useState<string | null>(null)
   // Windows: KandleOS's own firewall rule exists (null elsewhere, or not known yet).
   const [firewall, setFirewall] = useState<boolean | null>(null)
 
@@ -66,12 +68,16 @@ export default function PhoneAccess() {
         : { yes: await ask(taken && !taken.unsure ? question : `${question}\n\n${t('Ob dieser PC Analysen von ihm hat, ließ sich nicht prüfen; sie bleiben hier.')}`, t('Entfernen'), danger), also: false }
     if (!yes) return
     await run(async () => {
-      forgetPartner(d.id)
+      // Only of a phone that is gone: one still paired would join old and new in its next sync.
+      const forget = (s: LinkStatus) => {
+        if (!s.devices.some((x) => x.id === d.id)) forgetPartner(d.id)
+        return s
+      }
       try {
-        return await window.api.link.remove(d.id, also)
+        return forget(await window.api.link.remove(d.id, also))
       } catch (e) {
-        // Removed all the same.
-        setStatus(await window.api.link.status())
+        // Removed all the same, or not at all.
+        setStatus(forget(await window.api.link.status()))
         throw e
       }
     })
@@ -96,10 +102,14 @@ export default function PhoneAccess() {
               <span className="text-muted">{t('zuletzt gesehen {when}', { when: ago(d.lastSeen) })}</span>
               <button
                 type="button"
-                className="ml-auto text-muted hover:text-down"
-                onClick={() => void remove(d)}
+                className="ml-auto text-muted hover:text-down disabled:opacity-50 disabled:hover:text-muted"
+                disabled={removing !== null}
+                onClick={() => {
+                  setRemoving(d.id)
+                  void remove(d).finally(() => setRemoving(null))
+                }}
               >
-                {t('Entfernen')}
+                {removing === d.id ? t('Einen Moment …') : t('Entfernen')}
               </button>
             </li>
           ))}

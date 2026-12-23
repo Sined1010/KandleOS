@@ -1,7 +1,7 @@
 // Settings → Back up data on the phone: the same file as the PC's (shared/backup.ts), without the API keys. No Capacitor
 // here; api.ts hands in the store, the own analyses and the file dialogs (backupFiles.ts).
 import type { Api } from '../preload'
-import { backupName, importedStore, readPicked, phoneBackup, summaryOf, type Backup } from '../shared/backup.ts'
+import { againNote, backupName, importedStore, readPicked, phoneBackup, summaryOf, unreadNotes, type Backup } from '../shared/backup.ts'
 import { t } from '../shared/i18n.ts'
 import type { OwnStore } from './ownStore.ts'
 
@@ -37,9 +37,9 @@ export function createPhoneBackup(d: PhoneBackupDeps): Api['backup'] {
       if (store === null) throw new Error(t('Gespeicherte Daten gesperrt'))
       const now = d.now()
       const name = backupName(now.toISOString())
-      const { notes, ...ai } = await (await ownBackup()).ownParts(await d.own())
-      const { text, left } = phoneBackup(store, d.version, now, ai)
-      return (await d.saveAs(name, text)) ? { path: name, keys: [], left, notes } : null
+      const { whole, notes, ...ai } = await (await ownBackup()).ownParts(await d.own())
+      const { text, left, unread } = await phoneBackup(store, d.version, now, ai)
+      return (await d.saveAs(name, text)) ? { path: name, keys: [], left, notes: [...unreadNotes(unread, whole), ...notes] } : null
     },
     exportList: async (text, name) => ((await d.saveAs(name, text, 'text/plain')) ? name : null),
     pick: async () => {
@@ -61,16 +61,24 @@ export function createPhoneBackup(d: PhoneBackupDeps): Api['backup'] {
       const releaseRuns = await d.holdRuns()
       if (!releaseRuns) throw new Error(t('Auf diesem Handy läuft gerade eine Analyse. Der Import würde sie abbrechen; warte, bis sie fertig ist.'))
       let resumeSync = () => {}
-      let notes: string[]
+      const notes: string[] = []
+      const store = t('Watchlist und Charts')
+      const all = [...(b.aiAnalyses?.length ? [t('KI-Analysen')] : []), ...(b.decisions?.live || b.decisions?.test ? [t('Entscheidungs-Buch')] : []), store]
+      const missing = new Set(all)
       try {
         resumeSync = await d.pauseSync()
         // Before the store: if it fails here or there, the same file can be imported again and only adds what is missing.
-        notes = await (await ownBackup()).restoreOwn(await d.own(), b, broken)
+        await (await ownBackup()).restoreOwn(await d.own(), b, broken, (part, left) => {
+          missing.delete(part)
+          notes.push(...left)
+        })
         await d.replace((own) => importedStore(b, own, 'phone')!)
       } catch (e) {
         resumeSync()
         releaseRuns()
-        throw e
+        // Its own text is the system's, with the path of a file.
+        console.error('Import:', e)
+        throw new Error([...notes, againNote([...missing], missing.size < all.length)].join(' '))
       }
       picked = null
       if (notes.length) await d.notice(notes.join(' '))

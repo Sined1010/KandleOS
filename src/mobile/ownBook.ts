@@ -1,9 +1,9 @@
 // The phone's decision book: its own lines, lines from a restored PC backup and the last copy of the PC's book, shown as
 // one. An entry the PC has counts with the PC's state only. No Capacitor and no node here.
 import type { BookData, BookEntry, BookKind, H } from '../shared/analysis/book.ts'
-import { consistent } from '../main/phoneImport.ts'
 import { horizonsOf, parseBookEntry } from '../shared/analysis/book.ts'
 import { bookOn, type Book } from '../shared/analysis/bookStore.ts'
+import { consistent } from '../shared/analysis/phoneRules.ts'
 import { t } from '../shared/i18n.ts'
 import { isObj } from '../shared/types.ts'
 import { readJsonFile, readTextFile, writeFileAtomic, type Files } from './storeFile.ts'

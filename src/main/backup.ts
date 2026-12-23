@@ -10,10 +10,10 @@ import { archive } from './archive'
 import { analysisRoot, book, importIo } from './analysis'
 import { storedRuns } from './analysisFiles'
 import type { BookKind } from '../shared/analysis/book'
-import { importBackup } from './phoneImport'
+import { importBackup, type Imported } from './phoneImport'
 import { practice } from './practice'
 import { keyNames, MIN_PASSWORD, openKeys, sealKeys, type BackupKeys } from './backupFormat'
-import { backupName, importedStore, MAX_BACKUP_BYTES, pcBackup, readPicked, summaryOf, type Backup, type BackupSummary, type PickedList } from '../shared/backup'
+import { backupName, importedStore, MAX_BACKUP_BYTES, pcBackup, readPicked, summaryOf, takeParts, unreadNotes, type Backup, type BackupSummary, type PickedList } from '../shared/backup'
 import { alpacaKeysFromDisk, finnhubKey, keysUnreadable, saveFinnhubKey } from './keys'
 import { t } from '../shared/i18n'
 import { MAX_LIST_BYTES } from '../shared/tvList'
@@ -43,20 +43,22 @@ export async function exportBackup(wc: WebContents, store: string | null, opts: 
     throw new Error(t('Die gespeicherten API-Keys lassen sich gerade nicht lesen (gesperrter Schlüsselbund?). Es wurde keine Datei geschrieben.'))
   const keys = withKeys === true ? currentKeys() : null
   const exportedAt = new Date().toISOString()
-  const { text, left, noArchive } = await pcBackup({
+  const { runs, whole } = await storedRuns(analysisRoot())
+  const reports = await allAnalyses()
+  const { text, left, unread, noArchive } = await pcBackup({
     app: 'KandleOS',
     format: 1,
     appVersion: app.getVersion(),
     exportedAt,
     store: store === null ? null : JSON.parse(store),
-    analyses: (await allAnalyses()) as Backup['analyses'],
+    analyses: reports.analyses as Backup['analyses'],
     keys: keys && Object.keys(keys).length ? sealKeys(keys, password as string) : null,
     archive: await archive().exportData(),
     practice: await practice().exportData(),
     // The place of the runs in the file.
     aiAnalyses: [],
     decisions: Object.fromEntries(await Promise.all(KINDS.map(async (k) => [k, await book(k).exportData()])))
-  }, await storedRuns(analysisRoot()))
+  }, runs)
   const { canceled, filePath } = await dialog.showSaveDialog(BrowserWindow.fromWebContents(wc)!, {
     title: t('Daten exportieren'),
     defaultPath: backupName(exportedAt),
@@ -65,7 +67,12 @@ export async function exportBackup(wc: WebContents, store: string | null, opts: 
   if (canceled || !filePath) return null
   // Over an older backup: a crash or a full disk midway must leave that one whole, not two broken files.
   await writeFileAtomic(filePath, text)
-  const notes = noArchive ? [t('Die einzelnen Prognosen aus dem Prognose-Archiv passten nicht mehr in die Datei (Grenze {mb} MB); ihre Bilanz ist enthalten.', { mb: MAX_BACKUP_BYTES / 1024 / 1024 })] : []
+  const notes = [
+    ...unreadNotes(unread, whole),
+    ...(reports.unread ? [reports.unread === 1 ? t('1 TradingAgents-Bericht ließ sich nicht lesen und fehlt in der Datei.') : t('{n} TradingAgents-Berichte ließen sich nicht lesen und fehlen in der Datei.', { n: reports.unread })] : []),
+    ...(reports.whole ? [] : [t('Der Speicher der TradingAgents-Berichte ließ sich nicht ganz lesen; in der Datei können Berichte fehlen.')]),
+    ...(noArchive ? [t('Die einzelnen Prognosen aus dem Prognose-Archiv passten nicht mehr in die Datei (Grenze {mb} MB); ihre Bilanz ist enthalten.', { mb: MAX_BACKUP_BYTES / 1024 / 1024 })] : [])
+  ]
   return { path: filePath, keys: keyNames(keys ?? {}), left, notes }
 }
 
@@ -104,22 +111,31 @@ export async function pickBackup(wc: WebContents): Promise<BackupSummary | Picke
 /**
  * Applies the picked backup: the store first (index.ts writes it and hands in the current one), then keys (only with the right password; empty
  * skips them), analyses and the archive. Nothing is written if the password is wrong; a store that cannot be written
- * stops it before anything else changed. Returns what did not come in, as importBackup.
+ * stops it before anything else changed. After it nothing throws: the old page must reload, whatever fails. Returns what did
+ * not come in, as importBackup; `failed`: the names of the parts that did not (wholly).
  */
-export async function applyBackup(password: unknown, writeStore: (build: (own: string | null) => string) => Promise<void>): ReturnType<typeof importBackup> {
+export async function applyBackup(password: unknown, writeStore: (build: (own: string | null) => string) => Promise<void>): Promise<Imported & { failed: string[] }> {
   const backup = pending
   if (!backup) throw new Error(t('Keine Sicherung ausgewählt'))
   const keys = backup.keys && typeof password === 'string' && password ? openKeys(backup.keys, password) : null
-  if (backup.store) await writeStore((own) => importedStore(backup, own, 'pc')!)
+  if (backup.store)
+    await writeStore((own) => importedStore(backup, own, 'pc')!).catch((e) => {
+      console.error('Import:', e)
+      throw new Error(t('Es wurde nichts übernommen: Die Daten ließen sich nicht speichern. Bitte versuche es noch einmal.'))
+    })
   // Only now: after a full disk the same file can be tried again.
   pending = null
   // A phone's file has none of this up to the runs (parseBackup).
-  if (keys?.finnhub) await saveFinnhubKey(keys.finnhub)
-  if (keys?.alpaca) await saveAlpacaKeys(keys.alpaca)
-  if (keys?.agents) await writeKeys({ ...readKeys(), ...keys.agents })
-  for (const a of backup.analyses) await saveAnalysis(a)
-  // A backup with an archive replaces it; one from before the archive leaves the current one alone.
-  if (backup.archive) await archive().importData(backup.archive)
-  if (backup.practice !== undefined) await practice().importData(backup.practice)
-  return importBackup(backup, importIo())
+  let own: Imported = { runs: 0, entries: 0 }
+  const failed = await takeParts([
+    [t('API-Keys'), async () => keys?.finnhub && saveFinnhubKey(keys.finnhub)],
+    [t('API-Keys'), async () => keys?.alpaca && saveAlpacaKeys(keys.alpaca)],
+    [t('API-Keys'), async () => keys?.agents && writeKeys({ ...readKeys(), ...keys.agents })],
+    ...backup.analyses.map((a): [string, () => Promise<void>] => [t('TradingAgents-Berichte'), () => saveAnalysis(a)]),
+    // A backup with an archive replaces it; one from before the archive leaves the current one alone.
+    [t('Prognose-Archiv'), async () => backup.archive && archive().importData(backup.archive)],
+    [t('Übungskonto'), async () => backup.practice !== undefined && practice().importData(backup.practice)],
+    [`${t('KI-Analysen')}, ${t('Entscheidungs-Buch')}`, async () => (own = await importBackup(backup, importIo()))]
+  ])
+  return { ...own, failed: own.book ? [...failed, t('Entscheidungs-Buch')] : failed }
 }

@@ -3,7 +3,6 @@
 // from someone else, so everything read from it is checked here (runs and book lines where they are taken in) before
 // anything is written. No node modules: the phone uses this too; sealing the keys is main/backupFormat.ts.
 import type { SavedAnalysis } from '../main/agents'
-import type { NewAnalysis } from '../main/analysisRun'
 import type { BookKind } from './analysis/book.ts'
 import { t } from './i18n.ts'
 import { checkAnalyses } from './savedAnalysis.ts'
@@ -49,7 +48,7 @@ export interface Backup {
   archive?: { archive: string; summary: unknown }
   /** Paper-trading lines as one text; missing in older files, checked line by line when main imports it. */
   practice?: string
-  /** Saved own-analysis runs; each is checked by checkSaved when main imports it. */
+  /** Saved own-analysis runs; each is checked by checkImported when main imports it. */
   aiAnalyses?: unknown[]
   /** Decision book files by kind as text; checked line by line when main merges them. */
   decisions?: Partial<Record<BookKind, string>>
@@ -59,7 +58,8 @@ export interface Backup {
 
 /** The phone's part of the AI analysis (mobile/ownBackup.ts). */
 export interface PhoneAi {
-  runs: NewAnalysis[]
+  /** The newest first. */
+  runs: StoredRun[]
   decisions: Partial<Record<'live' | 'test', string>>
   restored: string[]
 }
@@ -193,60 +193,44 @@ export const backupName = (exportedAt: string): string => `KandleOS-Sicherung-${
 
 const bytes = (s: string): number => new TextEncoder().encode(s).length
 
-/** The runs that fit into `room`; their order is their priority. One that is too big does not keep smaller ones out. */
-export function fitRuns<T>(runs: T[], size: (r: T) => number, room: number): { kept: T[]; left: number } {
-  const kept = runs.filter((r) => {
-    const n = size(r)
-    if (n > room) return false
-    room -= n
-    return true
-  })
-  return { kept, left: runs.length - kept.length }
-}
-
-/** The file's text with the runs that fit into `max` bytes. No indents: each run then costs its own JSON and a comma. */
-function fitted(b: Backup, runs: NewAnalysis[], max: number): { text: string; left: number } {
-  const { kept, left } = fitRuns(runs, (r) => bytes(JSON.stringify(r)) + 1, max - bytes(JSON.stringify({ ...b, aiAnalyses: [] })))
-  return { text: JSON.stringify({ ...b, aiAnalyses: kept }), left }
-}
-
-/** Import refuses bigger files, so a backup that would never load back is not written at all. */
-function loadable<T extends { text: string }>(file: T): T {
-  if (bytes(file.text) > MAX_BACKUP_BYTES) throw new Error(t('Die Sicherung wäre größer als 50 MB (zu viele gespeicherte Analysen).'))
-  return file
-}
-
-// The id starts with the day and ends with the time.
-const newestFirst = (a: NewAnalysis, b: NewAnalysis): number => (a.id < b.id ? 1 : -1)
-
-/** A run on the PC's disk. `size`: the bytes of its file. `text`: its JSON; null when the file holds no run any more. */
+/** A run on disk. `size`: the bytes of its file; null when only reading it tells. `text`: its JSON; null when it cannot be read. */
 export interface StoredRun {
-  size: number
+  size: number | null
   text(): Promise<string | null>
 }
 
 /**
- * The PC's file; `left`: runs that did not fit, `noArchive`: the raw archive did not. Over the limit the raw archive goes first (its summary stays), then the
- * last of `runs` (analysisFiles.ts storedRuns). Reads them one by one, and none that cannot fit: together they may be 500 MB.
+ * The PC's file; `left`: runs that did not fit, `unread`: those that could not be read, `noArchive`: the raw archive did not fit. Over `max` bytes the
+ * raw archive goes first (its summary stays), then the last of `runs` (analysisFiles.ts storedRuns). Reads them one by one, and none that cannot fit:
+ * together they may be 500 MB. Of those without a size the first that does not fit is the last one read.
  */
-export async function pcBackup(b: Backup, runs: StoredRun[]): Promise<{ text: string; left: number; noArchive: boolean }> {
+export async function pcBackup(b: Backup, runs: StoredRun[], max = MAX_BACKUP_BYTES): Promise<{ text: string; left: number; unread: number; noArchive: boolean }> {
   const read = new Map<StoredRun, string | null>()
   /** Null: it does not all fit, and `whole` asks for all. */
-  const build = async (from: Backup, whole: boolean): Promise<{ text: string; left: number } | null> => {
+  const build = async (from: Backup, whole: boolean): Promise<{ text: string; left: number; unread: number } | null> => {
     // Each part becomes text once, the runs apart from the rest.
     const parts = Object.entries({ ...from, aiAnalyses: [] }).flatMap(([k, v]) => (v === undefined ? [] : [{ k, json: JSON.stringify(v) }]))
-    let room = MAX_BACKUP_BYTES - 1 - parts.reduce((n, p) => n + bytes(p.k) + bytes(p.json) + 4, 0)
-    const tooBig = room < 0
+    const base = 1 + parts.reduce((n, p) => n + bytes(p.k) + bytes(p.json) + 4, 0)
+    // Import refuses bigger files, so a backup that would never load back is not written at all.
+    const tooBig = base > MAX_BACKUP_BYTES
+    let room = max - base
     const kept: string[] = []
     let left = 0
+    let unread = 0
+    let full = false
     for (const r of runs) {
       if (whole && (left || tooBig)) return null
       // Read now or in the round before; the app writes a run as this same JSON, so its size on disk counts.
-      const text = r.size + 1 > room ? undefined : read.has(r) ? read.get(r)! : await r.text()
-      if (text === null) continue
+      const text = full || (r.size ?? 0) + 1 > room ? undefined : read.has(r) ? read.get(r)! : await r.text()
+      if (text === null) {
+        unread++
+        continue
+      }
       const n = text === undefined ? Infinity : bytes(text) + 1
-      if (n > room) left++
-      else {
+      if (n > room) {
+        left++
+        full ||= r.size === null
+      } else {
         read.set(r, text!)
         room -= n
         kept.push(text!)
@@ -254,7 +238,7 @@ export async function pcBackup(b: Backup, runs: StoredRun[]): Promise<{ text: st
     }
     if (whole && (left || tooBig)) return null
     if (tooBig) throw new Error(t('Die Sicherung wäre größer als 50 MB (zu viele gespeicherte Analysen).'))
-    return { text: `{${parts.map((p) => `"${p.k}":${p.k === 'aiAnalyses' ? `[${kept.join(',')}]` : p.json}`).join(',')}}`, left }
+    return { text: `{${parts.map((p) => `"${p.k}":${p.k === 'aiAnalyses' ? `[${kept.join(',')}]` : p.json}`).join(',')}}`, left, unread }
   }
   const all = await build(b, !!b.archive?.archive)
   if (all) return { ...all, noArchive: false }
@@ -262,18 +246,47 @@ export async function pcBackup(b: Backup, runs: StoredRun[]): Promise<{ text: st
 }
 
 /**
- * The phone's backup; `left`: its oldest runs that did not fit. Archive and practice account live on the PC: their fields
+ * The phone's backup; `left`, `unread`: as pcBackup. Archive and practice account live on the PC: their fields
  * stay out entirely, for an empty one would replace the PC's.
  */
-export function phoneBackup(store: string, appVersion: string, now: Date, ai: PhoneAi): { text: string; left: number } {
+export function phoneBackup(store: string, appVersion: string, now: Date, ai: PhoneAi): ReturnType<typeof pcBackup> {
   const { state, version } = JSON.parse(store) as { state: Record<string, unknown>; version: number }
   const { sync: _, finnhubKey: _k, ...rest } = state
   const b: Backup = {
     app: 'KandleOS', format: 1, from: 'phone', appVersion, exportedAt: now.toISOString(), store: { state: rest, version }, analyses: [], keys: null,
     decisions: ai.decisions, restored: ai.restored
   }
-  return loadable(fitted(b, [...ai.runs].sort(newestFirst), PHONE_BACKUP_BYTES))
+  return pcBackup(b, ai.runs, PHONE_BACKUP_BYTES)
 }
+
+/** What a backup lacks because it could not be read: `runs` of them, and more if not the `whole` storage could be read. */
+export const unreadNotes = (runs: number, whole: boolean): string[] => [
+  ...(runs ? [runs === 1 ? t('1 Analyse ließ sich nicht lesen und fehlt in der Datei.') : t('{n} Analysen ließen sich nicht lesen und fehlen in der Datei.', { n: runs })] : []),
+  ...(whole ? [] : [t('Der Speicher der KI-Analysen ließ sich nicht ganz lesen; in der Datei können Analysen fehlen.')])
+]
+
+/** Takes the parts of a file one after another; one that fails holds up none of the others. Returns the names of those that failed. */
+export async function takeParts(parts: [name: string, take: () => Promise<unknown>][]): Promise<string[]> {
+  const failed = new Set<string>()
+  for (const [name, take] of parts)
+    try {
+      await take()
+    } catch (e) {
+      console.error('Import:', e)
+      failed.add(name)
+    }
+  return [...failed]
+}
+
+/** After an import that did not get through: the parts that may be missing (`rest`: whether anything else came in) and what helps. */
+export const againNote = (parts: string[], rest = true): string =>
+  [
+    parts.length > 0 && t('Nicht oder nicht ganz übernommen: {parts}.', { parts: parts.join(', ') }),
+    rest && t('Alles andere aus der Datei ist übernommen.'),
+    t('Bitte spiele die Datei noch einmal ein; doppelt kommt dabei nichts herein.')
+  ]
+    .filter(Boolean)
+    .join(' ')
 
 // What goes between PC and phone: the parts the sync carries (SyncSlice) and the open tab, no settings of the device.
 // `watchlist` is the flat list of version 1.

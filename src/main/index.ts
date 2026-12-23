@@ -15,13 +15,14 @@ import {
   setKey
 } from './agents'
 import icon from '../../resources/icon.png?asset'
-import { refusedNote } from '../renderer/src/lib/importNotes'
+import { doneNotes } from '../renderer/src/lib/importNotes'
 import { setLang, t } from '../shared/i18n'
 import { FINNHUB_KEY_RE } from '../shared/types'
 import { VERSION_RE } from '../shared/version'
 import { archive } from './archive'
 import { bookView, cancelRun, coverage, dropFromPhone, giveUp, importFromPhone, jobView, list, listFolder, peers, purges, registerAnalysisIpc, settleView, startRun, takenFromPhone } from './analysis'
 import { practice } from './practice'
+import { finishRemovals, removePhone } from './purges'
 import { isBusy, readForImport, readOrSetAside, writeFileAtomic } from './atomicFile'
 import { checkName, checkRect, holdPicture, takePicture } from './chartImage'
 import { applyBackup, exportBackup, exportList, pickBackup } from './backup'
@@ -169,27 +170,7 @@ ipcMain.handle('link:cancel-pairing', async (_e, code) => {
 })
 ipcMain.handle('link:taken', (_e, id) => (isListed(id) ? takenFromPhone(id) : { runs: 0, entries: 0, results: 0, unsure: false }))
 const isListed = (id: unknown): id is string => linkStatus().devices.some((d) => d.id === id)
-const purge = async (id: string): Promise<void> => {
-  await dropFromPhone(id)
-  await purges().done(id)
-}
-ipcMain.handle('link:remove', async (_e, id, withData) => {
-  const known = isListed(id)
-  // Locked out first, or a transfer still running would write it all again.
-  const status = await removeDevice(id)
-  if (known && withData === true) {
-    const noted = await purges().add(id).then(() => true, () => false)
-    await purge(id).catch((e) => {
-      console.error('Löschen der Handy-Analysen:', e)
-      throw new Error(
-        noted
-          ? t('Das Handy ist entfernt, aber seine Analysen ließen sich nicht alle löschen. KandleOS versucht es beim nächsten Start noch einmal.')
-          : t('Das Handy ist entfernt, aber seine Analysen ließen sich nicht alle löschen.')
-      )
-    })
-  }
-  return status
-})
+ipcMain.handle('link:remove', (_e, id, withData) => (isListed(id) ? removePhone(id, withData === true, { purges: purges(), drop: dropFromPhone, remove: removeDevice }) : linkStatus()))
 ipcMain.handle('link:set-vpn-host', (_e, host) => setVpnHost(host))
 ipcMain.handle('link:firewall', () => hasFirewallRule())
 ipcMain.handle('link:add-firewall', () => addFirewallRule())
@@ -267,29 +248,22 @@ ipcMain.handle('backup:export', async (e, opts) => {
 ipcMain.handle('backup:exportList', (e, text, name) => exportList(e.sender, text, name))
 ipcMain.handle('backup:pick', (e) => pickBackup(e.sender))
 ipcMain.handle('backup:apply', async (e, password) => {
-  let wrote = false
+  let done: Awaited<ReturnType<typeof applyBackup>>
   try {
-    const done = await applyBackup(password, async (build) => {
+    done = await applyBackup(password, async (build) => {
       importing = true
       // The current store is read only after its last save: the import keeps its sync memory.
       await writeQueue
       await writeFileAtomic(storeFile(), build(readForImport(storeFile(), storeLocked)))
-      wrote = true
     })
-    const notes = [
-      ...(done.runs || done.entries ? [refusedNote(done.runs, done.entries)] : []),
-      ...(done.unpurged ? [t('Das Löschen der Daten eines entfernten Handys wurde abgebrochen. Reste davon können noch da sein.')] : [])
-    ]
-    if (notes.length) notify(t('Daten importieren'), notes.join(' '))
   } catch (err) {
-    // Before the store: nothing changed, the page may save again. After it: the old page must not save over the
-    // imported store, so it reloads anyway and the error goes out as a notice.
-    if (!wrote) {
-      importing = false
-      throw err
-    }
-    notify(t('Speichern fehlgeschlagen'), (err as Error).message)
+    // Only before the store: nothing changed, the page may save again.
+    importing = false
+    throw err
   }
+  const notes = doneNotes(done)
+  // A box, not a notification: that one is cut off, gone after seconds and may be switched off. It outlives the reload.
+  if (notes.length) void dialog.showMessageBox({ type: 'warning', message: t('Nicht alles wurde übernommen'), detail: notes.join('\n\n') })
   // The new page reads the imported store (and keys) on start; a lock its read sets stays.
   e.sender.once('did-finish-load', () => (importing = false))
   e.sender.reload()
@@ -491,11 +465,7 @@ else {
     // own app id the button takes the window's icon. The installed KandleOS.exe carries its icon itself.
     if (process.platform === 'win32' && !app.isPackaged) app.setAppUserModelId('KandleOS.Source')
     createWindow()
-    // What an error or a crash left over. Asked for already; a second failure waits for the next start.
-    void purges().list().then((ids) => {
-      // Never of a phone that is paired; such a wish must not come true later either.
-      for (const id of ids) void (isPaired(id) ? purges().done(id) : isGone(id) ? purge(id) : Promise.resolve()).catch((e) => console.error('Löschen der Handy-Analysen:', e))
-    })
+    void finishRemovals({ purges: purges(), drop: dropFromPhone, isPaired, isGone })
     resumeLink()
     syncTray()
     app.on('activate', () => BrowserWindow.getAllWindows().length === 0 && createWindow())

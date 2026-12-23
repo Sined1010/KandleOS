@@ -755,6 +755,10 @@ export const EN: Record<string, string> = {
     'Import',
   '1 Analyse ließ sich nicht lesen und fehlt in der Datei.':
     '1 analysis could not be read and is missing from the file.',
+  '1 TradingAgents-Bericht ließ sich nicht lesen und fehlt in der Datei.': '1 TradingAgents report could not be read and is missing from the file.',
+  '{n} TradingAgents-Berichte ließen sich nicht lesen und fehlen in der Datei.': '{n} TradingAgents reports could not be read and are missing from the file.',
+  'Der Speicher der TradingAgents-Berichte ließ sich nicht ganz lesen; in der Datei können Berichte fehlen.':
+    'The storage of the TradingAgents reports could not be read completely; reports may be missing from the file.',
   '{n} Analysen ließen sich nicht lesen und fehlen in der Datei.':
     '{n} analyses could not be read and are missing from the file.',
   'Das Entscheidungs-Buch ließ sich nicht ganz lesen; Einträge fehlen in der Datei.':
@@ -765,6 +769,16 @@ export const EN: Record<string, string> = {
     '1 analysis was not imported: it is already on this phone but cannot be read.',
   '{n} Analysen wurden nicht übernommen: Auf diesem Handy gibt es sie schon, sie lassen sich aber nicht lesen.':
     '{n} analyses were not imported: they are already on this phone but cannot be read.',
+  'Nicht oder nicht ganz übernommen: {parts}.': 'Not or not completely imported: {parts}.',
+  'Alles andere aus der Datei ist übernommen.': 'Everything else in the file was imported.',
+  'Bitte spiele die Datei noch einmal ein; doppelt kommt dabei nichts herein.': 'Please import the file again; nothing gets in twice.',
+  'Es wurde nichts übernommen: Die Daten ließen sich nicht speichern. Bitte versuche es noch einmal.':
+    'Nothing was imported: the data could not be saved. Please try again.',
+  'API-Keys': 'API keys',
+  'TradingAgents-Berichte': 'TradingAgents reports',
+  'Prognose-Archiv': 'Forecast archive',
+  'KI-Analysen': 'AI analyses',
+  'Watchlist und Charts': 'Watchlist and charts',
   '1 Analyse in der Datei ist beschädigt und wurde nicht übernommen.':
     '1 analysis in the file is damaged and was not imported.',
   'davon {n} vom Handy': '{n} of them from phone',
@@ -1226,7 +1240,10 @@ export const EN: Record<string, string> = {
   'Ob dieser PC Analysen von ihm hat, ließ sich nicht prüfen; sie bleiben hier.': 'Whether this PC has analyses from it could not be checked; they stay here.',
   'Das Handy ist entfernt, aber seine Analysen ließen sich nicht alle löschen. KandleOS versucht es beim nächsten Start noch einmal.':
     'The phone is removed, but not all of its analyses could be deleted. KandleOS tries again at the next start.',
-  'Das Handy ist entfernt, aber seine Analysen ließen sich nicht alle löschen.': 'The phone is removed, but not all of its analyses could be deleted.',
+  'Das Handy wurde nicht entfernt: Ein früherer Auftrag, seine Analysen zu löschen, ließ sich nicht zurücknehmen. Bitte versuche es noch einmal.':
+    'The phone was not removed: an earlier request to delete its analyses could not be taken back. Please try again.',
+  'Das Handy wurde nicht entfernt und nichts gelöscht: Das Löschen ließ sich nicht vormerken. Bitte versuche es noch einmal.':
+    'The phone was not removed and nothing was deleted: the deletion could not be noted. Please try again.',
   'Das Handy ist nur bis zum nächsten Start von KandleOS gesperrt und danach wieder gekoppelt: Die Änderung ließ sich nicht speichern. Bitte entferne es noch einmal.':
     'The phone is blocked only until the next start of KandleOS and is then paired again: the change could not be saved. Please remove it once more.',
   'Beim Anmelden starten (im Infobereich)': 'Start at login (in the notification area)',

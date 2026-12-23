@@ -109,8 +109,10 @@ export const appOwnStore = (): Promise<OwnStore> =>
       throw e
     }
   ))
-/** Before the pairing starts, changes or ends: analysisView.ts beforePairing (set by createMobileApi). */
-export let beforePairing = async (): Promise<number> => 0
+let settleFirst!: (fn: () => Promise<number>) => void
+const settling = new Promise<() => Promise<number>>((ok) => (settleFirst = ok))
+/** Before the pairing starts, changes or ends: analysisView.ts beforePairing. Waits for createMobileApi: a 0 would say that no entry is open. */
+export const beforePairing = async (): Promise<number> => (await settling)()
 const ownWay = () => useAiRoute.getState().route === 'own'
 // Runs are never deleted: once there is one, the folders are not read again.
 let savedRuns = false
@@ -189,7 +191,7 @@ export async function createMobileApi(): Promise<Api> {
       pcId: () => usePcStatus.getState().pcId,
       pcReady: () => usePcStatus.getState().state === 'online'
     })
-  beforePairing = async () => (await view()).beforePairing()
+  settleFirst(async () => (await view()).beforePairing())
 
   // One analysis run on the way it was started on (analysis.run below sets inFlight around it).
   const runOn = async (path: 'pc' | 'own', req: RunRequest): Promise<NewAnalysis> => {

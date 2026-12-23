@@ -21,6 +21,7 @@ import { daysBack as daysBackOf } from '../shared/analysis/asof'
 import { peerPreview } from './peerRun'
 import { bookSummary, horizonsOf, type BookEntry, type BookKind, type BookView } from '../shared/analysis/book'
 import { coverageOf, type MethodId } from '../shared/analysis/coverage'
+import { noSourceIds } from '../shared/analysis/phoneRules'
 import { WATCH_MAX } from '../shared/analysis/watchlist'
 import { getLang, t } from '../shared/i18n'
 import { SYMBOL_RE } from '../shared/types'
@@ -28,14 +29,14 @@ import { agentsBusy, readKeys, setOtherRun } from './agents'
 import { providerById, runsLocally } from '../shared/agents'
 import { createJobs } from './analysisJob'
 import { checkRunRequest, checkSaved, FOLDER_ID_RE, METHODS, runAnalysis, settleDue, SOURCE_ID_RE, withCost, type NewAnalysis, type RunRequest, type Step, type Used } from './analysisRun'
-import { atMostEvery } from './atMostEvery'
+import { atMostEvery, oneAtATime } from './atMostEvery'
 import { writeFileAtomic } from './atomicFile'
 import { finnhubKey } from './keys'
 import { createBook, lessonTriesFile, type PcBook } from './decisionsFile'
 import { fileCache } from './secCache'
 import { archive } from './archive'
 import { hasRun, listRuns, phoneRuns, readRun, removeRun, runDir, runsOf, saveRunIfNew, watchDir } from './analysisFiles'
-import { dropPhone, importBatch, noSourceIds, takenFrom } from './phoneImport'
+import { dropPhone, importBatch, takenFrom } from './phoneImport'
 import { createPurges } from './purges'
 import { forecast, modelReady } from './forecast'
 import { chat, chatTools, contextLength, waitForPause } from './llm'
@@ -191,14 +192,14 @@ async function saved(symbol: string, id: string): Promise<NewAnalysis | null> {
   }
 }
 
-/** Saved runs of a symbol (the first of a comparison), newest first; damaged files are left out. `maxBytes`: as listRuns. */
-export async function list(symbol: unknown, maxBytes?: number): Promise<NewAnalysis[]> {
-  return typeof symbol === 'string' && SYMBOL_RE.test(symbol) ? listRuns(folder(symbol), 20, maxBytes) : []
+/** Saved runs of a symbol (the first of a comparison), newest first; damaged files are left out. `maxBytes`, `keep`: as listRuns. */
+export async function list(symbol: unknown, maxBytes?: number, keep?: unknown): Promise<NewAnalysis[]> {
+  return typeof symbol === 'string' && SYMBOL_RE.test(symbol) ? listRuns(folder(symbol), 20, maxBytes, Array.isArray(keep) ? keep : []) : []
 }
 
 /** Saved runs of one watchlist folder, newest first. */
-export async function listFolder(id: unknown, maxBytes?: number): Promise<NewAnalysis[]> {
-  return typeof id === 'string' && FOLDER_ID_RE.test(id) ? listRuns(watchDir(analysisRoot(), id), 20, maxBytes) : []
+export async function listFolder(id: unknown, maxBytes?: number, keep?: unknown): Promise<NewAnalysis[]> {
+  return typeof id === 'string' && FOLDER_ID_RE.test(id) ? listRuns(watchDir(analysisRoot(), id), 20, maxBytes, Array.isArray(keep) ? keep : []) : []
 }
 
 export async function coverage(method: unknown, symbols: unknown, asOf?: unknown) {
@@ -269,21 +270,26 @@ export const purges = () => (purgeList ??= createPurges(join(app.getPath('userDa
 const dropIo = { runsOf: (device: string) => runsOf(analysisRoot(), device), removeRun, book }
 /** How much came from this phone. */
 export const takenFromPhone = (device: string) => takenFrom(device, dropIo)
-/** Deletes them for good. */
-export const dropFromPhone = (device: string): Promise<void> => dropPhone(device, dropIo).finally(tellWindows)
+/** Deletes them for good, if that is still `wanted` when it begins. */
+export const dropFromPhone = (device: string, wanted: () => Promise<boolean>): Promise<void> => dropPhone(device, dropIo, wanted).finally(tellWindows)
+
+const resultsIn = (kind: BookKind): Promise<number> => book(kind).read().then((b) => b.settled.length + b.dropped.length)
+const settling = (kind: BookKind) =>
+  oneAtATime(async () => {
+    const watch = sourceWatch(load)
+    const b = watch.book(book(kind))
+    const before = await resultsIn(kind)
+    const nowSec = Math.floor(Date.now() / 1000)
+    await settleDue(b, await b.due(), (s) => dailyCandles(s, nowSec, watch.load), nowSec, undefined, importIo().hasSource)
+    // A phone may have asked, right after its transfer: an open book shows the results too.
+    if ((await resultsIn(kind)) !== before) tellWindows()
+  })
+const settlings = { live: settling('live'), replay: settling('replay'), test: settling('test') }
 
 /** Settles the due entries of one kind (a failure leaves them for the next time), then returns the book. */
 export async function settleView(kind: unknown): Promise<BookView> {
-  if (isKind(kind)) {
-    const watch = sourceWatch(load)
-    const b = watch.book(book(kind))
-    try {
-      const nowSec = Math.floor(Date.now() / 1000)
-      await settleDue(b, await b.due(), (s) => dailyCandles(s, nowSec, watch.load), nowSec, undefined, importIo().hasSource)
-    } catch {
-      // Shown as it is.
-    }
-  }
+  // A failure: shown as it is.
+  if (isKind(kind)) await settlings[kind]().catch(() => {})
   return bookView(kind)
 }
 
@@ -302,8 +308,8 @@ export function registerAnalysisIpc(): void {
     return run(req, send, 'pc').finally(() => send(null))
   })
   ipcMain.handle('analysis:cancel', () => void cancelRun())
-  ipcMain.handle('analysis:list', (_e, symbol) => list(symbol))
-  ipcMain.handle('analysis:listFolder', (_e, id) => listFolder(id))
+  ipcMain.handle('analysis:list', (_e, symbol, keep) => list(symbol, undefined, keep))
+  ipcMain.handle('analysis:listFolder', (_e, id, keep) => listFolder(id, undefined, keep))
   ipcMain.handle('analysis:book', (_e, kind) => bookView(kind))
   ipcMain.handle('analysis:settle', (_e, kind) => settleView(kind))
   ipcMain.handle('analysis:giveUp', (_e, kind, id) => giveUp(kind, id))

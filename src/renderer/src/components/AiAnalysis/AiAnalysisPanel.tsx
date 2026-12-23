@@ -86,6 +86,8 @@ export default function AiAnalysisPanel({ symbol, open, setupOpen, replayTime, o
   // PC only: a rating a phone hands over after this waits in the list (holdShown).
   const [since, setSince] = useState(0)
   const current = useRef(symbol)
+  // What is being read here: it stays in the list when a phone hands over more than fit into it, until it is deleted.
+  const reading = useRef<string[]>([])
   const running = step !== null
   const replay = replayTime !== undefined
   const asOf = replay ? Math.floor(replayTime) : undefined
@@ -135,7 +137,7 @@ export default function AiAnalysisPanel({ symbol, open, setupOpen, replayTime, o
   useEffect(() => {
     if (!open) return
     let live = true
-    void window.api.analysis.list(symbol).then(
+    void window.api.analysis.list(symbol, reading.current).then(
       (l) => {
         if (!live) return
         setSaved(l)
@@ -164,6 +166,7 @@ export default function AiAnalysisPanel({ symbol, open, setupOpen, replayTime, o
   const pickedShown = !!picked && headlineOf(picked) !== null
   const shown = pickedShown ? picked : own.shown
   const noUse = !pickedShown && own.newest !== own.shown
+  reading.current = [shown?.id, own.newest?.id, pickedId].filter((id) => typeof id === 'string')
   const rating = shown?.rating
   const headline = shown && headlineOf(shown)
   // On the phone „Noch keine Analyse“ means none of any method.
@@ -408,7 +411,7 @@ export default function AiAnalysisPanel({ symbol, open, setupOpen, replayTime, o
           </div>
         </div>
 
-        <button onClick={() => setAdvanced((v) => !v)} aria-expanded={advanced} className="flex w-full items-center gap-1.5 border-t border-line px-3 py-2.5 text-slate-200 hover:bg-line/40">
+        <button onClick={() => setAdvanced((v) => !v)} aria-expanded={advanced} className={`flex w-full items-center gap-1.5 border-t border-line px-3 py-2.5 text-slate-200 hover:bg-line/40${IS_MOBILE ? ' min-h-11' : ''}`}>
           {advanced ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
           {t('Erweitert')}
         </button>

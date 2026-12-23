@@ -25,8 +25,9 @@ const STATE: Record<CoverageRow['state'], [string, string]> = {
   partial: [msg('teilweise'), 'text-amber-300'],
   none: [msg('fehlt'), 'text-down-soft']
 }
-const CHIP = (on: boolean) => `rounded-md px-2 py-1 ${on ? 'bg-accent/14 text-accent-soft' : 'text-muted hover:bg-line hover:text-white'}`
-const FIELD = 'w-full rounded-md bg-bg px-1.5 py-1 text-slate-200 outline-none ring-1 ring-line'
+const CHIP = (on: boolean) => `rounded-md px-2 py-1 ${IS_MOBILE ? 'min-h-11 ' : ''}${on ? 'bg-accent/14 text-accent-soft' : 'text-muted hover:bg-line hover:text-white'}`
+const TAP = IS_MOBILE ? ' min-h-11' : ''
+const FIELD = `w-full rounded-md bg-bg px-1.5 py-1 text-slate-200 outline-none ring-1 ring-line${TAP}`
 const dateOf = (sec: number) => new Date(sec * 1000).toLocaleDateString(locale())
 const dateTime = (ms: number) => new Date(ms).toLocaleString(locale(), { dateStyle: 'short', timeStyle: 'short' })
 
@@ -79,7 +80,7 @@ export default function MoreAnalyses({ symbol, running, notReady, test, onTest, 
   useEffect(() => {
     if (running) return
     let live = true
-    void window.api.analysis.list(symbol).then(
+    void window.api.analysis.list(symbol, sourceId ? [sourceId] : []).then(
       (l) => {
         if (!live) return
         setSaved(l)
@@ -94,7 +95,7 @@ export default function MoreAnalyses({ symbol, running, notReady, test, onTest, 
     return () => {
       live = false
     }
-  }, [symbol, running, route, pcId, changes])
+  }, [symbol, running, route, pcId, changes]) // eslint-disable-line react-hooks/exhaustive-deps -- a chosen source is only kept, it loads nothing
   const folderKey = method === 'watchlist' ? folder?.id : undefined
   useEffect(() => {
     if (!folderKey || running) return
@@ -145,7 +146,7 @@ export default function MoreAnalyses({ symbol, running, notReady, test, onTest, 
           disabled={running}
           placeholder={t('Weitere Symbole, mit Komma getrennt')}
           aria-label={t('Weitere Symbole, mit Komma getrennt')}
-          className="w-full rounded-md bg-bg px-2 py-1 text-slate-200 outline-none ring-1 ring-line"
+          className={`w-full rounded-md bg-bg px-2 py-1 text-slate-200 outline-none ring-1 ring-line${TAP}`}
         />
       )}
       {method === 'watchlist' && (
@@ -190,7 +191,7 @@ export default function MoreAnalyses({ symbol, running, notReady, test, onTest, 
       </div>
       {/* A replay run goes to the replay book. */}
       {!replay && (
-        <label className="flex items-center gap-2 text-slate-300" data-hint={t('Läufe gehen in ein eigenes Test-Buch und liefern den Live-Läufen nie Lehren.')} aria-description={t('Läufe gehen in ein eigenes Test-Buch und liefern den Live-Läufen nie Lehren.')}>
+        <label className={`flex items-center gap-2 text-slate-300${TAP}`} data-hint={t('Läufe gehen in ein eigenes Test-Buch und liefern den Live-Läufen nie Lehren.')} aria-description={t('Läufe gehen in ein eigenes Test-Buch und liefern den Live-Läufen nie Lehren.')}>
           <input type="checkbox" checked={test} disabled={running} onChange={(e) => onTest(e.target.checked)} />
           {t('Test-Lauf (eigenes Buch)')}
         </label>

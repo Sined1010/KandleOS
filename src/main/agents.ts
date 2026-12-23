@@ -492,21 +492,32 @@ export async function saveAnalysis(a: SavedAnalysis): Promise<void> {
   await writeFileAtomic(join(resultsDir(a.symbol), `${a.id}.json`), JSON.stringify(a))
 }
 
-/** Every saved analysis of every symbol, for the backup file. Unreadable files are skipped. */
-export async function allAnalyses(): Promise<unknown[]> {
+/**
+ * Every saved analysis of every symbol, for the backup file. `unread`: the damaged or held files, left out rather than failing
+ * the whole export; `whole`: false when a folder could not be read, so there may be more.
+ */
+export async function allAnalyses(): Promise<{ analyses: unknown[]; unread: number; whole: boolean }> {
   const root = join(base(), 'results')
-  const out: unknown[] = []
-  for (const dir of await readdir(root).catch(() => [])) {
-    for (const f of await readdir(join(root, dir)).catch(() => [])) {
+  const analyses: unknown[] = []
+  let unread = 0
+  let whole = true
+  const failed = (e: NodeJS.ErrnoException): never[] => {
+    if (e.code !== 'ENOENT') whole = false
+    return []
+  }
+  for (const d of await readdir(root, { withFileTypes: true }).catch(failed)) {
+    if (!d.isDirectory()) continue
+    for (const f of await readdir(join(root, d.name)).catch(failed)) {
       if (!f.endsWith('.json')) continue
       try {
-        out.push(JSON.parse(await readFile(join(root, dir, f), 'utf8')))
-      } catch {
-        // A damaged file is left out rather than failing the whole export.
+        analyses.push(JSON.parse(await readFile(join(root, d.name, f), 'utf8')))
+      } catch (e) {
+        // Only what is named as saveAnalysis names it, and is still there.
+        if (/^\d{4}-\d{2}-\d{2}_\d+\.json$/.test(f) && (e as NodeJS.ErrnoException).code !== 'ENOENT') unread++
       }
     }
   }
-  return out
+  return { analyses, unread, whole }
 }
 
 /** Whether it stops the run (analysisJob.ts isMeant). */

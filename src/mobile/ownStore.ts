@@ -256,7 +256,6 @@ export function createOwnStore(f: Files, clock: () => number = Date.now) {
     pcRuns: (pcId: string, key: string): Promise<NewAnalysis[]> => serial(() => pcRuns(pcId, key)),
     clearPc: (): Promise<void> =>
       serial(async () => {
-        for (const dir of ['ai/pc', PC_RUNS]) for (const n of await f.list(dir)) if (/\.(json|tmp)$/.test(n)) await f.remove(`${dir}/${n}`)
         // Pairing again is the user's doing: what is found missing then may go again at once. No book shows a run without an
         // entry, or a result at an entry the PC still has, to be missing: these go once more, and the PC says if it has them.
         const again = ({ runs = {}, entries = {} }: { runs?: Sent; entries?: Sent } = {}) => {
@@ -268,6 +267,8 @@ export function createOwnStore(f: Files, clock: () => number = Date.now) {
         }
         const all = await readSent()
         if (Object.keys(all).length) await write(SENT, Object.fromEntries(Object.entries(all).map(([id, v]) => [id, again(v)])))
+        // Only now: a copy that cannot be deleted must not keep the marks above from being written.
+        for (const dir of ['ai/pc', PC_RUNS]) for (const n of await f.list(dir)) if (/\.(json|tmp)$/.test(n)) await f.remove(`${dir}/${n}`)
       }),
     sent: (pcId: string): Promise<{ runs: Sent; entries: Sent }> =>
       serial(async () => {

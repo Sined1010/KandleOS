@@ -7,11 +7,12 @@ import { isGap } from '../../../../shared/analysis/asof'
 import { t } from '../../../../shared/i18n'
 import { PEERS } from '../../../../shared/analysis/peers'
 import { fixed } from '../../lib/format'
+import { IS_MOBILE } from '../../lib/platform'
 import { useAiRoute } from '../../../../mobile/aiRoute'
 import { useStore } from '../../store/useStore'
 
-const FIELD = 'w-full rounded-md bg-bg px-1.5 py-1 text-slate-200 outline-none ring-1 ring-line'
-const BTN = 'shrink-0 rounded-md px-2 py-1.5 text-muted ring-1 ring-line hover:bg-line hover:text-white disabled:opacity-50'
+const FIELD = `w-full rounded-md bg-bg px-1.5 py-1 text-slate-200 outline-none ring-1 ring-line${IS_MOBILE ? ' min-h-11' : ''}`
+const BTN = `shrink-0 rounded-md px-2 py-1.5 text-muted ring-1 ring-line hover:bg-line hover:text-white disabled:opacity-50${IS_MOBILE ? ' min-h-11 min-w-11' : ''}`
 
 /** The firms the run would compare, before it starts; the user may remove or add some. Nothing is stored. */
 export default function PeerPicker({ symbol, asOf, asOfDay, disabled, list, onList }: { symbol: string; asOf?: number; asOfDay?: number; disabled: boolean; list: PeerList | null; onList(l: PeerList | null): void }) {

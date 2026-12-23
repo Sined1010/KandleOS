@@ -54,7 +54,7 @@ export default function AdvancedTabs({ symbol, shown, toReport, running, none, p
   useEffect(() => {
     if (IS_MOBILE || folderShown?.from !== 'phone' || !folderShown.folderId) return
     const { id, folderId } = folderShown
-    void window.api.analysis.listFolder(folderId).then((l) => l.some((x) => x.id === id) || setFolderShown((x) => (x?.id === id ? null : x)), () => {})
+    void window.api.analysis.listFolder(folderId, [id]).then((l) => l.some((x) => x.id === id) || setFolderShown((x) => (x?.id === id ? null : x)), () => {})
   }, [changes]) // eslint-disable-line react-hooks/exhaustive-deps -- only a change at the PC takes a run away
   // A pick in the simple part asks for its report, also when the same run is picked again.
   useEffect(() => {
@@ -76,7 +76,7 @@ export default function AdvancedTabs({ symbol, shown, toReport, running, none, p
     <div className="space-y-2 px-3 pb-4">
       <div className="flex flex-wrap gap-1 border-b border-line pb-2" role="tablist">
         {TABS.map(([id, label]) => (
-          <button key={id} role="tab" aria-selected={tab === id} onClick={() => setTab(id)} className={`rounded-md px-2 py-1 ${tab === id ? 'bg-accent/14 text-accent-soft' : 'text-muted hover:bg-line hover:text-white'}`}>
+          <button key={id} role="tab" aria-selected={tab === id} onClick={() => setTab(id)} className={`rounded-md px-2 py-1 ${IS_MOBILE ? 'min-h-11 ' : ''}${tab === id ? 'bg-accent/14 text-accent-soft' : 'text-muted hover:bg-line hover:text-white'}`}>
             {t(label)}
           </button>
         ))}
@@ -138,7 +138,7 @@ export default function AdvancedTabs({ symbol, shown, toReport, running, none, p
               [t('Gegenprüfung'), kept.counter]
             ] as const).map(([label, part]) => (
               <details key={label} className="text-[11px]">
-                <summary className="cursor-pointer select-none text-muted hover:text-white">{label}</summary>
+                <summary className={`cursor-pointer select-none text-muted hover:text-white${IS_MOBILE ? ' min-h-11 py-3.5' : ''}`}>{label}</summary>
                 <div className="md mt-1 select-text border-l border-line pl-2" dangerouslySetInnerHTML={{ __html: part }} />
               </details>
             ))}

@@ -2,7 +2,7 @@
 // it pulls in the checks of a run.
 import { checkImported, type NewAnalysis } from '../main/analysisRun.ts'
 import { withoutDevice, type BookData } from '../shared/analysis/book.ts'
-import type { Backup, PhoneAi } from '../shared/backup.ts'
+import type { Backup, PhoneAi, StoredRun } from '../shared/backup.ts'
 import { t } from '../shared/i18n.ts'
 import { dataOf, joined, linesOf, type Kind, type Origin } from './ownBook.ts'
 import type { OwnStore } from './ownStore.ts'
@@ -27,22 +27,14 @@ async function look(own: OwnStore) {
   return { ids, whole, at, books, readable: (k: Kind) => books[k].every((b) => b.text !== null) }
 }
 
-/** What goes into the phone's file: never the copies of the paired PC. `notes`: what could not be read. */
-export async function ownParts(own: OwnStore): Promise<PhoneAi & { notes: string[] }> {
+/** What goes into the phone's file: never the copies of the paired PC. `whole`: false when there may be more runs; `notes`: what of the book could not be read. */
+export async function ownParts(own: OwnStore): Promise<PhoneAi & { whole: boolean; notes: string[] }> {
   const here = await look(own)
-  const runs: NewAnalysis[] = []
-  for (const r of here.ids) {
-    const a = await own.backup.read(r)
-    if (a) runs.push(a)
-  }
+  // Each is read only when the file is made: together they may be too much for the phone's memory. The id starts with the day and ends with the time.
+  const runs = [...here.ids].sort((x, y) => (x.id < y.id ? 1 : -1)).map((r): StoredRun => ({ size: null, text: async () => ((a) => a && JSON.stringify(a))(await own.backup.read(r)) }))
   const text = (k: Kind) => here.books[k].map((b) => b.text ?? '').reduce(joined)
-  const n = here.ids.length - runs.length
-  const notes = [
-    n > 0 && (n === 1 ? t('1 Analyse ließ sich nicht lesen und fehlt in der Datei.') : t('{n} Analysen ließen sich nicht lesen und fehlen in der Datei.', { n })),
-    !KINDS.every(here.readable) && t('Das Entscheidungs-Buch ließ sich nicht ganz lesen; Einträge fehlen in der Datei.'),
-    !here.whole && t('Der Speicher der KI-Analysen ließ sich nicht ganz lesen; in der Datei können Analysen fehlen.')
-  ].filter((x) => x !== false)
-  return { runs, decisions: { live: text('live'), test: text('test') }, restored: [...here.at].filter(([, o]) => o === 'backup').map(([id]) => id), notes }
+  const notes = KINDS.every(here.readable) ? [] : [t('Das Entscheidungs-Buch ließ sich nicht ganz lesen; Einträge fehlen in der Datei.')]
+  return { runs, decisions: { live: text('live'), test: text('test') }, restored: [...here.at].filter(([, o]) => o === 'backup').map(([id]) => id), whole: here.whole, notes }
 }
 
 const only = (b: BookData, of: (id: string) => boolean): BookData => ({
@@ -55,9 +47,10 @@ const only = (b: BookData, of: (id: string) => boolean): BookData => ({
 
 /**
  * Adds the runs (checked by `readable`) and the book of a file; nothing there is overwritten, so doing it again adds
- * nothing. `broken`: runs of the file `readable` refused. Returns what did not come in; a failed write throws.
+ * nothing. `broken`: runs of the file `readable` refused. `done` hears of each part that is through, with what of it did not come
+ * in; a failed write throws.
  */
-export async function restoreOwn(own: OwnStore, b: Backup, broken: number): Promise<string[]> {
+export async function restoreOwn(own: OwnStore, b: Backup, broken: number, done: (part: string, notes: string[]) => void): Promise<void> {
   const runs = (b.aiAnalyses ?? []) as NewAnalysis[]
   const here = await look(own)
   const restored = new Set(b.restored)
@@ -65,17 +58,18 @@ export async function restoreOwn(own: OwnStore, b: Backup, broken: number): Prom
   const originOf = (id: string): Origin => here.at.get(id) ?? (b.from === 'phone' && !restored.has(id) ? 'own' : 'backup')
   let n = 0
   for (const a of runs) if (!(await own.backup.addRun(a, originOf(a.id)))) n++
+  const notes = [
+    broken > 0 && (broken === 1 ? t('1 Analyse in der Datei ist beschädigt und wurde nicht übernommen.') : t('{n} Analysen in der Datei sind beschädigt und wurden nicht übernommen.', { n: broken })),
+    n > 0 &&
+      (n === 1
+        ? t('1 Analyse wurde nicht übernommen: Auf diesem Handy gibt es sie schon, sie lässt sich aber nicht lesen.')
+        : t('{n} Analysen wurden nicht übernommen: Auf diesem Handy gibt es sie schon, sie lassen sich aber nicht lesen.', { n }))
+  ].filter((x) => x !== false)
+  done(t('KI-Analysen'), notes)
   const lines = KINDS.filter((k) => b.decisions?.[k])
   for (const k of lines.filter(here.readable)) {
     const book = await dataOf(b.decisions![k]!)
     for (const o of ['own', 'backup'] as const) await own.backup.addText(k, linesOf(only(book, (id) => originOf(id) === o)), o)
   }
-  return [
-    broken > 0 && (broken === 1 ? t('1 Analyse in der Datei ist beschädigt und wurde nicht übernommen.') : t('{n} Analysen in der Datei sind beschädigt und wurden nicht übernommen.', { n: broken })),
-    n > 0 &&
-      (n === 1
-        ? t('1 Analyse wurde nicht übernommen: Auf diesem Handy gibt es sie schon, sie lässt sich aber nicht lesen.')
-        : t('{n} Analysen wurden nicht übernommen: Auf diesem Handy gibt es sie schon, sie lassen sich aber nicht lesen.', { n })),
-    !lines.every(here.readable) && t('Das Entscheidungs-Buch auf diesem Handy lässt sich nicht lesen. Es bleibt, wie es ist; Einträge aus der Datei fehlen darin.')
-  ].filter((x) => x !== false)
+  done(t('Entscheidungs-Buch'), lines.every(here.readable) ? [] : [t('Das Entscheidungs-Buch auf diesem Handy lässt sich nicht lesen. Es bleibt, wie es ist; Einträge aus der Datei fehlen darin.')])
 }

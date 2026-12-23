@@ -1,12 +1,13 @@
-// What the PC takes from a phone's own analyses (plan 1d-3): runs and book lines are foreign input, checked here
-// without electron; analysis.ts hands in where they are stored.
+// What the PC takes from a phone's own analyses, by transfer or from a backup file, and deletes with a removed phone: runs and
+// book lines are foreign input, checked here without electron; analysis.ts hands in where they are stored.
 import { canServe } from '../data/analysisData.ts'
 import { asOfDay } from '../shared/analysis/asof.ts'
-import { FROM_FILE, giveUpAt, pct, type BookEntry, type BookKind, type BookSettlement, type H, isDevice, withoutDevice } from '../shared/analysis/book.ts'
+import { FROM_FILE, type BookEntry, type BookKind, isDevice, withoutDevice } from '../shared/analysis/book.ts'
 import { parseLine, type Book, type Line, type PcBook } from '../shared/analysis/bookStore.ts'
 import { benchmarkFor } from '../shared/analysis/coverage.ts'
+import { consistent, LIMITS } from '../shared/analysis/phoneRules.ts'
 import type { Backup } from '../shared/backup.ts'
-import { checkImported, checkSaved, type NewAnalysis } from './analysisRun.ts'
+import { checkImported, checkSaved, UNKNOWN_RUN, type NewAnalysis } from './analysisRun.ts'
 
 const KINDS = ['live', 'test'] as const
 type Kind = (typeof KINDS)[number]
@@ -20,8 +21,8 @@ const DAY_MS = 86400 * 1000
 /** Throws when the run's file is there but cannot be read now, as hasRun. */
 type RunOf = (symbol: string, id: string) => Promise<NewAnalysis | null>
 interface Io<K extends BookKind> {
-  /** False when the run is there already. */
-  saveRun(a: NewAnalysis): Promise<boolean>
+  /** False when the run is there already; null when it could not be written and the rest goes on without it. */
+  saveRun(a: NewAnalysis): Promise<boolean | null>
   hasRun(a: NewAnalysis): Promise<boolean>
   runOf: RunOf
   /** What the runs of phones take on the PC. */
@@ -35,14 +36,6 @@ interface Io<K extends BookKind> {
   device?: string
 }
 
-/**
- * About twice what a phone can make at most (23.12., from made-up data): a run of 775 KB (three answers of 32 000 tokens
- * and a full fact sheet), a note of 1 038 characters (ten firm names), 1 117 facts; far more than the 28 gaps and 2 calls
- * seen in tests. `note` and the numbers of notes (also that of the limits), facts and gaps keep numberCheck.ts fast: it
- * searches them all for each quote, which grows with the square of a note's length.
- * `phoneRuns` and `phoneBytes`: all runs of phones on the PC together.
- */
-export const LIMITS = { runBytes: 1536 * 1024, note: 4000, notes: 200, facts: 2000, gaps: 500, calls: 500, phoneRuns: 2000, phoneBytes: 500 * 1024 * 1024 } as const
 const amount = (v: unknown): boolean => Number.isFinite(v) && (v as number) >= 0
 
 /** Why the PC does not take a run or entry; the phone has a text for each. */
@@ -133,34 +126,6 @@ async function refusal(e: BookEntry, kind: Kind, now: number, runOf: RunOf): Pro
     r.rating?.final === e.rating && r.provider === e.provider && r.model === e.model && r.asOf === e.asOf ? null : 'noRun'
 }
 
-/**
- * In percent: 121, 151, 201 and 301 times the price. A reverse split of 1:100 the source did not adjust alone gives
- * +9 900 %; what is left is for the value's own rise meanwhile, to 1.2, 1.5, 2 and 3 times.
- */
-const MAX_RETURN: Record<H, number> = { 5: 12_000, 20: 15_000, 60: 20_000, 120: 30_000 }
-/** Whole exchanges were shut for four weeks (Moscow 2022). */
-const ENTRY_WITHIN = 30 * 86400
-
-/**
- * Whether a result another device worked out fits its entry, as settleBook gives it (the return in percent, to 0.01).
- * Whether its prices are real nobody can check here.
- */
-export function consistent(s: BookSettlement, e: BookEntry, now: number): boolean {
-  const near = (a: number, b: number) => Math.abs(a - b) <= 0.01
-  return (
-    s.entryTime > e.baseTime &&
-    s.entryTime <= e.asOf + ENTRY_WITHIN &&
-    // `h` daily bars apart; a day of slack for the hour of a bar.
-    s.exitTime >= s.entryTime + (s.h - 1) * 86400 &&
-    // At most as long as the book waits for a result, here from the entry on: thinly traded values miss days.
-    s.exitTime <= giveUpAt({ ...e, baseTime: s.entryTime }, s.h) &&
-    s.exitTime * 1000 <= now &&
-    s.ret <= MAX_RETURN[s.h] &&
-    near(s.ret, pct(s.entry, s.exit)) &&
-    (s.benchRet === null || (e.bench !== null && s.benchRet >= -100 && s.benchRet <= MAX_RETURN[s.h] && near(s.excess!, s.ret - s.benchRet)))
-  )
-}
-
 // One import at a time: two at once would both take the last free place.
 let queue: Promise<unknown> = Promise.resolve()
 const serial = <T>(fn: () => Promise<T>): Promise<T> => {
@@ -191,7 +156,7 @@ export async function importBatch(batch: unknown, io: Io<Kind>, now = Date.now()
     saveRun: async (a) => {
       check()
       const isNew = await io.saveRun(a)
-      wrote ||= isNew
+      wrote ||= isNew === true
       return isNew
     },
     book: (kind) => {
@@ -215,28 +180,78 @@ export async function importBatch(batch: unknown, io: Io<Kind>, now = Date.now()
   }
 }
 
+/** What did not come in, see importBackup. */
+export interface Imported {
+  runs: number
+  entries: number
+  retry?: true
+  book?: true
+  unpurged?: true
+}
+
 /**
  * The runs and the book of a backup file: a phone's pass the checks of the transfer (not its batch size), a PC's those of a
- * backup. Returns how many runs and book entries of a phone's file did not come in and are not on the PC already, and
- * `unpurged` when it took back a wish to delete what a removed phone sent.
+ * backup. Goes on over what cannot be read or written. Returns how many runs and book entries did not come in and are not on
+ * the PC already (`retry`: taking the file again may bring them), `book` when one could not be read or written, and `unpurged`
+ * when it took back a wish to delete what a removed phone sent. Throws only when that fails: then nothing came in.
  */
-export const importBackup = (b: Pick<Backup, 'from' | 'aiAnalyses' | 'decisions'>, io: Io<BookKind> & { /** Takes back every wish to delete what a phone sent; whether there was one. */ forgetPurges(): Promise<boolean> }, now = Date.now()): Promise<{ runs: number; entries: number; unpurged?: true }> =>
+export const importBackup = (b: Pick<Backup, 'from' | 'aiAnalyses' | 'decisions'>, io: Io<BookKind> & { /** Takes back every wish to delete what a phone sent; whether there was one. */ forgetPurges(): Promise<boolean> }, now = Date.now()): Promise<Imported> =>
   serial(async () => {
     // First: what a file brings back may be of a removed phone, and the next start would delete it unasked.
-    const unpurged = (await io.forgetPurges()) && { unpurged: true as const }
-    if (b.from === 'phone') {
-      const { refused, entries, silent } = await importPhone({ runs: b.aiAnalyses ?? [], books: b.decisions ?? {} }, io, now, FROM_FILE)
-      let runs = 0
-      for (const v of refused) if (!(await isThere(v, io.hasRun))) runs++
-      return { runs, entries: [...entries.values()].filter((a) => !took(a)).length + silent, ...unpurged }
+    const unpurged = await io.forgetPurges()
+    let book = false
+    const noBook = (e: unknown): number => {
+      console.error('Import, Entscheidungs-Buch:', e)
+      book = true
+      return 0
     }
+    // A full disk or a held file must not keep the other runs and the book out.
+    const saveRun = (a: NewAnalysis) =>
+      io.saveRun(a).catch((e) => {
+        console.error('Import, Analyse:', e)
+        return null
+      })
+    // One of a newer app is there, though this one cannot read it: no other try would bring it.
+    const newer = (e: unknown) => (e as Error).message === UNKNOWN_RUN
+    const hasRun = (a: NewAnalysis) => io.hasRun(a).catch((e) => newer(e) || Promise.reject(e))
+    const runOf: RunOf = (symbol, id) => io.runOf(symbol, id).catch((e) => (newer(e) ? null : Promise.reject(e)))
+    const result = (runs: number, entries: number, retry: boolean): Imported => ({ runs, entries, ...(retry && { retry }), ...(book && { book }), ...(unpurged && { unpurged }) })
+    if (b.from === 'phone') {
+      const { refused, entries, silent, unsure } = await importPhone({ runs: b.aiAnalyses ?? [], books: b.decisions ?? {} }, { ...io, saveRun, hasRun, runOf }, now, FROM_FILE, undefined, noBook)
+      let runs = 0
+      for (const v of refused) if (!(await isThere(v, hasRun))) runs++
+      return result(runs, [...entries.values()].filter((a) => !took(a)).length + silent, unsure || silent > 0)
+    }
+    let damaged = 0
+    const missing = new Set<string>()
     for (const v of b.aiAnalyses ?? []) {
       const a = checkImported(v)
-      // A file that cannot be read now stays as it is.
-      if (a && !(await io.hasRun(a).catch(() => true))) await io.saveRun(a)
+      if (!a) damaged += (await isThere(v, hasRun)) ? 0 : 1
+      // A file here that cannot be read now stays as it is, too.
+      else if (!(await hasRun(a).catch(() => false)) && (await saveRun(a)) === null) missing.add(a.id)
     }
-    for (const k of ['live', 'replay', 'test'] as const) if (b.decisions?.[k]) await io.book(k).merge(b.decisions[k], k)
-    return { runs: 0, entries: 0, ...unpurged }
+    let entries = 0
+    for (const k of ['live', 'replay', 'test'] as const) {
+      const text = b.decisions?.[k]
+      if (!text) continue
+      try {
+        const there = new Set((await io.book(k).read()).entries.map((e) => e.id))
+        // An entry of a phone waits for its run when that may come with the next try. One whose run is damaged in the file, or not in it
+        // (a cut backup), comes in without: it would be lost for good.
+        const alone = new Set<string>()
+        const kept = text.split('\n').filter((l) => {
+          const line = missing.size ? parseLine(l) : null
+          if (!line || !('entry' in line) || line.entry.from !== 'phone' || !missing.has(line.entry.id) || there.has(line.entry.id)) return true
+          alone.add(line.entry.id)
+          return false
+        })
+        entries += alone.size
+        await io.book(k).merge(kept.join('\n'), k)
+      } catch (e) {
+        noBook(e)
+      }
+    }
+    return result(damaged + missing.size, entries, missing.size > 0)
   })
 
 /** A refused run may name a file only with the id, symbol and folder checkSaved took. */
@@ -253,7 +268,8 @@ type Books = Partial<Record<Kind, string>>
 type Origin = Pick<BookEntry, 'from' | 'gotAt' | 'device'>
 /** Whether an id made at that time (ms) may be one of the PC's own; never for a file the user picked. */
 type MayBeOwn = (ms: number) => boolean
-async function importPhone(b: { runs: unknown[]; books: Books }, io: Io<Kind>, now: number, device: string | undefined, mayBeOwn: MayBeOwn = () => false): Promise<{ runs: Answers; entries: Answers; refused: unknown[]; /** Entries that got no answer. */ silent: number }> {
+/** `noBook`: hears of a book that fails, whose number of entries without an answer it gives; without it the import ends there. */
+async function importPhone(b: { runs: unknown[]; books: Books }, io: Io<Kind>, now: number, device: string | undefined, mayBeOwn: MayBeOwn = () => false, noBook?: (e: unknown) => number): Promise<{ runs: Answers; entries: Answers; refused: unknown[]; /** Entries that got no answer. */ silent: number; /** A run got none. */ unsure: boolean }> {
   // Over whatever the phone wrote there.
   const origin: Origin = { from: 'phone', gotAt: now, ...(device && { device }) }
   const runs: Answers = new Map()
@@ -269,18 +285,23 @@ async function importPhone(b: { runs: unknown[]; books: Books }, io: Io<Kind>, n
     if (!answer || !took(answer)) refused.push(v)
   }
   let silent = 0
-  for (const kind of KINDS) if (b.books[kind]) silent += await takeBook(b.books[kind], kind, io, now, origin, runs, entries, (e) => mayBeOwn(e.decidedAt) || (unanswered.has(e.id) && !runs.has(e.id)))
-  return { runs, entries, refused, silent }
+  for (const kind of KINDS) {
+    if (!b.books[kind]) continue
+    const taken = takeBook(b.books[kind], kind, io, now, origin, runs, entries, (e) => mayBeOwn(e.decidedAt) || (unanswered.has(e.id) && !runs.has(e.id)))
+    silent += await (noBook ? taken.catch(noBook) : taken)
+  }
+  return { runs, entries, refused, silent, unsure: unanswered.size > 0 }
 }
 
-/** Counts a run it saved into `used`; null when nobody can tell now whether the PC has it. */
+/** Counts a run it saved into `used`; null when nobody can tell now whether the PC has it, or it could not be written. */
 async function takeRun(a: NewAnalysis, io: Io<Kind>, used: { n: number; bytes: number }, mayBeOwn: MayBeOwn): Promise<Answer | null> {
   const there = await io.hasRun(a).catch(() => null)
   if (there !== false) return there && 'have'
   if (mayBeOwn(a.createdAt)) return null
   const bytes = Buffer.byteLength(JSON.stringify(a))
   if (used.n >= LIMITS.phoneRuns || used.bytes + bytes > LIMITS.phoneBytes) return 'full'
-  if (!(await io.saveRun(a))) return 'have'
+  const isNew = await io.saveRun(a)
+  if (!isNew) return isNew === null ? null : 'have'
   used.n++
   used.bytes += bytes
   return 'new'
@@ -375,10 +396,12 @@ export async function takenFrom(device: string, io: DropIo): Promise<Taken> {
  * Deletes for good what came from a phone that is no longer paired (the user asked for it): behind an import still running,
  * which writes nothing more for it. The runs first: paired again before a second try, the phone notices only entries that
  * are gone, never runs. Goes on over a failure and throws the first one at the end; calling it again deletes the rest.
+ * `wanted` is asked once it is its turn: a backup taken in before it may have taken the wish back, and brought in what it would delete.
  */
-export const dropPhone = (device: string, io: DropIo): Promise<void> =>
+export const dropPhone = (device: string, io: DropIo, wanted: () => Promise<boolean> = async () => true): Promise<void> =>
   serial(async () => {
     onlyPhone(device)
+    if (!(await wanted())) return
     const { files, unread } = await io.runsOf(device)
     const errors: unknown[] = unread ? [new Error('unread')] : []
     for (const f of files) await io.removeRun(f).catch((e) => void errors.push(e))
@@ -394,10 +417,4 @@ function entryId(line: string): string | null {
   } catch {
     return null
   }
-}
-
-/** Open entries whose value or index comes from a source the PC does not use for it now; `pick` names those it uses. */
-export function noSourceIds(entries: BookEntry[], open: (id: string) => boolean, pick: (symbol: string) => string[]): string[] {
-  const off = (symbol: string, source: string | null) => source === null || !pick(symbol).includes(source)
-  return entries.filter((e) => open(e.id) && (off(e.symbol, e.source) || (e.bench !== null && off(e.bench, e.benchSource)))).map((e) => e.id)
 }

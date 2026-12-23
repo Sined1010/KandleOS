@@ -28,8 +28,9 @@ const REFUSED: Record<Why, string> = {
   full: msg('Speicher am PC voll'),
   noRun: msg('Analyse dazu fehlt')
 }
-const TAB = (on: boolean) => `rounded-md px-2 py-1 ${on ? 'bg-accent/14 text-accent-soft' : 'text-muted hover:bg-line hover:text-white'}`
-const GHOST = 'rounded-md px-2 py-1 text-muted ring-1 ring-line hover:bg-line hover:text-white disabled:opacity-50'
+const TAP = IS_MOBILE ? 'min-h-11 ' : ''
+const TAB = (on: boolean) => `rounded-md px-2 py-1 ${TAP}${on ? 'bg-accent/14 text-accent-soft' : 'text-muted hover:bg-line hover:text-white'}`
+const GHOST = `rounded-md px-2 py-1 ${TAP}text-muted ring-1 ring-line hover:bg-line hover:text-white disabled:opacity-50`
 
 /** Count 0 shows a dash, never a 0 %. */
 const avg = (v: number | null, n: number) => (v !== null && n > 0 ? formatChange(v) : '–')
@@ -54,10 +55,7 @@ export default function Book({ running, onLive }: { running: boolean; /** Each s
   const changes = useAiChanges()
 
   // Shows the book as it is on disk, then settles due entries in the background; only the newest request may set it.
-  const load = (k: BookKind, settle: boolean) => {
-    const n = ++req.current
-    if (k !== kind) setBook(null)
-    setKind(k)
+  const read = (k: BookKind, n: number, settle: boolean) => {
     setError('')
     const show = (b: BookView) => {
       setBook(b)
@@ -73,10 +71,20 @@ export default function Book({ running, onLive }: { running: boolean; /** Each s
       (e) => n === req.current && setError(ipcError(e))
     )
   }
+  const load = (k: BookKind, settle: boolean) => {
+    if (k !== kind) setBook(null)
+    setKind(k)
+    read(k, ++req.current, settle)
+  }
   // Another PC's entries must not stay under an error.
   useEffect(() => setBook(null), [pcId])
   // A run settles the book itself (and adds to it): no settling of our own meanwhile, a reload after it.
-  useEffect(() => load(kind, !running), [running, route, pcId, changes]) // eslint-disable-line react-hooks/exhaustive-deps -- reloads on start and end of a run
+  useEffect(() => load(kind, !running), [running, route, pcId]) // eslint-disable-line react-hooks/exhaustive-deps -- reloads on start and end of a run
+  // What a phone handed over is only read: it has the PC settle it, which is a change again. No new request, or the result of a
+  // settling still going on would be dropped.
+  useEffect(() => {
+    if (changes) read(kind, req.current, false)
+  }, [changes]) // eslint-disable-line react-hooks/exhaustive-deps -- a new kind is read by load
 
   const giveUp = async (e: BookEntry) => {
     const text = givesUpAll(e, openOf(e), Date.now() / 1000)

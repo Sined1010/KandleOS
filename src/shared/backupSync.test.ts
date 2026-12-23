@@ -41,9 +41,9 @@ function sync(pc: Dev, phone: Dev, lost = false): void {
   phone.s = { ...r.slice, sync: r.sync }
 }
 const stored = (d: Dev) => JSON.stringify({ state: d.s, version: 8 })
-const backupOf = (d: Dev) =>
+const backupOf = async (d: Dev) =>
   d.kind === 'phone'
-    ? phoneBackup(stored(d), '1.2.0', new Date(), { runs: [], decisions: {}, restored: [] }).text
+    ? (await phoneBackup(stored(d), '1.2.0', new Date(), { runs: [], decisions: {}, restored: [] })).text
     : JSON.stringify({ app: 'KandleOS', format: 1, appVersion: '1.2.0', exportedAt: '', store: JSON.parse(stored(d)), analyses: [], keys: null })
 const importInto = (d: Dev, file: string) => {
   const s = JSON.parse(importedStore(parseBackup(file), stored(d), d.kind)!).state
@@ -58,11 +58,11 @@ const seen = (d: Dev) => ({
 const only = (s: State) => seen({ id: '', kind: 'pc', s })
 
 /** Backups of both devices in the old state, then `syncs` syncs with the new one. */
-function pair(syncs: number, phones = ['phone']) {
+async function pair(syncs: number, phones = ['phone']) {
   const pc: Dev = { id: 'pc', kind: 'pc', s: OLD() }
   const all: Dev[] = phones.map((id) => ({ id, kind: 'phone', s: OLD() }))
   for (const p of all) sync(pc, p)
-  const files = { pc: backupOf(pc), phone: backupOf(all[0]) }
+  const files = { pc: await backupOf(pc), phone: await backupOf(all[0]) }
   pc.s = { ...NEW(), sync: pc.s.sync }
   for (let i = 0; i < syncs; i++) for (const p of all) sync(pc, p)
   assert.deepEqual(seen(all[0]), only(NEW()))
@@ -70,19 +70,19 @@ function pair(syncs: number, phones = ['phone']) {
 }
 
 for (const target of ['phone', 'pc'] as const)
-  test(`an import on the ${target} replaces the state on both`, () => {
+  test(`an import on the ${target} replaces the state on both`, async () => {
     // The PC keeps three bases: a file made one sync ago and one made long ago take different ways through the merge.
     for (const syncs of [1, 10])
       for (const from of ['pc', 'phone'] as const) {
-        const { pc, phones, files } = pair(syncs)
+        const { pc, phones, files } = await pair(syncs)
         importInto(target === 'pc' ? pc : phones[0], files[from])
         sync(pc, phones[0])
         assert.deepEqual([seen(pc), seen(phones[0])], [only(OLD()), only(OLD())], `file from ${from}, ${syncs} syncs`)
       }
   })
 
-test('what the other device added since the last sync stays', () => {
-  const { pc, phones, files } = pair(3)
+test('what the other device added since the last sync stays', async () => {
+  const { pc, phones, files } = await pair(3)
   importInto(phones[0], files.pc)
   pc.s.drawings['t1:BTC'].push({ id: 'pcOffline', type: 'hline', price: 7 })
   sync(pc, phones[0])
@@ -90,19 +90,19 @@ test('what the other device added since the last sync stays', () => {
   assert.deepEqual([seen(pc), seen(phones[0])], [want, want])
 })
 
-test('an import on the PC reaches two paired phones', () => {
-  const { pc, phones, files } = pair(5, ['p1', 'p2'])
+test('an import on the PC reaches two paired phones', async () => {
+  const { pc, phones, files } = await pair(5, ['p1', 'p2'])
   importInto(pc, files.pc)
   for (const p of phones) sync(pc, p)
   assert.deepEqual([pc, ...phones].map(seen), [only(OLD()), only(OLD()), only(OLD())])
 })
 
 // Both hold line A and B; on the phone B is deleted and N drawn, and the PC takes that over, but its answers get lost.
-function lostAnswers(times: number) {
+async function lostAnswers(times: number) {
   const pc: Dev = { id: 'pc', kind: 'pc', s: state(['BTC'], [['A', 1], ['B', 2]], 'al') }
   const phone: Dev = { id: 'phone', kind: 'phone', s: structuredClone(pc.s) }
   sync(pc, phone)
-  const file = backupOf(phone)
+  const file = await backupOf(phone)
   phone.s.drawings['t1:BTC'] = state([], [['A', 1], ['N', 9]], '').drawings['t1:BTC']
   for (let i = 0; i < times; i++) sync(pc, phone, true)
   assert.deepEqual(seen(pc).lines, times ? ['A@1', 'N@9'] : ['A@1', 'B@2'])
@@ -110,10 +110,10 @@ function lostAnswers(times: number) {
 }
 
 for (const target of ['phone', 'pc'] as const)
-  test(`an import on the ${target} also counts on both after answers of the PC got lost`, () => {
+  test(`an import on the ${target} also counts on both after answers of the PC got lost`, async () => {
     // Five: more than the PC keeps bases.
     for (const times of [1, 2, 5]) {
-      const { pc, phone, file } = lostAnswers(times)
+      const { pc, phone, file } = await lostAnswers(times)
       importInto(target === 'pc' ? pc : phone, file)
       for (const round of [1, 2]) {
         sync(pc, phone)
@@ -122,8 +122,8 @@ for (const target of ['phone', 'pc'] as const)
     }
   })
 
-test('an import whose first sync loses its answer too still counts on both', () => {
-  const { pc, phone, file } = lostAnswers(1)
+test('an import whose first sync loses its answer too still counts on both', async () => {
+  const { pc, phone, file } = await lostAnswers(1)
   importInto(phone, file)
   sync(pc, phone, true)
   assert.deepEqual(seen(pc).lines, ['A@1', 'B@2'])
@@ -131,13 +131,13 @@ test('an import whose first sync loses its answer too still counts on both', () 
   assert.deepEqual([seen(pc).lines, seen(phone).lines], [['A@1', 'B@2'], ['A@1', 'B@2']])
 })
 
-test('an import on the PC also counts where both had touched the same entry before the answer got lost', () => {
+test('an import on the PC also counts where both had touched the same entry before the answer got lost', async () => {
   const lines = (l: [string, number][]) => state([], l, '').drawings['t1:BTC']
   for (const onPhone of [[], [['A', 3]]] as [string, number][][]) {
     const pc: Dev = { id: 'pc', kind: 'pc', s: state(['BTC'], [['A', 1]], 'al') }
     const phone: Dev = { id: 'phone', kind: 'phone', s: structuredClone(pc.s) }
     sync(pc, phone)
-    const file = backupOf(pc)
+    const file = await backupOf(pc)
     phone.s.drawings['t1:BTC'] = lines(onPhone)
     stamp(phone, clock + 100)
     pc.s.drawings['t1:BTC'] = lines([['A', 2]])
@@ -150,13 +150,13 @@ test('an import on the PC also counts where both had touched the same entry befo
   }
 })
 
-test('an import on the PC survives a second lost answer after the phone changed and then deleted the entry', () => {
-  const { pc, phone } = lostAnswers(0)
+test('an import on the PC survives a second lost answer after the phone changed and then deleted the entry', async () => {
+  const { pc, phone } = await lostAnswers(0)
   phone.s.drawings['t1:BTC'] = state([], [['A', 5]], '').drawings['t1:BTC']
   sync(pc, phone, true)
   phone.s.drawings['t1:BTC'] = []
   const s = { ...pc.s, drawings: { 't1:BTC': state([], [['A', 1]], '').drawings['t1:BTC'] } }
-  importInto(pc, backupOf({ ...pc, s }))
+  importInto(pc, await backupOf({ ...pc, s }))
   for (let i = 0; i < 3; i++) sync(pc, phone, i === 0)
   assert.deepEqual([seen(pc).lines, seen(phone).lines], [['A@1'], ['A@1']])
 })
@@ -164,13 +164,13 @@ test('an import on the PC survives a second lost answer after the phone changed 
 // What one device did to line A since the last sync (null: deleted), unseen by the other one, which imports a file that
 // still has A as at that sync.
 for (const target of ['phone', 'pc'] as const)
-  test(`an import on the ${target} brings back what the other device deleted or changed meanwhile`, () => {
+  test(`an import on the ${target} brings back what the other device deleted or changed meanwhile`, async () => {
     for (const edit of [null, 5])
       for (const from of ['pc', 'phone'] as const) {
         const pc: Dev = { id: 'pc', kind: 'pc', s: state(['BTC', 'ALT'], [['A', 1], ['B', 2]], 'al') }
         const phone: Dev = { id: 'phone', kind: 'phone', s: structuredClone(pc.s) }
         sync(pc, phone)
-        const file = backupOf(from === 'pc' ? pc : phone)
+        const file = await backupOf(from === 'pc' ? pc : phone)
         const [here, other] = target === 'pc' ? [pc, phone] : [phone, pc]
         other.s.drawings['t1:BTC'] = state([], [...(edit ? [['A', edit]] : []), ['B', 2], ['Neu', 3]] as [string, number][], '').drawings['t1:BTC']
         if (!edit) other.s.folders[0].symbols = ['BTC']
@@ -185,11 +185,11 @@ for (const target of ['phone', 'pc'] as const)
   })
 
 /** The phone imports line A, which the PC had deleted; the PC takes it, but `lost` answers get lost. */
-function importedOverDelete() {
+async function importedOverDelete() {
   const pc: Dev = { id: 'pc', kind: 'pc', s: state(['BTC'], [['A', 1]], 'al') }
   const phone: Dev = { id: 'phone', kind: 'phone', s: structuredClone(pc.s) }
   sync(pc, phone)
-  const file = backupOf(phone)
+  const file = await backupOf(phone)
   pc.s.drawings['t1:BTC'] = []
   importInto(phone, file)
   sync(pc, phone, true)
@@ -198,26 +198,26 @@ function importedOverDelete() {
   return { pc, phone, file }
 }
 
-test('the phone asking again after a lost answer does not bring back what the PC deleted after the import', () => {
-  const { pc, phone } = importedOverDelete()
+test('the phone asking again after a lost answer does not bring back what the PC deleted after the import', async () => {
+  const { pc, phone } = await importedOverDelete()
   sync(pc, phone)
   assert.deepEqual([seen(pc).lines, seen(phone).lines], [[], []])
 })
 
-test('a second import after a lost answer counts again', () => {
-  const { pc, phone, file } = importedOverDelete()
+test('a second import after a lost answer counts again', async () => {
+  const { pc, phone, file } = await importedOverDelete()
   clock += 1000
   importInto(phone, file)
   sync(pc, phone)
   assert.deepEqual([seen(pc).lines, seen(phone).lines], [['A@1'], ['A@1']])
 })
 
-test('an import counts once: what is deleted after the next sync stays deleted', () => {
+test('an import counts once: what is deleted after the next sync stays deleted', async () => {
   for (const target of ['phone', 'pc'] as const) {
     const pc: Dev = { id: 'pc', kind: 'pc', s: state(['BTC'], [['A', 1]], 'al') }
     const phone: Dev = { id: 'phone', kind: 'phone', s: structuredClone(pc.s) }
     sync(pc, phone)
-    importInto(target === 'pc' ? pc : phone, backupOf(phone))
+    importInto(target === 'pc' ? pc : phone, await backupOf(phone))
     sync(pc, phone)
     ;(target === 'pc' ? phone : pc).s.drawings['t1:BTC'] = []
     sync(pc, phone)
@@ -225,12 +225,12 @@ test('an import counts once: what is deleted after the next sync stays deleted',
   }
 })
 
-test('an import on one phone or the PC also beats what a second phone deleted before it synced', () => {
+test('an import on one phone or the PC also beats what a second phone deleted before it synced', async () => {
   for (const target of ['p1', 'pc']) {
     const pc: Dev = { id: 'pc', kind: 'pc', s: state(['BTC'], [['A', 1]], 'al') }
     const [p1, p2] = ['p1', 'p2'].map((id): Dev => ({ id, kind: 'phone', s: structuredClone(pc.s) }))
     for (const p of [p1, p2]) sync(pc, p)
-    const file = backupOf(p1)
+    const file = await backupOf(p1)
     p2.s.drawings['t1:BTC'] = []
     importInto(target === 'pc' ? pc : p1, file)
     for (const p of [p1, p2, p1]) sync(pc, p)
@@ -238,9 +238,9 @@ test('an import on one phone or the PC also beats what a second phone deleted be
   }
 })
 
-test('an import on the PC brings back what a phone had sent, lost the answer to and deleted again', () => {
-  const { pc, phone } = lostAnswers(1)
-  const file = backupOf(pc)
+test('an import on the PC brings back what a phone had sent, lost the answer to and deleted again', async () => {
+  const { pc, phone } = await lostAnswers(1)
+  const file = await backupOf(pc)
   phone.s.drawings['t1:BTC'] = state([], [['A', 1]], '').drawings['t1:BTC']
   stamp(phone, clock + 100)
   importInto(pc, file)
@@ -248,24 +248,24 @@ test('an import on the PC brings back what a phone had sent, lost the answer to 
   assert.deepEqual([seen(pc).lines, seen(phone).lines], [['A@1', 'N@9'], ['A@1', 'N@9']])
 })
 
-test('an import on the PC counts once, also when the first answer after it got lost', () => {
+test('an import on the PC counts once, also when the first answer after it got lost', async () => {
   const pc: Dev = { id: 'pc', kind: 'pc', s: state(['BTC'], [['A', 1]], 'al') }
   const phone: Dev = { id: 'phone', kind: 'phone', s: structuredClone(pc.s) }
   sync(pc, phone)
-  importInto(pc, backupOf(pc))
+  importInto(pc, await backupOf(pc))
   sync(pc, phone, true)
   phone.s.drawings['t1:BTC'] = []
   sync(pc, phone)
   assert.deepEqual([seen(pc).lines, seen(phone).lines], [[], []])
 })
 
-test('a name the phone changes back to an old value after the import on the PC stays changed back', () => {
+test('a name the phone changes back to an old value after the import on the PC stays changed back', async () => {
   const pc: Dev = { id: 'pc', kind: 'pc', s: { ...OLD(), names: { BTC: 'x' } } }
   const phone: Dev = { id: 'phone', kind: 'phone', s: structuredClone(pc.s) }
   sync(pc, phone)
   phone.s.names = { BTC: 'n5' }
   sync(pc, phone, true)
-  importInto(pc, backupOf(pc))
+  importInto(pc, await backupOf(pc))
   stamp(pc, clock + 100)
   phone.s.names = { BTC: 'x' }
   sync(pc, phone)
@@ -279,13 +279,13 @@ const line = (price: number, armed: number, color?: string) => ({
 })
 const lineOf = (d: Dev) => [d.s.drawings['t1:BTC'], d.s.alarms.map((a) => [a.op, a.price, a.createdAt])]
 
-test('after an import the alarm of a moved line goes with the line that won', () => {
+test('after an import the alarm of a moved line goes with the line that won', async () => {
   for (const target of ['phone', 'pc'] as const)
     for (const older of [false, true]) {
       const pc: Dev = { id: 'pc', kind: 'pc', s: { ...OLD(), ...line(95, 10) } }
       const phone: Dev = { id: 'phone', kind: 'phone', s: structuredClone(pc.s) }
       sync(pc, phone)
-      const file = backupOf(pc)
+      const file = await backupOf(pc)
       if (older) {
         Object.assign(pc.s, line(97, 15))
         sync(pc, phone)
@@ -300,12 +300,12 @@ test('after an import the alarm of a moved line goes with the line that won', ()
     }
 })
 
-test('a line alarm armed again where the line stayed keeps the later arming, also if the other device recoloured the line', () => {
+test('a line alarm armed again where the line stayed keeps the later arming, also if the other device recoloured the line', async () => {
   for (const imported of [false, true]) {
     const pc: Dev = { id: 'pc', kind: 'pc', s: { ...OLD(), ...line(95, 10) } }
     const phone: Dev = { id: 'phone', kind: 'phone', s: structuredClone(pc.s) }
     sync(pc, phone)
-    const file = backupOf(pc)
+    const file = await backupOf(pc)
     phone.s.alarms = line(95, 20).alarms
     if (imported) importInto(pc, file)
     else {

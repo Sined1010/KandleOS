@@ -201,6 +201,9 @@ function checkReading(a: FactSheet['reading']): boolean {
   return a === undefined || (Array.isArray(a) && a.length <= 5 && a.every((r) => !!r && typeof r === 'object' && line(r.title, 120) && line(r.source, 60) && line(r.text, 13000) && typeof r.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.date)))
 }
 
+/** What reading a saved run throws that this app does not know, such as one of a newer app: it is there, and stays as it is. */
+export const UNKNOWN_RUN = 'unknown run'
+
 /**
  * A saved file counts as an analysis only when what the model, the number check and the panel read from it is
  * well-formed. `raw` is absent in stage 1a files; a thesis review refuses those itself.

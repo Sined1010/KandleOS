@@ -242,6 +242,21 @@ test('unpairing forgets that the PC has a run without an entry, or the results o
   assert.deepEqual(await s.sent('A'), { runs: { r1: { ok: true }, r3: no }, entries: { r1: { ok: true }, r4: no } })
 })
 
+test('a copy that cannot be deleted at unpairing does not keep the phone from sending the PC again what it may have lost', async () => {
+  const f = memFiles()
+  const s = createOwnStore(f)
+  await s.noteSent('A', { runs: { r1: { ok: true }, r2: { ok: true } }, entries: { r1: { ok: true, h: [5] } } })
+  await s.setPcRuns('A', 'AAPL', [run('2026-01-05_5')])
+  const remove = f.remove
+  f.remove = async (p) => (p.startsWith('ai/pc') ? Promise.reject(new Error('EBUSY')) : remove(p))
+  await assert.rejects(s.clearPc(), /EBUSY/)
+  assert.deepEqual(await createOwnStore(f).sent('A'), { runs: { r1: { ok: true } }, entries: { r1: { ok: true } } })
+  // The next time it goes.
+  f.remove = remove
+  await s.clearPc()
+  assert.deepEqual(await s.pcRuns('A', 'AAPL'), [])
+})
+
 test('clearPc removes copies of runs and books, own files stay', async () => {
   const f = memFiles()
   const s = createOwnStore(f)

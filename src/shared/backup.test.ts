@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { saveRunIfNew, storedRuns } from '../main/analysisFiles.ts'
 import type { NewAnalysis } from '../main/analysisRun.ts'
-import { backupName, fitRuns, importedStore, MAX_BACKUP_BYTES, parseBackup, pcBackup, PHONE_BACKUP_BYTES, phoneBackup, summaryOf, type Backup } from './backup.ts'
+import { backupName, importedStore, MAX_BACKUP_BYTES, parseBackup, pcBackup, PHONE_BACKUP_BYTES, phoneBackup, summaryOf, type Backup, type StoredRun } from './backup.ts'
 import { checkAnalyses, checkAnalysis } from './savedAnalysis.ts'
 
 const analysis = {
@@ -167,11 +167,13 @@ const folder = (id: string) => ({ id, name: id, symbols: ['AAPL'], collapsed: fa
 
 const aiRun = (id: string, over: Record<string, unknown> = {}) => ({ id, ...over }) as unknown as NewAnalysis
 const bytes = (s: string) => Buffer.byteLength(s)
+/** As the phone hands them in, the newest first; `read` gets the number of each that is read. */
+const kept = (runs: (NewAnalysis | null)[], read: number[] = []): StoredRun[] => runs.map((a, i) => ({ size: null, text: async () => (read.push(i), a && JSON.stringify(a)) }))
 const idsOf = (text: string) => (parseBackup(text).aiAnalyses as { id: string }[]).map((a) => a.id)
 
-test('a phone file brings runs and the live/test book, nothing else that lives on the PC', () => {
+test('a phone file brings runs and the live/test book, nothing else that lives on the PC', async () => {
   const store = JSON.stringify({ state: { folders: [], sync: { stamps: {}, seen: {}, bases: { pc: [] } } }, version: 8 })
-  const { text, left } = phoneBackup(store, '1.2.0', new Date('2026-12-22T10:00:00Z'), { runs: [aiRun('2026-12-01_1'), aiRun('2026-12-02_2')], decisions: { live: 'a\n', test: 'b\n' }, restored: ['2026-12-01_1'] })
+  const { text, left } = await phoneBackup(store, '1.2.0', new Date('2026-12-22T10:00:00Z'), { runs: kept([aiRun('2026-12-02_2'), aiRun('2026-12-01_1')]), decisions: { live: 'a\n', test: 'b\n' }, restored: ['2026-12-01_1'] })
   assert.equal(left, 0)
   const v = JSON.parse(text)
   for (const k of ['archive', 'practice']) assert.ok(!(k in v), k)
@@ -194,19 +196,22 @@ test('a phone file brings runs and the live/test book, nothing else that lives o
   assert.deepEqual([o.from, o.aiAnalyses, o.decisions, o.restored], ['phone', undefined, undefined, undefined])
 })
 
-test('fitRuns keeps the first that fit; one too big does not keep smaller ones out', () => {
-  assert.deepEqual(fitRuns([3, 9, 3, 3], (n) => n, 7), { kept: [3, 3], left: 2 })
-  assert.deepEqual(fitRuns([1], (n) => n, -5), { kept: [], left: 1 })
-})
-
-test('over the phone limit: the book and the newest runs stay, left names the rest, the file loads again', () => {
-  // Two bytes per letter: counted as characters, all ten would seem to fit.
-  const runs = Array.from({ length: 10 }, (_, i) => aiRun(`2026-12-0${i}_${i}`, { report: 'ä'.repeat(1.5 * 1024 * 1024) }))
-  const { text, left } = phoneBackup(own({ folders: [] }), '1.2.0', new Date(), { runs, decisions: { live: 'book\n' }, restored: [] })
-  assert.equal(left, 4)
+test('over the phone limit: the book and the newest runs stay, left names the rest, which is not even read; the file loads again', async () => {
+  // Two bytes per letter: counted as characters, all ten would seem to fit. One cannot be read.
+  const runs = Array.from({ length: 10 }, (_, i) => aiRun(`2026-12-0${i}_${i}`, { report: 'ä'.repeat(1.5 * 1024 * 1024) })).reverse()
+  const read: number[] = []
+  const ai = { runs: kept([...runs.slice(0, 2), null, ...runs.slice(2), aiRun('2026-11-01_1')], read), decisions: { live: 'book\n' }, restored: [] }
+  const { text, left, unread } = await phoneBackup(own({ folders: [] }), '1.2.0', new Date(), ai)
+  assert.deepEqual([left, unread], [5, 1])
+  // The seventh does not fit any more: nothing after it is loaded.
+  assert.deepEqual(read, [0, 1, 2, 3, 4, 5, 6, 7])
   assert.ok(bytes(text) <= PHONE_BACKUP_BYTES)
   assert.deepEqual(idsOf(text), ['2026-12-09_9', '2026-12-08_8', '2026-12-07_7', '2026-12-06_6', '2026-12-05_5', '2026-12-04_4'])
   assert.equal(parseBackup(text).decisions?.live, 'book\n')
+  // Too big without a single run, but the PC and the phone still read it: all runs are left out, none is read.
+  const wide = await phoneBackup(own({ folders: [], junk: 'x'.repeat(PHONE_BACKUP_BYTES) }), '1.2.0', new Date(), { ...ai, runs: kept([runs[0]], read) })
+  assert.deepEqual([wide.left, idsOf(wide.text), read.length], [1, [], 8])
+  await assert.rejects(phoneBackup(own({ folders: [], junk: 'x'.repeat(MAX_BACKUP_BYTES) }), '1.2.0', new Date(), ai), /50 MB/)
 })
 
 test('the PC over 50 MB: raw archive goes first, then the oldest phone runs, then the oldest others; none is read that cannot fit, none twice', async () => {
@@ -217,7 +222,7 @@ test('the PC over 50 MB: raw archive goes first, then the oldest phone runs, the
     const dir = join(root, String(Math.random()))
     for (const a of runs) assert.ok(await saveRunIfNew(dir, a))
     read = []
-    const stored = (await storedRuns(dir)).map((r) => ({ ...r, text: () => (read.push((r as unknown as { id: string }).id.slice(0, -5)), r.text()) }))
+    const stored = (await storedRuns(dir)).runs.map((r) => ({ ...r, text: () => (read.push((r as unknown as { id: string }).id.slice(0, -5)), r.text()) }))
     const b: Backup = { app: 'KandleOS', format: 1, appVersion: '1.2.0', exportedAt: '', store: null, analyses: [], keys: null, archive: { archive: 'x'.repeat(15 * MB), summary: { a: 1 } }, aiAnalyses: [], ...over, decisions: { live: 'b\n' } }
     const made = await pcBackup(b, stored)
     // As one JSON.stringify of the whole would give it, and no more than fits.

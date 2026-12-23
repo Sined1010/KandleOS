@@ -119,18 +119,29 @@ test('a PC file with sealed keys is taken without them', async () => {
   assert.deepEqual(JSON.parse(p.store!).state, { folders: [] })
 })
 
-test('a full disk: the error is passed on, nothing reloads, and the picked file can be tried again', async () => {
+/** The text of a failed import: which parts are missing, never the system's own words or a path. */
+const failure = async (api: Phone['api']) => {
+  const text = await api.apply('').then(() => '', (e: Error) => e.message)
+  assert.ok(!/ENOSPC|EIO|\/|\.json/.test(text), text)
+  return text
+}
+const PARTS = ['AI analyses', 'Decision book', 'Watchlist and charts']
+const AGAIN = 'Please import the file again; nothing gets in twice.'
+
+test('a full disk: what is missing is said, nothing reloads, and the picked file can be tried again', async (t) => {
+  t.mock.method(console, 'error', () => {})
   let full = true
   const { p, api } = phone({
     replace: async (build) => {
-      if (full) throw new Error('ENOSPC')
+      if (full) throw new Error('ENOSPC: no space left, write /data/kandleos-store.json')
       p.store = build(p.store)
     }
   })
   await api.export(false, '')
   p.file = p.saved[0][1]
   await api.pick()
-  await assert.rejects(api.apply(''), /ENOSPC/)
+  // The file has neither analyses nor a book: they are not called missing.
+  assert.equal(await failure(api), `Not or not completely imported: ${PARTS[2]}. ${AGAIN}`)
   assert.equal(p.reloads, 0)
   full = false
   await api.apply('')
@@ -148,7 +159,8 @@ test('an unreadable own store cannot be backed up, but a backup can be imported 
   assert.deepEqual(JSON.parse(p.store!).state, { folders })
 })
 
-test('an import takes the store only after a running sync has saved its answer, and syncs again if it fails', async () => {
+test('an import takes the store only after a running sync has saved its answer, and syncs again if it fails', async (t) => {
+  t.mock.method(console, 'error', () => {})
   let full = true
   const { p, api } = phone({
     pauseSync: async () => {
@@ -165,7 +177,7 @@ test('an import takes the store only after a running sync has saved its answer, 
   await api.export(false, '')
   p.file = p.saved[0][1]
   await api.pick()
-  await assert.rejects(api.apply(''), /ENOSPC/)
+  assert.match(await failure(api), /Watchlist and charts/)
   assert.equal(p.paused, false)
   full = false
   await api.apply('')
@@ -314,7 +326,8 @@ test('no key and no PC copy is in a phone file', async () => {
   for (const no of ['test-key-123', 'pc-id-9', e2.id]) assert.ok(!text.includes(no), no)
 })
 
-test('runs and book come before the store, and a disk full on the way leaves a file that can be imported again', async () => {
+test('runs and book come before the store, and a disk full on the way leaves a file that can be imported again; each time it says what is missing', async (t) => {
+  t.mock.method(console, 'error', () => {})
   const [old, fresh] = [phone(), phone()]
   for (const e of [e1, e2]) await old.own.saveRun(run(e.id), e)
   await old.api.export(false, '')
@@ -322,16 +335,30 @@ test('runs and book come before the store, and a disk full on the way leaves a f
   fresh.p.file = old.p.saved[0][1]
   const write = fresh.f.write
   let paused = false
+  const rest = 'Everything else in the file was imported.'
+  const stop = async (at: string) => {
+    fresh.f.write = async (p, s) => (p.startsWith(at) ? Promise.reject(new Error('ENOSPC: no space left, write /data/' + p)) : write(p, s))
+    await fresh.api.pick()
+    return failure(fresh.api)
+  }
+  assert.equal(await stop('ai/runs/'), `Not or not completely imported: ${PARTS.join(', ')}. ${AGAIN}`)
+  assert.deepEqual([await known(fresh), fresh.p.reloads], [[], 0])
+  assert.equal(await stop('ai/book-live'), `Not or not completely imported: ${PARTS.slice(1).join(', ')}. ${rest} ${AGAIN}`)
+  assert.deepEqual([(await known(fresh)).length, fresh.p.reloads], [2, 0])
+  for (const p of [...fresh.f.disk.keys()]) fresh.f.disk.delete(p)
   for (let n = 0; ; n++) {
     let left = n
     fresh.f.write = async (p, s) => {
       paused ||= !fresh.p.paused
-      if (left-- <= 0) throw new Error('ENOSPC')
+      if (left-- <= 0) throw new Error('ENOSPC: no space left, write /data/' + p)
       await write(p, s)
     }
     await fresh.api.pick()
-    const failed = await fresh.api.apply('').then(() => false, () => true)
-    if (!failed) break
+    const text = await failure(fresh.api)
+    if (!text) break
+    const there = [(await known(fresh)).length === 2, (await fresh.own.book('live').view(ALONE)).entries.length === 2, false]
+    // Whatever is not there is named, and what is not named is there.
+    PARTS.forEach((part, i) => assert.ok(there[i] || text.includes(part), `${part} after ${n} writes: ${text}`))
     assert.deepEqual([fresh.p.reloads, fresh.p.paused, JSON.parse(fresh.p.store!).state.folders], [0, false, []], `after ${n} writes`)
   }
   assert.equal(paused, false, 'written while a sync could run')
@@ -343,7 +370,7 @@ test('runs and book come before the store, and a disk full on the way leaves a f
 // ── Files on the phone that cannot be read (review 23.12.) ──
 
 /** The app started again on the same files, where reading `bad` fails for good; `writes`: what was written after it. */
-function damaged({ f }: Phone, bad: string) {
+function damaged({ f }: Phone, bad: string, over: Partial<PhoneBackupDeps> = {}) {
   const writes: string[] = []
   const gone = async (p: string) => {
     if (p === bad) throw new Error('EIO ' + p)
@@ -355,7 +382,7 @@ function damaged({ f }: Phone, bad: string) {
     write: async (p: string, s: string) => (writes.push(p), f.write(p, s)),
     rename: async (a: string, b: string) => (writes.push(b), f.rename(a, b))
   }
-  return { ...phone({}, files), writes }
+  return { ...phone(over, files), writes }
 }
 const RUN = (e: BookEntry) => `ai/runs/AAPL/${e.id}.json`
 const testEntry = entry(3, { book: 'test' })
@@ -410,6 +437,25 @@ test('a run here that cannot be read is skipped and named before the reload; the
   assert.match(ph.p.notices[0], /^(1 Analyse wurde nicht übernommen|1 analysis was not imported)/)
 })
 
+test('a run left out is still named when a later part of the import fails', async (t) => {
+  t.mock.method(console, 'error', () => {})
+  const source = await filled()
+  await source.api.export(false, '')
+  for (const at of ['store', 'book']) {
+    const here = phone()
+    await here.own.saveRun(run(e1.id, { report: 'mine' }), null)
+    const ph = damaged(here, RUN(e1), at === 'store' ? { replace: () => Promise.reject(new Error('ENOSPC')) } : {})
+    const write = ph.f.write
+    if (at === 'book') ph.f.write = (p, s) => (p.startsWith('ai/book') ? Promise.reject(new Error('ENOSPC')) : write(p, s))
+    ph.p.file = source.p.saved[0][1]
+    await ph.api.pick()
+    const text = await failure(ph.api)
+    assert.match(text, /^1 analysis was not imported: .* Not or not completely imported: /, at)
+    assert.ok(text.includes(PARTS[2]) && text.includes('Decision book') === (at === 'book'), text)
+    assert.deepEqual([ph.p.reloads, ph.p.notices], [0, []])
+  }
+})
+
 test('a book here that cannot be read stays as it is and is named; runs, the other book and the store come in', async () => {
   const source = await filled()
   await source.api.export(false, '')
@@ -426,7 +472,8 @@ test('a book here that cannot be read stays as it is and is named; runs, the oth
   }
 })
 
-test('an unreadable marker of unfinished runs stops no import and is left alone', async () => {
+test('an unreadable marker of unfinished runs stops no import and is left alone', async (t) => {
+  t.mock.method(console, 'error', () => {})
   const source = await filled()
   await source.api.export(false, '')
   const base = phone()
@@ -436,7 +483,7 @@ test('an unreadable marker of unfinished runs stops no import and is left alone'
   ph.f.write = async () => {
     throw new Error('ENOSPC')
   }
-  await assert.rejects(bring(ph, source.p.saved[0][1]), /ENOSPC/)
+  await assert.rejects(bring(ph, source.p.saved[0][1]), /AI analyses/)
   assert.equal(ph.p.reloads, 0)
   ph.f.write = write
   await bring(ph, source.p.saved[0][1])
@@ -465,7 +512,8 @@ test('a broken run file here is replaced by the good one from the file; a broken
   assert.match(fresh.p.notices[0], /^(1 Analyse in der Datei ist beschädigt|1 analysis in the file is damaged)/)
 })
 
-test('no import while an own analysis runs, as the reload would end it; until the import is through none can start', async () => {
+test('no import while an own analysis runs, as the reload would end it; until the import is through none can start', async (t) => {
+  t.mock.method(console, 'error', () => {})
   const source = await filled()
   await source.api.export(false, '')
   let running = true
@@ -482,7 +530,7 @@ test('no import while an own analysis runs, as the reload would end it; until th
     assert.equal(ph.p.held, true)
     throw new Error('ENOSPC')
   }
-  await assert.rejects(ph.api.apply(''), /ENOSPC/)
+  assert.match(await failure(ph.api), /AI analyses/)
   assert.deepEqual([ph.p.held, ph.p.paused], [false, false])
   ph.f.write = write
   await ph.api.apply('')

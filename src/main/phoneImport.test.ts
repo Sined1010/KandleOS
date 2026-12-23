@@ -1,19 +1,20 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { appendFile, chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asOfDay } from '../shared/analysis/asof.ts'
 import { checkNumbers } from '../shared/analysis/numberCheck.ts'
-import { parseBackup, pcBackup, phoneBackup, type Backup } from '../shared/backup.ts'
+import { parseBackup, pcBackup, phoneBackup, type Backup, type StoredRun } from '../shared/backup.ts'
 import { bookOn, type BookIo } from '../shared/analysis/bookStore.ts'
 import { bookSummary, isLate, type BookEntry, type BookSettlement } from '../shared/analysis/book.ts'
+import { LIMITS, noSourceIds } from '../shared/analysis/phoneRules.ts'
 import { checkImported, type NewAnalysis } from './analysisRun.ts'
 import { CLOUD } from '../mobile/aiRoute.ts'
 import { hasRun, phoneRuns, readRun, removeRun, runDir, runsOf, saveRunIfNew, storedRuns } from './analysisFiles.ts'
 import { createBook } from './decisionsFile.ts'
-import { createPurges } from './purges.ts'
-import { checkPhoneBatch, checkPhoneRun, dropPhone, takenFrom, importBackup, importBatch, LIMITS, noSourceIds, PHONE_PROVIDERS } from './phoneImport.ts'
+import { createPurges, finishRemovals, removePhone } from './purges.ts'
+import { checkPhoneBatch, checkPhoneRun, dropPhone, takenFrom, importBackup, importBatch, PHONE_PROVIDERS } from './phoneImport.ts'
 
 /** The id of a run made at `ms`, as runAnalysis builds it. */
 const idAt = (ms: number) => `${asOfDay(Math.floor(ms / 1000))}_${ms}`
@@ -402,7 +403,7 @@ test('checkPhoneRun takes a rating with a final report and refuses a broken coun
 async function pcDisk() {
   const root = await mkdtemp(join(tmpdir(), 'kandleos-import-'))
   const books = { live: createBook(join(root, 'live')), test: createBook(join(root, 'test')), replay: createBook(join(root, 'replay')) }
-  const stored = () => storedRuns(join(root, 'runs'))
+  const stored = async () => (await storedRuns(join(root, 'runs'))).runs
   const runs = async (): Promise<NewAnalysis[]> => (await Promise.all((await stored()).map((r) => r.text()))).flatMap((x) => (x === null ? [] : [JSON.parse(x)]))
   const purges = createPurges(join(root, 'link-purge.json'))
   const io = {
@@ -423,13 +424,17 @@ async function pcDisk() {
     books,
     purges,
     /** As the app at its start (index.ts). */
-    start: async () => {
-      for (const id of await purges.list()) await dropPhone(id, io).then(() => purges.done(id), () => {})
-    },
+    start: (devices: string[] = []) => finishRemovals({ purges, drop: (id, wanted) => dropPhone(id, io, wanted), isPaired: (id) => devices.includes(id), isGone: (id) => !devices.includes(id) }),
     io
   }
 }
 const STORE = JSON.stringify({ state: { folders: [] }, version: 8 })
+/** Runs as the phone hands them to its backup, the newest first. */
+const asStored = (runs: unknown[]): StoredRun[] =>
+  [...(runs as { id: string }[])].sort((a, b) => (a.id < b.id ? 1 : -1)).map((a) => ({ size: null, text: async () => JSON.stringify(a) }))
+/** A PC's backup file as text. */
+const pcFileOf = (aiAnalyses: unknown[], decisions: object = {}) =>
+  JSON.stringify({ app: 'KandleOS', format: 1, appVersion: '1.2.0', exportedAt: '', store: null, analyses: [], keys: null, aiAnalyses, decisions })
 
 test('a phone backup file on the PC goes through the same checks as the transfer', async () => {
   // More runs than one transfer carries.
@@ -438,7 +443,7 @@ test('a phone backup file on the PC goes through the same checks as the transfer
   const runs = [...good.map((e) => ratingOf(e)), ratingOf(local, { provider: 'ollama' }), ratingOf(future), ratingOf(tooBig, { report: 'x'.repeat(LIMITS.runBytes) })]
   const settled = JSON.stringify({ settled: good[0].id, s: { id: good[0].id, h: 20, entryTime: 1, entry: 100, exitTime: 2, exit: 200, ret: 100, benchRet: null, excess: null } }) + '\n'
   const decisions = { test: [...good, local, future, tooBig, noRun].map(lineOf).join('') + settled }
-  const { text } = phoneBackup(STORE, '1.2.0', new Date(NOW), { runs: runs as unknown as NewAnalysis[], decisions, restored: [] })
+  const { text } = await phoneBackup(STORE, '1.2.0', new Date(NOW), { runs: asStored(runs), decisions, restored: [] })
   const pc = await pcDisk()
   // Twice: the second time adds nothing.
   for (let i = 0; i < 2; i++) {
@@ -457,7 +462,7 @@ test('a refused run of a phone file that the PC has already is not counted as mi
   const lost = run(idAt(3), { provider: 'ollama' })
   const pc = await pcDisk()
   for (const a of [mine, inFolder]) await pc.io.saveRun(a as unknown as NewAnalysis)
-  const { text } = phoneBackup(STORE, '1.2.0', new Date(NOW), { runs: [mine, inFolder, lost, { ...lost, id: '../evil' }] as unknown as NewAnalysis[], decisions: {}, restored: [] })
+  const { text } = await phoneBackup(STORE, '1.2.0', new Date(NOW), { runs: asStored([mine, inFolder, lost, { ...lost, id: '../evil' }]), decisions: {}, restored: [] })
   assert.deepEqual(await importBackup(parseBackup(text), pc.io, NOW), { runs: 2, entries: 0 })
   assert.equal((await pc.runs()).length, 2)
 })
@@ -482,8 +487,8 @@ const HOUR = 3600 * 1000
 const DAY = 86400
 /** When the results below are in. */
 const LATER = (BASE + 60 * DAY) * 1000
-const phoneFile = (runs: unknown[], decisions: Partial<Record<'live' | 'test', string>>) =>
-  parseBackup(phoneBackup(STORE, '1.2.0', new Date(NOW), { runs: runs as NewAnalysis[], decisions, restored: [] }).text)
+const phoneFile = async (runs: unknown[], decisions: Partial<Record<'live' | 'test', string>>) =>
+  parseBackup((await phoneBackup(STORE, '1.2.0', new Date(NOW), { runs: asStored(runs), decisions, restored: [] })).text)
 const settledLine = (s: object, id: string) => JSON.stringify({ settled: id, s }) + '\n'
 /** A result as the phone works it out: 100 → 101, the index stayed where it was. */
 const result = (e: BookEntry, h: 5 | 20 | 60 | 120, over: Partial<BookSettlement> = {}): BookSettlement => {
@@ -497,7 +502,7 @@ test('a phone cannot set its own origin, date of arrival or "computed by", neith
   const runs = [{ ...ratingOf(e), ...forged }]
   const text = JSON.stringify({ entry: { ...e, ...forged } }) + '\n' + settledLine({ ...result(e, 5), ...forged }, e.id)
   const viaFile = await pcDisk()
-  await importBackup(phoneFile(runs, { test: text }), { ...viaFile.io, hasSource: () => false }, LATER)
+  await importBackup(await phoneFile(runs, { test: text }), { ...viaFile.io, hasSource: () => false }, LATER)
   const direct = await pcDisk()
   await importBatch({ runs, books: { test: text } }, { ...direct.io, hasSource: () => false }, LATER)
   const paired = await pcDisk()
@@ -613,7 +618,7 @@ test('the 2001st phone run is full, also by the bytes of all; one already there 
     const { io } = fakeIo('', [there], used)
     assert.deepEqual((await importBatch({ runs: [next, last, there, next] }, io, NOW)).runs, { [idAt(1)]: 'have', [idAt(2)]: 'new', [idAt(3)]: 'full' })
     // The same through a backup file, and it is said.
-    assert.deepEqual(await importBackup(phoneFile([next, last, there], {}), io, NOW), { runs: 1, entries: 0 })
+    assert.deepEqual(await importBackup(await phoneFile([next, last, there], {}), io, NOW), { runs: 1, entries: 0 })
   }
   // Two at once share the one place left.
   const { io, saved } = fakeIo('', [], { n: LIMITS.phoneRuns - 1, bytes: 0 })
@@ -639,7 +644,8 @@ test('an entry against another index than the app takes is refused; every index 
   assert.deepEqual(entries, Object.fromEntries([...real.map((e) => [e.id, 'new']), ...made.map((e) => [e.id, 'format'])]))
 })
 
-test('a broken run file on the PC gives way to the phone\'s run; one that is only unreadable now is neither replaced nor called there', async () => {
+test('a broken run file on the PC gives way to the phone\'s run; one that is only unreadable now is neither replaced nor called there', async (t) => {
+  t.mock.method(console, 'error', () => {})
   const [empty, torn, good, locked, newer] = [1, 2, 3, 4, 5].map((k) => entry(k))
   const pc = await pcDisk()
   const file = (e: BookEntry) => join(runDir(join(pc.root, 'runs'), ratingOf(e) as unknown as NewAnalysis), e.id + '.json')
@@ -709,7 +715,7 @@ test('origin survives a PC backup and restore', async () => {
 test('all entries and results of a big phone file come in, not only the first 2 000 lines', async () => {
   const es = Array.from({ length: 900 }, (_, i) => entry(i + 1))
   const { io } = fakeIo('', es.map((e) => ratingOf(e)))
-  await importBackup(phoneFile([], { test: es.map((e) => lineOf(e) + settledLine(result(e, 5), e.id) + settledLine(result(e, 20), e.id)).join('') }), { ...io, hasSource: () => false }, LATER)
+  await importBackup(await phoneFile([], { test: es.map((e) => lineOf(e) + settledLine(result(e, 5), e.id) + settledLine(result(e, 20), e.id)).join('') }), { ...io, hasSource: () => false }, LATER)
   const book = await io.book('test').read()
   assert.deepEqual([book.entries.length, book.settled.length], [900, 1800])
 })
@@ -812,7 +818,7 @@ async function fullPc() {
   await send(a2, A)
   await importBatch({ runs: [run(idAt(7))] }, { ...pc.io, device: A }, NOW)
   await send(b1, B)
-  await importBackup(phoneFile([ratingOf(file)], { test: lineOf(file) }), pc.io, NOW)
+  await importBackup(await phoneFile([ratingOf(file)], { test: lineOf(file) }), pc.io, NOW)
   await send(old)
   await pc.io.saveRun(ratingOf(own) as unknown as NewAnalysis)
   await pc.books.test.add(own)
@@ -929,7 +935,8 @@ test('a run file that cannot be read now, or a book that cannot be written, is s
   assert.deepEqual((await again.state()).entries, [...again.others, again.a1.id].sort((x, y) => (x === again.a1.id ? -1 : y === again.a1.id ? 1 : 0)))
 })
 
-test('a deletion that failed is made up for at the next start, but never takes what a PC backup brought in since', async () => {
+test('a deletion that failed is made up for at the next start, but never takes what a PC backup brought in since', async (t) => {
+  t.mock.method(console, 'error', () => {})
   const pc = await fullPc()
   const file = JSON.stringify({ app: 'KandleOS', format: 1, appVersion: '1.2.0', exportedAt: '', store: null, analyses: [], keys: null, aiAnalyses: await pc.runs(), decisions: { test: await pc.books.test.exportData(), live: await pc.books.live.exportData() } })
   const all = [await pc.runIds(), await pc.state()]
@@ -941,11 +948,12 @@ test('a deletion that failed is made up for at the next start, but never takes w
   await pc.start()
   assert.deepEqual(await pc.purges.list(), [B, A])
   // Any file takes the wish back and says so, once: a phone's may bring what the PC has kept half of.
-  assert.deepEqual([await importBackup(phoneFile([], {}), pc.io, NOW), await pc.purges.list()], [{ runs: 0, entries: 0, unpurged: true }, []])
-  assert.deepEqual(await importBackup(phoneFile([], {}), pc.io, NOW), { runs: 0, entries: 0 })
+  assert.deepEqual([await importBackup(await phoneFile([], {}), pc.io, NOW), await pc.purges.list()], [{ runs: 0, entries: 0, unpurged: true }, []])
+  assert.deepEqual(await importBackup(await phoneFile([], {}), pc.io, NOW), { runs: 0, entries: 0 })
   await pc.purges.add(A)
-  // Killed at the first write of the import: nothing it wrote is lost at the start.
-  await assert.rejects(importBackup(parseBackup(file), { ...pc.io, saveRun: async (a) => (await pc.io.saveRun(a), Promise.reject(new Error('killed'))) }, NOW), /killed/)
+  // Only its first write came through, as when the app ends there: nothing it wrote is lost at the start.
+  let wrote = 0
+  await importBackup(parseBackup(file), { ...pc.io, saveRun: async (a) => (wrote++ ? Promise.reject(new Error('killed')) : pc.io.saveRun(a)), book: () => ({ ...pc.books.test, merge: async () => Promise.reject(new Error('killed')) }) }, NOW)
   await rm(locked, { recursive: true })
   const some = await pc.runIds()
   await pc.start()
@@ -971,20 +979,222 @@ test('a deletion that failed is made up for at the next start, but never takes w
 test('a list of wishes that cannot be written stops an import only when a wish may be open; then nothing comes in', async () => {
   const pc = await pcDisk()
   const list = join(pc.root, 'link-purge.json')
-  const file = (k: number) => phoneFile([run(idAt(NOW - k))], {})
+  const file = async (k: number) => await phoneFile([run(idAt(NOW - k))], {})
   await mkdir(list + '.tmp')
-  await importBackup(file(1), pc.io, NOW)
+  await importBackup(await file(1), pc.io, NOW)
   assert.equal((await pc.runs()).length, 1)
   await rm(list + '.tmp', { recursive: true })
   await pc.purges.add(A)
   await mkdir(list + '.tmp')
-  await assert.rejects(importBackup(file(2), pc.io, NOW))
+  await assert.rejects(importBackup(await file(2), pc.io, NOW))
   await rm(list + '.tmp', { recursive: true })
   // There, but nobody can read it now.
   await rm(list)
   await mkdir(list)
-  await assert.rejects(importBackup(file(3), pc.io, NOW))
+  await assert.rejects(importBackup(await file(3), pc.io, NOW))
   assert.equal((await pc.runs()).length, 1)
+})
+
+test('a run that cannot be written holds up neither the others nor the book; its entry stays out, all is counted, and the file taken again brings only what is missing', async (t) => {
+  t.mock.method(console, 'error', () => {})
+  const [bad, good] = [entry(1), entry(2)]
+  for (const phone of [true, false]) {
+    const pc = await pcDisk()
+    // The place of the run is taken by a folder: it can be neither read nor written.
+    const place = join(runDir(join(pc.root, 'runs'), ratingOf(bad) as unknown as NewAnalysis), bad.id + '.json')
+    const mine = entry(3, { provider: 'ollama' })
+    const runs = [ratingOf(bad), ratingOf(good)]
+    const lines = [bad, good].map((e) => lineOf(phone ? e : fromPhone(e))).join('') + settledLine(result(bad, 20), bad.id)
+    // The PC's own entries come in without their run, as before.
+    const b = phone ? await phoneFile(runs, { test: lines }) : parseBackup(pcFileOf(runs.map((r) => ({ ...r, from: 'phone', gotAt: NOW })), { test: lines + lineOf(mine) }))
+    await mkdir(place, { recursive: true })
+    await pc.purges.add(A)
+    const rest = phone ? [good.id] : [good.id, mine.id]
+    assert.deepEqual(await importBackup(b, pc.io, NOW), { runs: 1, entries: 1, retry: true, unpurged: true })
+    assert.deepEqual([(await pc.runs()).map((r) => r.id), (await pc.books.test.read()).entries.map((e) => e.id)], [[good.id], rest])
+    await rm(place, { recursive: true })
+    // A full disk only at the writing of this one.
+    const full = async (a: NewAnalysis) => (a.id === bad.id ? Promise.reject(new Error('ENOSPC')) : pc.io.saveRun(a))
+    assert.deepEqual(await importBackup(b, { ...pc.io, saveRun: full }, NOW), { runs: 1, entries: 1, retry: true })
+    for (let n = 0; n < 2; n++) {
+      assert.deepEqual(await importBackup(b, pc.io, NOW), { runs: 0, entries: 0 })
+      assert.deepEqual((await pc.runs()).map((r) => r.id).sort(), [bad.id, good.id])
+      assert.deepEqual((await pc.books.test.read()).entries.map((e) => e.id), [...rest, bad.id])
+    }
+    // Nothing is doubled in the file itself.
+    assert.equal((await pc.books.test.exportData()).split('\n').filter((l) => l.startsWith('{"entry"')).length, rest.length + 1)
+  }
+})
+
+test('a book that cannot be written is named and holds up nothing else, and the wish taken back before is said all the same', async (t) => {
+  t.mock.method(console, 'error', () => {})
+  const [live, test] = [entry(1, { book: 'live' }), entry(2)]
+  for (const phone of [true, false]) {
+    const pc = await pcDisk()
+    const books = { live: lineOf(live), test: lineOf(test) }
+    const b = phone ? await phoneFile([live, test].map((e) => ratingOf(e)), books) : parseBackup(pcFileOf([live, test].map((e) => ratingOf(e)), books))
+    await mkdir(join(pc.root, 'live', 'book.jsonl'), { recursive: true })
+    await pc.purges.add(A)
+    assert.deepEqual(await importBackup(b, pc.io, NOW), { runs: 0, entries: 0, book: true, unpurged: true })
+    assert.deepEqual([(await pc.runs()).length, (await pc.books.test.read()).entries.map((e) => e.id)], [2, [test.id]])
+    await rm(join(pc.root, 'live', 'book.jsonl'), { recursive: true })
+    assert.deepEqual(await importBackup(b, pc.io, NOW), { runs: 0, entries: 0 })
+    assert.deepEqual((await pc.books.live.read()).entries.map((e) => e.id), [live.id])
+  }
+})
+
+test('a damaged run of a PC file is counted, unless the PC has it', async () => {
+  const pc = await pcDisk()
+  const [there, lost] = [run(idAt(1)), run(idAt(2))]
+  await pc.io.saveRun(there as unknown as NewAnalysis)
+  const damaged = (r: object) => ({ ...r, junk: JSON.parse('['.repeat(4_000) + ']'.repeat(4_000)) })
+  assert.deepEqual(await importBackup(parseBackup(pcFileOf([damaged(there), damaged(lost), null])), pc.io, NOW), { runs: 2, entries: 0 })
+})
+
+/** The PC with phone A paired or not, as link.ts keeps it: in memory, and on disk for the next start. */
+async function removal() {
+  const pc = await fullPc()
+  const link = { now: [A, B], disk: [A, B] }
+  const io = {
+    purges: pc.purges,
+    remove: async (id: string) => {
+      link.now = link.now.filter((d) => d !== id)
+      link.disk = [...link.now]
+      return link.now.length
+    },
+    drop: (id: string, wanted?: () => Promise<boolean>) => dropPhone(id, pc.io, wanted)
+  }
+  return { ...pc, link, io, pcIo: pc.io, restart: () => ((link.now = [...link.disk]), pc.start(link.disk)) }
+}
+
+test('removing a phone with its data: ended by a crash anywhere, a phone still paired loses nothing, and one removed is cleaned up at the next start', async () => {
+  for (let n = 0; ; n++) {
+    const pc = await removal()
+    const all = await pc.runIds()
+    let left = n
+    // The app ends before this step.
+    const step = <X extends unknown[], T>(fn: (...x: X) => Promise<T>) => (...x: X): Promise<T> => (left-- <= 0 ? new Promise<T>(() => {}) : fn(...x))
+    const { purges, remove, drop } = pc.io
+    const io = { purges: { ...purges, add: step(purges.add), done: step(purges.done) }, remove: step(remove), drop: step(drop) }
+    const ended = await Promise.race([removePhone(A, true, io).then(() => true), new Promise<false>((ok) => setTimeout(() => ok(false), 100))])
+    await pc.restart()
+    const paired = pc.link.disk.includes(A)
+    assert.equal(paired, n < 2, `after ${n} steps`)
+    assert.deepEqual([await pc.runIds(), await pc.purges.list()], [paired ? all : pc.others, []], `after ${n} steps`)
+    // The wish is gone for good: a later start deletes nothing of a phone still paired, or paired again.
+    await pc.start()
+    assert.deepEqual(await pc.runIds(), paired ? all : pc.others)
+    if (ended) return assert.equal(n, 4)
+  }
+})
+
+test('a wish that cannot be noted keeps the phone paired; a removal that fails takes the wish back; data that stays is said and made up for', async (t) => {
+  t.mock.method(console, 'error', () => {})
+  const pc = await removal()
+  const all = await pc.runIds()
+  const list = join(pc.root, 'link-purge.json')
+  await mkdir(list + '.tmp')
+  await assert.rejects(removePhone(A, true, pc.io), (e: Error) => /not removed/.test(e.message) && !e.message.includes(pc.root))
+  assert.deepEqual([pc.link.now, await pc.runIds()], [[A, B], all])
+  await rm(list + '.tmp', { recursive: true })
+  await assert.rejects(removePhone(A, true, { ...pc.io, remove: async () => Promise.reject(new Error('not saved')) }), /not saved/)
+  assert.deepEqual([await pc.purges.list(), await pc.runIds()], [[], all])
+  await assert.rejects(removePhone(A, true, { ...pc.io, drop: async () => Promise.reject(new Error('EBUSY')) }), /tries again at the next start/)
+  assert.deepEqual([pc.link.now, await pc.purges.list(), await pc.runIds()], [[B], [A], all])
+  await pc.restart()
+  assert.deepEqual([await pc.purges.list(), await pc.runIds()], [[], pc.others])
+  // Without the data nothing is noted or deleted.
+  assert.equal(await removePhone(B, false, pc.io), 0)
+  assert.deepEqual([await pc.purges.list(), await pc.runIds()], [[], pc.others])
+})
+
+test('a backup taken in while removed phones are being deleted keeps what it brings: a wish it took back deletes nothing any more', async () => {
+  for (const at of ['during the first deletion', 'before it', 'during a removal'] as const) {
+    const pc = await removal()
+    const all = [await pc.runIds(), Object.values(await pc.state()).map((x) => [...x].sort())]
+    const file = parseBackup(pcFileOf(await pc.runs(), { test: await pc.books.test.exportData(), live: await pc.books.live.exportData() }))
+    let importing: ReturnType<typeof importBackup> | null = null
+    const take = () => (importing ??= importBackup(file, pc.pcIo, NOW))
+    const { purges } = pc
+    if (at === 'during a removal') {
+      await removePhone(A, true, { ...pc.io, remove: async (id) => (take(), pc.io.remove(id)) })
+    } else {
+      pc.link.disk = []
+      await purges.add(A)
+      await purges.add(B)
+      const io = { ...pc.io, isPaired: () => false, isGone: () => true }
+      await finishRemovals(
+        at === 'before it'
+          ? { ...io, purges: { ...purges, list: async () => { const ids = await purges.list(); take(); return ids } } }
+          : { ...io, drop: (id, wanted) => { const gone = pc.io.drop(id, wanted); take(); return gone } }
+      )
+    }
+    assert.deepEqual(await importing, { runs: 0, entries: 0, unpurged: true }, at)
+    assert.deepEqual([await pc.runIds(), Object.values(await pc.state()).map((x) => [...x].sort()), await purges.list()], [...all, []], at)
+  }
+})
+
+test('a wish that cannot be read any more deletes nothing, and says so', async (t) => {
+  t.mock.method(console, 'error', () => {})
+  const pc = await removal()
+  const all = await pc.runIds()
+  const list = join(pc.root, 'link-purge.json')
+  const remove = async (id: string) => {
+    await rm(list)
+    await mkdir(list)
+    return pc.io.remove(id)
+  }
+  await assert.rejects(removePhone(A, true, { ...pc.io, remove }), /tries again at the next start/)
+  assert.deepEqual(await pc.runIds(), all)
+})
+
+test('removing a phone without its data drops an old wish first; if that fails the phone stays', async (t) => {
+  t.mock.method(console, 'error', () => {})
+  const pc = await removal()
+  const all = await pc.runIds()
+  const tmp = join(pc.root, 'link-purge.json.tmp')
+  // Left by a removal that failed and whose wish could not be taken back.
+  await pc.purges.add(A)
+  await mkdir(tmp)
+  await assert.rejects(removePhone(A, false, pc.io), (e: Error) => /not removed/.test(e.message) && !e.message.includes(pc.root))
+  assert.deepEqual(pc.link.now, [A, B])
+  await rm(tmp, { recursive: true })
+  await removePhone(A, false, pc.io)
+  await pc.restart()
+  assert.deepEqual([pc.link.now, await pc.purges.list(), await pc.runIds()], [[B], [], all])
+})
+
+test('removing a phone without its data leaves the wish for another phone alone, whatever the list is like', async (t) => {
+  t.mock.method(console, 'error', () => {})
+  const pc = await removal()
+  const list = join(pc.root, 'link-purge.json')
+  await pc.purges.add(B)
+  // Not writable: nothing to take back for this phone, so a lost one can still be locked out.
+  await mkdir(list + '.tmp')
+  await removePhone(A, false, pc.io)
+  await rm(list + '.tmp', { recursive: true })
+  assert.deepEqual([pc.link.now, await pc.purges.list()], [[B], [B]])
+  // Not readable now: nobody knows whether it holds a wish for this phone, and an empty list would lose the others.
+  await chmod(list, 0o200)
+  await assert.rejects(pc.purges.done(A))
+  await chmod(list, 0o600)
+  assert.deepEqual(await pc.purges.list(), [B])
+})
+
+test('a run the PC has from a newer app is there: a PC file brings its entry, no try again is asked for', async () => {
+  const e = entry(1)
+  for (const phone of [false, true]) {
+    const pc = await pcDisk()
+    const file = join(runDir(join(pc.root, 'runs'), ratingOf(e) as unknown as NewAnalysis), e.id + '.json')
+    const newer = JSON.stringify({ ...ratingOf(e), method: 'not known yet' })
+    await mkdir(join(file, '..'), { recursive: true })
+    await writeFile(file, newer)
+    const b = phone ? await phoneFile([ratingOf(e)], { test: lineOf(e) }) : parseBackup(pcFileOf([{ ...ratingOf(e), from: 'phone', gotAt: NOW }], { test: lineOf(fromPhone(e)) }))
+    // A phone's entry is checked against its run, which nobody can read here: it stays out, as before.
+    assert.deepEqual(await importBackup(b, pc.io, NOW), { runs: 0, entries: phone ? 1 : 0 })
+    assert.deepEqual((await pc.books.test.read()).entries.map((x) => x.id), phone ? [] : [e.id])
+    assert.equal(await readFile(file, 'utf8'), newer)
+  }
 })
 
 test('a thesis review made on the PC stays when its phone is deleted, and is in neither the question nor the limit', async () => {
@@ -1080,8 +1290,8 @@ test('a phone removed in the middle of its transfer leaves nothing behind once i
 test('an entry of a phone file whose run on the PC cannot be read now counts as not taken over', async () => {
   const e = entry(1)
   const { io } = fakeIo('', [ratingOf(e)])
-  assert.deepEqual(await importBackup(phoneFile([], { test: lineOf(e) }), { ...io, runOf: async () => Promise.reject(new Error('EBUSY')) }, NOW), { runs: 0, entries: 1 })
-  assert.deepEqual(await importBackup(phoneFile([], { test: lineOf(e) }), io, NOW), { runs: 0, entries: 0 })
+  assert.deepEqual(await importBackup(await phoneFile([], { test: lineOf(e) }), { ...io, runOf: async () => Promise.reject(new Error('EBUSY')) }, NOW), { runs: 0, entries: 1, retry: true })
+  assert.deepEqual(await importBackup(await phoneFile([], { test: lineOf(e) }), io, NOW), { runs: 0, entries: 0 })
 })
 
 test('a broken date of arrival or phone id leaves the run and is left out', () => {

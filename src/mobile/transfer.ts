@@ -1,9 +1,10 @@
 // Copies the phone's own runs and book entries to the paired PC (link.ts, after a good hello). Nothing leaves the phone, and
 // an id counts as handed over only with the PC's valid answer to the call that carried it. No Capacitor here.
 import type { NewAnalysis } from '../main/analysisRun.ts'
-import { LIMITS, type Why } from '../main/phoneImport.ts'
+import type { Why } from '../main/phoneImport.ts'
 import { usePcStatus } from '../renderer/src/lib/pcStatus.ts'
 import { expectedEnd, type BookData, type H } from '../shared/analysis/book.ts'
+import { LIMITS } from '../shared/analysis/phoneRules.ts'
 import { isObj } from '../shared/types.ts'
 import type { Offline } from './linkClient.ts'
 import { EMPTY, linesOf, type Kind } from './ownBook.ts'
@@ -22,7 +23,6 @@ const REST_MS = 86_400_000
 const PAUSE_MS = 30 * 60_000
 const WHYS: Record<Why, true> = { size: true, format: true, provider: true, clock: true, time: true, full: true, noRun: true }
 
-type Result = { sent: number; refused: number }
 type Pc = { pcId: string; app: string }
 interface Item {
   id: string
@@ -71,7 +71,7 @@ function markOf(answer: unknown, before: Mark | undefined, app: string, now: num
   return { silent, app, at: now }
 }
 
-async function sendDue(call: Call, store: OwnStore, { pcId, app }: Pc, now: number, res: Result): Promise<void> {
+async function sendDue(call: Call, store: OwnStore, { pcId, app }: Pc, now: number): Promise<void> {
   const { runs, entries } = await store.sent(pcId)
   if (Object.values(runs).some((m) => 'why' in m && m.why === 'full' && !isDue(m, app, now))) return
 
@@ -119,8 +119,6 @@ async function sendDue(call: Call, store: OwnStore, { pcId, app }: Pc, now: numb
     }
     await store.noteSent(pcId, add)
     for (const { id, line } of items) if (line && 'ok' in add.entries[id] && !tries(add.entries[id])) state.stale.add(line.kind)
-    res.sent += Object.values(add.runs).filter((m) => 'ok' in m).length
-    res.refused += Object.values(add.runs).filter((m) => 'why' in m).length
     return add.runs
   }
 
@@ -206,15 +204,14 @@ async function staleBooks(store: OwnStore, pcId: string, start: boolean): Promis
   return stale
 }
 
-async function round(call: Call, store: OwnStore, pc: Pc, now: number): Promise<Result> {
-  const res: Result = { sent: 0, refused: 0 }
+async function round(call: Call, store: OwnStore, pc: Pc, now: number): Promise<void> {
   const start = state.pcId !== pc.pcId
   if (start) state = { pcId: pc.pcId, fails: 0, until: 0, stale: new Set() }
   for (const kind of await staleBooks(store, pc.pcId, start)) state.stale.add(kind)
   // Only a pause that can be one: the clock of the PC may have been ahead and set back.
-  if (state.until > now && state.until - now <= PAUSE_MS) return res
+  if (state.until > now && state.until - now <= PAUSE_MS) return
   // The books also after a failed sending: part of it may have gone over.
-  for (const step of [() => sendDue(call, store, pc, now, res), () => fetchBooks(call, store, pc)])
+  for (const step of [() => sendDue(call, store, pc, now), () => fetchBooks(call, store, pc)])
     try {
       await step()
     } catch (e) {
@@ -223,13 +220,12 @@ async function round(call: Call, store: OwnStore, pc: Pc, now: number): Promise<
       if (gone) break
       if (message === 'unknown-op' || ++state.fails > 1) state.until = now + PAUSE_MS
     }
-  return res
 }
 
-let running: { pcId: string; done: Promise<Result> } | null = null
+let running: { pcId: string; done: Promise<void> } | null = null
 
-/** One round at a time; a second call for the same PC meanwhile gets that round's result. `now`: the PC's clock (hello), in ms. */
-export function transfer(call: Call, store: OwnStore, pc: Pc, now = Date.now()): Promise<Result> {
+/** One round at a time; a second call for the same PC meanwhile waits for that round. `now`: the PC's clock (hello), in ms. */
+export function transfer(call: Call, store: OwnStore, pc: Pc, now = Date.now()): Promise<void> {
   if (running?.pcId === pc.pcId) return running.done
   const before = running?.done
   const mine = { pcId: pc.pcId, done: (async () => (await before, round(call, store, pc, now)))().finally(() => running === mine && (running = null)) }

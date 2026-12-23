@@ -137,8 +137,9 @@ const api = {
     run: (req: RunRequest, _shown?: Route): Promise<NewAnalysis> => ipcRenderer.invoke('analysis:run', req),
     onStep: (cb: (s: Step | null) => void): (() => void) => listen('analysis:step', cb),
     cancel: (): Promise<void> => ipcRenderer.invoke('analysis:cancel'),
-    list: (symbol: string): Promise<NewAnalysis[]> => ipcRenderer.invoke('analysis:list', symbol),
-    listFolder: (folderId: string): Promise<NewAnalysis[]> => ipcRenderer.invoke('analysis:listFolder', folderId),
+    /** The newest 20; `keep`: ids being read, which also come when they are older, as long as they are there. */
+    list: (symbol: string, keep?: string[]): Promise<NewAnalysis[]> => ipcRenderer.invoke('analysis:list', symbol, keep),
+    listFolder: (folderId: string, keep?: string[]): Promise<NewAnalysis[]> => ipcRenderer.invoke('analysis:listFolder', folderId, keep),
     book: (kind: BookKind): Promise<BookView> => ipcRenderer.invoke('analysis:book', kind),
     settle: (kind: BookKind): Promise<BookView> => ipcRenderer.invoke('analysis:settle', kind),
     giveUp: (kind: BookKind, id: string): Promise<boolean> => ipcRenderer.invoke('analysis:giveUp', kind, id),
