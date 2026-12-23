@@ -4,8 +4,9 @@
 import { cutEvents, daysBack, finishedDaily, type Daily, type Gap } from '../shared/analysis/asof.ts'
 import type { EventsResult, Filing, InsiderDeal, NewsItem, SourceNote } from '../shared/events.ts'
 import { t } from '../shared/i18n.ts'
-import { cryptoQuoteAsset, isCrypto, type Candle, type CandleData } from '../shared/types.ts'
+import { cryptoQuoteAsset, isCrypto, stockRoute, type Candle, type CandleData } from '../shared/types.ts'
 import { FILING_DAYS, INSIDER_DAYS } from '../shared/analysis/methods.ts'
+import { stockSourceNow } from './stocks.ts'
 
 export type Loader = { stock(symbol: string): Promise<CandleData>; binance(symbol: string, limit: number): Promise<Candle[]> }
 
@@ -29,6 +30,15 @@ export async function dailyCandles(symbol: string, asOf: number, load: Loader): 
   } catch (e) {
     return { what: t('Kurse {symbol}', { symbol }), reason: (e as Error).message || t('Quelle hat nicht geantwortet') }
   }
+}
+
+/** The names (as Daily.source) this device loads a value from now. */
+export function sourcesOf(symbol: string, hasFinnhub: boolean): string[] {
+  if (isCrypto(symbol)) return ['Binance']
+  const { source, yahooExtra } = stockSourceNow()
+  const route = stockRoute(source, yahooExtra, symbol)
+  // With a Finnhub key stockCandles may serve the Yahoo route from Finnhub (a paid plan); its entries are the device's own.
+  return route === 'alpaca' ? ['Alpaca'] : route === 'yahoo' ? (hasFinnhub ? ['Yahoo', 'Finnhub'] : ['Yahoo']) : []
 }
 
 /** How far back each source reaches from today (finnhub.ts span(), BaFin gives 12 months). */

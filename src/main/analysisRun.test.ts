@@ -1122,25 +1122,24 @@ test('noModelReason is the scenario gap reason when the model is not ready', asy
   assert.deepEqual(r.sheet.gaps.filter((g) => /Kurs-Szenarien|Price scenarios/.test(g.what)).map((g) => g.reason), ['X'])
 })
 
-test('writesBook false neither settles nor asks for lessons, but shows existing ones', async () => {
+test('mine() false: no lesson call for that entry, its existing lesson still shows', async () => {
   const a = answers(DRAFT, COUNTER)
-  const d = deps({ chat: a.chat, writesBook: false })
+  const id = (day: number) => `2026-11-0${day}_1`
+  const own = [id(5), id(6), id(7)]
+  const kinds = new Set<BookKind>()
+  const d = deps({ chat: a.chat, mine: async (kind, x) => (kinds.add(kind), own.includes(x)) })
   const live = d.book('live')
-  const calls: string[] = []
-  const spy: Book = { ...live, settle: async (...x) => (calls.push('settle'), live.settle(...x)), addLesson: async (...x) => (calls.push('lesson'), live.addLesson(...x)) }
-  const d2 = { ...d, book: (k: BookKind) => (k === 'live' ? spy : d.book(k)) }
-  const old = { ...due, id: '2026-11-08_1' }
-  const seen = { ...due, id: '2026-11-09_1' }
-  for (const e of [due, old, seen]) await live.add(e)
-  await live.settle(old.id, 20, { ...s20, id: old.id })
-  await live.settle(seen.id, 20, { ...s20, id: seen.id })
-  await live.addLesson(seen.id, 'Seen lesson.', 'm', 1)
-  calls.length = 0
-  const r = await runAnalysis(rating, d2)
-  assert.deepEqual(calls, [])
-  assert.deepEqual(d.steps, ['data', 'compute', 'fetch', 'write', 'counter', 'revise', 'check'])
-  // Report, counter-review and revision only: no lesson call.
-  assert.equal(a.asked.length, 3)
+  // The entries of others come first: they must not use up the lessons of a run either.
+  for (const day of [1, 2, 3, 5, 6, 7]) {
+    await live.add({ ...due, id: id(day) })
+    await live.settle(id(day), 20, { ...s20, id: id(day) })
+  }
+  await live.addLesson(id(3), 'Seen lesson.', 'm', 1)
+  const r = await runAnalysis(rating, d)
+  assert.deepEqual(Object.keys((await live.read()).lessons).sort(), [id(3), id(5), id(6)])
+  // Two lessons, report, counter-review and revision.
+  assert.equal(a.asked.length, 5)
+  assert.deepEqual([...kinds], ['live'])
   assert.ok(r.sheet.notes.some((n) => n.includes('Seen lesson.')))
 })
 

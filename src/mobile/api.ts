@@ -164,7 +164,9 @@ export async function createMobileApi(): Promise<Api> {
     used: { in: 0, out: 0 },
     secCache: secCache(appFiles),
     // async: a synchronous throw of the plugin must not replace the run's result.
-    screen: async (on: boolean) => KandleNative.keepScreenOn({ on })
+    screen: async (on: boolean) => KandleNative.keepScreenOn({ on }),
+    // Not paired: nothing is sent to a PC or copied from it yet.
+    side: async () => ({ pcId: null, refused: new Set<string>(), taken: new Set<string>() })
   })
 
   // One analysis run on the way it was started on (analysis.run below sets inFlight around it).
@@ -403,9 +405,8 @@ export async function createMobileApi(): Promise<Api> {
         ownWay() ? (await ownRun()).ownList(await appOwnStore(), symbol) : pcOff() ? [] : ((await pc('analysis.list', symbol, 15_000)) as NewAnalysis[]),
       listFolder: async (folderId) =>
         ownWay() ? (await ownRun()).ownListFolder(await appOwnStore(), folderId) : pcOff() ? [] : ((await pc('analysis.listFolder', folderId, 15_000)) as NewAnalysis[]),
-      book: async (kind) => (ownWay() ? (await ownRun()).ownBook(await appOwnStore(), kind) : (pcGone(), (await pc('analysis.book', kind, 15_000)) as BookView)),
-      // Settling loads candles on the PC; the phone only shows its book.
-      settle: async (kind) => (ownWay() ? (await ownRun()).ownBook(await appOwnStore(), kind) : (pcGone(), (await pc('analysis.settle', kind, 60_000)) as BookView)),
+      book: async (kind) => (ownWay() ? (await ownRun()).ownBook(await ownOpts(() => false), kind) : (pcGone(), (await pc('analysis.book', kind, 15_000)) as BookView)),
+      settle: async (kind) => (ownWay() ? (await ownRun()).ownSettle(await ownOpts(() => false), kind) : (pcGone(), (await pc('analysis.settle', kind, 60_000)) as BookView)),
       giveUp: async (kind, id) =>
         ownWay() ? (await ownRun()).ownGiveUp(await appOwnStore(), kind, id) : (pcGone(), (await pc('analysis.giveUp', { kind, id }, 15_000)) as boolean)
     },

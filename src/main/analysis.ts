@@ -3,7 +3,7 @@
 import { app, ipcMain, net } from 'electron'
 import { readFile, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
-import { dailyCandles } from '../data/analysisData'
+import { dailyCandles, sourcesOf } from '../data/analysisData'
 import { binanceDaily } from '../data/binance'
 import type { Http } from '../data/http'
 import { symbolEvents } from '../data/events/symbolEvents'
@@ -23,7 +23,7 @@ import { bookSummary, horizonsOf, type BookKind, type BookView } from '../shared
 import { coverageOf, type MethodId } from '../shared/analysis/coverage'
 import { WATCH_MAX } from '../shared/analysis/watchlist'
 import { getLang, t } from '../shared/i18n'
-import { isCrypto, stockRoute, SYMBOL_RE } from '../shared/types'
+import { SYMBOL_RE } from '../shared/types'
 import { agentsBusy, readKeys, setOtherRun } from './agents'
 import { providerById } from '../shared/agents'
 import { createJobs } from './analysisJob'
@@ -219,15 +219,6 @@ export async function peers(symbol: unknown, asOf?: unknown) {
 
 const isKind = (kind: unknown): kind is BookKind => kind === 'live' || kind === 'replay' || kind === 'test'
 
-/** The names (as Daily.source) the PC loads a value from now. */
-function pcSources(symbol: string, hasFinnhub: boolean): string[] {
-  if (isCrypto(symbol)) return ['Binance']
-  const { source, yahooExtra } = stockSourceNow()
-  const route = stockRoute(source, yahooExtra, symbol)
-  // With a Finnhub key stockCandles may serve the Yahoo route from Finnhub (a paid plan); its entries are the PC's own.
-  return route === 'alpaca' ? ['Alpaca'] : route === 'yahoo' ? (hasFinnhub ? ['Yahoo', 'Finnhub'] : ['Yahoo']) : []
-}
-
 /** The book of one kind as it is on disk (settling is its own call). */
 export async function bookView(kind: unknown): Promise<BookView> {
   if (!isKind(kind)) return { rows: [], entries: [], settled: [], dropped: [], lessons: {} }
@@ -236,7 +227,7 @@ export async function bookView(kind: unknown): Promise<BookView> {
   const hasFinnhub = !!finnhubKey()
   const byId = new Map(data.entries.map((e) => [e.id, e]))
   const open = (id: string) => horizonsOf(byId.get(id)!).some((h) => !closed.has(`${id}#${h}`))
-  return { ...data, rows: bookSummary(data.entries, data.settled), noSource: noSourceIds(data.entries, open, (s) => pcSources(s, hasFinnhub)) }
+  return { ...data, rows: bookSummary(data.entries, data.settled), noSource: noSourceIds(data.entries, open, (s) => sourcesOf(s, hasFinnhub)) }
 }
 
 /** Takes a phone's runs and book lines (checked in phoneImport.ts). */

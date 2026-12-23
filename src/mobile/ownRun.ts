@@ -1,6 +1,6 @@
 // The phone's own analysis (debug build, no usable PC): the same run as on the PC, with a cloud model and the phone's
-// own key, no forecast model, and a book it only adds to. api.ts loads this file on first use.
-import { dailyCandles } from '../data/analysisData.ts'
+// own key, no forecast model, and its own book. api.ts loads this file on first use.
+import { dailyCandles, sourcesOf, type Loader } from '../data/analysisData.ts'
 import { binanceDaily } from '../data/binance.ts'
 import type { SecCache } from '../data/sec/client.ts'
 import { companyFor } from '../data/sec/company.ts'
@@ -14,11 +14,12 @@ import { isGap } from '../shared/analysis/asof.ts'
 import { bookSummary, type BookEntry, type BookView } from '../shared/analysis/book.ts'
 import { coverageOf, type MethodId, type SourceChoice } from '../shared/analysis/coverage.ts'
 import { getLang, t } from '../shared/i18n.ts'
-import { SYMBOL_RE, symbolFolder } from '../shared/types.ts'
+import { isCrypto, SYMBOL_RE, symbolFolder } from '../shared/types.ts'
 import { fixed } from '../renderer/src/lib/format.ts'
-import { checkRunRequest, FOLDER_ID_RE, runAnalysis, SOURCE_ID_RE, type NewAnalysis, type RunDeps, type RunRequest, type Step } from '../main/analysisRun.ts'
+import { checkRunRequest, FOLDER_ID_RE, runAnalysis, settleDue, SOURCE_ID_RE, type NewAnalysis, type RunDeps, type RunRequest, type Step } from '../main/analysisRun.ts'
 import { chat, chatTools, waitForPause } from '../main/llm.ts'
 import { peerPreview } from '../main/peerRun.ts'
+import { noSourceIds } from '../main/phoneImport.ts'
 import { CLOUD, type CloudProvider } from './aiRoute.ts'
 import type { OwnBook, PcSide } from './ownBook.ts'
 import { ownRunning, setOwnRunning } from './ownGate.ts'
@@ -37,23 +38,46 @@ export interface OwnOpts {
   secCache: SecCache
   /** KandleNative.keepScreenOn: with the screen off the app has no internet. */
   screen?: (on: boolean) => Promise<void>
+  /** The paired PC and what it has of this phone: those entries are the PC's to settle and to write lessons for. */
+  side(): Promise<PcSide>
 }
 
 const isCloud = (p: string): p is CloudProvider => CLOUD.includes(p as CloudProvider)
 const key = async (o: OwnOpts, p: string) => (isCloud(p) ? o.key(p) : null)
-const load = (o: OwnOpts) => ({ stock: (s: string) => stockCandles(s, '1D', o.finnhub(), false), binance: binanceDaily })
+const isKind = (k: unknown): k is Kind => k === 'live' || k === 'test'
 
-const NOT_PAIRED: PcSide = { pcId: null, refused: new Set(), taken: new Set() }
+/** The source answered that it has no such value (stocks.ts, alpaca.ts, binance.ts), not that it is disturbed or refuses. */
+const notThere = (e: unknown, symbol: string): boolean => {
+  const { message } = e as Error
+  return /HTTP (400|404|422)\)?$/.test(message) || message === t('Symbol nicht gefunden – Tipp: Firmenname in die Suche eingeben') || message === t('Keine Kursdaten für {symbol}', { symbol })
+}
 
 /** `held`: the book entry the run made, for saveRun. */
 type OwnDeps = RunDeps & { held(): BookEntry | null }
 
-/** The deps of one run: its book entry is held in here. */
-export function ownDeps(o: OwnOpts): OwnDeps {
+/** The deps of one run (its book entry is held in here) or one settling; `side`: as it was at the start. */
+export function ownDeps(o: OwnOpts, side: PcSide): OwnDeps {
   const books: Partial<Record<Kind, ReturnType<OwnBook['forRun']>>> = {}
+  // A phone often loses its network half way, and giving up is for good: only a value whose source answered counts, with
+  // prices (then: who sent them) or with "not there". Any other error leaves the entry open.
+  const answered = new Map<string, string | undefined>()
+  const noted = <T>(symbol: string, prices: Promise<T>, by: (d: T) => string | undefined) =>
+    prices.then(
+      (d) => (answered.set(symbol, by(d)), d),
+      (e) => {
+        if (notThere(e, symbol)) answered.set(symbol, undefined)
+        throw e
+      }
+    )
+  const load: Loader = {
+    stock: (s) => noted(s, stockCandles(s, '1D', o.finnhub(), false), (d) => d.provider),
+    binance: (s, limit) => noted(s, binanceDaily(s, limit), () => undefined)
+  }
+  // stockCandles swallows Finnhub's errors and asks Yahoo: only prices from Finnhub show that it answered.
+  const clear = (symbol: string, source: string | null) => answered.has(symbol) && (source !== 'Finnhub' || answered.get(symbol) === 'finnhub')
   return {
     held: () => books.live?.held() ?? books.test?.held() ?? null,
-    daily: (symbol, asOf) => dailyCandles(symbol, asOf, load(o)),
+    daily: (symbol, asOf) => dailyCandles(symbol, asOf, load),
     // Loaded on use: its imports carry no .ts extension, so node (the tests) cannot load it.
     events: async (symbol) => (await import('../data/events/symbolEvents')).symbolEvents(symbol, o.finnhub()),
     rates: (asOf, currency) => ratesFor(asOf, currency, { cache: o.secCache, now: () => Date.now(), version: __APP_VERSION__ }),
@@ -80,8 +104,18 @@ export function ownDeps(o: OwnOpts): OwnDeps {
     book: (kind) => {
       // Replay runs only on the PC (runOwn refuses them).
       if (kind === 'replay') throw new Error(t('Nur mit dem PC möglich'))
-      return (books[kind] ??= o.store.book(kind).forRun(NOT_PAIRED)).book
+      const { book } = (books[kind] ??= o.store.book(kind).forRun(side))
+      return {
+        ...book,
+        settle: async (id, h, r) => {
+          const e = r === 'unsettleable' && (await book.due()).find((x) => x.id === id)
+          if (e && !(clear(e.symbol, e.source) && (e.bench === null || clear(e.bench, e.benchSource)))) return
+          await book.settle(id, h, r)
+        }
+      }
     },
+    // The side now, as the PC may just have taken the entry; and the one of the start, by which addLesson would refuse a paid lesson.
+    mine: async (kind, id) => isKind(kind) && (await o.store.book(kind).mine(id, side)) && o.store.book(kind).mine(id, await o.side()),
     now: () => Date.now(),
     lang: getLang,
     onStep: (s) => o.onStep(s),
@@ -106,13 +140,12 @@ export function ownDeps(o: OwnOpts): OwnDeps {
     peerLimitMs: 60_000,
     // runOwn takes cloud providers only: no local server to ask.
     contextLength: async () => null,
-    writesBook: false,
     noModelReason: t('Nur mit dem PC möglich')
   }
 }
 
-/** One own run: every refusal comes before any model call; the result stays on the phone. */
-export async function runOwn(reqArg: RunRequest, o: OwnOpts, deps: OwnDeps = ownDeps(o)): Promise<NewAnalysis> {
+/** One own run: every refusal comes before any model call; the result stays on the phone. `over`: tests only. */
+export async function runOwn(reqArg: RunRequest, o: OwnOpts, over: Partial<RunDeps> = {}): Promise<NewAnalysis> {
   if (ownRunning()) throw new Error(t('Es läuft bereits eine Analyse'))
   setOwnRunning(true)
   try {
@@ -120,6 +153,7 @@ export async function runOwn(reqArg: RunRequest, o: OwnOpts, deps: OwnDeps = own
     if (!isCloud(req.provider) || req.serverUrl !== undefined || req.asOf !== undefined || req.book === 'replay' || req.method === 'scenarios')
       throw new Error(t('Nur mit dem PC möglich'))
     if (!(await o.key(req.provider))) throw new Error(t('Kein API-Key für {provider} hinterlegt', { provider: req.provider }))
+    const deps = { ...ownDeps(o, await o.side()), ...over }
     await o.screen?.(true).catch(() => {})
     try {
       const a = await runAnalysis(req, deps)
@@ -140,7 +174,7 @@ export async function runOwn(reqArg: RunRequest, o: OwnOpts, deps: OwnDeps = own
 }
 
 /** The list the automatic run would compare (the picker): the same deps as a run, no prices; the phone has no replay. */
-export const ownPeers = (symbol: unknown, o: OwnOpts, deps: RunDeps = ownDeps(o)) => peerPreview(symbol, null, deps)
+export const ownPeers = async (symbol: unknown, o: OwnOpts) => peerPreview(symbol, null, ownDeps(o, await o.side()))
 
 /** What the phone can load: no forecast model. */
 export function ownCoverage(method: MethodId, symbols: string[], ctx: SourceChoice & { hasFinnhub: boolean }) {
@@ -155,14 +189,35 @@ export const ownList = (store: OwnStore, symbol: unknown): Promise<NewAnalysis[]
 export const ownListFolder = (store: OwnStore, id: unknown): Promise<NewAnalysis[]> =>
   typeof id === 'string' && FOLDER_ID_RE.test(id) ? store.list(`_folder-${id}`) : Promise.resolve([])
 
-const isKind = (k: unknown): k is 'live' | 'test' => k === 'live' || k === 'test'
+/** The open entries that are the phone's to settle. */
+const ownDue = async (o: OwnOpts, kind: Kind): Promise<BookEntry[]> => o.store.book(kind).forRun(await o.side()).book.due()
 
-/** The phone's own book. */
-export async function ownBook(store: OwnStore, kind: unknown): Promise<BookView> {
+/** The phone's book as it is on disk (settling is its own call). */
+export async function ownBook(o: OwnOpts, kind: unknown): Promise<BookView> {
   if (!isKind(kind)) return { rows: [], entries: [], settled: [], dropped: [], lessons: {} }
-  const data = await store.book(kind).view(NOT_PAIRED)
-  return { ...data, rows: bookSummary(data.entries, data.settled) }
+  const data = await o.store.book(kind).view(await o.side())
+  const hasFinnhub = !!o.finnhub()
+  return { ...data, rows: bookSummary(data.entries, data.settled), noSource: noSourceIds(await ownDue(o, kind), () => true, (s) => sourcesOf(s, hasFinnhub)) }
 }
+
+/** Settles the due entries of one kind (a failure leaves them for the next time), then returns the book. `over`: tests only. */
+export async function ownSettle(o: OwnOpts, kind: unknown, over: Partial<RunDeps> = {}): Promise<BookView> {
+  if (isKind(kind)) {
+    try {
+      const deps = { ...ownDeps(o, await o.side()), ...over }
+      const book = deps.book(kind)
+      const now = Math.floor(deps.now() / 1000)
+      await settleDue(book, await book.due(), (s) => deps.daily(s, now), now)
+    } catch {
+      // Shown as it is.
+    }
+  }
+  return ownBook(o, kind)
+}
+
+/** Open own stock entries of both books: another price source could never settle them. */
+export const openStock = async (o: OwnOpts): Promise<number> =>
+  [...(await ownDue(o, 'live')), ...(await ownDue(o, 'test'))].filter((e) => !isCrypto(e.symbol)).length
 
 /** `now` in Unix seconds, the phone's own clock (never one sent in). */
 export const ownGiveUp = (store: OwnStore, kind: unknown, id: unknown, now = Date.now() / 1000): Promise<boolean> =>

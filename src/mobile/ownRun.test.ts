@@ -4,12 +4,15 @@ import { join } from 'node:path'
 import assert from 'node:assert/strict'
 import { setHttp, type HttpInit, type HttpRes } from '../data/http.ts'
 import type { Daily } from '../shared/analysis/asof.ts'
-import type { RunRequest, Step } from '../main/analysisRun.ts'
+import type { RunDeps, RunRequest, Step } from '../main/analysisRun.ts'
 import type { Files } from './storeFile.ts'
 import { createOwnStore, type OwnStore } from './ownStore.ts'
+import { useAlpacaKeyStore } from '../data/alpaca.ts'
 import { setStockSource } from '../data/stocks.ts'
 import { t } from '../shared/i18n.ts'
-import { ownBook, ownCoverage, ownDeps, ownGiveUp, ownList, ownListFolder, ownPeers, runOwn, type OwnOpts } from './ownRun.ts'
+import type { BookEntry } from '../shared/analysis/book.ts'
+import type { PcSide } from './ownBook.ts'
+import { openStock, ownBook, ownCoverage, ownDeps, ownGiveUp, ownList, ownListFolder, ownPeers, ownSettle, runOwn, type OwnOpts } from './ownRun.ts'
 
 ;(globalThis as { __APP_VERSION__?: string }).__APP_VERSION__ = '0.0.0-test'
 
@@ -31,9 +34,9 @@ function memFiles(): Files {
 
 const NOW = Date.UTC(2026, 11, 10, 12)
 const START = NOW / 1000 - 301 * 86400
-const daily = (symbol: string): Daily => ({
+const daily = (symbol: string, days = 300): Daily => ({
   symbol,
-  candles: Array.from({ length: 300 }, (_, i) => {
+  candles: Array.from({ length: days }, (_, i) => {
     const close = 100 + 10 * Math.sin(i / 7) + i * 0.1
     return { time: Math.floor(START / 86400) * 86400 + i * 86400, open: close, high: close + 1, low: close - 1, close, volume: 10 }
   }),
@@ -64,6 +67,8 @@ beforeEach(() => {
   })
 })
 
+const ALONE: PcSide = { pcId: null, refused: new Set(), taken: new Set() }
+
 function opts(over: Partial<OwnOpts> = {}, store: OwnStore = createOwnStore(memFiles())) {
   const steps: Step[] = []
   const screen: boolean[] = []
@@ -76,13 +81,14 @@ function opts(over: Partial<OwnOpts> = {}, store: OwnStore = createOwnStore(memF
     used: { in: 0, out: 0 },
     secCache: { read: async () => null, write: async () => {} },
     screen: async (on) => void screen.push(on),
+    side: async () => ALONE,
     ...over
   }
   return { o, steps, screen }
 }
-// The own deps with the prices from memory instead of the sources.
+// What a test puts over the own deps: the prices from memory instead of the sources.
 // No rates either: their requests would take the model's answers from the fake.
-const deps = (o: OwnOpts, over = {}) => ({ ...ownDeps(o), daily: async (s: string) => daily(s), rates: async () => ({ what: 'Zinslage', reason: 'off' }), now: () => NOW, ...over })
+const deps = (over: Partial<RunDeps> = {}): Partial<RunDeps> => ({ daily: async (s: string) => daily(s), rates: async () => ({ what: 'Zinslage', reason: 'off' }), now: () => NOW, ...over })
 
 const req: RunRequest = { method: 'technical', symbols: ['ETHUSDT'], provider: 'anthropic', model: 'claude-test' }
 
@@ -97,7 +103,7 @@ test('runOwn refuses before any model call: local provider, server address, past
   ]
   for (const [over, re] of cases) {
     const { o, screen } = opts()
-    await assert.rejects(runOwn({ ...req, ...over } as RunRequest, o, deps(o)), re)
+    await assert.rejects(runOwn({ ...req, ...over } as RunRequest, o, deps()), re)
     assert.deepEqual(calls, [])
     assert.deepEqual(screen, [])
   }
@@ -107,9 +113,9 @@ test('a second run while the first one runs is refused; the first one keeps the 
   let release!: () => void
   const parked = new Promise<void>((r) => (release = r))
   const first = opts()
-  const run1 = runOwn(req, first.o, deps(first.o, { daily: async (s: string) => (await parked, daily(s)) }))
+  const run1 = runOwn(req, first.o, deps({ daily: async (s: string) => (await parked, daily(s)) }))
   const second = opts()
-  await assert.rejects(runOwn(req, second.o, deps(second.o)), /Es läuft bereits eine Analyse|An analysis is already running/)
+  await assert.rejects(runOwn(req, second.o, deps()), /Es läuft bereits eine Analyse|An analysis is already running/)
   assert.deepEqual(calls, [])
   assert.deepEqual(second.screen, [])
   answers = [ok('DONE'), ok('Der Kurs ist da.')]
@@ -119,13 +125,13 @@ test('a second run while the first one runs is refused; the first one keeps the 
   // Over: the next run may start.
   const third = opts()
   answers = [ok('DONE'), ok('Der Kurs ist da.')]
-  await runOwn(req, third.o, deps(third.o))
+  await runOwn(req, third.o, deps())
 })
 
 test('a failing second call names the tokens the first one used', async () => {
   const { o, screen } = opts()
   answers = [ok('DONE', 111, 22), fail]
-  await assert.rejects(runOwn(req, o, deps(o)), (e: Error) => /HTTP 500/.test(e.message) && /(Tokens already used \(billed\): 111 in, 22 out|Bereits verbrauchte Tokens \(werden berechnet\): 111 ein, 22 aus)/.test(e.message) && !/test-key/.test(e.message))
+  await assert.rejects(runOwn(req, o, deps()), (e: Error) => /HTTP 500/.test(e.message) && /(Tokens already used \(billed\): 111 in, 22 out|Bereits verbrauchte Tokens \(werden berechnet\): 111 ein, 22 aus)/.test(e.message) && !/test-key/.test(e.message))
   assert.equal(calls.length, 2)
   assert.deepEqual(o.used, { in: 111, out: 22 })
   assert.deepEqual(screen, [true, false])
@@ -133,10 +139,10 @@ test('a failing second call names the tokens the first one used', async () => {
 
 test('a failure before any model call adds no token sentence; keepScreenOn errors never stop the run', async () => {
   const { o } = opts({ screen: async () => { throw new Error('no plugin') } })
-  await assert.rejects(runOwn(req, o, deps(o, { daily: async () => ({ what: 'Kurse', reason: 'down' }) })), (e: Error) => /down/.test(e.message) && !/Tokens/.test(e.message))
+  await assert.rejects(runOwn(req, o, deps({ daily: async () => ({ what: 'Kurse', reason: 'down' }) })), (e: Error) => /down/.test(e.message) && !/Tokens/.test(e.message))
   const ok2 = opts({ screen: async () => { throw new Error('no plugin') } })
   answers = [ok('DONE'), ok('Der Kurs ist da.')]
-  assert.equal((await runOwn(req, ok2.o, deps(ok2.o))).method, 'technical')
+  assert.equal((await runOwn(req, ok2.o, deps())).method, 'technical')
 })
 
 const DRAFT = 'Draft without figures.\n\nKANDLEOS-RATING: Hold; HORIZON: MEDIUM\nKANDLEOS-REASON: Trend weak.'
@@ -147,7 +153,7 @@ test('a rating on the phone is listed and its entry is in the own live book', as
   const { o, steps, screen } = opts()
   // Draft, counter-review and the final report, as on the PC.
   answers = [ok(DRAFT, 10, 20), ok(COUNTER, 30, 40), ok(FINAL, 5, 6)]
-  const a = await runOwn({ ...req, method: 'rating', followUp: false }, o, deps(o))
+  const a = await runOwn({ ...req, method: 'rating', followUp: false }, o, deps())
   assert.equal(calls.length, 3)
   assert.ok(calls.every((u) => u.startsWith('https://api.anthropic.com/')))
   assert.equal(a.rating?.final, 'Underweight')
@@ -155,21 +161,21 @@ test('a rating on the phone is listed and its entry is in the own live book', as
   assert.equal(a.draftReport, 'Draft without figures.')
   assert.equal(a.bookEntry, true)
   assert.equal(a.appVersion, '0.0.0-test')
-  assert.ok(!steps.includes('settle') && !steps.includes('lessons'))
+  assert.ok(steps.includes('settle') && steps.includes('lessons'))
   assert.ok(a.sheet.gaps.some((g) => /Nur mit dem PC möglich|Only possible with the PC/.test(g.reason)))
   assert.deepEqual(o.used, { in: 45, out: 66 })
   assert.deepEqual(screen, [true, false])
   assert.deepEqual((await ownList(o.store, 'ETHUSDT')).map((x) => x.id), [a.id])
   assert.match(await o.store.book('live').ownText(), new RegExp(a.id))
   assert.equal(await o.store.book('test').ownText(), '')
-  const view = await ownBook(o.store, 'live')
+  const view = await ownBook(o, 'live')
   assert.deepEqual(view.entries.map((e) => e.id), [a.id])
   assert.equal(view.rows.length, 1)
   // Nothing past its expected end yet: nothing to give up.
   const base = view.entries[0].baseTime
   assert.equal(await ownGiveUp(o.store, 'live', a.id, base + 86400), false)
   assert.equal(await ownGiveUp(o.store, 'live', a.id, base + 400 * 86400), true)
-  assert.equal((await ownBook(o.store, 'live')).dropped.length, 2)
+  assert.equal((await ownBook(o, 'live')).dropped.length, 2)
   assert.equal(await ownGiveUp(o.store, 'live', '../x'), false)
 })
 
@@ -178,7 +184,7 @@ test('a quarterly review runs on the phone with its own deps: one model call, no
   const { o } = opts()
   // Only the model call may leave: a rate, an exchange rate or a split would be an unexpected request.
   answers = [ok('Der Umsatz stieg.')]
-  const a = await runOwn({ ...req, method: 'quarter', symbols: ['AAPL'] }, o, deps(o, { company: async () => aapl }))
+  const a = await runOwn({ ...req, method: 'quarter', symbols: ['AAPL'] }, o, deps({ company: async () => aapl }))
   assert.equal(a.method, 'quarter')
   assert.equal(calls.length, 1)
   assert.ok(a.sheet.facts.length > 0)
@@ -188,11 +194,11 @@ test('a quarterly review runs on the phone with its own deps: one model call, no
 
 test('ownRun filing ends with the gap "only with the PC" before any request', async () => {
   const { o } = opts()
-  const d = ownDeps(o)
+  const d = ownDeps(o, ALONE)
   const gap = { what: t('Risiken im Jahresbericht'), reason: t('Nur mit dem PC möglich') }
   assert.deepEqual(await d.risks('AAPL', NOW / 1000), gap)
   assert.deepEqual(await d.reasons('AAPL', '0000320193-26-000026', NOW / 1000), { what: t('Begründungen aus dem Lagebericht'), reason: t('Nur mit dem PC möglich') })
-  await assert.rejects(runOwn({ ...req, method: 'filing', symbols: ['AAPL'] }, o, deps(o)), (e: Error) => e.message === `${gap.what}: ${gap.reason}`)
+  await assert.rejects(runOwn({ ...req, method: 'filing', symbols: ['AAPL'] }, o, deps()), (e: Error) => e.message === `${gap.what}: ${gap.reason}`)
   assert.deepEqual(calls, [])
 })
 
@@ -201,13 +207,12 @@ test('lists and book views refuse odd names and kinds', async () => {
   assert.deepEqual(await ownList(o.store, '../x'), [])
   assert.deepEqual(await ownListFolder(o.store, '../x'), [])
   assert.deepEqual(await ownListFolder(o.store, '12345678-1234-1234-1234-123456789abc'), [])
-  assert.deepEqual((await ownBook(o.store, 'replay')).entries, [])
+  for (const view of [ownBook, ownSettle]) assert.deepEqual((await view(o, 'replay')).entries, [])
 })
 
-test('ownDeps: tools only for cloud providers, no forecast, never writes the book', async () => {
+test('ownDeps: tools only for cloud providers, no forecast', async () => {
   const { o } = opts()
-  const d = ownDeps(o)
-  assert.equal(d.writesBook, false)
+  const d = ownDeps(o, ALONE)
   assert.equal(await d.modelReady(), false)
   assert.equal(await d.record('x'), null)
   await assert.rejects(d.forecast([], []))
@@ -223,7 +228,7 @@ test('ownDeps: the SEC data with the app version as User-Agent, cached in the ph
   const json = (body: unknown): HttpRes => ({ status: 200, ok: true, json: async () => body, text: async () => JSON.stringify(body), setCookies: [] })
   const seen = (r: HttpRes) => (_url: string, init: HttpInit) => (agents.add(init.headers?.['User-Agent'] ?? ''), Promise.resolve(r))
   answers = [seen(json({ 0: { cik_str: 789019, ticker: 'MSFT' } })), seen(json({ name: 'MICROSOFT CORP', sic: '7372' })), seen(json({ facts: {} }))]
-  const c = await ownDeps(o).company('MSFT')
+  const c = await ownDeps(o, ALONE).company('MSFT')
   assert.ok(!('reason' in c))
   assert.deepEqual([...agents], ['KandleOS/0.0.0-test'])
   assert.equal(keys.length, 3)
@@ -231,13 +236,13 @@ test('ownDeps: the SEC data with the app version as User-Agent, cached in the ph
   // The Treasury gets the same app version.
   agents.clear()
   answers = [seen({ ...json({}), text: async () => '<feed></feed>' }), seen({ ...json({}), text: async () => '<feed></feed>' })]
-  await ownDeps(o).tenYear(Date.UTC(2024, 5, 4, 16) / 1000, 'USD')
+  await ownDeps(o, ALONE).tenYear(Date.UTC(2024, 5, 4, 16) / 1000, 'USD')
   assert.deepEqual([...agents], ['KandleOS/0.0.0-test'])
   // The rates too: the phone has a risk-free rate without any key.
   agents.clear()
   const urls: string[] = []
   setHttp(async (url, init) => (urls.push(url), seen({ ...json({}), text: async () => '<feed></feed>' })(url, init)))
-  const rates = await ownDeps(o).rates(Date.UTC(2024, 5, 4, 16) / 1000, 'USD')
+  const rates = await ownDeps(o, ALONE).rates(Date.UTC(2024, 5, 4, 16) / 1000, 'USD')
   assert.ok('reason' in rates, 'empty year files: a gap')
   assert.ok(urls.length > 0 && urls.every((u) => u.includes('home.treasury.gov')), urls.join())
   assert.deepEqual([...agents], ['KandleOS/0.0.0-test'])
@@ -246,13 +251,13 @@ test('ownDeps: the SEC data with the app version as User-Agent, cached in the ph
 test('ownDeps: the company description only with Yahoo as the source or extra, without a key', async () => {
   const { o } = opts()
   setStockSource('alpaca')
-  assert.deepEqual(await ownDeps(o).description('MSFT'), { what: t('Firmenbeschreibung'), reason: t('Nur mit Yahoo als Kursquelle oder Ergänzung') })
+  assert.deepEqual(await ownDeps(o, ALONE).description('MSFT'), { what: t('Firmenbeschreibung'), reason: t('Nur mit Yahoo als Kursquelle oder Ergänzung') })
   assert.deepEqual(calls, [])
   const send = (body: unknown, text = ''): HttpRes => ({ status: 200, ok: true, json: async () => body, text: async () => text, setCookies: [] })
   setHttp(async (url) => (url.includes('getcrumb') ? send({}, 'crumb123') : send({ quoteSummary: { result: [{ assetProfile: { longBusinessSummary: 'Software maker.' } }] } })))
   setStockSource('yahoo')
   try {
-    assert.equal(await ownDeps(o).description('MSFT'), 'Software maker.')
+    assert.equal(await ownDeps(o, ALONE).description('MSFT'), 'Software maker.')
   } finally {
     setStockSource('none')
   }
@@ -279,7 +284,7 @@ test('a run that cannot be saved fails with the token sentence', async () => {
   const store = { ...createOwnStore(memFiles()), saveRun: async () => { throw new Error('disk full') } } as OwnStore
   const { o } = opts({}, store)
   answers = [ok('DONE'), ok('Der Kurs ist da.')]
-  await assert.rejects(runOwn(req, o, deps(o)), (e: Error) => /disk full/.test(e.message) && /Tokens|tokens/.test(e.message))
+  await assert.rejects(runOwn(req, o, deps()), (e: Error) => /disk full/.test(e.message) && /Tokens|tokens/.test(e.message))
 })
 
 test('own run on the phone: SAP.DE goes the ISIN route with the phone cache and asks the EZB', async () => {
@@ -302,7 +307,7 @@ test('own run on the phone: SAP.DE goes the ISIN route with the phone cache and 
     throw new Error('unexpected request ' + url)
   })
   const { o } = opts({ secCache: { read: async () => null, write: async (k) => void written.push(k) } })
-  const d = ownDeps(o)
+  const d = ownDeps(o, ALONE)
   const c = await d.company('SAP.DE')
   assert.ok(!('reason' in c) && c.cik === '0001000184' && c.name === 'SAP SE')
   assert.ok(written.includes('isins-SAP.DE') && written.includes('sub-0001000184'), 'the SEC answers go into the phone cache')
@@ -332,7 +337,7 @@ test('own run on the phone: a .DE/.F line maps only through a German ISIN (no Xe
   const disk = new Map<string, { savedAt: number; body: string }>()
   const { o } = opts({ secCache: { read: async (k) => disk.get(k) ?? null, write: async (k, b) => void disk.set(k, { savedAt: Date.now(), body: b }) } })
   const gap = { what: t('Firmendaten'), reason: t('Firmendaten am Handy für diese Zeile nicht sicher zuzuordnen') }
-  for (const symbol of ['AHLA.DE', 'AHLA.DE', 'AHLA.F']) assert.deepEqual(await ownDeps(o).company(symbol), gap, symbol)
+  for (const symbol of ['AHLA.DE', 'AHLA.DE', 'AHLA.F']) assert.deepEqual(await ownDeps(o, ALONE).company(symbol), gap, symbol)
   assert.ok(disk.has('isins-AHLA.DE'), 'the second AHLA.DE run read the kept ISINs')
 })
 
@@ -345,7 +350,7 @@ test('own run on the phone: the candidates for similar companies go through the 
   })
   const written: string[] = []
   const { o } = opts({ secCache: { read: async () => null, write: async (k) => void written.push(k) } })
-  const d = ownDeps(o)
+  const d = ownDeps(o, ALONE)
   assert.deepEqual(await d.candidates(3571, 2025, 4e11), [{ cik: '0000320193', symbol: 'AAPL', sic: 3571, revenue: 4e11, end: '2025-09-27' }])
   assert.ok(written.includes('frames-Revenues-2025'), written.join())
   assert.equal(d.peerLimitMs, 60_000)
@@ -379,7 +384,213 @@ test('ownDeps: the SEC insiders go through the phone cache; a .DE line needs no 
   const disk = new Map<string, { savedAt: number; body: string }>()
   const { o } = opts({ secCache: { read: async (k) => disk.get(k) ?? null, write: async (k, b) => void disk.set(k, { savedAt: Date.now(), body: b }) } })
   // The firm is found and asked; it just never reported insiders.
-  assert.deepEqual(await ownDeps(o).insider('AHLA.DE', NOW / 1000), { what: t('Insider'), reason: t('Keine Insider-Meldungen dieser Firma bei der SEC gefunden') })
+  assert.deepEqual(await ownDeps(o, ALONE).insider('AHLA.DE', NOW / 1000), { what: t('Insider'), reason: t('Keine Insider-Meldungen dieser Firma bei der SEC gefunden') })
   assert.equal(lists.length, 1)
   assert.ok(disk.has('sub-0001577552'))
+})
+
+// ---- The book without a PC: settling and lessons ----
+
+const RATING: RunRequest = { ...req, method: 'rating', followUp: false }
+const DAY = 86400
+const LATER = NOW + 40 * DAY * 1000
+/** Prices up to LATER. */
+const later = async (s: string) => daily(s, 340)
+const old = (k: number, over: Partial<BookEntry> = {}): BookEntry => ({
+  id: `2026-11-0${k}_${k}`, book: 'live', symbol: 'ETHUSDT', asOf: NOW / 1000 - 30 * DAY, decidedAt: NOW - 30 * DAY * 1000, baseTime: NOW / 1000 - 30 * DAY, timeZone: 'UTC',
+  rating: 'Buy', draft: null, horizon: 'MEDIUM', reason: 'Trend intact', provider: 'anthropic', model: 'm', source: 'Binance',
+  bench: 'BTCUSDT', benchSource: 'Binance', basis: { methods: ['technical'], parts: [], version: 2 }, appVersion: '1', ...over
+})
+const report = () => [ok(DRAFT), ok(COUNTER), ok(FINAL)]
+const side = (over: Partial<PcSide> = {}): PcSide => ({ ...ALONE, pcId: 'A', ...over })
+const NO_DATA = { entries: [], settled: [], dropped: [], lessons: {} }
+
+test('without a PC: rating, 20 trading days later the book is settled and one lesson is asked with the phone key', async () => {
+  const { o } = opts()
+  answers = report()
+  const a = await runOwn(RATING, o, deps())
+  assert.equal(calls.length, 3)
+  const sent: HttpInit[] = []
+  answers = [async (_u, init) => (sent.push(init), ok('The trend held.')), ...report()]
+  await runOwn(RATING, o, deps({ daily: later, now: () => LATER }))
+  assert.equal(calls.length, 7)
+  assert.equal(sent[0].headers?.['x-api-key'], 'test-key')
+  assert.match(sent[0].body!, /Write 2 to 4 sentences/)
+  const b = await ownBook(o, 'live')
+  assert.deepEqual(b.settled.filter((s) => s.id === a.id).map((s) => s.h).sort(), [20, 5])
+  assert.equal(b.lessons[a.id].text, 'The trend held.')
+  assert.equal(b.rows.reduce((n, r) => n + r.n20, 0), 1)
+  // Kept on disk: the next rating pays for no second lesson about the same result.
+  answers = report()
+  const next = opts({}, o.store)
+  await runOwn(RATING, next.o, deps({ daily: later, now: () => LATER + 1000 }))
+  assert.equal(calls.length, 10)
+})
+
+test('an entry the PC has costs no lesson call and is not settled by the phone', async () => {
+  const { o } = opts({ side: async () => side({ taken: new Set([old(2).id]) }) })
+  const b = o.store.book('live')
+  for (const k of [1, 2]) await b.add(old(k))
+  await b.setPc('A', { ...NO_DATA, entries: [old(1)] })
+  answers = report()
+  await runOwn(RATING, o, deps())
+  assert.equal(calls.length, 3)
+  await ownSettle(o, 'live', deps())
+  assert.ok(!/settled|dropped/.test(await b.ownText()))
+})
+
+test('an entry the PC takes while the run is under way costs no lesson call', async () => {
+  let asked = 0
+  const { o } = opts({ side: async () => side(asked++ ? { taken: new Set([old(1).id]) } : {}) })
+  await o.store.book('live').add(old(1))
+  answers = report()
+  await runOwn(RATING, o, deps())
+  assert.equal(calls.length, 3)
+})
+
+test('unknown what the PC has: no paid run starts', async () => {
+  const { o, screen } = opts({ side: async () => { throw new Error('io') } })
+  await assert.rejects(runOwn(RATING, o, deps()), /io/)
+  assert.deepEqual([calls, screen], [[], []])
+})
+
+test('offline: ownSettle keeps every entry open and returns the book', async () => {
+  const { o } = opts()
+  for (const k of [1, 2]) await o.store.book('live').add(old(k))
+  // Long past the moment entries are given up.
+  const v = await ownSettle(o, 'live', deps({ daily: async () => ({ what: 'Kurse', reason: 'offline' }), now: () => NOW + 400 * DAY * 1000 }))
+  assert.deepEqual([v.entries.length, v.settled, v.dropped], [2, [], []])
+})
+
+const answer = (body: unknown, status = 200): HttpRes => ({ status, ok: status < 300, json: async () => body, text: async () => JSON.stringify(body), setCookies: [] })
+// The daily bars as each source sends them.
+const binanceBars = (s: string) => answer(daily(s).candles.map((c) => [c.time * 1000, c.open, c.high, c.low, c.close, c.volume]))
+const alpacaBars = (s: string) => answer({ bars: { [s]: daily(s).candles.map((c) => ({ t: new Date(c.time * 1000).toISOString(), o: c.open, h: c.high, l: c.low, c: c.close, v: c.volume })).reverse() } })
+const columns = (s: string) => {
+  const cs = daily(s).candles
+  return { open: cs.map((c) => c.open), high: cs.map((c) => c.high), low: cs.map((c) => c.low), close: cs.map((c) => c.close), volume: cs.map((c) => c.volume) }
+}
+const yahooBars = (s: string) => answer({ chart: { result: [{ meta: { currency: 'USD', exchangeTimezoneName: 'America/New_York', regularMarketPrice: 1 }, timestamp: daily(s).candles.map((c) => c.time), indicators: { quote: [columns(s)] } }] } })
+const finnhubBars = (s: string) => {
+  const c = columns(s)
+  return answer({ s: 'ok', t: daily(s).candles.map((x) => x.time), o: c.open, h: c.high, l: c.low, c: c.close, v: c.volume })
+}
+
+/** Settles two entries long past their give-up time: the source sends the first value and answers the second with `bad`. */
+async function settleTwo(source: 'Binance' | 'Alpaca' | 'Yahoo' | 'Finnhub', bad: () => HttpRes, instead: () => HttpRes = bad) {
+  const [good, lost] = source === 'Binance' ? ['ETHUSDT', 'SOLUSDT'] : ['AAPL', 'MSFT']
+  const { o } = opts({ finnhub: () => (source === 'Finnhub' ? 'fhkey' : '') })
+  const alone = { source, bench: null, benchSource: null }
+  await o.store.book('live').add(old(1, { ...alone, symbol: good }))
+  await o.store.book('live').add(old(2, { ...alone, symbol: lost }))
+  setStockSource(source === 'Alpaca' ? 'alpaca' : 'yahoo')
+  useAlpacaKeyStore(() => ({ id: 'TESTID', secret: 'TESTSECRET' }), async () => {})
+  setHttp(async (url) => {
+    const isLost = url.includes(lost)
+    if (url.includes('binance')) return isLost ? bad() : binanceBars(good)
+    if (url.includes('alpaca')) return isLost ? bad() : alpacaBars(good)
+    if (url.includes('finnhub')) return isLost ? bad() : finnhubBars(good)
+    if (url.includes('yahoo')) return isLost ? instead() : yahooBars(good)
+    throw new Error('unexpected request ' + url)
+  })
+  try {
+    const v = await ownSettle(o, 'live', { now: () => NOW + 400 * DAY * 1000 })
+    assert.deepEqual(v.settled.map((s) => [s.id, s.h]), [[old(1).id, 5], [old(1).id, 20]], source + ': the value that loaded is settled')
+    return v.dropped.map((d) => d.id)
+  } finally {
+    setStockSource('none')
+    useAlpacaKeyStore(() => null, async () => {})
+  }
+}
+const throws = (name: string, message = 'Keine Internetverbindung') => (): HttpRes => { throw Object.assign(new Error(message), { name }) }
+
+test('the network drops half way, or the source is disturbed: an overdue entry stays open', async () => {
+  const troubles: [string, () => HttpRes][] = [
+    ['offline', throws('TypeError')],
+    ['timeout', throws('TimeoutError')],
+    ['aborted', throws('AbortError')],
+    ['429', () => answer({}, 429)],
+    ['500', () => answer({}, 500)],
+    ['blocked', () => answer({}, 403)],
+    ['a login page of a hotspot', () => ({ ...answer({}), json: async () => JSON.parse('<html>') })]
+  ]
+  const lost: string[] = []
+  const check = async (name: string, dropped: Promise<string[]>) => void ((await dropped).length && lost.push(name))
+  for (const source of ['Binance', 'Alpaca', 'Yahoo'] as const) for (const [name, bad] of troubles) await check(`${source}: ${name}`, settleTwo(source, bad))
+  // Finnhub's failure is swallowed: Yahoo's prices, or its "not found", say nothing about Finnhub.
+  for (const [name, bad] of troubles.filter(([n]) => n !== 'blocked')) {
+    await check(`Finnhub: ${name}, Yahoo instead`, settleTwo('Finnhub', bad, () => yahooBars('MSFT')))
+    await check(`Finnhub: ${name}, unknown to Yahoo`, settleTwo('Finnhub', bad, () => answer({}, 404)))
+  }
+  assert.deepEqual(lost, [])
+})
+
+test('an index without an answer keeps the overdue entry open', async () => {
+  for (const [status, dropped] of [[429, 0], [400, 2]]) {
+    const { o } = opts()
+    await o.store.book('live').add(old(1))
+    setHttp(async (url) => (url.includes('BTCUSDT') ? answer({}, status) : binanceBars('ETHUSDT')))
+    assert.equal((await ownSettle(o, 'live', { now: () => NOW + 400 * DAY * 1000 })).dropped.length, dropped, String(status))
+  }
+})
+
+test('a value its source answered for but no longer has is given up once overdue', async () => {
+  const twice = [old(2).id, old(2).id]
+  assert.deepEqual(await settleTwo('Binance', () => answer({ code: -1121 }, 400)), twice)
+  assert.deepEqual(await settleTwo('Yahoo', () => answer({}, 404)), twice)
+  assert.deepEqual(await settleTwo('Yahoo', () => answer({ chart: { result: null } })), twice)
+  assert.deepEqual(await settleTwo('Alpaca', () => answer({ bars: {} })), twice)
+})
+
+test('a full disk on the finished run: token sentence, no book entry, the next run may start', async () => {
+  const f = memFiles()
+  let full = false
+  const store = createOwnStore({ ...f, write: async (p, s) => (full ? Promise.reject(new Error('disk full')) : f.write(p, s)) })
+  const { o } = opts({}, store)
+  answers = [ok(DRAFT), ok(COUNTER), async () => ((full = true), ok(FINAL))]
+  await assert.rejects(runOwn(RATING, o, deps()), (e: Error) => /disk full/.test(e.message) && /Tokens|tokens/.test(e.message))
+  full = false
+  assert.deepEqual((await ownBook(o, 'live')).entries, [])
+  answers = report()
+  const a = await runOwn(RATING, opts({}, store).o, deps({ now: () => NOW + 1000 }))
+  assert.deepEqual((await ownBook(o, 'live')).entries.map((e) => e.id), [a.id])
+})
+
+test('noSource names open own entries whose source the phone no longer uses', async () => {
+  const { o } = opts({ side: async () => side() })
+  const b = o.store.book('live')
+  const stock = { symbol: 'AAPL', source: 'Alpaca', bench: null, benchSource: null }
+  await b.add(old(1))
+  for (const k of [2, 3, 4]) await b.add(old(k, stock))
+  // Closed by hand; and one the PC has: neither waits for the phone's source.
+  await b.giveUp(old(3).id, NOW / 1000 + 400 * DAY)
+  await b.setPc('A', { ...NO_DATA, entries: [old(4, stock)] })
+  try {
+    setStockSource('yahoo')
+    assert.deepEqual((await ownBook(o, 'live')).noSource, [old(2).id])
+    setStockSource('alpaca')
+    assert.deepEqual((await ownBook(o, 'live')).noSource, [])
+  } finally {
+    setStockSource('none')
+  }
+})
+
+test('openStock counts open stock entries only, no crypto, no settled ones', async () => {
+  const { o } = opts()
+  const stock = { symbol: 'AAPL', source: 'Alpaca', bench: null, benchSource: null }
+  await o.store.book('live').add(old(1))
+  for (const k of [2, 3]) await o.store.book('live').add(old(k, stock))
+  await o.store.book('test').add(old(4, { ...stock, book: 'test' }))
+  const { book } = o.store.book('live').forRun(ALONE)
+  for (const h of [5, 20] as const) await book.settle(old(3).id, h, { id: old(3).id, h, entryTime: 1, entry: 100, exitTime: 2, exit: 101, ret: 1, benchRet: null, excess: null })
+  assert.equal(await openStock(o), 2)
+})
+
+test('the 51st run without a PC starts', async () => {
+  const { o } = opts()
+  for (let i = 0; i < 51; i++) {
+    answers = [ok('Der Kurs ist da.')]
+    await runOwn({ ...req, followUp: false }, o, deps({ now: () => NOW + i * 1000 }))
+  }
+  assert.equal((await o.store.ownIds()).length, 51)
 })

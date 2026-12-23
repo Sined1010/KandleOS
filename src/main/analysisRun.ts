@@ -121,8 +121,8 @@ export interface RunDeps {
   reasons(symbol: string, accn: string, asOf: number): Promise<string[] | Gap>
   /** Tests only: the fact sheet's token budget instead of the one from the context length. */
   tokenBudget?: number
-  /** false: the run neither settles book entries nor writes lessons (phone; only the PC does). */
-  writesBook?: boolean
+  /** Whether this device pays for the lesson of an entry (phone: only entries its PC lacks); missing: for every entry. */
+  mine?(kind: BookKind, id: string): Promise<boolean>
   /** The reason of the scenario gap when the model is not ready (default: the PC text). */
   noModelReason?: string
 }
@@ -502,9 +502,8 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
     const book = deps.book(kind)
     const symbol = req.symbols[0]
 
-    const writes = deps.writesBook !== false
-    if (writes) step('settle')
-    if (writes) try {
+    step('settle')
+    try {
       // The value and its index are loaded already; the book is not allowed to stop the analysis.
       const loaded = new Map<string, Daily | Gap>([[symbol, first], ...(benchSymbol ? [[benchSymbol, bench] as const] : [])])
       await settleDue(book, await book.due(symbol), (s) => loaded.get(s) ? Promise.resolve(loaded.get(s)!) : deps.daily(s, asOf), asOf)
@@ -512,10 +511,10 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
       // Settled again next run.
     }
 
-    if (writes) step('lessons')
+    step('lessons')
     const lessonTokens = { in: 0, out: 0 }
     // Without the value's prices the run fails below: no lesson is asked for it.
-    if (writes && !isGap(first) && !req.asOf) {
+    if (!isGap(first) && !req.asOf) {
       try {
         const data = await book.read(symbol)
         const todo = data.entries.filter((e) => e.basis.version === BOOK_VERSION && !data.lessons[e.id]).flatMap((e) => {
@@ -523,9 +522,13 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
           const s = h && data.settled.find((x) => x.id === e.id && x.h === h)
           return s ? [{ e, s }] : []
         })
-        for (const { e, s } of todo.slice(0, LESSONS_PER_RUN)) {
+        let asked = 0
+        for (const { e, s } of todo) {
+          if (asked >= LESSONS_PER_RUN) break
+          if (deps.mine && !(await deps.mine(kind, e.id))) continue
           // The next step ends the run; no further paid request before it.
           if (deps.cancelled()) break
+          asked++
           try {
             const a = await ask(lessonMessages(e, s, lang))
             lessonTokens.in += a.tokensIn
