@@ -161,6 +161,9 @@ export default function PairWizard({ onClose, onStatus }: { onClose: () => void;
             <p className="mb-1 text-center leading-relaxed text-slate-200">
               {t('Scanne den Code in der KandleOS-App am Handy: Menü ⋮ → Mit PC koppeln.')}
             </p>
+            <p className="mb-1 text-center text-xs leading-relaxed text-muted">
+              {t('Danach kopiert das Handy seine KI-Analysen und Buch-Einträge auf diesen PC. Am Handy bleibt alles erhalten.')}
+            </p>
             {back && (
               <p className="mt-2 text-center text-slate-200" role="status">
                 <span className="text-up">✓</span> {t('„{name}“ ist wieder verbunden.', { name: back })}

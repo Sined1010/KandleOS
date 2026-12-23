@@ -215,4 +215,12 @@ test('unpaired while the start waits for its answer: over at once, saying the ru
   inLine.turn()
   await turnOver()
   assert.deepEqual(inLine.sent, [])
+  // Paired with the same PC again before its turn came: the run is over all the same.
+  const again = starting()
+  await switchPc(null, store)
+  assert.equal(await again.done, 'not-paired')
+  await switchPc('A', store)
+  again.turn()
+  await turnOver()
+  assert.deepEqual(again.sent, [])
 })

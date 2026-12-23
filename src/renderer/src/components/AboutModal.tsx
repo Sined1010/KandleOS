@@ -83,7 +83,7 @@ export default function AboutModal({ onClose }: { onClose: () => void }) {
         <h3 className={h}>{t('Datenschutz')}</h3>
         <p>
           {t(
-            'KandleOS erhebt keine Nutzungsdaten und sendet nichts an den Hersteller (keine Telemetrie). Watchlist, Zeichnungen und Einstellungen bleiben auf deinem Gerät; sind Handy und PC gekoppelt, gleichen sie Watchlist und Zeichnungen direkt miteinander ab. API-Keys werden verschlüsselt gespeichert (unter Linux nur mit gnome-keyring oder KWallet, sonst nur für deinen Benutzer lesbar). Zum Laden der Kurse verbindet sich die App direkt mit diesen Anbietern, die dabei technisch bedingt deine IP-Adresse erhalten; es gelten deren Datenschutzbestimmungen, die Server stehen teils in den USA:'
+            'KandleOS erhebt keine Nutzungsdaten und sendet nichts an den Hersteller (keine Telemetrie). Watchlist, Zeichnungen und Einstellungen bleiben auf deinem Gerät; sind Handy und PC gekoppelt, gleichen sie Watchlist und Zeichnungen direkt miteinander ab und tauschen KI-Analysen aus. API-Keys werden verschlüsselt gespeichert (unter Linux nur mit gnome-keyring oder KWallet, sonst nur für deinen Benutzer lesbar). Zum Laden der Kurse verbindet sich die App direkt mit diesen Anbietern, die dabei technisch bedingt deine IP-Adresse erhalten; es gelten deren Datenschutzbestimmungen, die Server stehen teils in den USA:'
           )}
         </p>
         <ul className="ml-4 mt-1 list-disc">

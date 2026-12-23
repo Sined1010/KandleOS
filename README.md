@@ -162,7 +162,7 @@ otherwise in a file readable only by you).
 
 KandleOS collects no usage data and sends nothing to its author (no telemetry). Watchlist, drawings, settings, the
 forecast archive and your practice trades stay on your device (`%APPDATA%\kandleos` on Windows, `~/.config/kandleos` on Linux);
-a paired phone and PC sync the watchlist and drawings with each other. To load prices the app connects
+a paired phone and PC sync the watchlist and drawings and share AI analyses with each other. To load prices the app connects
 directly to the providers above, which see your IP address. The update check is off by default: if you turn it on,
 KandleOS asks GitHub once a day for the latest version number (or when you click **Check for updates** in About);
 nothing is downloaded or installed automatically. A paired phone talks to your PC directly over your local network or

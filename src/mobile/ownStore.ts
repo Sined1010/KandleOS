@@ -2,14 +2,18 @@
 // the PC showed, and which PC got what. Sending is copying: nothing leaves here. No Capacitor and no node; everything
 // runs in one queue.
 import { checkImported, checkSaved, SOURCE_ID_RE, type NewAnalysis } from '../main/analysisRun.ts'
-import type { BookEntry } from '../shared/analysis/book.ts'
-import { symbolFolder } from '../shared/types.ts'
-import { bookFiles, dataOf, EMPTY, linesOf, ownBookOn, type Kind, type Origin, type OwnBook } from './ownBook.ts'
+import type { BookEntry, H } from '../shared/analysis/book.ts'
+import { isObj, symbolFolder } from '../shared/types.ts'
+import { bookFiles, dataOf, EMPTY, linesOf, ownBookOn, type Kind, type Origin, type OwnBook, type PcSide } from './ownBook.ts'
 import { readJsonFile, readTextFile, writeFileAtomic, type Files } from './storeFile.ts'
 
 export type { Kind, Origin } from './ownBook.ts'
-/** Id → the PC's answer; `app`: its version, `at`: when it refused (ms). */
-export type Sent = Record<string, { ok: true } | { why: string; app: string; at: number }>
+/**
+ * The PC's answer to an id, or how often it was sent without one (0: on its way); `app`: the PC's version, `at`: when (ms, its
+ * clock). `h`: the results and give-ups by hand that went with an entry it has; `silent` there: later ones without an answer.
+ */
+export type Mark = { ok: true; h?: H[]; silent?: number; app?: string; at?: number } | { why: string; app: string; at: number } | { silent: number; app: string; at: number }
+export type Sent = Record<string, Mark>
 
 export const LIST_MAX = 20
 const KINDS: Kind[] = ['live', 'test']
@@ -22,6 +26,7 @@ const ASKED = 'ai/asked.json'
 const TRIAL = 'ai/trial.txt'
 const TRIAL_BYTES = 512 * 1024
 const PC_RUNS = 'ai/pc/runs'
+const FORGET_MS = 86_400_000
 
 /** A run on its way into its file and the book. */
 interface Marker {
@@ -38,7 +43,7 @@ const runFile = (origin: Origin, key: string, id: string) => `${DIR[origin]}/${k
 const checked = (v: unknown): NewAnalysis[] => (Array.isArray(v) ? v.map(checkSaved).filter((a): a is NewAnalysis => a !== null) : [])
 
 // One instance for the whole app: the queue is per instance.
-export function createOwnStore(f: Files) {
+export function createOwnStore(f: Files, clock: () => number = Date.now) {
   const books = { live: bookFiles(f, 'live'), test: bookFiles(f, 'test') }
   const json = (path: string) => readJsonFile(f, path)
   const write = (path: string, v: unknown) => writeFileAtomic(f, path, JSON.stringify(v))
@@ -151,8 +156,21 @@ export function createOwnStore(f: Files) {
     return Array.isArray(v) ? v.filter((p) => typeof p === 'string') : []
   }
 
-  type SentFile = Record<string, { runs?: Sent; entries?: Sent } | undefined>
+  type SentFile = Record<string, { runs?: Sent; entries?: Sent; forgot?: number } | undefined>
   const readSent = async () => ((await json(SENT)) ?? {}) as SentFile
+
+  /**
+   * A PC that lost what it took gets everything again. Once a day at most: one that says it has an entry its book never shows
+   * would get it all at every connection.
+   */
+  async function forget(pcId: string): Promise<void> {
+    const all = await readSent()
+    const last = all[pcId]?.forgot
+    if (last !== undefined && Math.abs(clock() - last) < FORGET_MS) return
+    // Until each has its answer again the PC may have it all the same: one book of two may be lost, or an answer on its way.
+    const entries = Object.entries(all[pcId]?.entries ?? {}).filter(([, m]) => !('why' in m)).map(([id]) => [id, { silent: 0, app: '', at: 0 }])
+    await write(SENT, { ...all, [pcId]: { entries: Object.fromEntries(entries), forgot: clock() } })
+  }
 
   const queued: Record<Kind, OwnBook> = { live: ownBookOn(books.live, 'live', serial), test: ownBookOn(books.test, 'test', serial) }
 
@@ -241,11 +259,35 @@ export function createOwnStore(f: Files) {
         const v = (await readSent())[pcId]
         return { runs: v?.runs ?? {}, entries: v?.entries ?? {} }
       }),
-    noteSent: (pcId: string, add: { runs: Sent; entries: Sent }): Promise<void> =>
+    /** What this PC took, refused or may have of the own entries. */
+    side: (pcId: string | null): Promise<PcSide> =>
+      serial(async () => {
+        const marks = Object.entries((pcId === null ? undefined : (await readSent())[pcId])?.entries ?? {})
+        const having = (k: string) => new Set(marks.filter(([, m]) => k in m).map(([id]) => id))
+        return { pcId, refused: having('why'), taken: having('ok'), unsure: having('silent') }
+      }),
+    /** An undefined mark removes the one there is. */
+    noteSent: (pcId: string, add: { runs: Sent; entries: Record<string, Mark | undefined> }): Promise<void> =>
       serial(async () => {
         const all = await readSent()
         const v = all[pcId]
-        await write(SENT, { ...all, [pcId]: { runs: { ...v?.runs, ...add.runs }, entries: { ...v?.entries, ...add.entries } } })
+        // An unanswered later result does not make the PC have an entry again that was forgotten meanwhile.
+        const entries = Object.entries(add.entries).filter(([id, m]) => !(m && 'ok' in m && m.silent) || 'ok' in (v?.entries?.[id] ?? {}))
+        await write(SENT, { ...all, [pcId]: { ...v, runs: { ...v?.runs, ...add.runs }, entries: { ...v?.entries, ...Object.fromEntries(entries) } } })
+      }),
+    forget: (pcId: string): Promise<void> => serial(() => forget(pcId)),
+    /**
+     * Keeps a PC's answer as the copy of its book, as setPc. `asked`: its side when the book was asked for; an entry it had
+     * taken by then and the book lacks is lost there.
+     */
+    takeBook: (kind: Kind, pcId: string, answer: unknown, asked: PcSide): Promise<void> =>
+      serial(async () => {
+        await books[kind].setPc(pcId, answer)
+        // As sent, not as checked: an entry of a newer app this one cannot read is there all the same.
+        const there = (answer as { entries: unknown[] }).entries.map((e) => (isObj(e) && typeof e.id === 'string' ? e.id : null))
+        if (asked.pcId !== pcId || there.includes(null)) return
+        const ids = new Set(there)
+        if ((await books[kind].ownData()).entries.some((e) => asked.taken.has(e.id) && !ids.has(e.id))) await forget(pcId)
       }),
     book: (kind: Kind): OwnBook => queued[kind],
     /** For the backup file (ownBackup.ts): one file that cannot be read keeps nothing else from it, and is never written over. */

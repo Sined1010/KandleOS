@@ -581,8 +581,8 @@ export const EN: Record<string, string> = {
   'Kerzen vorübergehend von Yahoo Finance': 'Candles temporarily from Yahoo Finance',
   'Aktienkurse sind ausgeschaltet. In den Einstellungen eine Datenquelle für Aktien wählen.':
     'Stock prices are switched off. Choose a data source for stocks in the settings.',
-  'KandleOS erhebt keine Nutzungsdaten und sendet nichts an den Hersteller (keine Telemetrie). Watchlist, Zeichnungen und Einstellungen bleiben auf deinem Gerät; sind Handy und PC gekoppelt, gleichen sie Watchlist und Zeichnungen direkt miteinander ab. API-Keys werden verschlüsselt gespeichert (unter Linux nur mit gnome-keyring oder KWallet, sonst nur für deinen Benutzer lesbar). Zum Laden der Kurse verbindet sich die App direkt mit diesen Anbietern, die dabei technisch bedingt deine IP-Adresse erhalten; es gelten deren Datenschutzbestimmungen, die Server stehen teils in den USA:':
-    'KandleOS collects no usage data and sends nothing to its maker (no telemetry). Watchlist, drawings and settings stay on your device; a paired phone and PC sync the watchlist and drawings directly with each other. API keys are stored encrypted (on Linux only with gnome-keyring or KWallet, otherwise readable by your user only). To load prices, the app connects directly to these providers, which necessarily receive your IP address; their privacy policies apply, and some servers are in the USA:',
+  'KandleOS erhebt keine Nutzungsdaten und sendet nichts an den Hersteller (keine Telemetrie). Watchlist, Zeichnungen und Einstellungen bleiben auf deinem Gerät; sind Handy und PC gekoppelt, gleichen sie Watchlist und Zeichnungen direkt miteinander ab und tauschen KI-Analysen aus. API-Keys werden verschlüsselt gespeichert (unter Linux nur mit gnome-keyring oder KWallet, sonst nur für deinen Benutzer lesbar). Zum Laden der Kurse verbindet sich die App direkt mit diesen Anbietern, die dabei technisch bedingt deine IP-Adresse erhalten; es gelten deren Datenschutzbestimmungen, die Server stehen teils in den USA:':
+    'KandleOS collects no usage data and sends nothing to its maker (no telemetry). Watchlist, drawings and settings stay on your device; a paired phone and PC sync the watchlist and drawings and share AI analyses directly with each other. API keys are stored encrypted (on Linux only with gnome-keyring or KWallet, otherwise readable by your user only). To load prices, the app connects directly to these providers, which necessarily receive your IP address; their privacy policies apply, and some servers are in the USA:',
   'Alpaca – Aktienkurse, Symbolsuche und Namen, nur mit eigenem API-Key':
     'Alpaca – stock prices, symbol search and names, only with your own API key',
   'Datenquelle für Aktien': 'Data source for stocks',
@@ -2142,6 +2142,17 @@ export const EN: Record<string, string> = {
   'vom Handy berechnet': 'calculated on the phone',
   'Kursquelle nicht mehr vorhanden': 'Price source no longer available',
   'Einträge vom PC fehlen noch': 'Entries from the PC are still missing',
+  '1 Eintrag hat der PC nicht übernommen, er zählt nicht mit': 'The PC did not take over 1 entry; it does not count',
+  '{n} Einträge hat der PC nicht übernommen, sie zählen nicht mit': 'The PC did not take over {n} entries; they do not count',
+  'zu groß': 'too large',
+  'nicht lesbar für diese PC-App': 'not readable for this PC app',
+  'Anbieter am PC unbekannt': 'provider unknown on the PC',
+  'Uhr des Handys geht vor': 'the phone’s clock is ahead',
+  'Zeiten passen nicht': 'the times do not match',
+  'Speicher am PC voll': 'storage on the PC is full',
+  'Analyse dazu fehlt': 'its analysis is missing',
+  'Danach kopiert das Handy seine KI-Analysen und Buch-Einträge auf diesen PC. Am Handy bleibt alles erhalten.':
+    'The phone then copies its AI analyses and decision-book entries to this PC. Everything stays on the phone.',
   'Analysen ließen sich nicht laden': 'The analyses could not be loaded',
   Handy: 'Phone',
   PC: 'PC',
@@ -2577,5 +2588,5 @@ export const EN: Record<string, string> = {
   'deutlich fallend': 'clearly down',
   'Die gesammelten Daten gehen an keine Cloud-KI, nur an dein lokales Modell ({url}).': 'The collected data goes to no cloud AI, only to your local model ({url}).',
   'Ollama (Cloud)': 'Ollama (Cloud)',
-  'Das Symbol und die gesammelten Daten gehen an {provider}.': 'The symbol and the collected data go to {provider}.'
+  'Das Symbol, die gesammelten Daten und frühere Ergebnisse gehen an {provider}.': 'The symbol, the collected data and earlier results go to {provider}.'
 }

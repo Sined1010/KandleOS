@@ -55,6 +55,20 @@ async function applyKeys(k: SourceKeys): Promise<void> {
 /** "Pixel 8" from the WebView's user agent, so the PC's device list shows something recognizable. */
 const deviceName = () => /Android [\d.]+; ([^;)]+)/.exec(navigator.userAgent)?.[1]?.replace(/\s*Build\/.*$/, '').trim() || 'Android'
 
+interface Hello {
+  keysVersion: string
+  pcNow: number
+  app?: string
+}
+
+/** Copies the phone's own analyses to the PC, beside everything else. A PC app before 1.2 names no version: it takes none. */
+async function sendOwn(pcId: string, { app, pcNow }: Hello): Promise<void> {
+  if (!app) return
+  // Loaded only here: it pulls in the analysis code, which the start does without.
+  const { transfer } = await import('./transfer')
+  await transfer((op, args, ms) => call(op, args, ms, pcId), await appOwnStore(), { pcId, app }, pcNow)
+}
+
 /** Asks the PC whether it is there; fetches the stock keys again when they changed on the PC. */
 export async function hello(): Promise<void> {
   const gen = pairingGen
@@ -64,9 +78,9 @@ export async function hello(): Promise<void> {
   usePcStatus.setState({ pcId: p.pcId })
   // Paired from the start: until the PC answers (seconds per address when it is off) it counts as off, not as unpaired.
   if (usePcStatus.getState().state === 'none') usePcStatus.setState({ state: 'offline', pcName: p.pcName })
-  let reached = false
+  let reached: Hello | null = null
   try {
-    const res = (await call('hello')) as { keysVersion: string }
+    const res = (await call('hello')) as Hello
     if (res.keysVersion !== p.keysVersion) {
       const keys = (await call('keys')) as SourceKeys
       // Unpaired or paired anew while the keys were on their way: they belong to a pairing that is gone.
@@ -81,7 +95,7 @@ export async function hello(): Promise<void> {
     }
     // Unpaired while the answer was on its way: that PC is not "reachable" any more.
     if (gen !== pairingGen) return
-    reached = true
+    reached = res
     usePcStatus.setState({ state: 'online', pcName: p.pcName, lastSeen: Date.now() })
     // An alarm the PC reached first rings here too: the user may be away from the PC.
     // A box reached elsewhere keeps its hint when the entry was never seen.
@@ -97,6 +111,8 @@ export async function hello(): Promise<void> {
     else if (reached && msg !== 'offline') usePcStatus.setState({ syncFailed: staleSide(msg) ?? true })
     else usePcStatus.setState({ state: 'offline', pcName: p.pcName })
   }
+  // Behind the sync, and also when that failed; nobody waits for it, and what does not go over is tried again.
+  if (reached && gen === pairingGen && usePcStatus.getState().state === 'online') void sendOwn(p.pcId, reached).catch(() => {})
 }
 
 /** Scanned or pasted code (linkClient.ts scan); false when the user did not want to change to another PC. */

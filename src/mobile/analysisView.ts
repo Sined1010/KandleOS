@@ -54,7 +54,8 @@ export function createAnalysisView(d: { store: OwnStore; opts(): Promise<OwnOpts
         throw noAnswer(e) ? new Error(t('Nur mit dem PC möglich')) : e
       })
     const book = d.store.book(kind)
-    const error = await fresh(op, kind, ms, (v, pcId) => book.setPc(pcId, v)).then(() => null, (e: Error) => e)
+    const asked = await d.store.side(d.pcId())
+    const error = await fresh(op, kind, ms, (v, pcId) => d.store.takeBook(kind, pcId, v, asked)).then(() => null, (e: Error) => e)
     // Then the entries the PC does not have.
     const view = await (op === 'analysis.settle' ? ownSettle : ownBook)(await d.opts(), kind)
     const pcId = d.pcId()

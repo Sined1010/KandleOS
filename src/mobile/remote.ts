@@ -34,11 +34,14 @@ export async function onPairedPc<T>(
   const here = () => status.getState().pcId === pcId
   let sent = false
   let running = false
+  // The run ended for the phone: a start still waiting in line is not sent any more, also when this PC is paired again.
+  let over = false
   let starting: Promise<unknown> = Promise.resolve()
   let end = () => {}
   const left = new Promise<never>((_, fail) => {
     end = status.subscribe(() => {
       if (here()) return
+      over = true
       fail(new Error(running ? t('Nicht mehr mit diesem PC gekoppelt. Die Analyse läuft dort weiter, das Ergebnis liegt am PC.')
         : sent ? t('Nicht mehr mit diesem PC gekoppelt. Die Analyse läuft dort vielleicht weiter.')
           : 'not-paired'))
@@ -52,7 +55,7 @@ export async function onPairedPc<T>(
       start: async (op, args) => {
         starting = call(op, args, 15_000, pcId, () => {
           if (cancelled()) throw new Error(t('Abgebrochen'))
-          if (!here()) throw new Error('not-paired')
+          if (over || !here()) throw new Error('not-paired')
           sent = true
         })
         const { started } = (await Promise.race([starting, left])) as { started: number }
@@ -67,6 +70,7 @@ export async function onPairedPc<T>(
       left
     })
   } finally {
+    over = true
     end()
   }
 }

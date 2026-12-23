@@ -16,6 +16,8 @@ export interface PcSide {
   pcId: string | null
   refused: Set<string>
   taken: Set<string>
+  /** On their way, or sent without an answer: it may have them. */
+  unsure?: Set<string>
 }
 
 export interface OwnBook {
@@ -23,11 +25,15 @@ export interface OwnBook {
   /** Takes the new lines of a book text; how many were new. */
   addText(text: string, origin: Origin): Promise<number>
   view(side: PcSide): Promise<BookData>
+  /** The own entries alone, with the kept PC results. */
+  own(): Promise<BookData>
   /** The kept PC results, then the own lines. */
   ownText(): Promise<string>
   backupText(): Promise<string>
   /** Keeps a PC's answer as the copy; one that is no book throws and changes nothing. */
   setPc(pcId: string, answer: unknown): Promise<void>
+  /** The copy of this PC's book, if there is one. */
+  copy(pcId: string): Promise<BookData | null>
   /** Whether there is a copy of this PC's book. */
   hasPc(pcId: string): Promise<boolean>
   /** For one run: `add` only holds the entry, saveRun writes it together with the run. */
@@ -36,7 +42,7 @@ export interface OwnBook {
   giveUp(id: string, now: number): Promise<boolean>
   /** An own or restored entry the PC neither has nor took: settling it and giving it up are up to the phone. */
   mine(id: string, side: PcSide): Promise<boolean>
-  /** The same, but only an own one: the phone pays for no lesson about an entry of a PC backup. */
+  /** The same, but only an own one the PC surely lacks: the phone pays for no lesson about an entry of a PC backup. */
   paysLesson(id: string, side: PcSide): Promise<boolean>
 }
 
@@ -141,9 +147,11 @@ export function bookFiles(f: Files, kind: Kind) {
   }
   const files = {
     all,
+    copyOf,
     hasPc: async (pcId: string) => (await copyOf(pcId)) !== null,
     view: async (side: PcSide, symbol?: string) => mergeBooks({ ...(await all(side, symbol)), refused: side.pcId === null ? new Set() : side.refused }),
     addText: (text: string, origin: Origin) => (origin === 'own' ? own : backup).merge(text, kind),
+    ownData: () => own.read(),
     isOwn: async (id: string): Promise<boolean> => (await own.read()).entries.some((e) => e.id === id),
     /** The book that holds the entry, for its results. */
     holding: async (id: string): Promise<Book> => ((await files.isOwn(id)) ? own : backup),
@@ -190,9 +198,11 @@ export function ownBookOn(files: ReturnType<typeof bookFiles>, kind: Kind, seria
     add: async (e) => (await addText(linesOf({ ...EMPTY, entries: [e] }), 'own')) > 0,
     addText,
     view: (side) => serial(() => files.view(side)),
+    own: () => serial(files.ownData),
     ownText,
     backupText: () => serial(files.backupText),
     setPc: (pcId, answer) => serial(() => files.setPc(pcId, answer)),
+    copy: (pcId) => serial(() => files.copyOf(pcId)),
     hasPc: (pcId) => serial(() => files.hasPc(pcId)),
     forRun: (side) => {
       let held: BookEntry | null = null
@@ -223,6 +233,6 @@ export function ownBookOn(files: ReturnType<typeof bookFiles>, kind: Kind, seria
     },
     giveUp,
     mine: (id, side) => serial(async () => (await files.mine(side)).has(id)),
-    paysLesson: (id, side) => serial(async () => (await files.isOwn(id)) && (await files.mine(side)).has(id))
+    paysLesson: (id, side) => serial(async () => !side.unsure?.has(id) && (await files.isOwn(id)) && (await files.mine(side)).has(id))
   }
 }

@@ -180,7 +180,7 @@ test('shownFor after a symbol switch', () => {
 })
 
 test('holdShown: a rating a phone hands over while the panel is read does not take the place of the shown one', () => {
-  const an = (id: string, extra: Partial<NewAnalysis> = {}) => ({ id, method: 'rating', symbols: ['AAPL'], ...extra }) as NewAnalysis
+  const an = (id: string, extra: Partial<NewAnalysis> = {}) => ({ id, method: 'rating', symbols: ['AAPL'], ratingVersion: BOOK_VERSION, rating: rr('Buy', null), ...extra }) as NewAnalysis
   const ids = (l: NewAnalysis[]) => l.map((a) => a.id)
   const late = (id: string, gotAt: number, extra: Partial<NewAnalysis> = {}) => an(id, { from: 'phone', gotAt, ...extra })
   const own = an('own')
@@ -190,6 +190,9 @@ test('holdShown: a rating a phone hands over while the panel is read does not ta
   // Nothing was shown: the first to arrive is, and stays when more come.
   assert.deepEqual(ids(holdShown([late('new', 200), an('other', { method: 'technical' })], 100)), ['new', 'other'])
   assert.deepEqual(ids(holdShown([late('newer', 300), late('new', 200)], 100)), ['new'])
+  // One without a usable assessment was never shown: it holds back nothing.
+  const useless = an('useless', { rating: undefined })
+  assert.deepEqual(ids(holdShown([late('new', 200), useless], 100)), ['new', 'useless'])
   assert.deepEqual(holdShown([], 100), [])
 })
 
@@ -262,7 +265,7 @@ test('replayAsk: a question for cloud providers, null for local ones', () => {
 test('dataNote says where the data goes: a provider, a cloud behind Ollama, or the address of the local server', () => {
   both((l) => {
     const de = l === 'de'
-    assert.equal(dataNote('anthropic', 'claude-opus-5-5'), de ? 'Das Symbol und die gesammelten Daten gehen an Claude (Anthropic).' : 'The symbol and the collected data go to Claude (Anthropic).')
+    assert.equal(dataNote('anthropic', 'claude-opus-5-5'), de ? 'Das Symbol, die gesammelten Daten und frühere Ergebnisse gehen an Claude (Anthropic).' : 'The symbol, the collected data and earlier results go to Claude (Anthropic).')
     assert.match(dataNote('ollama', 'gpt-oss:120b-cloud', 'http://localhost:11434'), de ? /gehen an Ollama \(Cloud\)/ : /go to Ollama \(Cloud\)/)
     // The server may stand on another machine: name it instead of claiming "on your computer".
     assert.match(dataNote('lmstudio', 'x', 'http://192.0.2.7:1234'), /http:\/\/192\.0\.2\.7:1234/)

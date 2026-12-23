@@ -196,7 +196,18 @@ export function bookViewOf(o: OwnOpts, data: BookData): BookView {
 /** The phone's book as it is on disk (settling is its own call). */
 export async function ownBook(o: OwnOpts, kind: unknown): Promise<BookView> {
   if (!isKind(kind)) return { rows: [], entries: [], settled: [], dropped: [], lessons: {} }
-  return bookViewOf(o, await o.store.book(kind).view(await o.side()))
+  const book = o.store.book(kind)
+  const side = await o.side()
+  const view = bookViewOf(o, await book.view(side))
+  if (side.pcId === null || !side.refused.size) return view
+  const shown = new Set(view.entries.map((e) => e.id))
+  const { entries: marks } = await o.store.sent(side.pcId)
+  const refused = new Map<string, number>()
+  for (const { id } of (await book.own()).entries) {
+    const m = marks[id]
+    if (m && 'why' in m && !shown.has(id)) refused.set(m.why, (refused.get(m.why) ?? 0) + 1)
+  }
+  return refused.size ? { ...view, refused: [...refused].map(([why, n]) => ({ why, n })) } : view
 }
 
 /** Settles the due entries of one kind (a failure leaves them for the next time), then returns the book. `over`: tests only. */

@@ -82,8 +82,9 @@ export interface BookData {
 
 /** What the window gets of a book: the table plus the raw lines it lists. */
 /** `noSource`: open entries whose price source the PC (phone: the phone, which uses the paired PC's) does not use for the value
- * now. `noPc`: on the phone, the paired PC's entries are missing (never loaded, and not to be had now). */
-export type BookView = BookData & { rows: BookRow[]; noSource?: string[]; noPc?: true }
+ * now. `noPc`: on the phone, the paired PC's entries are missing (never loaded, and not to be had now). `refused`: on the
+ * phone, how many of its own entries that PC did not take, by reason (phoneImport.ts Why); they are not among `entries`. */
+export type BookView = BookData & { rows: BookRow[]; noSource?: string[]; noPc?: true; refused?: { why: string; n: number }[] }
 
 /** Version 2: the rating means the direction of the price itself (version 1 was relative to the market). */
 export const BOOK_VERSION = 2

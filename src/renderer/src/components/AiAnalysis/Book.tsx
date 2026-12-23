@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
+import type { Why } from '../../../../main/phoneImport'
 import { canGiveUp, FUNDAMENTALS_KEY, givesUpAll, horizonsOf, isLate, type BookEntry, type BookKind, type BookView, type H } from '../../../../shared/analysis/book'
 import { RATING_LABEL } from '../../../../shared/analysis/rating'
 import { directionSummary, type Direction } from '../../../../shared/analysis/simple'
@@ -17,12 +18,29 @@ const KINDS: [BookKind, string][] = [
   ['test', msg('Test')]
 ]
 const DIRECTION: Record<Direction, string> = { up: msg('eher steigend'), flat: msg('keine klare Richtung'), down: msg('eher fallend') }
+/** Why the PC did not take an entry of the phone. */
+const REFUSED: Record<Why, string> = {
+  size: msg('zu groß'),
+  format: msg('nicht lesbar für diese PC-App'),
+  provider: msg('Anbieter am PC unbekannt'),
+  clock: msg('Uhr des Handys geht vor'),
+  time: msg('Zeiten passen nicht'),
+  full: msg('Speicher am PC voll'),
+  noRun: msg('Analyse dazu fehlt')
+}
 const TAB = (on: boolean) => `rounded-md px-2 py-1 ${on ? 'bg-accent/14 text-accent-soft' : 'text-muted hover:bg-line hover:text-white'}`
 const GHOST = 'rounded-md px-2 py-1 text-muted ring-1 ring-line hover:bg-line hover:text-white disabled:opacity-50'
 
 /** Count 0 shows a dash, never a 0 %. */
 const avg = (v: number | null, n: number) => (v !== null && n > 0 ? formatChange(v) : '–')
 const count = (n: number) => (n > 0 ? ` (${fixed(n, 0)})` : '')
+
+/** „3 Einträge hat der PC nicht übernommen, sie zählen nicht mit: zu groß (2), Speicher am PC voll (1)“; one reason needs no number. */
+function refusedText(refused: { why: string; n: number }[]): string {
+  const all = refused.reduce((sum, r) => sum + r.n, 0)
+  const what = all === 1 ? t('1 Eintrag hat der PC nicht übernommen, er zählt nicht mit') : t('{n} Einträge hat der PC nicht übernommen, sie zählen nicht mit', { n: fixed(all, 0) })
+  return `${what}: ${refused.map((r) => t(REFUSED[r.why as Why]) + (refused.length > 1 ? count(r.n) : '')).join(', ')}`
+}
 
 /** The decision book: the direction table, the table by basis and rating, then the entries, newest first. */
 export default function Book({ running }: { running: boolean }) {
@@ -105,7 +123,8 @@ export default function Book({ running }: { running: boolean }) {
       </div>
       {error && <p className="mt-2 whitespace-pre-wrap text-down">{error}</p>}
       {book?.noPc && <p className="mt-2 text-muted">{t('Einträge vom PC fehlen noch')}</p>}
-      {book && !book.noPc && book.entries.length === 0 && <p className="mt-2 text-muted">{t('Noch keine Einträge')}</p>}
+      {book?.refused && <p className="mt-2 text-muted">{refusedText(book.refused)}</p>}
+      {book && !book.noPc && !book.refused && book.entries.length === 0 && <p className="mt-2 text-muted">{t('Noch keine Einträge')}</p>}
       {book && book.entries.length > 0 && (
         <div className="mt-2 space-y-2">
           {dirs.length > 0 && (

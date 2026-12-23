@@ -177,8 +177,7 @@ export async function createMobileApi(): Promise<Api> {
     secCache: secCache(appFiles),
     // async: a synchronous throw of the plugin must not replace the run's result.
     screen: async (on: boolean) => KandleNative.keepScreenOn({ on }),
-    // Nothing is sent to a PC yet, so it refused and took nothing.
-    side: async () => ({ pcId: usePcStatus.getState().pcId, refused: new Set<string>(), taken: new Set<string>() })
+    side: async () => (await appOwnStore()).side(usePcStatus.getState().pcId)
   })
   // The lists and the book, on every way: the phone's own and the paired PC's as one.
   const view = async () =>

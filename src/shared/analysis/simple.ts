@@ -116,11 +116,12 @@ export function runsInView(saved: NewAnalysis[], replayTime: number | undefined)
 
 /**
  * The PC's runs for the headline without the ratings a phone handed over after `since` (ms), when the panel began to show
- * them: one that arrives must not take the place of the one being read. With none before, the first to arrive counts.
+ * them: one that arrives must not take the place of the one being read. With none before, the first to arrive counts. One
+ * without a headline was never shown, so it holds back nothing.
  */
 export function holdShown(runs: NewAnalysis[], since: number): NewAnalysis[] {
   const upTo = (at: number) => runs.filter((a) => a.method !== 'rating' || (a.gotAt ?? 0) <= at)
-  const ratings = runs.filter((a) => a.method === 'rating')
+  const ratings = runs.filter((a) => a.method === 'rating' && headlineOf(a) !== null)
   return upTo(Math.max(since, Math.min(...ratings.map((a) => a.gotAt ?? 0))))
 }
 
@@ -138,7 +139,7 @@ export const takenOver = (a: NewAnalysis): string => (a.from === 'phone' ? ` · 
 export function dataNote(provider: ProviderId, model: string, serverUrl?: string): string {
   if (runsLocally(provider, model))
     return t('Die gesammelten Daten gehen an keine Cloud-KI, nur an dein lokales Modell ({url}).', { url: serverUrl || (provider === 'lmstudio' ? LMSTUDIO_URL : OLLAMA_URL) })
-  return t('Das Symbol und die gesammelten Daten gehen an {provider}.', { provider: providerName(provider, model) })
+  return t('Das Symbol, die gesammelten Daten und frühere Ergebnisse gehen an {provider}.', { provider: providerName(provider, model) })
 }
 
 /** The question before a replay run: a backtest still costs real money with a cloud model; null for a local one. */
