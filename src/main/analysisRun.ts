@@ -167,6 +167,8 @@ export interface NewAnalysis {
   replay?: true
   /** PC: taken over from a phone. Phone: an own run in the list it shares with the PC's. */
   from?: 'phone'
+  /** Only in the phone's lists (analysisView.ts), never saved: whether the paired PC has this run. */
+  atPc?: boolean
 }
 
 export const METHODS: MethodId[] = ['technical', 'risk', 'compare', 'watchlist', 'scenarios', 'rating', 'thesis', 'balance', 'valuation', 'profile', 'peers', 'quarter', 'filing']

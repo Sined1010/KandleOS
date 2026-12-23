@@ -1,7 +1,9 @@
 import jsQR from 'jsqr'
 import { useEffect, useRef, useState } from 'react'
+import { fixed } from '../renderer/src/lib/format'
 import { msg, t } from '../shared/i18n'
 import { decodePairing } from '../shared/link'
+import { beforePairing } from './api'
 import Layer from './Layer'
 import { pairWith, unpair, usePcStatus } from './link'
 import { KandleNative } from './native'
@@ -75,6 +77,13 @@ function PairPage({ onDone }: { onDone(): void }) {
   // The camera found nothing for a while: say so, or a page that never reacts is all the user sees.
   const [blind, setBlind] = useState(false)
   const paused = useRef(false)
+  const closed = useRef(false)
+  useEffect(() => {
+    closed.current = false
+    return () => void (closed.current = true)
+  }, [])
+  // The PC the settling and the warning below are done for: a second try does not repeat them.
+  const agreed = useRef('')
   const [camera, setCamera] = useState(true)
   // Android's WebView shows a grey placeholder until the first frame; the view stays hidden (space kept) until then.
   const [live, setLive] = useState(false)
@@ -87,6 +96,18 @@ function PairPage({ onDone }: { onDone(): void }) {
     setBusy(true)
     setError(null)
     try {
+      // Another PC may use another price source: what is due is settled first, and what stays open is named.
+      if (code.pc !== usePcStatus.getState().pcId && code.pc !== agreed.current) {
+        const open = await beforePairing().catch(() => 0)
+        // Closed meanwhile: not paired behind the user's back.
+        if (closed.current) return
+        const warning = open === 1
+          ? t('1 offener Aktien-Eintrag im Entscheidungs-Buch lässt sich nie auswerten, falls dein PC eine andere Kursquelle nutzt.')
+          : t('{n} offene Aktien-Einträge im Entscheidungs-Buch lassen sich nie auswerten, falls dein PC eine andere Kursquelle nutzt.', { n: fixed(open, 0) })
+        if (open > 0 && !(await ask(warning, t('Trotzdem koppeln')))) return onDone()
+        if (closed.current) return
+        agreed.current = code.pc
+      }
       await pairWith(code, (pc, old) =>
         ask(t('Dieser Code gehört zu einem anderen PC („{pc}“). Das Handy ist danach nicht mehr mit „{old}“ gekoppelt.', { pc, old }), t('Neu koppeln'))
       )
@@ -205,6 +226,7 @@ function PairPage({ onDone }: { onDone(): void }) {
 export default function PcLink() {
   const { state, pcName, lastSeen, syncFailed } = usePcStatus()
   const [pairing, setPairing] = useState(false)
+  const [leaving, setLeaving] = useState(false)
   return (
     <section>
       {state === 'none' ? (
@@ -231,16 +253,22 @@ export default function PcLink() {
           </span>
           <button
             type="button"
+            disabled={leaving}
             className="ml-auto text-muted active:text-down"
-            onClick={async () =>
-              (await ask(
+            onClick={async () => {
+              const yes = await ask(
                 t('Vom PC entkoppeln? Die vom PC übernommenen Kurs-Keys werden auf dem Handy gelöscht. Am PC das Gerät unter „Handy koppeln“ ebenfalls entfernen.'),
                 t('Entkoppeln'),
                 { danger: true }
-              )) && void unpair()
-            }
+              )
+              if (!yes) return
+              setLeaving(true)
+              // While the PC's keys are still here: what is due in the decision book is settled once more.
+              await beforePairing().catch(() => 0)
+              await unpair().finally(() => setLeaving(false))
+            }}
           >
-            {t('Entkoppeln')}
+            {leaving ? t('Einen Moment …') : t('Entkoppeln')}
           </button>
           </div>
           {state === 'offline' && (

@@ -1,7 +1,7 @@
 // Phone ↔ PC link on the phone: pairing in the Keystore-backed storage, a hello every few minutes while the app is in
 // front, and the stock keys the PC hands over (the PC is their source while paired). Protocol in linkClient.ts.
 import { App as CapApp } from '@capacitor/app'
-import { usePcStatus } from '../renderer/src/lib/pcStatus'
+import { switchPc, usePcStatus } from '../renderer/src/lib/pcStatus'
 import { saveAlpacaKeys } from '../data/alpaca'
 import type { PairingCode, SourceKeys } from '../shared/link'
 import { staleSide } from '../shared/sync'
@@ -9,6 +9,7 @@ import type { StockSource } from '../shared/types'
 import { resetSync, startStamping, syncWithPc } from '../renderer/src/services/sync'
 import { useStore } from '../renderer/src/store/useStore'
 import { notifyAlarm } from './alarmWatch'
+import { appOwnStore } from './api'
 import { capHttp } from './capHttp'
 import { createLinkClient, watchReach, type Pairing } from './linkClient'
 import { KandleNative } from './native'
@@ -34,7 +35,7 @@ export const call = watchReach(client.call, (there) => {
   usePcStatus.setState(there ? { state: 'online', lastSeen: Date.now() } : { state: 'offline' })
   // One lost answer must not grey the PC out until the next regular hello, minutes away.
   if (!there) setTimeout(() => void hello(), 10_000)
-})
+}, () => usePcStatus.getState().pcId)
 
 const NO_KEYS: SourceKeys = { finnhub: '', alpaca: null, stockSource: null, yahooExtra: false }
 // Raised first thing, synchronously, by unpair() and a new pairing: a hello still under way sees it without a storage
@@ -60,6 +61,7 @@ export async function hello(): Promise<void> {
   const p = await load()
   if (gen !== pairingGen) return
   if (!p) return usePcStatus.setState({ state: 'none' })
+  usePcStatus.setState({ pcId: p.pcId })
   // Paired from the start: until the PC answers (seconds per address when it is off) it counts as off, not as unpaired.
   if (usePcStatus.getState().state === 'none') usePcStatus.setState({ state: 'offline', pcName: p.pcName })
   let reached = false
@@ -77,6 +79,8 @@ export async function hello(): Promise<void> {
       if (gen !== pairingGen) return
       if (now?.deviceId === p.deviceId) await save({ ...now, keysVersion: res.keysVersion })
     }
+    // Unpaired while the answer was on its way: that PC is not "reachable" any more.
+    if (gen !== pairingGen) return
     reached = true
     usePcStatus.setState({ state: 'online', pcName: p.pcName, lastSeen: Date.now() })
     // An alarm the PC reached first rings here too: the user may be away from the PC.
@@ -99,15 +103,19 @@ export async function hello(): Promise<void> {
 export async function pairWith(code: PairingCode, other: (newPc: string, oldPc: string) => Promise<boolean>): Promise<boolean> {
   const done = await client.scan(code, deviceName(), { other, begin: () => void pairingGen++ })
   if (done === 'cancelled') return false
-  if (done !== 'learned') await applyKeys(done.keys)
+  if (done !== 'learned') {
+    await switchPc(code.pc, appOwnStore)
+    await applyKeys(done.keys)
+  }
   await hello()
   return true
 }
 
-/** Ends the pairing on this phone: the stock keys came from the PC, so they go too; the start window asks again. */
+/** Ends the pairing on this phone (also when the PC removed it): the stock keys came from the PC, so they go too; the start window asks again. */
 export async function unpair(): Promise<void> {
   pairingGen++
   await KandleNative.secureRemove({ name: SECURE })
+  await switchPc(null, appOwnStore)
   await applyKeys(NO_KEYS)
   resetSync()
   usePcStatus.setState({ state: 'none', pcName: '', lastSeen: null, syncFailed: false })

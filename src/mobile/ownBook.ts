@@ -1,8 +1,10 @@
 // The phone's decision book: its own lines, lines from a restored PC backup and the last copy of the PC's book, shown as
 // one. An entry the PC has counts with the PC's state only. No Capacitor and no node here.
-import type { BookData, BookEntry, H } from '../shared/analysis/book.ts'
+import type { BookData, BookEntry, BookKind, H } from '../shared/analysis/book.ts'
 import { horizonsOf, parseBookEntry } from '../shared/analysis/book.ts'
 import { bookOn, type Book } from '../shared/analysis/bookStore.ts'
+import { t } from '../shared/i18n.ts'
+import { isObj } from '../shared/types.ts'
 import { readJsonFile, readTextFile, writeFileAtomic, type Files } from './storeFile.ts'
 
 export type Kind = 'live' | 'test'
@@ -24,7 +26,10 @@ export interface OwnBook {
   /** The kept PC results, then the own lines. */
   ownText(): Promise<string>
   backupText(): Promise<string>
-  setPc(pcId: string, data: BookData): Promise<void>
+  /** Keeps a PC's answer as the copy; one that is no book throws and changes nothing. */
+  setPc(pcId: string, answer: unknown): Promise<void>
+  /** Whether there is a copy of this PC's book. */
+  hasPc(pcId: string): Promise<boolean>
   /** For one run: `add` only holds the entry, saveRun writes it together with the run. */
   forRun(side: PcSide): { book: Book; held(): BookEntry | null }
   /** `now` in Unix seconds. */
@@ -50,6 +55,17 @@ export const linesOf = (d: BookData): string =>
 
 /** What the checks of a book file leave of a text. */
 export const dataOf = (text: string): Promise<BookData> => bookOn({ read: async () => text, append: async () => {} }).read()
+
+/** A PC's answer as a book of this kind: throws when it is none; a broken line in it is left out, the rest counts. */
+export async function checkBook(v: unknown, kind: BookKind): Promise<BookData> {
+  const b = isObj(v) ? v : {}
+  const lines = (x: unknown) => {
+    if (!Array.isArray(x)) throw new Error(t('Dein PC hat nicht richtig geantwortet.'))
+    return x.filter(isObj)
+  }
+  const entries = lines(b.entries).filter((e) => e.book === kind)
+  return dataOf(linesOf({ entries, settled: lines(b.settled), dropped: lines(b.dropped), lessons: isObj(b.lessons) ? b.lessons : {} } as unknown as BookData))
+}
 
 /** One book out of all areas: the PC's state first, then own entries (kept PC results before own ones), then restored ones. */
 export function mergeBooks(p: { pc: BookData | null; kept: BookData; own: BookData; backup: BookData; refused: Set<string> }): BookData {
@@ -108,9 +124,12 @@ export function bookFiles(f: Files, kind: Kind) {
   const kept = open(KEPT)
   const backup = open(BACKUP)
 
+  const copyOf = async (pcId: string | null): Promise<BookData | null> => {
+    const copy = pcId === null ? null : ((await readJsonFile(f, PC)) as { pcId: string; data: BookData } | null)
+    return copy && copy.pcId === pcId ? copy.data : null
+  }
   const all = async (side: PcSide, symbol?: string) => {
-    const copy = side.pcId === null ? null : ((await readJsonFile(f, PC)) as { pcId: string; data: BookData } | null)
-    const pc = copy && copy.pcId === side.pcId ? copy.data : null
+    const pc = await copyOf(side.pcId)
     return {
       pc: pc && symbol ? { ...pc, entries: pc.entries.filter((e) => e.symbol === symbol) } : pc,
       kept: await kept.read(symbol),
@@ -120,6 +139,7 @@ export function bookFiles(f: Files, kind: Kind) {
   }
   const files = {
     all,
+    hasPc: async (pcId: string) => (await copyOf(pcId)) !== null,
     view: async (side: PcSide, symbol?: string) => mergeBooks({ ...(await all(side, symbol)), refused: side.pcId === null ? new Set() : side.refused }),
     addText: (text: string, origin: Origin) => (origin === 'own' ? own : backup).merge(text, kind),
     /** The book that holds the entry, for its results. */
@@ -141,9 +161,9 @@ export function bookFiles(f: Files, kind: Kind) {
       // Results of an entry that is not there are ignored by merge.
       if (await kept.merge(linesOf({ ...pc, entries: pc.entries.filter((e) => ids.has(e.id)) }), kind)) own = openOwn()
     },
-    setPc: async (pcId: string, data: BookData) => {
-      // Foreign input: only what a book file may hold; an answer that is no book throws here, before any write.
-      const pc = await dataOf(linesOf(data))
+    setPc: async (pcId: string, answer: unknown) => {
+      // Before any write: an answer that is no book throws here.
+      const pc = await checkBook(answer, kind)
       // Kept first: killed between the two, a result or lesson shown from the copy is never lost by unpairing.
       await files.keep(pc)
       await writeFileAtomic(f, PC, JSON.stringify({ pcId, data: pc }))
@@ -164,7 +184,8 @@ export function ownBookOn(files: ReturnType<typeof bookFiles>, kind: Kind, seria
     view: (side) => serial(() => files.view(side)),
     ownText,
     backupText: () => serial(files.backupText),
-    setPc: (pcId, data) => serial(() => files.setPc(pcId, data)),
+    setPc: (pcId, answer) => serial(() => files.setPc(pcId, answer)),
+    hasPc: (pcId) => serial(() => files.hasPc(pcId)),
     forRun: (side) => {
       let held: BookEntry | null = null
       const forMine = (id: string, fn: (b: Book) => Promise<void>) =>
@@ -183,7 +204,8 @@ export function ownBookOn(files: ReturnType<typeof bookFiles>, kind: Kind, seria
           }),
         due: (symbol) => serial(() => files.due(side, symbol)),
         settle: (id, h: H, r) => forMine(id, (b) => b.settle(id, h, r)),
-        addLesson: (id, ...lesson) => forMine(id, (b) => b.addLesson(id, ...lesson)),
+        // Kept even when the PC took the entry over meanwhile: it is paid for. The PC's state still hides it while paired.
+        addLesson: (id, ...lesson) => serial(async () => (await files.holding(id)).addLesson(id, ...lesson)),
         giveUp,
         exportData: ownText,
         merge: (text) => addText(text, 'own'),

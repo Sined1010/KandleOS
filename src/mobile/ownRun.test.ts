@@ -12,7 +12,7 @@ import { setStockSource } from '../data/stocks.ts'
 import { t } from '../shared/i18n.ts'
 import type { BookEntry } from '../shared/analysis/book.ts'
 import type { PcSide } from './ownBook.ts'
-import { openStock, ownBook, ownCoverage, ownDeps, ownGiveUp, ownList, ownListFolder, ownPeers, ownSettle, MODEL_LIMIT_MS, ownRunning, runOwn, type OwnOpts } from './ownRun.ts'
+import { openStock, ownBook, ownCoverage, ownDeps, ownGiveUp, ownPeers, ownSettle, MODEL_LIMIT_MS, ownRunning, runOwn, type OwnOpts } from './ownRun.ts'
 
 ;(globalThis as { __APP_VERSION__?: string }).__APP_VERSION__ = '0.0.0-test'
 
@@ -165,7 +165,7 @@ test('a rating on the phone is listed and its entry is in the own live book', as
   assert.ok(a.sheet.gaps.some((g) => /Nur mit dem PC möglich|Only possible with the PC/.test(g.reason)))
   assert.deepEqual(o.used, { in: 45, out: 66 })
   assert.deepEqual(screen, [true, false])
-  assert.deepEqual((await ownList(o.store, 'ETHUSDT')).map((x) => x.id), [a.id])
+  assert.deepEqual((await o.store.list('ETHUSDT')).map((x) => x.id), [a.id])
   assert.match(await o.store.book('live').ownText(), new RegExp(a.id))
   assert.equal(await o.store.book('test').ownText(), '')
   const view = await ownBook(o, 'live')
@@ -217,7 +217,7 @@ test('a model answer that never ends frees the phone after 10 minutes; its late 
   assert.equal(a.rating?.final, 'Underweight')
   assert.deepEqual(second.o.used, { in: 45, out: 66 })
   assert.deepEqual(first.o.used, { in: 0, out: 0 })
-  assert.deepEqual(await ownList(first.o.store, 'ETHUSDT'), [])
+  assert.deepEqual(await first.o.store.list('ETHUSDT'), [])
   assert.equal(await first.o.store.book('live').ownText(), '')
 })
 
@@ -260,11 +260,8 @@ test('ownRun filing ends with the gap "only with the PC" before any request', as
   assert.deepEqual(calls, [])
 })
 
-test('lists and book views refuse odd names and kinds', async () => {
+test('book views refuse odd kinds', async () => {
   const { o } = opts()
-  assert.deepEqual(await ownList(o.store, '../x'), [])
-  assert.deepEqual(await ownListFolder(o.store, '../x'), [])
-  assert.deepEqual(await ownListFolder(o.store, '12345678-1234-1234-1234-123456789abc'), [])
   for (const view of [ownBook, ownSettle]) assert.deepEqual((await view(o, 'replay')).entries, [])
 })
 
@@ -614,18 +611,18 @@ test('a full disk on the finished run: token sentence, no book entry, the next r
   assert.deepEqual((await ownBook(o, 'live')).entries.map((e) => e.id), [a.id])
 })
 
-test('noSource names open own entries whose source the phone no longer uses', async () => {
+test('noSource names open entries whose source the phone no longer uses, those of the PC included', async () => {
   const { o } = opts({ side: async () => side() })
   const b = o.store.book('live')
   const stock = { symbol: 'AAPL', source: 'Alpaca', bench: null, benchSource: null }
   await b.add(old(1))
   for (const k of [2, 3, 4]) await b.add(old(k, stock))
-  // Closed by hand; and one the PC has: neither waits for the phone's source.
+  // Closed by hand: waits for no source. One the PC has: the paired phone uses the PC's sources.
   await b.giveUp(old(3).id, NOW / 1000 + 400 * DAY)
   await b.setPc('A', { ...NO_DATA, entries: [old(4, stock)] })
   try {
     setStockSource('yahoo')
-    assert.deepEqual((await ownBook(o, 'live')).noSource, [old(2).id])
+    assert.deepEqual((await ownBook(o, 'live')).noSource?.sort(), [old(2).id, old(4).id])
     setStockSource('alpaca')
     assert.deepEqual((await ownBook(o, 'live')).noSource, [])
   } finally {

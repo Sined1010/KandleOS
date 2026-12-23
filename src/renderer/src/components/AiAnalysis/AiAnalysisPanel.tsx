@@ -5,13 +5,14 @@ import { localContextOf, modelName, providerName, serverUrlOf } from '../../../.
 import { costLine, costText, startLine } from '../../../../shared/analysis/cost'
 import type { CoverageRow, MethodId } from '../../../../shared/analysis/coverage'
 import { HORIZON_LABEL } from '../../../../shared/analysis/rating'
-import { counterLine, dataNote, headlineOf, plainSentence, replayAsk, runsInView, shownFor, tally, tallyLine } from '../../../../shared/analysis/simple'
+import { counterLine, dataNote, headlineOf, placeOf, plainSentence, replayAsk, runsInView, shownFor, tally, tallyLine } from '../../../../shared/analysis/simple'
 import { locale, t } from '../../../../shared/i18n'
 import { ask } from '../../../../mobile/MessageBox'
 import { KEEP_OPEN, useAiRoute, useOwnWay } from '../../../../mobile/aiRoute'
 import { beginAiRun, endAiRun, endInView, stepAiRun, useAiRun } from '../../lib/aiRun'
 import { useAiLage } from '../../lib/aiLage'
 import { fixed, ipcError } from '../../lib/format'
+import { usePcStatus } from '../../lib/pcStatus'
 import { IS_MOBILE, PANEL_CLOSE, SIDE_PANEL } from '../../lib/platform'
 import { useStore } from '../../store/useStore'
 import { BrandLoader } from '../ForecastLoader'
@@ -49,6 +50,8 @@ export default function AiAnalysisPanel({ symbol, open, setupOpen, replayTime, o
   // The phone's way (api.ts sets it); the PC window stays at 'none'.
   const { route, ownRuns } = useAiRoute()
   const ai = useAiLage(open, setupOpen)
+  // On the phone the lists hold the paired PC's runs too: another PC, or none, starts them over.
+  const pcId = usePcStatus((s) => s.pcId)
   const { lage, model, keys } = ai
   const provider = ai.provider.id
   const finnhubKey = useStore((s) => s.finnhubKey)
@@ -94,7 +97,7 @@ export default function AiAnalysisPanel({ symbol, open, setupOpen, replayTime, o
     setFolderRun(null)
     setError('')
     setRows([])
-  }, [symbol])
+  }, [symbol, pcId])
   // Shown here, the end of a run leaves the chart's sign. After the reset above: a run may end while another symbol is open.
   useEffect(() => {
     if (!open || ended?.symbol !== symbol || !endShows) return
@@ -127,13 +130,13 @@ export default function AiAnalysisPanel({ symbol, open, setupOpen, replayTime, o
     if (!open) return
     let live = true
     void window.api.analysis.list(symbol).then(
-      // A phone whose PC went away gets an empty list: the report being read stays.
       (l) => {
-        if (!live || (IS_MOBILE && useAiRoute.getState().route === 'none')) return
+        if (!live) return
         setSaved(l)
         setLoaded(true)
       },
-      () => {}
+      // What is there stays readable.
+      () => live && setLoaded(false)
     )
     void window.api.analysis.book('live').then(
       (b) => live && setBilanz(tallyLine(tally(b))),
@@ -142,7 +145,7 @@ export default function AiAnalysisPanel({ symbol, open, setupOpen, replayTime, o
     return () => {
       live = false
     }
-  }, [open, symbol, running, route])
+  }, [open, symbol, running, route, pcId])
 
   // A picked run counts only while it belongs to this symbol. The simple part always shows a rating with a headline
   // (the newest unless one is picked) and notes a newest one without; the tabs show the picked run of any method.
@@ -156,6 +159,8 @@ export default function AiAnalysisPanel({ symbol, open, setupOpen, replayTime, o
   const noUse = !pickedShown && own.newest !== own.shown
   const rating = shown?.rating
   const headline = shown && headlineOf(shown)
+  // On the phone „Noch keine Analyse“ means none of any method.
+  const none = loaded && !(IS_MOBILE && saved.length > 0)
   if (!open) return null
 
   // One run path for the simple part and the tabs; a run of another method goes to the tabs, as a pick does.
@@ -281,6 +286,7 @@ export default function AiAnalysisPanel({ symbol, open, setupOpen, replayTime, o
   const testNote = test && !replay && <p className="text-[11px] text-muted">{t('Test-Lauf (eigenes Buch)')}</p>
   const replayNote = replay && <p className="text-[11px] leading-snug text-muted">{t('Replay-Analyse: nur ein Rückblick (Backtest). Mit einem Cloud-Modell kostet sie trotzdem echtes Geld.')}</p>
   const listed = view.listed
+  const placed = IS_MOBILE ? placeOf(listed) : () => ''
   const picker = listed.length > 0 && (
     <select
       value=""
@@ -306,6 +312,7 @@ export default function AiAnalysisPanel({ symbol, open, setupOpen, replayTime, o
         <option key={a.id} value={a.id}>
           {dateTime(a.createdAt)} · {t(METHOD[a.method])}
           {a.replay && !replay && ` · ${t('Replay')}`}
+          {placed(a)}
         </option>
       ))}
     </select>
@@ -379,7 +386,7 @@ export default function AiAnalysisPanel({ symbol, open, setupOpen, replayTime, o
               {ownNote}
               {testNote}
               {/* Here no rating run of this symbol exists; a picked run of another method is in the tabs. */}
-              {loaded && !picked && !progress && <p className="text-[11px] leading-snug text-muted">{t('Noch keine Analyse für {symbol}.', { symbol })} {t('Die KI liest Kursverlauf, Schwankungen, die Prognose und Meldungen und fasst zusammen, was diese Daten zeigen.')}</p>}
+              {none && !picked && !progress && <p className="text-[11px] leading-snug text-muted">{t('Noch keine Analyse für {symbol}.', { symbol })} {t('Die KI liest Kursverlauf, Schwankungen, die Prognose und Meldungen und fasst zusammen, was diese Daten zeigen.')}</p>}
               {picker}
             </>
           )}
@@ -394,7 +401,7 @@ export default function AiAnalysisPanel({ symbol, open, setupOpen, replayTime, o
           {advanced ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
           {t('Erweitert')}
         </button>
-        {advanced && <AdvancedTabs symbol={symbol} shown={(folderRun && runsInView([folderRun], replayTime).listed[0]) ?? picked ?? own.newest} toReport={toReport} running={running} loaded={loaded} notReady={lageText(ai)} test={test} onTest={setTest} onRun={run} line={line} replayTime={replayTime} modelLoads={modelLoads} />}
+        {advanced && <AdvancedTabs symbol={symbol} shown={(folderRun && runsInView([folderRun], replayTime).listed[0]) ?? picked ?? own.newest} toReport={toReport} running={running} none={none} pick={IS_MOBILE && listed.length > 0} notReady={lageText(ai)} test={test} onTest={setTest} onRun={run} line={line} replayTime={replayTime} modelLoads={modelLoads} />}
       </div>
     </aside>
   )

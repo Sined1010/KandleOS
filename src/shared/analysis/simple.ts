@@ -111,6 +111,13 @@ export function runsInView(saved: NewAnalysis[], replayTime: number | undefined)
   return { listed, forHeadline: listed }
 }
 
+/** „ · Handy“ or „ · PC“ behind a run in the phone's lists, only when a list has runs of both. */
+export function placeOf(list: NewAnalysis[]): (a: NewAnalysis) => string {
+  const phone = (a: NewAnalysis) => a.from === 'phone'
+  const both = list.some(phone) && !list.every(phone)
+  return (a) => (both ? ` · ${phone(a) ? t('Handy') : t('PC')}` : '')
+}
+
 /** Where a run sends its data. A local server may stand on another machine, so its address is named. */
 export function dataNote(provider: ProviderId, model: string, serverUrl?: string): string {
   if (runsLocally(provider, model))

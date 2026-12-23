@@ -2,7 +2,6 @@ import type { Api } from '../preload'
 import type { AgentsEvent, AgentsStatus, SavedAnalysis } from '../main/agents'
 import type { AnalysisEnd, AnalysisJob } from '../main/analysisJob'
 import type { NewAnalysis, RunRequest, Step } from '../main/analysisRun'
-import type { BookView } from '../shared/analysis/book'
 import type { CoverageRow } from '../shared/analysis/coverage'
 import { checkPreview } from '../shared/analysis/peerList'
 import type { SummaryRow } from '../shared/archive'
@@ -36,6 +35,7 @@ import { appFiles } from './files'
 import { secCache } from './secCache'
 import { KandleNative } from './native'
 import { createStoreSaver, readStore } from './storeFile'
+import { noAnswer } from './linkClient'
 import { cancelsPc, chooseRoute, keptRoute, runPath, useAiRoute } from './aiRoute'
 import type { OwnStore } from './ownStore'
 
@@ -72,7 +72,7 @@ setBafinSource(async (isin) => {
   } catch (e) {
     const msg = (e as Error).message
     // No PC, or one too old to know the request: say where the data would come from.
-    if (['not-paired', 'offline', 'removed', 'unknown-op'].includes(msg)) throw Object.assign(new Error(msg), { name: 'PcNeeded' })
+    if (noAnswer(e)) throw Object.assign(new Error(msg), { name: 'PcNeeded' })
     throw e
   }
 })
@@ -85,11 +85,8 @@ const steps = new Set<(s: Step | null) => void>()
 let cancelOwn = false
 // The way of the analysis run in flight: cancel and the shown route follow it, not a later check.
 let inFlight: 'pc' | 'own' | null = null
-// A PC known to be off is not asked (each address would hold the link 15 s); lists answer empty, the rest throw.
+// A PC known to be off is not asked: each address would hold the link 15 s.
 const pcOff = () => usePcStatus.getState().state === 'offline'
-const pcGone = () => {
-  if (pcOff()) throw new Error('offline')
-}
 
 // The phone's own analysis (no PC that offers it): loaded on first use, it pulls in the whole run.
 const ownRun = () => import('./ownRun')
@@ -104,6 +101,8 @@ export const appOwnStore = (): Promise<OwnStore> =>
       throw e
     }
   ))
+/** Before the pairing starts, changes or ends: analysisView.ts beforePairing (set by createMobileApi). */
+export let beforePairing = async (): Promise<number> => 0
 const ownWay = () => useAiRoute.getState().route === 'own'
 // Runs are never deleted: once there is one, the folders are not read again.
 let ownRuns = false
@@ -167,9 +166,19 @@ export async function createMobileApi(): Promise<Api> {
     secCache: secCache(appFiles),
     // async: a synchronous throw of the plugin must not replace the run's result.
     screen: async (on: boolean) => KandleNative.keepScreenOn({ on }),
-    // Not paired: nothing is sent to a PC or copied from it yet.
-    side: async () => ({ pcId: null, refused: new Set<string>(), taken: new Set<string>() })
+    // Nothing is sent to a PC yet, so it refused and took nothing.
+    side: async () => ({ pcId: usePcStatus.getState().pcId, refused: new Set<string>(), taken: new Set<string>() })
   })
+  // The lists and the book, on every way: the phone's own and the paired PC's as one.
+  const view = async () =>
+    (await import('./analysisView')).createAnalysisView({
+      store: await appOwnStore(),
+      opts: () => ownOpts(() => false),
+      pc,
+      pcId: () => usePcStatus.getState().pcId,
+      pcReady: () => usePcStatus.getState().state === 'online'
+    })
+  beforePairing = async () => (await view()).beforePairing()
 
   // One analysis run on the way it was started on (analysis.run below sets inFlight around it).
   const runOn = async (path: 'pc' | 'own', req: RunRequest): Promise<NewAnalysis> => {
@@ -196,7 +205,8 @@ export async function createMobileApi(): Promise<Api> {
     try {
       const end = await waitForRun<AnalysisJob, AnalysisEnd>(pc, started, (j) => steps.forEach((cb) => cb(j.step)), undefined, () => cancelOwn, undefined, 'analysis.job')
       if (end.error) throw new Error(end.error)
-      const list = (await (end.folderId ? pc('analysis.listFolder', end.folderId, 15_000) : pc('analysis.list', req.symbols[0], 15_000))) as NewAnalysis[]
+      // No list: the run is done all the same, and "PC not reachable" would invite a second paid one.
+      const list = (await (end.folderId ? pc('analysis.listFolder', end.folderId, 15_000) : pc('analysis.list', req.symbols[0], 15_000)).catch(() => [])) as NewAnalysis[]
       const done = list.find((a) => a.id === end.id)
       if (!done) throw new Error(t('Die Analyse ist fertig, ließ sich aber nicht laden'))
       return done
@@ -353,11 +363,13 @@ export async function createMobileApi(): Promise<Api> {
           !pcOff(),
           async () => {
             try {
+              // Finds a PC that is gone within seconds; the calls waiting behind it then give up too (linkClient.ts).
+              await pc('hello')
               pcFailed = (await pc('analysis.available')) !== true
               return !pcFailed
             } catch (e) {
               pcOld = (e as Error).message === 'unknown-op'
-              pcFailed = !pcOld
+              pcFailed = !noAnswer(e)
               return false
             }
           }
@@ -406,15 +418,11 @@ export async function createMobileApi(): Promise<Api> {
         cancelOwn = true
         if (cancelsPc(inFlight, useAiRoute.getState().route)) await pc('analysis.cancel').catch(() => {})
       },
-      // On the own way a reachable PC is one whose app has no analysis.* yet: the lists are the phone's own.
-      list: async (symbol) =>
-        ownWay() ? (await ownRun()).ownList(await appOwnStore(), symbol) : pcOff() ? [] : ((await pc('analysis.list', symbol, 15_000)) as NewAnalysis[]),
-      listFolder: async (folderId) =>
-        ownWay() ? (await ownRun()).ownListFolder(await appOwnStore(), folderId) : pcOff() ? [] : ((await pc('analysis.listFolder', folderId, 15_000)) as NewAnalysis[]),
-      book: async (kind) => (ownWay() ? (await ownRun()).ownBook(await ownOpts(() => false), kind) : (pcGone(), (await pc('analysis.book', kind, 15_000)) as BookView)),
-      settle: async (kind) => (ownWay() ? (await ownRun()).ownSettle(await ownOpts(() => false), kind) : (pcGone(), (await pc('analysis.settle', kind, 60_000)) as BookView)),
-      giveUp: async (kind, id) =>
-        ownWay() ? (await ownRun()).ownGiveUp(await appOwnStore(), kind, id) : (pcGone(), (await pc('analysis.giveUp', { kind, id }, 15_000)) as boolean)
+      list: async (symbol) => (await view()).list(symbol),
+      listFolder: async (folderId) => (await view()).listFolder(folderId),
+      book: async (kind) => (await view()).book(kind),
+      settle: async (kind) => (await view()).settle(kind),
+      giveUp: async (kind, id) => (await view()).giveUp(kind, id)
     },
     // Phone access is the PC's side of the link; the phone pairs through src/mobile/link.ts instead.
     link: {

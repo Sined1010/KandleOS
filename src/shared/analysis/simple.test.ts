@@ -4,7 +4,7 @@ import { getLang, setLang } from '../i18n.ts'
 import type { NewAnalysis } from '../../main/analysisRun.ts'
 import { BOOK_VERSION, type BookData, type BookEntry, type BookSettlement } from './book.ts'
 import type { RatingResult } from './rating.ts'
-import { counterLine, dataNote, directionOf, directionSummary, headlineOf, plainSentence, replayAsk, runsInView, shownFor, tally, tallyLine } from './simple.ts'
+import { counterLine, dataNote, directionOf, directionSummary, headlineOf, placeOf, plainSentence, replayAsk, runsInView, shownFor, tally, tallyLine } from './simple.ts'
 
 const both = (fn: (lang: 'de' | 'en') => void): void => {
   const before = getLang()
@@ -146,6 +146,15 @@ test('directionSummary: means per direction, v2 and 20 days only', () => {
     { dir: 'down', n: 1, ret: -3, excess: -2, nExcess: 1 }
   ])
   assert.equal(directionSummary(book([entry('a', 'Hold')], [settle('a', 20, 1, null)]))[0].excess, null)
+})
+
+test('placeOf names the place only in a list with runs of both', () => {
+  const [own, pc] = [{ from: 'phone' }, {}] as NewAnalysis[]
+  both((lang) => {
+    const of = placeOf([own, pc])
+    assert.deepEqual([of(own), of(pc)], [lang === 'de' ? ' · Handy' : ' · Phone', ' · PC'])
+  })
+  for (const l of [[own], [pc]]) assert.equal(placeOf(l)(l[0]), '')
 })
 
 test('shownFor after a symbol switch', () => {

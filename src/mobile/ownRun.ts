@@ -12,12 +12,12 @@ import { splitFactorOf, stockCandles, yahooDescription } from '../data/stocks.ts
 import { ecbFx } from '../data/ecb.ts'
 import { ratesFor, tenYearFor } from '../data/rates.ts'
 import { isGap } from '../shared/analysis/asof.ts'
-import { bookSummary, type BookEntry, type BookView } from '../shared/analysis/book.ts'
+import { bookSummary, horizonsOf, type BookData, type BookEntry, type BookView } from '../shared/analysis/book.ts'
 import { coverageOf, type MethodId, type SourceChoice } from '../shared/analysis/coverage.ts'
 import { getLang, t } from '../shared/i18n.ts'
-import { isCrypto, SYMBOL_RE, symbolFolder } from '../shared/types.ts'
+import { isCrypto } from '../shared/types.ts'
 import { fixed } from '../renderer/src/lib/format.ts'
-import { checkRunRequest, FOLDER_ID_RE, runAnalysis, settleDue, SOURCE_ID_RE, type NewAnalysis, type RunDeps, type RunRequest, type Step } from '../main/analysisRun.ts'
+import { checkRunRequest, runAnalysis, settleDue, SOURCE_ID_RE, type NewAnalysis, type RunDeps, type RunRequest, type Step } from '../main/analysisRun.ts'
 import { chat, chatTools, waitForPause } from '../main/llm.ts'
 import { peerPreview } from '../main/peerRun.ts'
 import { noSourceIds } from '../main/phoneImport.ts'
@@ -110,7 +110,7 @@ export function ownDeps(o: OwnOpts, side: PcSide): OwnDeps {
     },
     modelReady: async () => false,
     record: async () => null,
-    saved: (symbol, id) => o.store.saved(symbol, id),
+    saved: (symbol, id) => o.store.saved(symbol, id, side.pcId),
     book: (kind) => {
       // Replay runs only on the PC (runOwn refuses them).
       if (kind === 'replay') throw new Error(t('Nur mit dem PC möglich'))
@@ -119,13 +119,14 @@ export function ownDeps(o: OwnOpts, side: PcSide): OwnDeps {
         ...book,
         settle: async (id, h, r) => {
           const e = r === 'unsettleable' && (await book.due()).find((x) => x.id === id)
-          if (e && !(clear(e.symbol, e.source) && (e.bench === null || clear(e.bench, e.benchSource)))) return
+          // Cancelled (or timed out before a change of PC): the sources may be other ones by now.
+          if (e && (o.cancelled() || !(clear(e.symbol, e.source) && (e.bench === null || clear(e.bench, e.benchSource))))) return
           await book.settle(id, h, r)
         }
       }
     },
-    // The side now, as the PC may just have taken the entry; and the one of the start, by which addLesson would refuse a paid lesson.
-    mine: async (kind, id) => isKind(kind) && (await o.store.book(kind).mine(id, side)) && o.store.book(kind).mine(id, await o.side()),
+    // The side now, not the one of the start: the PC may just have taken the entry.
+    mine: async (kind, id) => isKind(kind) && o.store.book(kind).mine(id, await o.side()),
     now: () => Date.now(),
     lang: getLang,
     onStep: (s) => o.onStep(s),
@@ -197,21 +198,21 @@ export function ownCoverage(method: MethodId, symbols: string[], ctx: SourceChoi
       : r.part === 'company' && method === 'filing' && r.state !== 'none' ? { part: r.part, state: 'none' as const, reason: t('Nur mit dem PC möglich') } : r)
 }
 
-/** The phone's runs of a value or a watchlist folder (keys as ownStore names them); the names become file paths. */
-export const ownList = (store: OwnStore, symbol: unknown): Promise<NewAnalysis[]> =>
-  typeof symbol === 'string' && SYMBOL_RE.test(symbol) ? store.list(symbolFolder(symbol)) : Promise.resolve([])
-export const ownListFolder = (store: OwnStore, id: unknown): Promise<NewAnalysis[]> =>
-  typeof id === 'string' && FOLDER_ID_RE.test(id) ? store.list(`_folder-${id}`) : Promise.resolve([])
-
 /** The open entries that are the phone's to settle. */
 const ownDue = async (o: OwnOpts, kind: Kind): Promise<BookEntry[]> => o.store.book(kind).forRun(await o.side()).book.due()
+
+/** The table and the entries without a source to a book. Paired, the phone uses the PC's sources (link.ts), so this holds for the PC's entries too. */
+export function bookViewOf(o: OwnOpts, data: BookData): BookView {
+  const closed = new Set([...data.settled, ...data.dropped].map((r) => `${r.id}#${r.h}`))
+  const open = data.entries.filter((e) => horizonsOf(e).some((h) => !closed.has(`${e.id}#${h}`)))
+  const hasFinnhub = !!o.finnhub()
+  return { ...data, rows: bookSummary(data.entries, data.settled), noSource: noSourceIds(open, () => true, (s) => sourcesOf(s, hasFinnhub)) }
+}
 
 /** The phone's book as it is on disk (settling is its own call). */
 export async function ownBook(o: OwnOpts, kind: unknown): Promise<BookView> {
   if (!isKind(kind)) return { rows: [], entries: [], settled: [], dropped: [], lessons: {} }
-  const data = await o.store.book(kind).view(await o.side())
-  const hasFinnhub = !!o.finnhub()
-  return { ...data, rows: bookSummary(data.entries, data.settled), noSource: noSourceIds(await ownDue(o, kind), () => true, (s) => sourcesOf(s, hasFinnhub)) }
+  return bookViewOf(o, await o.store.book(kind).view(await o.side()))
 }
 
 /** Settles the due entries of one kind (a failure leaves them for the next time), then returns the book. `over`: tests only. */

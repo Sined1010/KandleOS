@@ -42,7 +42,7 @@ function Line({ label, text, missing }: { label: string; text: string | null | u
 }
 
 /** „Erweitert“: report, its fact sheet, the decision book and the other methods. */
-export default function AdvancedTabs({ symbol, shown, toReport, running, loaded, notReady, test, onTest, onRun, line, replayTime, modelLoads }: { symbol: string; shown: NewAnalysis | null; toReport: number; running: boolean; /** The saved runs have come. */ loaded: boolean; /** Why no run can start now; empty when one can. */ notReady: string; test: boolean; onTest(on: boolean): void; onRun(req: Omit<RunRequest, 'provider' | 'model'>, past?: NewAnalysis[]): Promise<NewAnalysis | null>; line(method: MethodId, past: NewAnalysis[]): string; replayTime?: number; modelLoads: number }) {
+export default function AdvancedTabs({ symbol, shown, toReport, running, none, pick, notReady, test, onTest, onRun, line, replayTime, modelLoads }: { symbol: string; shown: NewAnalysis | null; toReport: number; running: boolean; /** The saved runs have come, and there is none to name. */ none: boolean; /** The phone: there are runs to pick above. */ pick: boolean; /** Why no run can start now; empty when one can. */ notReady: string; test: boolean; onTest(on: boolean): void; onRun(req: Omit<RunRequest, 'provider' | 'model'>, past?: NewAnalysis[]): Promise<NewAnalysis | null>; line(method: MethodId, past: NewAnalysis[]): string; replayTime?: number; modelLoads: number }) {
   const [tab, setTab] = useState<Tab>('report')
   // A watchlist run is not listed under the chart's symbol: it overrides `shown` until that changes.
   const [folderShown, setFolderShown] = useState<NewAnalysis | null>(null)
@@ -73,7 +73,8 @@ export default function AdvancedTabs({ symbol, shown, toReport, running, loaded,
         ))}
       </div>
 
-      {(tab === 'report' || tab === 'sources') && !a && loaded && <p className="text-muted">{t('Noch keine Analyse für {symbol}.', { symbol })}</p>}
+      {(tab === 'report' || tab === 'sources') && !a && none && <p className="text-muted">{t('Noch keine Analyse für {symbol}.', { symbol })}</p>}
+      {(tab === 'report' || tab === 'sources') && !a && pick && <p className="text-muted">{t('Oben unter „Frühere Analysen“ eine Analyse wählen.')}</p>}
 
       {tab === 'report' && a && (
         <div className="space-y-1.5">

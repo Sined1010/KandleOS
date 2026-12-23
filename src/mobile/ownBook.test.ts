@@ -164,7 +164,6 @@ test('forRun: due() and lessons only for entries the PC lacks', async () => {
   const mine = async (e: BookEntry) => b.mine(e.id, s)
   assert.deepEqual([await mine(e1), await mine(e2), await mine(e3), await mine(e4)], [false, false, true, true])
   const before = [await b.ownText(), await b.backupText()]
-  await book.addLesson(e1.id, 'No.', 'm', 6)
   await book.settle(e1.id, 5, res(e1, 1, 5))
   await book.settle(e2.id, 20, res(e2, 1))
   assert.deepEqual([await b.ownText(), await b.backupText()], before)
@@ -175,6 +174,20 @@ test('forRun: due() and lessons only for entries the PC lacks', async () => {
   const v = await book.read('AAPL')
   assert.deepEqual(Object.keys(v.lessons).sort(), [e3.id, e4.id])
   assert.deepEqual((await book.read('MSFT')).entries, [])
+})
+
+test('a lesson paid for while the PC took the entry over is kept: hidden behind the PC\'s state, there again unpaired', async () => {
+  const { f, b } = setup()
+  await b.add(e1)
+  const { book } = b.forRun(side('A'))
+  await book.settle(e1.id, 20, res(e1, 5))
+  // The answer to the lesson request comes after this copy.
+  await b.setPc('A', data([e1]))
+  await book.addLesson(e1.id, 'Paid for.', 'm', 6)
+  const paired = await b.view(side('A'))
+  assert.deepEqual([paired.settled, paired.lessons], [[], {}])
+  await createOwnStore(f).clearPc()
+  assert.equal((await createOwnStore(f).book('live').view(ALONE)).lessons[e1.id].text, 'Paid for.')
 })
 
 test('forRun: add() only holds the entry; a bad or known one is refused', async () => {

@@ -1,8 +1,8 @@
-import test from 'node:test'
+import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { netError, type Http, type HttpInit } from '../data/http.ts'
 import { fromB64url, openEnvelope, sealEnvelope, toB64url, type Envelope, type PairingCode } from '../shared/link.ts'
-import { createLinkClient, Offline, watchReach, type Pairing } from './linkClient.ts'
+import { createLinkClient, noAnswer, Offline, watchReach, type Pairing } from './linkClient.ts'
 
 const devKey = new Uint8Array(32).fill(3)
 const paired: Pairing = { pcId: 'pc', pcName: 'Desktop', addrs: ['10.0.0.1', '10.0.0.2'], port: 47321, deviceId: 'dev', key: toB64url(devKey), lastCtr: 0 }
@@ -48,7 +48,9 @@ test('call falls back to the next address and remembers the one that answered', 
 
 test('no address answers → offline', async () => {
   const { c } = client(fakePc([]).http)
-  await assert.rejects(c.call('hello'), /offline/)
+  await assert.rejects(c.call('hello'), (e) => /offline/.test((e as Error).message) && noAnswer(e))
+  // An error in the PC's own words is an answer.
+  assert.deepEqual(['not-paired', 'removed', 'unknown-op', 'Es läuft bereits eine Analyse'].map((m) => noAnswer(new Error(m))), [true, true, true, false])
 })
 
 test('a sealed "removed" unpairs exactly once and stops all further requests', async () => {
@@ -121,7 +123,7 @@ test('pair stores the device key from the PC and returns the stock keys', async 
   assert.deepEqual(fromB64url(stored()!.key), devKey)
 })
 
-test('call hands its time limit to http; without one it is 4 s', async () => {
+test('call hands its time limit to http; without one it is 4 s, as for the hello before a long call', async () => {
   const pc = fakePc(['10.0.0.1'])
   const limits: (number | undefined)[] = []
   const http: Http = (url, init) => {
@@ -131,7 +133,7 @@ test('call hands its time limit to http; without one it is 4 s', async () => {
   const { c } = client(http)
   await c.call('forecast', 1, 120_000)
   await c.call('hello')
-  assert.deepEqual(limits, [120_000, 4000])
+  assert.deepEqual(limits, [4000, 120_000, 4000])
 })
 
 test('an address that never finishes its reply is given up after twice the time limit, and the queue goes on', async () => {
@@ -195,6 +197,94 @@ test('watchReach: every answer tells the PC is there, a short call without one t
   fail = 'no-model' // the PC answered, with a refusal
   await assert.rejects(call('model.ready'), /no-model/)
   assert.deepEqual(seen, [true, false])
+})
+
+const realTimeout = globalThis.setTimeout
+/** Runs `fn` on made-up time; gives its result and how long it took. Sealing takes real time, so each step waits a little. */
+async function timed<T>(ctx: TestContext, fn: () => Promise<T>): Promise<[T, number]> {
+  ctx.mock.timers.enable({ apis: ['setTimeout'] })
+  let done = false
+  const run = fn().finally(() => (done = true))
+  let ms = 0
+  for (; !done && ms < 600_000; ms += 100) {
+    await new Promise((r) => realTimeout(r, 2))
+    if (!done) ctx.mock.timers.tick(100)
+  }
+  ctx.mock.timers.reset()
+  return [await run, ms]
+}
+/** Requests run out in silence, as behind a VPN that is off. */
+const silent: Http = (_url, init) => new Promise((_, no) => setTimeout(() => no(netError('timeout', 'SocketTimeoutException')), init.timeoutMs))
+
+test('a PC gone without a word: the long calls waiting give up at once, even behind short ones; the next call asks again', async (ctx) => {
+  const ops: number[] = []
+  let there = false
+  const pc = fakePc(['10.0.0.2'])
+  const { c } = client((url, init) => (ops.push(init.timeoutMs!), there ? pc.http(url, init) : silent(url, init)))
+  const seen: boolean[] = []
+  const call = watchReach(c.call, (t) => seen.push(t))
+  const failed = (p: Promise<unknown>) => p.then(() => null, (e) => e as Error)
+  // How many of the made-up requests had gone out by the time the long calls gave up: those of the hello, no more.
+  let sent = 0
+  const [errors] = await timed(ctx, () => {
+    const short = ['hello', 'agents.status', 'agents.keys'].map((op) => failed(call(op)))
+    const long = Promise.all([call('analysis.list', 1, 15_000), call('analysis.settle', 1, 60_000)].map(failed)).finally(() => (sent = ops.length))
+    return Promise.all([long, ...short]).then(([l]) => l as (Error | null)[])
+  })
+  assert.ok(errors.every((e) => e && noAnswer(e)))
+  assert.ok(sent <= 3, String(sent))
+  // The short ones were sent, each to both addresses; nothing long was.
+  assert.deepEqual(ops, Array(6).fill(4000))
+  assert.ok(seen.length > 0 && !seen.includes(true))
+  there = true
+  assert.deepEqual(await call('agents.status'), { pcNow: 1 })
+  assert.equal(seen.at(-1), true)
+})
+
+test('a lost poll: "cancel" and a hello waiting behind it still reach the PC, once each, and it counts as reachable again', async (ctx) => {
+  const got: unknown[] = []
+  const pc = fakePc(['10.0.0.1'], async (env) => {
+    const o = await openEnvelope(devKey, env, 0, 'req')
+    if (!o.ok) return null
+    got.push(o.body.op)
+    return sealEnvelope(devKey, 'dev', { ctr: o.body.ctr, op: o.body.op, res: 1 }, 'res')
+  })
+  for (const cancel of ['analysis.cancel', 'agents.cancel']) {
+    got.length = 0
+    let lost = 2
+    const { c } = client((url, init) => (lost-- > 0 ? silent(url, init) : pc.http(url, init)))
+    const seen: boolean[] = []
+    const call = watchReach(c.call, (t) => seen.push(t))
+    const [answers] = await timed(ctx, () => Promise.all([call('analysis.job', 1).catch((e) => (e as Error).message), call(cancel), call('hello')]))
+    assert.deepEqual([answers, got, seen], [['offline', 1, 1], [cancel, 'hello'], [false, true, true]])
+  }
+})
+
+test('a slow PC that answers the short question is never reported gone, and the calls behind the slow one still go out', async (ctx) => {
+  const pc = fakePc(['10.0.0.1'])
+  const { c } = client((url, init) => (init.timeoutMs! > 4000 ? silent(url, init) : pc.http(url, init)))
+  const seen: boolean[] = []
+  const call = watchReach(c.call, (t) => seen.push(t))
+  const [[settle, status]] = await timed(ctx, () => Promise.all([call('analysis.settle', 1, 60_000).catch((e) => e as Error), call('agents.status')]))
+  assert.ok(noAnswer(settle))
+  assert.deepEqual(status, { pcNow: 1 })
+  assert.deepEqual(seen, [true])
+})
+
+test('the old PC failing late says nothing about the new one, nor stops its calls', async (ctx) => {
+  const both = fakePc(['10.0.0.9'], pcWith('pc-2', { res: 'from B' }))
+  const { c } = client((url, init) => (url.includes('10.0.0.9') ? both.http(url, init) : silent(url, init)))
+  let pcId = 'pc'
+  const seen: string[] = []
+  const call = watchReach(c.call, (t) => seen.push(`${pcId} ${t}`), () => pcId)
+  const [answers] = await timed(ctx, async () => {
+    const old = call('agents.status').catch((e) => (e as Error).message)
+    await c.pair(codeOf('pc-2', '10.0.0.9'), 'Pixel')
+    pcId = 'pc-2'
+    return Promise.all([old, call('agents.status'), call('analysis.list', 1, 15_000)])
+  })
+  assert.deepEqual(answers, ['offline', 'from B', 'from B'])
+  assert.deepEqual(seen, ['pc-2 true', 'pc-2 true'])
 })
 
 test('without an answer the error says per address what happened, with Android\'s own words', async () => {

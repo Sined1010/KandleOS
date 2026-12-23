@@ -19,6 +19,7 @@ export function useAiLage(active: boolean, again?: unknown): AiState & { /** The
   const config = useStore((s) => s.agentsConfig)
   const phoneAi = useStore((s) => s.phoneAi)
   const pc = usePcStatus((s) => s.state)
+  const pcId = usePcStatus((s) => s.pcId)
   const { route, pcOld, pcFailed } = useAiRoute()
   const running = useAiRun((s) => s.step !== null)
   const own = useOwnWay()
@@ -44,7 +45,7 @@ export function useAiLage(active: boolean, again?: unknown): AiState & { /** The
     return () => {
       live = false
     }
-  }, [active, pc, running, again])
+  }, [active, pc, pcId, running, again])
 
   const ownId = phoneAi?.provider ?? CLOUD[0]
   const provider = providerById(own ? ownId : config.provider)

@@ -29,6 +29,7 @@ export default function AnalysisTab({ symbol, onOpenAnalysis, onSetup, onClose }
 }) {
   const config = useStore((s) => s.agentsConfig)
   const pcState = usePcStatus((s) => s.state)
+  const pcId = usePcStatus((s) => s.pcId)
   // A run this window started: also while it still prepares (daily forecast, model download), before the PC knows it.
   const own = useRun((s) => s.running)
   const [status, setStatus] = useState<Status | null>(null)
@@ -40,7 +41,7 @@ export default function AnalysisTab({ symbol, onOpenAnalysis, onSetup, onClose }
   const ownRuns = useAiRoute((s) => s.ownRuns)
   const ownWay = useOwnWay()
   const note = ownWay ? ownWayNote(ai) : ''
-  // undefined until the list has come: then nothing is said about it.
+  // undefined until the list has come (or when it cannot, as with the PC off and no copy): then nothing is said about it.
   const [lastAt, setLastAt] = useState<number | null | undefined>(undefined)
   const ready = lage === 'ready'
   // Without a key the phone's saved analyses are still there to read.
@@ -56,7 +57,7 @@ export default function AnalysisTab({ symbol, onOpenAnalysis, onSetup, onClose }
     return () => {
       live = false
     }
-  }, [symbol, listed])
+  }, [symbol, listed, pcState, pcId])
 
   useEffect(() => {
     let live = true
@@ -158,8 +159,8 @@ export default function AnalysisTab({ symbol, onOpenAnalysis, onSetup, onClose }
         ) : (
           <>
             <AiNeeds ai={ai} onSetup={onSetup} onClose={onClose} />
-            {/* The saved analyses need no key. */}
-            {(lage === 'noKey' || (lage === 'ownNoKey' && (lastAt || ownRuns))) && (
+            {/* The saved analyses need no key; a paired phone may have copies of the PC's, of any value. */}
+            {(lage === 'noKey' || (lage === 'ownNoKey' && (lastAt || ownRuns || pcState !== 'none'))) && (
               <button onClick={openAi} className={aiButton(true)}>
                 {t('Analyse öffnen')}
               </button>

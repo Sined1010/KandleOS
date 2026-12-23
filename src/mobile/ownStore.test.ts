@@ -77,8 +77,8 @@ test('60 runs of one value: all kept, 20 listed newest first, a start is never r
   assert.deepEqual(ids(await s.list('AAPL')), all.slice(40).reverse())
   assert.equal((await s.list('AAPL', Infinity)).length, 60)
   assert.deepEqual(ids(await s.ownIds()).sort(), all)
-  assert.equal((await s.saved('AAPL', all[0]))?.report, 'r')
-  assert.equal(await s.saved('AAPL', 'nope'), null)
+  assert.equal((await s.saved('AAPL', all[0], null))?.report, 'r')
+  assert.equal(await s.saved('AAPL', 'nope', null), null)
 })
 
 test('runs of a folder have their own key; own ones are marked in the list, restored ones not', async () => {
@@ -246,14 +246,15 @@ test('clearPc removes copies of runs and books, own files stay', async () => {
   await s.setPcRuns('A', 'MSFT', [run('2026-01-06_6', { symbols: ['MSFT'] })])
   await s.book('test').setPc('A', { entries: [{ ...entry(2), book: 'test' }], settled: [], dropped: [], lessons: {} })
   assert.deepEqual(ids(await s.pcRuns('A', 'AAPL')), ['2026-01-05_5'])
-  assert.equal((await s.saved('AAPL', '2026-01-05_5'))?.id, '2026-01-05_5')
+  assert.equal((await s.saved('AAPL', '2026-01-05_5', 'A'))?.id, '2026-01-05_5')
   // An answer of the old PC that arrives after the change is not shown for the new one.
   assert.deepEqual(await s.pcRuns('B', 'AAPL'), [])
+  for (const other of ['B', null]) assert.equal(await s.saved('AAPL', '2026-01-05_5', other), null)
   // Left by a kill between delete and rename.
   f.disk.set('ai/pc/runs/TSLA.json.tmp', JSON.stringify({ pcId: 'A', runs: [run('2026-01-07_7', { symbols: ['TSLA'] })] }))
   await s.clearPc()
   assert.deepEqual(f.disk, own)
-  assert.equal(await s.saved('AAPL', '2026-01-05_5'), null)
+  assert.equal(await s.saved('AAPL', '2026-01-05_5', 'A'), null)
 })
 
 test('old debug files (outbox.json, runs/<key>.json, pc-book) are taken over once, unsent runs and lines included', async () => {

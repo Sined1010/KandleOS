@@ -11,7 +11,7 @@ export type { Kind, Origin } from './ownBook.ts'
 /** Id → the PC's answer; `app`: its version, `at`: when it refused (ms). */
 export type Sent = Record<string, { ok: true } | { why: string; app: string; at: number }>
 
-const LIST_MAX = 20
+export const LIST_MAX = 20
 const KINDS: Kind[] = ['live', 'test']
 const ORIGINS: Origin[] = ['own', 'backup']
 const DIR: Record<Origin, string> = { own: 'ai/runs', backup: 'ai/restored' }
@@ -122,6 +122,12 @@ export function createOwnStore(f: Files) {
     return null
   }
 
+  /** The copy of this PC's runs; another PC's counts as none. */
+  async function pcRuns(pcId: string | null, key: string): Promise<NewAnalysis[]> {
+    const v = (await json(`${PC_RUNS}/${key}.json`)) as { pcId?: unknown; runs?: unknown } | null
+    return v && v.pcId === pcId ? checked(v.runs) : []
+  }
+
   type SentFile = Record<string, { runs?: Sent; entries?: Sent } | undefined>
   const readSent = async () => ((await json(SENT)) ?? {}) as SentFile
 
@@ -163,12 +169,11 @@ export function createOwnStore(f: Files) {
         if (!out.length && errors.length) throw errors[0]
         return out
       }),
-    /** Own and restored runs first, then the copy of the PC's. */
-    saved: (symbol: string, id: string): Promise<NewAnalysis | null> =>
+    /** Own and restored runs first, then the copy of the paired PC's. */
+    saved: (symbol: string, id: string, pcId: string | null): Promise<NewAnalysis | null> =>
       serial(async () => {
         const key = symbolFolder(symbol)
-        const copy = async () => checked(((await json(`${PC_RUNS}/${key}.json`)) as { runs?: unknown } | null)?.runs)
-        return (await readRun(key, id)) ?? (await copy()).find((a) => a.id === id) ?? null
+        return (await readRun(key, id)) ?? (await pcRuns(pcId, key)).find((a) => a.id === id) ?? null
       }),
     ownIds: (): Promise<{ key: string; id: string; origin: Origin }[]> =>
       serial(async () => {
@@ -180,11 +185,7 @@ export function createOwnStore(f: Files) {
       }),
     readRun: (key: string, id: string): Promise<NewAnalysis | null> => serial(() => readRun(key, id)),
     setPcRuns: (pcId: string, key: string, runs: NewAnalysis[]): Promise<void> => serial(() => write(`${PC_RUNS}/${key}.json`, { pcId, runs: checked(runs) })),
-    pcRuns: (pcId: string, key: string): Promise<NewAnalysis[]> =>
-      serial(async () => {
-        const v = (await json(`${PC_RUNS}/${key}.json`)) as { pcId?: unknown; runs?: unknown } | null
-        return v?.pcId === pcId ? checked(v.runs) : []
-      }),
+    pcRuns: (pcId: string, key: string): Promise<NewAnalysis[]> => serial(() => pcRuns(pcId, key)),
     clearPc: (): Promise<void> =>
       serial(async () => {
         for (const dir of ['ai/pc', PC_RUNS]) for (const n of await f.list(dir)) if (/\.(json|tmp)$/.test(n)) await f.remove(`${dir}/${n}`)

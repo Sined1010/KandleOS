@@ -2,11 +2,12 @@ import { useEffect, useMemo, useState } from 'react'
 import type { NewAnalysis, RunRequest } from '../../../../main/analysisRun'
 import type { CoverageRow, MethodId } from '../../../../shared/analysis/coverage'
 import { listBlocked, peersFor, type PeerList } from '../../../../shared/analysis/peerList'
-import { runsInView } from '../../../../shared/analysis/simple'
+import { placeOf, runsInView } from '../../../../shared/analysis/simple'
 import { WATCH_MAX, WATCH_MIN } from '../../../../shared/analysis/watchlist'
 import { locale, msg, t } from '../../../../shared/i18n'
 import { KEEP_OPEN, useAiRoute, useOwnWay } from '../../../../mobile/aiRoute'
 import { fixed } from '../../lib/format'
+import { usePcStatus } from '../../lib/pcStatus'
 import { IS_MOBILE } from '../../lib/platform'
 import { useStore } from '../../store/useStore'
 import { METHOD, PART } from './labels'
@@ -33,6 +34,7 @@ export default function MoreAnalyses({ symbol, running, notReady, test, onTest, 
   const followUpOn = useStore((s) => s.agentsConfig.followUp !== false)
   const folders = useStore((s) => s.folders)
   const route = useAiRoute((s) => s.route)
+  const pcId = usePcStatus((s) => s.pcId)
   // The phone's own run has no forecast model.
   const pcOnly = useOwnWay()
   const [chosen, setMethod] = useState<MethodId>('technical')
@@ -49,7 +51,9 @@ export default function MoreAnalyses({ symbol, running, notReady, test, onTest, 
   // The picker's list; it knows the value it was made for, so a list of another value is never used.
   const [peerList, setPeerList] = useState<PeerList | null>(null)
   const [sourceId, setSourceId] = useState<string | null>(null)
-  const [saved, setSaved] = useState<NewAnalysis[]>([])
+  // null: not loaded, and nothing is said about them then. `failed`: they could not be.
+  const [saved, setSaved] = useState<NewAnalysis[] | null>(null)
+  const [failed, setFailed] = useState(false)
   const [folderRuns, setFolderRuns] = useState<NewAnalysis[]>([])
 
   const folder = folders.find((f) => f.id === folderId) ?? folders.find((f) => f.symbols.includes(symbol)) ?? folders[0]
@@ -74,13 +78,21 @@ export default function MoreAnalyses({ symbol, running, notReady, test, onTest, 
     if (running) return
     let live = true
     void window.api.analysis.list(symbol).then(
-      (l) => live && setSaved(l),
-      () => live && setSaved([])
+      (l) => {
+        if (!live) return
+        setSaved(l)
+        setFailed(false)
+      },
+      () => {
+        if (!live) return
+        setSaved(null)
+        setFailed(true)
+      }
     )
     return () => {
       live = false
     }
-  }, [symbol, running, route])
+  }, [symbol, running, route, pcId])
   const folderKey = method === 'watchlist' ? folder?.id : undefined
   useEffect(() => {
     if (!folderKey || running) return
@@ -92,13 +104,16 @@ export default function MoreAnalyses({ symbol, running, notReady, test, onTest, 
     return () => {
       live = false
     }
-  }, [folderKey, running, route])
+  }, [folderKey, running, route, pcId])
 
-  const reviewable = saved.filter((a) => a.raw && REVIEWABLE.includes(a.method))
+  // The way shown must have the run it reviews: the PC may lack one of the phone's, the phone has its own and the copies.
+  const reviewable = (saved ?? []).filter((a) => a.raw && REVIEWABLE.includes(a.method) && (!IS_MOBILE || pcOnly || a.atPc))
+  const placed = IS_MOBILE ? placeOf(reviewable) : () => ''
   const needsSource = method === 'thesis' && !reviewable.some((a) => a.id === sourceId)
   const noScenarios = pcOnly && method === 'scenarios'
   const blocked = running || !!notReady || noScenarios || (method === 'compare' && symbols.length < 2) || (method === 'watchlist' && (!folder || symbols.length < WATCH_MIN || symbols.length > WATCH_MAX)) || needsSource || (method === 'peers' && listBlocked(peerList, symbol))
   const shownFolderRuns = runsInView(folderRuns, replayTime).listed
+  const placedFolder = IS_MOBILE ? placeOf(shownFolderRuns) : () => ''
   const start = () => {
     onRun(
       {
@@ -108,7 +123,7 @@ export default function MoreAnalyses({ symbol, running, notReady, test, onTest, 
         ...(method === 'watchlist' && folder ? { folderId: folder.id } : {}),
         ...(method === 'peers' && peersFor(peerList, symbol) ? { peers: peersFor(peerList, symbol) } : {})
       },
-      method === 'watchlist' ? folderRuns : saved
+      method === 'watchlist' ? folderRuns : (saved ?? [])
     )
   }
 
@@ -147,11 +162,13 @@ export default function MoreAnalyses({ symbol, running, notReady, test, onTest, 
       {method === 'peers' && <PeerPicker symbol={symbol} asOf={asOf} asOfDay={asOfDay} disabled={running} list={peerList} onList={setPeerList} />}
       {method === 'thesis' && (
         <div className="flex flex-wrap gap-1" role="radiogroup" aria-label={t('Thesen-Prüfung')}>
-          {reviewable.length === 0 && <p className="text-muted">{t('Erst eine Analyse dieses Werts erstellen')}</p>}
+          {failed && <p className="text-muted">{t('Analysen ließen sich nicht laden')}</p>}
+          {saved && reviewable.length === 0 && <p className="text-muted">{t('Erst eine Analyse dieses Werts erstellen')}</p>}
           {reviewable.map((a) => (
             <button key={a.id} role="radio" aria-checked={sourceId === a.id} disabled={running} onClick={() => setSourceId(a.id)} className={CHIP(sourceId === a.id)}>
               {t(METHOD[a.method])} · {dateOf(a.asOf)}
               {a.replay && ` · ${t('Replay')}`}
+              {placed(a)}
             </button>
           ))}
         </div>
@@ -178,7 +195,7 @@ export default function MoreAnalyses({ symbol, running, notReady, test, onTest, 
       )}
       {!NO_FOLLOW_UP.includes(method) && <p className="text-[11px] text-muted">{followUpOn ? t('Nachholen: an (Einstellungen)') : t('Nachholen: aus (Einstellungen)')}</p>}
       {/* Watchlist runs are listed under their folder, not this symbol. */}
-      <p className="text-[11px] leading-snug text-muted">{line(method, method === 'watchlist' ? folderRuns : saved)}</p>
+      <p className="text-[11px] leading-snug text-muted">{line(method, method === 'watchlist' ? folderRuns : (saved ?? []))}</p>
       {pcOnly && <p className="text-[11px] text-muted">{t('Rechnet auf diesem Handy')}</p>}
       {replay && <p className="text-[11px] leading-snug text-muted">{t('Replay-Analyse: nur ein Rückblick (Backtest). Mit einem Cloud-Modell kostet sie trotzdem echtes Geld.')}</p>}
       {noScenarios && <p className="text-muted">{t('Nur mit dem PC möglich')}</p>}
@@ -196,6 +213,7 @@ export default function MoreAnalyses({ symbol, running, notReady, test, onTest, 
             <option key={a.id} value={a.id}>
               {dateTime(a.createdAt)} · {a.symbols.join(', ')}
               {a.replay && !replay && ` · ${t('Replay')}`}
+              {placedFolder(a)}
             </option>
           ))}
         </select>

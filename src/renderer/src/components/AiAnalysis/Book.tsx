@@ -6,6 +6,8 @@ import { locale, msg, t } from '../../../../shared/i18n'
 import { ask } from '../../../../mobile/MessageBox'
 import { useAiRoute } from '../../../../mobile/aiRoute'
 import { fixed, formatChange, ipcError } from '../../lib/format'
+import { usePcStatus } from '../../lib/pcStatus'
+import { IS_MOBILE } from '../../lib/platform'
 import { basisText } from './labels'
 
 const KINDS: [BookKind, string][] = [
@@ -27,8 +29,9 @@ export default function Book({ running }: { running: boolean }) {
   const [book, setBook] = useState<BookView | null>(null)
   const [error, setError] = useState('')
   const req = useRef(0)
-  // The phone's book or the PC's: a flip of the way reloads it.
+  // The phone's book holds the paired PC's entries: a flip of the way or another PC reloads it.
   const route = useAiRoute((s) => s.route)
+  const pcId = usePcStatus((s) => s.pcId)
 
   // Shows the book as it is on disk, then settles due entries in the background; only the newest request may set it.
   const load = (k: BookKind, settle: boolean) => {
@@ -46,8 +49,10 @@ export default function Book({ running }: { running: boolean }) {
       (e) => n === req.current && setError(ipcError(e))
     )
   }
+  // Another PC's entries must not stay under an error.
+  useEffect(() => setBook(null), [pcId])
   // A run settles the book itself (and adds to it): no settling of our own meanwhile, a reload after it.
-  useEffect(() => load(kind, !running), [running, route]) // eslint-disable-line react-hooks/exhaustive-deps -- reloads on start and end of a run
+  useEffect(() => load(kind, !running), [running, route, pcId]) // eslint-disable-line react-hooks/exhaustive-deps -- reloads on start and end of a run
 
   const giveUp = async (e: BookEntry) => {
     const text = givesUpAll(e, openOf(e), Date.now() / 1000)
@@ -91,7 +96,8 @@ export default function Book({ running }: { running: boolean }) {
         </button>
       </div>
       {error && <p className="mt-2 whitespace-pre-wrap text-down">{error}</p>}
-      {book && book.entries.length === 0 && <p className="mt-2 text-muted">{t('Noch keine Einträge')}</p>}
+      {book?.noPc && <p className="mt-2 text-muted">{t('Einträge vom PC fehlen noch')}</p>}
+      {book && !book.noPc && book.entries.length === 0 && <p className="mt-2 text-muted">{t('Noch keine Einträge')}</p>}
       {book && book.entries.length > 0 && (
         <div className="mt-2 space-y-2">
           {dirs.length > 0 && (
@@ -213,7 +219,7 @@ export default function Book({ running }: { running: boolean }) {
                       {t('Eintrag aufgeben')}
                     </button>
                   )}
-                  {book.noSource?.includes(e.id) && <span className="ml-1.5 text-[11px] text-muted">{t('Kursquelle am PC nicht vorhanden')}</span>}
+                  {book.noSource?.includes(e.id) && <span className="ml-1.5 text-[11px] text-muted">{IS_MOBILE ? t('Kursquelle nicht mehr vorhanden') : t('Kursquelle am PC nicht vorhanden')}</span>}
                   {book.lessons[e.id]?.text && <p className="text-[11px] text-muted">{book.lessons[e.id].text}</p>}
                 </li>
               ))}
