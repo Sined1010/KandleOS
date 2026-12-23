@@ -51,7 +51,7 @@ export function useAiLage(active: boolean, again?: unknown): AiState & { /** The
   const provider = providerById(own ? ownId : config.provider)
   const hasKey = own ? phoneKeys?.[ownId] : keys && (!provider.keyEnv || !!keys[provider.id])
   return {
-    lage: aiLage({ mobile: IS_MOBILE, pc, route, pcOld, hasKey, running }),
+    lage: aiLage({ mobile: IS_MOBILE, pc, route, hasKey, running }),
     provider,
     model: own ? (phoneAi?.model ?? modelsFor(ownId).deep) : modelsFor(config.provider, config.models[config.provider]).deep,
     pc,

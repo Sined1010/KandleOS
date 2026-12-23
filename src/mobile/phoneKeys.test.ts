@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { aiLage } from '../shared/agents.ts'
+import { t } from '../shared/i18n.ts'
+import { OWN_RUNS, useOwnRunning } from './aiRoute.ts'
 import { createPhoneKeys, keysNow, usePhoneKeys } from './phoneKeys.ts'
 
 const KEY = 'sk-test-0123456789'
@@ -49,7 +51,7 @@ test('remove deletes ai-<provider> only and raises the version', async () => {
 
 test('a key deleted while the panel is open: no start at once, not only when the new answer is there', async () => {
   const { keys } = setup({ 'ai-anthropic': KEY })
-  const lage = () => aiLage({ mobile: true, pc: 'none', route: 'own', pcOld: false, hasKey: keysNow(shown, version())?.anthropic, running: false })
+  const lage = () => aiLage({ mobile: true, pc: 'none', route: 'own', hasKey: keysNow(shown, version())?.anthropic, running: false })
   let shown = { version: version(), keys: await keys.has() }
   assert.equal(lage(), 'ready')
   await keys.remove('anthropic')
@@ -58,4 +60,18 @@ test('a key deleted while the panel is open: no start at once, not only when the
   assert.equal(lage(), 'checking')
   shown = { version: version(), keys: await keys.has() }
   assert.equal(lage(), 'ownNoKey')
+})
+
+test('while an own run is under way no key is changed or deleted: it reads the key for every paid request', async () => {
+  const { disk, keys } = setup({ 'ai-anthropic': KEY })
+  useOwnRunning.setState({ running: true })
+  try {
+    await assert.rejects(keys.set('anthropic', 'sk-new-0123456789'), { message: t(OWN_RUNS) })
+    await assert.rejects(keys.remove('anthropic'), { message: t(OWN_RUNS) })
+    assert.deepEqual([...disk], [['ai-anthropic', KEY]])
+  } finally {
+    useOwnRunning.setState({ running: false })
+  }
+  await keys.remove('anthropic')
+  assert.equal(disk.size, 0)
 })

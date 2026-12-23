@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { create } from 'zustand'
 import { t } from '../shared/i18n.ts'
-import { CLOUD, type CloudProvider } from './aiRoute.ts'
+import { CLOUD, OWN_RUNS, useOwnRunning, type CloudProvider } from './aiRoute.ts'
 import type { KandleNativePlugin } from './native.ts'
 
 type KeyStore = Pick<KandleNativePlugin, 'secureGet' | 'secureSet' | 'secureRemove'>
@@ -13,17 +13,24 @@ const KEY_RE = /^[\x21-\x7e]{1,300}$/
 export const usePhoneKeys = create<{ version: number }>(() => ({ version: 0 }))
 const changed = () => usePhoneKeys.setState((s) => ({ version: s.version + 1 }))
 
+/** An own run reads its key for every request: without it the rest of a run already paid for in part would fail. */
+const refuseWhileRunning = () => {
+  if (useOwnRunning.getState().running) throw new Error(t(OWN_RUNS))
+}
+
 /** The phone's own AI keys (SecureStore `ai-<provider>`). A key goes in here and never comes back out: has() says only whether one is there. */
 export function createPhoneKeys(s: KeyStore) {
   return {
     has: async (): Promise<Record<CloudProvider, boolean>> =>
       Object.fromEntries(await Promise.all(CLOUD.map(async (p) => [p, !!(await s.secureGet({ name: `ai-${p}` })).value]))),
     set: async (p: CloudProvider, key: string): Promise<void> => {
+      refuseWhileRunning()
       if (!KEY_RE.test(key)) throw new Error(t('Ungültiger Schlüssel'))
       await s.secureSet({ name: `ai-${p}`, value: key })
       changed()
     },
     remove: async (p: CloudProvider): Promise<void> => {
+      refuseWhileRunning()
       await s.secureRemove({ name: `ai-${p}` })
       changed()
     }

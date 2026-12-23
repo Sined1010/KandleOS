@@ -2,7 +2,7 @@
 // own key, no forecast model, and its own book. api.ts loads this file on first use.
 import { dailyCandles, sourcesOf, sourceWatch } from '../data/analysisData.ts'
 import { binanceDaily } from '../data/binance.ts'
-import { plainHttp, type Http } from '../data/http.ts'
+import { neverSent, plainHttp, type Http } from '../data/http.ts'
 import type { SecCache } from '../data/sec/client.ts'
 import { companyFor } from '../data/sec/company.ts'
 import { secInsider } from '../data/sec/insider.ts'
@@ -14,14 +14,14 @@ import { ratesFor, tenYearFor } from '../data/rates.ts'
 import { isGap } from '../shared/analysis/asof.ts'
 import { bookSummary, horizonsOf, type BookData, type BookEntry, type BookView } from '../shared/analysis/book.ts'
 import { coverageOf, type MethodId, type SourceChoice } from '../shared/analysis/coverage.ts'
+import { providerById } from '../shared/agents.ts'
 import { getLang, t } from '../shared/i18n.ts'
 import { isCrypto } from '../shared/types.ts'
-import { fixed } from '../renderer/src/lib/format.ts'
-import { checkRunRequest, runAnalysis, settleDue, SOURCE_ID_RE, type NewAnalysis, type RunDeps, type RunRequest, type Step } from '../main/analysisRun.ts'
+import { checkRunRequest, runAnalysis, settleDue, SOURCE_ID_RE, withCost, type NewAnalysis, type RunDeps, type RunRequest, type Step, type Used } from '../main/analysisRun.ts'
 import { chat, chatTools, waitForPause } from '../main/llm.ts'
 import { peerPreview } from '../main/peerRun.ts'
 import { noSourceIds } from '../main/phoneImport.ts'
-import { CLOUD, type CloudProvider } from './aiRoute.ts'
+import { CLOUD, useOwnRunning, type CloudProvider } from './aiRoute.ts'
 import { deadline } from './linkClient.ts'
 import type { OwnBook, PcSide } from './ownBook.ts'
 import type { Kind, OwnStore } from './ownStore.ts'
@@ -33,8 +33,8 @@ export interface OwnOpts {
   finnhub: () => string
   cancelled: () => boolean
   onStep(s: Step): void
-  /** Counted by chat and chatTools: a failed run returns no tokens, but they are billed. */
-  used: { in: number; out: number }
+  /** Counted by runAnalysis: a failed run returns no tokens, but they are billed. */
+  used: Used
   /** The SEC answers in the app's files (secCache.ts). */
   secCache: SecCache
   /** KandleNative.keepScreenOn: with the screen off the app has no internet. */
@@ -49,12 +49,18 @@ export const MODEL_LIMIT_MS = 600_000
 // nothing, not even the provider's pause after a 429, which a new run would meet.
 const limited: Http = (url, init) =>
   deadline(plainHttp(url, init), Math.min(init.timeoutMs, MODEL_LIMIT_MS)).catch((e: Error) => {
-    // The phone's own HTTP may notice the timeout first (netError). Either way the provider may have done the work.
-    throw e.message === 'timeout' || e.name === 'TimeoutError' ? new Error(t('Keine Antwort vom Server. Die Anfrage kann beim Anbieter trotzdem Geld kosten.')) : e
+    const cause = String(e.cause ?? '')
+    // Android's word for any error answer without a body (http.ts netError); the status is lost, so it may have been billed.
+    if (cause.startsWith('FileNotFoundException')) throw new Error(t('Der Anbieter hat mit einem Fehler geantwortet'))
+    // Other texts than these two are Android's own.
+    if (neverSent(e)) throw e.message === t('Keine Internetverbindung') ? e : new Error(t('Keine Antwort vom Server'), { cause })
+    // However else it ended without an answer (the limit, a timeout, a cut connection): the provider may have done the work.
+    throw new Error(t('Keine Antwort vom Server. Die Anfrage kann beim Anbieter trotzdem Geld kosten.'))
   })
 
 const isCloud = (p: string): p is CloudProvider => CLOUD.includes(p as CloudProvider)
-const key = async (o: OwnOpts, p: string) => (isCloud(p) ? o.key(p) : null)
+// Without the key nothing was sent: no word of a possible cost (llm.ts Cost).
+const key = async (o: OwnOpts, p: string) => (isCloud(p) ? o.key(p).catch((e: Error) => Promise.reject(Object.assign(e, { cost: 'none' }))) : null)
 const isKind = (k: unknown): k is Kind => k === 'live' || k === 'test'
 
 /** `held`: the book entry the run made, for saveRun. */
@@ -70,18 +76,8 @@ export function ownDeps(o: OwnOpts, side: PcSide): OwnDeps {
     // Loaded on use: its imports carry no .ts extension, so node (the tests) cannot load it.
     events: async (symbol) => (await import('../data/events/symbolEvents')).symbolEvents(symbol, o.finnhub()),
     rates: (asOf, currency) => ratesFor(asOf, currency, { cache: o.secCache, now: () => Date.now(), version: __APP_VERSION__ }),
-    chat: async (r) => {
-      const a = await chat(r, await key(o, r.provider), limited)
-      o.used.in += a.tokensIn
-      o.used.out += a.tokensOut
-      return a
-    },
-    chatTools: async (r) => {
-      const a = await chatTools(r, await key(o, r.provider), limited)
-      o.used.in += a.tokensIn
-      o.used.out += a.tokensOut
-      return a
-    },
+    chat: async (r) => chat(r, await key(o, r.provider), limited),
+    chatTools: async (r) => chatTools(r, await key(o, r.provider), limited),
     waitForModel: (r) => waitForPause(r, o.cancelled),
     canUseTools: async (provider) => (isCloud(provider) ? { ok: true } : { ok: false, reason: t('Werkzeuge mit diesem Anbieter noch nicht möglich') }),
     forecast: async () => {
@@ -97,6 +93,7 @@ export function ownDeps(o: OwnOpts, side: PcSide): OwnDeps {
       // Cancelled, or timed out before a change of PC.
       return watch.book(book, o.cancelled)
     },
+    lessonTries: o.store.lessonTries,
     // The side now, not the one of the start: the PC may just have taken the entry.
     mine: async (kind, id) => isKind(kind) && o.store.book(kind).paysLesson(id, await o.side()),
     now: () => Date.now(),
@@ -127,13 +124,13 @@ export function ownDeps(o: OwnOpts, side: PcSide): OwnDeps {
   }
 }
 
-let running = false
 /** An own run is under way: no second one until it ends. */
-export const ownRunning = (): boolean => running
+export const ownRunning = (): boolean => useOwnRunning.getState().running
+const setRunning = (running: boolean) => useOwnRunning.setState({ running })
 const holds = new Set<{ why: string }>()
 /** Keeps own runs out (`why`: what a start says then) during an import, which ends in a reload, or a pairing, which changes the price source; null when one is under way. The returned function lets them in again. */
 export function holdRuns(why: string): (() => void) | null {
-  if (running) return null
+  if (ownRunning()) return null
   const hold = { why }
   holds.add(hold)
   return () => void holds.delete(hold)
@@ -141,34 +138,31 @@ export function holdRuns(why: string): (() => void) | null {
 
 /** One own run: every refusal comes before any model call; the result stays on the phone. `over`: tests only. */
 export async function runOwn(reqArg: RunRequest, o: OwnOpts, over: Partial<RunDeps> = {}): Promise<NewAnalysis> {
-  if (running) throw new Error(t('Es läuft bereits eine Analyse'))
+  if (ownRunning()) throw new Error(t('Es läuft bereits eine Analyse'))
   for (const { why } of holds) throw new Error(why)
-  running = true
+  setRunning(true)
   try {
     const req = checkRunRequest(reqArg)
     if (!isCloud(req.provider) || req.serverUrl !== undefined || req.asOf !== undefined || req.book === 'replay' || req.method === 'scenarios')
       throw new Error(t('Nur mit dem PC möglich'))
-    if (!(await o.key(req.provider))) throw new Error(t('Kein API-Key für {provider} hinterlegt', { provider: req.provider }))
+    if (!(await o.key(req.provider))) throw new Error(t('Kein API-Key für {provider} hinterlegt', { provider: t(providerById(req.provider).label) }))
     const deps = { ...ownDeps(o, await o.side()), ...over }
     await o.store.beforeRun(req.provider).catch((e: Error) => {
       throw new Error(t('Der Speicher dieses Handys ist voll oder nicht lesbar ({error}). Die Analyse wurde nicht gestartet und kostet nichts.', { error: e.message }))
     })
     await o.screen?.(true).catch(() => {})
     try {
-      const a = await runAnalysis(req, deps)
-      // A run that cannot be saved fails like any other (token sentence below).
+      const a = await runAnalysis(req, deps, o.used)
+      // A run that cannot be saved fails like any other (with its cost, below).
       await o.store.saveRun(a, deps.held())
       return a
     } catch (e) {
-      const { in: tin, out } = o.used
-      if (tin + out <= 0) throw e
-      // On a line of its own (the panel keeps line breaks); also after a cancel, as those tokens are billed too.
-      throw new Error(`${(e as Error).message}\n${t('Bereits verbrauchte Tokens (werden berechnet): {in} ein, {out} aus', { in: fixed(tin, 0), out: fixed(out, 0) })}`)
+      throw withCost(e as Error, o.used)
     } finally {
       await o.screen?.(false).catch(() => {})
     }
   } finally {
-    running = false
+    setRunning(false)
   }
 }
 

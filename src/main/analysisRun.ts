@@ -25,7 +25,7 @@ import { quarterOf, type Quarter } from '../shared/sec/quarter.ts'
 import type { SecCompany, SecMaster } from '../data/sec/company.ts'
 import type { Candidate } from '../data/sec/peers.ts'
 import type { SecRisks } from '../data/sec/filing.ts'
-import { acceptLesson, fillLessons, lessonHorizon, lessonMessages, LESSONS_PER_RUN, visibleLessons } from '../shared/analysis/lessons.ts'
+import { acceptLesson, fillLessons, lessonHorizon, lessonMessages, LESSONS_PER_RUN, visibleLessons, type LessonTries } from '../shared/analysis/lessons.ts'
 import { compareSheet, dedupeNotes, fillRisk, fillTechnical, riskSheet, technicalSheet, withInsider, type Events } from '../shared/analysis/methods.ts'
 import { ALLOWED, ALLOWED_WITH_UNIT, checkNumbers } from '../shared/analysis/numberCheck.ts'
 import { fillMarket, fillRates } from '../shared/analysis/rates.ts'
@@ -43,7 +43,7 @@ import { isCrypto, SYMBOL_RE } from '../shared/types.ts'
 import type { Book } from '../shared/analysis/bookStore.ts'
 import { followUp, type FollowUpDeps, type FollowUpResult } from './followUp.ts'
 import { capOf, findPeers, tooOld } from './peerRun.ts'
-import type { ChatMessage, ChatRequest, ChatResult, ToolRequest, ToolStep } from './llm.ts'
+import { costOf, type ChatMessage, type ChatRequest, type ChatResult, type ToolRequest, type ToolStep } from './llm.ts'
 import type { ToolsAnswer } from './toolModels.ts'
 
 export type Step = 'data' | 'compute' | 'fetch' | 'write' | 'counter' | 'revise' | 'check' | 'lessons' | 'settle'
@@ -91,6 +91,7 @@ export interface RunDeps {
   record(key: string): Promise<SummaryRow | null>
   saved(symbol: string, id: string): Promise<NewAnalysis | null>
   book(kind: BookKind): Book
+  lessonTries: LessonTries
   /** Milliseconds. */
   now(): number
   lang(): 'de' | 'en'
@@ -437,7 +438,42 @@ export async function inGroups<T, R>(items: T[], size: number, fn: (x: T) => Pro
   return out
 }
 
-export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAnalysis> {
+/** What the model requests of a run used; `unsure`: one got no answer and may be billed all the same. */
+export interface Used {
+  in: number
+  out: number
+  unsure?: boolean
+}
+
+/** Counts what every request used, also one that failed: its answer is billed too. */
+const counted = <R, A extends { tokensIn: number; tokensOut: number }>(ask: (r: R) => Promise<A>, used: Used) => async (r: R): Promise<A> => {
+  const add = (tin: number, out: number) => {
+    used.in += tin
+    used.out += out
+  }
+  try {
+    const a = await ask(r)
+    add(a.tokensIn, a.tokensOut)
+    return a
+  } catch (e) {
+    const cost = costOf(e)
+    if (!cost) used.unsure = true
+    else if (cost !== 'none') add(cost.in, cost.out)
+    throw e
+  }
+}
+
+/** The error of a failed run with what it cost, each on a line of its own (the panel keeps line breaks); also after a cancel. */
+export function withCost(e: Error, used: Used): Error {
+  const lines = [e.message]
+  if (used.unsure && !e.message.includes(t('Keine Antwort vom Server. Die Anfrage kann beim Anbieter trotzdem Geld kosten.'))) lines.push(t('Eine fehlgeschlagene Anfrage kann beim Anbieter trotzdem Geld kosten.'))
+  if (used.in + used.out > 0) lines.push(t('Bereits verbrauchte Tokens (werden berechnet): {in} ein, {out} aus', { in: fixed(used.in, 0), out: fixed(used.out, 0) }))
+  return lines.length > 1 ? new Error(lines.join('\n')) : e
+}
+
+/** `used`: for the caller, who learns from it what a failed run cost (withCost). */
+export async function runAnalysis(reqArg: unknown, from: RunDeps, used: Used = { in: 0, out: 0 }): Promise<NewAnalysis> {
+  const deps: RunDeps = { ...from, chat: counted(from.chat, used), chatTools: counted(from.chatTools, used) }
   const req = checkRunRequest(reqArg)
   const sec = req.method === 'balance' || req.method === 'valuation' || req.method === 'profile' || req.method === 'peers' || req.method === 'quarter' || req.method === 'filing'
   // The same reason as the coverage row, before any data is loaded.
@@ -465,7 +501,7 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
     model: req.model,
     sheet,
     stop: answer.stop,
-    tokens: { in: answer.tokensIn, out: answer.tokensOut },
+    tokens: { in: used.in, out: used.out },
     appVersion: deps.appVersion,
     ...(req.folderId && { folderId: req.folderId }),
     ...(req.asOf !== undefined && { replay: true as const }),
@@ -479,8 +515,7 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
     const notes = [...pastNote(req.asOf !== undefined || rest.replay === true), ...cutNote([answer]), ...fetched.notes, ...markNote(checked.untagged, checked.mismatched, checked.misquoted)]
     const check = { untagged: checked.untagged, mismatched: checked.mismatched, misquoted: checked.misquoted }
     const fu = fetched.followUp
-    const extra = fu && { tokens: { in: answer.tokensIn + fu.tokens.in, out: answer.tokensOut + fu.tokens.out }, followUp: fu }
-    return done(asOf, sheet, answer, { report: compose([checked.text], notes, sheet, table), check, raw, ...extra, ...rest })
+    return done(asOf, sheet, answer, { report: compose([checked.text], notes, sheet, table), check, raw, ...(fu && { followUp: fu }), ...rest })
   }
   // Each symbol's events load at most once per run (risk and follow-up share them); a failed load may be tried again.
   const eventLoads = new Map<string, Promise<EventsResult>>()
@@ -589,7 +624,6 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
     }
 
     step('lessons')
-    const lessonTokens = { in: 0, out: 0 }
     // Without the value's prices the run fails below: no lesson is asked for it.
     if (!isGap(first) && !req.asOf) {
       try {
@@ -605,15 +639,15 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
           if (deps.mine && !(await deps.mine(kind, e.id))) continue
           // The next step ends the run; no further paid request before it.
           if (deps.cancelled()) break
+          if (!(await deps.lessonTries.take(e.id))) continue
           asked++
           try {
             const a = await ask(lessonMessages(e, s, lang))
-            lessonTokens.in += a.tokensIn
-            lessonTokens.out += a.tokensOut
             const text = acceptLesson(a.text, lang)
             if (text) await book.addLesson(s.id, text, req.model, deps.now())
-          } catch {
-            // A missing lesson is asked again next run.
+          } catch (err) {
+            // A missing lesson is asked again next run, while it has tries left.
+            if (costOf(err) === 'none') await deps.lessonTries.giveBack(e.id)
           }
         }
       } catch {
@@ -787,10 +821,6 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
         untagged: main.untagged + (lineReason?.untagged ?? 0) + (riskCheck?.untagged ?? 0),
         mismatched: main.mismatched + (lineReason?.mismatched ?? 0) + (riskCheck?.mismatched ?? 0),
         misquoted: main.misquoted + (lineReason?.misquoted ?? 0) + (riskCheck?.misquoted ?? 0)
-      },
-      tokens: {
-        in: a1.tokensIn + (a2?.tokensIn ?? 0) + (a3?.tokensIn ?? 0) + lessonTokens.in + (fu?.tokens.in ?? 0),
-        out: a1.tokensOut + (a2?.tokensOut ?? 0) + (a3?.tokensOut ?? 0) + lessonTokens.out + (fu?.tokens.out ?? 0)
       },
       raw: r1.text,
       ...(c3 && c2 && { draftReport: c1.text, counterReport: c2.text, draftCheck: { untagged: c1.untagged, mismatched: c1.mismatched, misquoted: c1.misquoted } }),

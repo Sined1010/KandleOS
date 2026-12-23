@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createBook } from './decisionsFile.ts'
+import { createBook, lessonTriesFile } from './decisionsFile.ts'
 import type { BookEntry, BookSettlement } from '../shared/analysis/book.ts'
 
 // Past every expected end of the entries below.
@@ -250,4 +250,15 @@ test('merge (backup restore) keeps the rates part of an entry unchanged', async 
   const x = entry(1, { basis: { methods: ['technical', 'risk', 'scenarios'], parts: ['candles', 'benchmark', 'rates'], version: 2 } })
   assert.equal(await createBook(d).merge(J({ entry: x }), 'test'), 1)
   assert.deepEqual((await createBook(d).read()).entries, [x])
+})
+
+test('the tries for a lesson last over a restart; a missing or broken file counts none, one that cannot be read fails', async () => {
+  const file = join(await dir(), 'lesson-tries.json')
+  assert.equal(await lessonTriesFile(file).take('a'), true)
+  assert.equal(await lessonTriesFile(file).take('a'), true)
+  assert.equal(await lessonTriesFile(file).take('a'), false)
+  await writeFile(file, '{"a":')
+  assert.equal(await lessonTriesFile(file).take('a'), true)
+  const folder = await dir()
+  await assert.rejects(lessonTriesFile(folder).take('a'))
 })

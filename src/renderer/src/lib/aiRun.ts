@@ -20,9 +20,9 @@ export const useAiRun = create<AiRun>(() => ({ own: false, symbol: '', step: nul
 export const beginAiRun = (symbol: string): void => useAiRun.setState({ own: true, symbol, step: 'data', cancelled: false, ended: null })
 /** A step from main or the phone; null: over. An own run ends with its result (endAiRun), which comes just after that null. */
 export const stepAiRun = (step: Step | null): void => useAiRun.setState((s) => (s.own ? { step: step ?? s.step } : { step, symbol: '' }))
-/** Takes the result, or the error text. A run that finished despite "Abbrechen" has a result and counts as done. */
-export const endAiRun = (end: NewAnalysis | string): void =>
-  useAiRun.setState((s) => ({ own: false, step: null, ended: typeof end === 'string' ? { symbol: s.symbol, error: end, cancelled: s.cancelled } : { symbol: s.symbol, error: '', cancelled: false, result: end } }))
+/** Takes the result, or the error text. A run that finished despite "Abbrechen" has a result and counts as done; one that may go on on the PC (`goesOn`) is not cancelled either. */
+export const endAiRun = (end: NewAnalysis | string, goesOn = false): void =>
+  useAiRun.setState((s) => ({ own: false, step: null, ended: typeof end === 'string' ? { symbol: s.symbol, error: end, cancelled: s.cancelled && !goesOn } : { symbol: s.symbol, error: '', cancelled: false, result: end } }))
 
 /** False while the finished run must not show: a live one in replay, or one after the replay time. Its end waits until it may. */
 export const endInView = (r: AiRun, replayTime: number | undefined): boolean => !r.ended?.result || runsInView([r.ended.result], replayTime).listed.length > 0

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { t } from '../shared/i18n.ts'
-import { fetchHttp, http, netError, pauseLeft, setHttp } from './http.ts'
+import { fetchHttp, http, netError, neverSent, pauseLeft, setHttp } from './http.ts'
 
 async function serve(handler: (req: IncomingMessage, res: import('node:http').ServerResponse) => void) {
   const server = createServer(handler)
@@ -77,6 +77,8 @@ test('a request without any answer fails like fetch: TypeError, a timeout as Tim
   const other = netError('SSL handshake aborted')
   assert.equal(other.name, 'TypeError')
   assert.equal(other.message, 'SSL handshake aborted')
+  const cert = netError('SSLHandshakeException: no trust', 'SSLHandshakeException')
+  assert.deepEqual([cert.name, cert.message], ['TypeError', 'SSLHandshakeException: no trust'])
 })
 
 test('a failed request is never silent and a slow server is no missing internet (Capacitor sends the Java class as code)', () => {
@@ -87,6 +89,45 @@ test('a failed request is never silent and a slow server is no missing internet 
   assert.equal(slow.name, 'TimeoutError')
   assert.equal(slow.message, t('Keine Antwort vom Server'))
   assert.equal(netError('', 'UnknownHostException').message, t('Keine Internetverbindung'))
+})
+
+test('a connection cut on the way is no missing internet, and never shows Android\'s own words', () => {
+  for (const [text, code] of [['Software caused connection abort', 'SocketException'], ['unexpected end of stream on com.android.okhttp.Address@1f', 'IOException'], ['Connection reset', 'SocketException']]) {
+    const e = netError(text, code)
+    assert.equal(e.message, t('Keine Antwort vom Server'), text)
+    assert.equal(e.name, 'TypeError')
+    // The pairing page reads these.
+    assert.equal(e.cause, `${code}: ${text}`)
+  }
+})
+
+test('neverSent: only when the request surely never left, on the phone and on the PC', () => {
+  for (const e of [
+    netError('', 'UnknownHostException'),
+    netError('Unable to resolve host "x": No address associated with hostname'),
+    netError('failed to connect to x/1.2.3.4 (port 443) after 10000ms', 'SocketTimeoutException'),
+    netError('connect failed: ENETUNREACH (Network is unreachable)', 'ConnectException'),
+    new Error('x', { cause: 'net::ERR_INTERNET_DISCONNECTED' }),
+    new Error('x', { cause: 'net::ERR_CONNECTION_REFUSED' }),
+    new Error('x', { cause: 'net::ERR_CONNECTION_TIMED_OUT' }),
+    new Error('x', { cause: 'net::ERR_CERT_AUTHORITY_INVALID' }),
+    new Error('x', { cause: 'net::ERR_PROXY_CONNECTION_FAILED' }),
+    netError('Handshake failed', 'SSLHandshakeException')
+  ]) assert.equal(neverSent(e), true, String(e.cause))
+  for (const e of [
+    netError('timeout', 'SocketTimeoutException'),
+    netError('Software caused connection abort', 'SocketException'),
+    netError('unexpected end of stream', 'IOException'),
+    netError(''),
+    new Error('x', { cause: 'net::ERR_CONNECTION_RESET' }),
+    new Error('x', { cause: 'net::ERR_TIMED_OUT' }),
+    new Error('x', { cause: 'net::ERR_SSL_PROTOCOL_ERROR' }),
+    netError('Read error: ssl=0x7', 'SSLException'),
+    // An answer, so it did go out.
+    netError('https://api.openai.com/v1/chat/completions', 'FileNotFoundException'),
+    new Error('failed to connect'),
+    null
+  ]) assert.equal(neverSent(e), false, String(e?.cause))
 })
 
 test('a 4xx without a body (Android: FileNotFoundException) is an answer, not the source failing', () => {

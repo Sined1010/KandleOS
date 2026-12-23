@@ -11,8 +11,6 @@ export function lageText({ lage, provider, why }: AiState): string {
   switch (lage) {
     case 'pcOff':
       return t(PC_AWAY)
-    case 'pcOld':
-      return t(PC_OLD)
     case 'checking':
       return t('Prüfe …')
     case 'noKey':

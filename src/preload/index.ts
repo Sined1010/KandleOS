@@ -121,7 +121,8 @@ const api = {
       ipcRenderer.invoke('agents:key-set', name, value),
     run: (req: AgentsRequest): Promise<SavedAnalysis> => ipcRenderer.invoke('agents:run', req),
     onEvent: (cb: (e: AgentsEvent) => void): (() => void) => listen('agents:event', cb),
-    cancel: (): Promise<void> => ipcRenderer.invoke('agents:cancel'),
+    /** `started`: the run `job` showed; without it only one started here. */
+    cancel: (started?: number): Promise<void> => ipcRenderer.invoke('agents:cancel', started),
     /** The run going on now (also one a phone started) and how the last one ended. */
     job: (): Promise<{ running: AgentsJob | null; last: AgentsEnd | null; now: number }> => ipcRenderer.invoke('agents:job'),
     results: (symbol: string): Promise<SavedAnalysis[]> => ipcRenderer.invoke('agents:results', symbol),

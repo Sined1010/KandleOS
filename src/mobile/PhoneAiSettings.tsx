@@ -5,7 +5,7 @@ import { t } from '../shared/i18n'
 import { ipcError } from '../renderer/src/lib/format'
 import { PAGE } from '../renderer/src/lib/platform'
 import { useStore } from '../renderer/src/store/useStore'
-import { CLOUD, type CloudProvider } from './aiRoute'
+import { CLOUD, OWN_RUNS, useOwnRunning, type CloudProvider } from './aiRoute'
 import { ask } from './MessageBox'
 import { phoneKeys, useStoredKeys } from './phoneKeys'
 import { useBack } from './useBack'
@@ -26,6 +26,7 @@ export default function PhoneAiSettings({ onClose }: { onClose(): void }) {
   const model = phoneAi?.model ?? modelsFor(provider).deep
   const label = t(providerById(provider).label)
   const stored = useStoredKeys(true)
+  const running = useOwnRunning((s) => s.running)
   const [key, setKey] = useState('')
   const [error, setError] = useState('')
   useBack('phone-ai', true, onClose)
@@ -93,7 +94,7 @@ export default function PhoneAiSettings({ onClose }: { onClose(): void }) {
             <p role="status" className="inline-flex items-center gap-1 text-up">
               <Check size={15} /> {t('Key gespeichert')}
             </p>
-            <button type="button" onClick={() => void removeKey(provider).then(setError)} className="min-h-11 px-3 text-down-soft">
+            <button type="button" disabled={running} onClick={() => void removeKey(provider).then(setError)} className="min-h-11 px-3 text-down-soft disabled:opacity-40">
               {t('Löschen')}
             </button>
           </div>
@@ -109,10 +110,11 @@ export default function PhoneAiSettings({ onClose }: { onClose(): void }) {
             autoComplete="off"
             className={FIELD}
           />
-          <button type="button" disabled={!key.trim()} onClick={() => void save()} className="min-h-11 shrink-0 rounded-lg px-3 text-slate-300 ring-1 ring-line disabled:opacity-40">
+          <button type="button" disabled={running || !key.trim()} onClick={() => void save()} className="min-h-11 shrink-0 rounded-lg px-3 text-slate-300 ring-1 ring-line disabled:opacity-40">
             {t('Speichern')}
           </button>
         </div>
+        {running && <p role="status" className="mt-2 text-xs text-muted">{t(OWN_RUNS)}</p>}
         {error && (
           <p role="alert" className="mt-2 text-down-soft">
             {error}

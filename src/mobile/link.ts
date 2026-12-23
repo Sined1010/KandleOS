@@ -25,6 +25,8 @@ async function load(): Promise<Stored | null> {
     return null
   }
 }
+/** This phone's id at the paired PC. */
+export const deviceId = async (): Promise<string | undefined> => (await load())?.deviceId
 const save = (p: Stored) => KandleNative.secureSet({ name: SECURE, value: JSON.stringify(p) })
 
 export { usePcStatus }

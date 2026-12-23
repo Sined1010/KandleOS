@@ -24,7 +24,7 @@ function deps(over: Partial<RemoteDeps> = {}): RemoteDeps & { loads: number; pro
       config: () => ({ provider: 'openai' }),
       start: async () => ({ started: 42 }),
       job: () => ({ running: null, last: null }),
-      cancel: () => {},
+      cancel: () => false,
       results: async () => []
     },
     bafin: async () => ({ deals: [], hidden: 0 }),
@@ -341,11 +341,11 @@ test('analysis ops pass only what they need and take no asOf from the phone', as
   await op('analysis.book', 'test', 'p')
   await op('analysis.settle', 'test', 'p')
   await op('analysis.giveUp', { kind: 'test', id: 'a1', extra: 1 }, 'p')
-  await op('analysis.cancel', null, 'p')
+  await op('analysis.cancel', 1700, 'p')
   await op('analysis.import', { runs: [], books: {} }, 'p')
   assert.deepEqual(calls, [
     ['job', 1700], ['job', undefined], ['coverage', 'single', ['AAPL']], ['peers', 'AAPL'], ['list', 'AAPL'], ['listFolder', 'f1'],
-    ['book', 'test'], ['settle', 'test'], ['giveUp', 'test', 'a1'], ['cancel'],
+    ['book', 'test'], ['settle', 'test'], ['giveUp', 'test', 'a1'], ['cancel', 1700],
     ['importFromPhone', { runs: [], books: {} }, 'p']
   ])
 })
@@ -368,4 +368,28 @@ test('analysis.start passes the hand-made list of peers only for the method peer
   const [a, b] = calls.map((c) => c[1] as Record<string, unknown>)
   assert.deepEqual(a.peers, list)
   assert.equal('peers' in b, false)
+})
+
+test('cancel names the run and says whether it stopped it; a 1.1 phone names none and stops what is running', async () => {
+  for (const kind of ['agents', 'analysis'] as const) {
+    const got: unknown[] = []
+    let running: { started: number; by: string } | null = { started: 7, by: 'p' }
+    const part = { job: () => ({ running, last: null, now: 1 }), cancel: (started?: number) => (got.push(started), started === running?.started) }
+    const op = createRemoteOps(deps({ agents: { ...deps().agents, ...(kind === 'agents' && part) }, analysis: { ...analysisDeps().analysis, ...(kind === 'analysis' && part) } }))
+    assert.equal(await op(`${kind}.cancel`, 7, 'p'), true)
+    assert.equal(await op(`${kind}.cancel`, 3, 'p'), false)
+    assert.equal(await op(`${kind}.cancel`, { evil: 1 }, 'p'), false)
+    assert.equal(await op(`${kind}.cancel`, undefined, 'p'), true)
+    assert.equal(await op(`${kind}.cancel`, null, 'p'), true)
+    running = null
+    assert.equal(await op(`${kind}.cancel`, null, 'p'), false)
+    assert.deepEqual(got, [7, 3, 7, 7])
+  }
+})
+
+test('what a failed run cost reaches the phone, also behind an error with a path', async () => {
+  const error = `ENOSPC: no space left on device, write '${homedir()}/a b/x.json'\nBereits verbrauchte Tokens (werden berechnet): 7 ein, 3 aus`
+  const analysis = { ...analysisDeps().analysis, job: () => ({ running: null, last: { started: 1, error }, now: 5 }) }
+  const j = (await createRemoteOps(deps({ analysis }))('analysis.job', 1, 'p')) as { last: { error: string } }
+  assert.equal(j.last.error, 'ENOSPC: no space left on device, write …\nBereits verbrauchte Tokens (werden berechnet): 7 ein, 3 aus')
 })

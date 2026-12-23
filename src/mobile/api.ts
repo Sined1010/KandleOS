@@ -6,7 +6,7 @@ import type { CoverageRow } from '../shared/analysis/coverage'
 import { checkPreview } from '../shared/analysis/peerList'
 import type { SummaryRow } from '../shared/archive'
 import { setHttp } from '../data/http'
-import { onPairedPc, trimSeries, waitForModel, waitForRun, type AgentsEnd, type AgentsJob, type Call, type PcRun } from './remote'
+import { goesOn, onPairedPc, trimSeries, waitForModel, waitForRun, type AgentsEnd, type AgentsJob, type Call, type PcRun } from './remote'
 import { alpacaHasKeys, setAlpacaKeys, useAlpacaKeyStore, type AlpacaKeys } from '../data/alpaca'
 import {
   companyInfo,
@@ -22,7 +22,7 @@ import {
 import { bafinDeals } from '../data/events/bafin'
 import { setBafinSource, symbolEvents } from '../data/events/symbolEvents'
 import { checkDeals } from '../shared/events'
-import { checkAgentsConfig } from '../shared/agents'
+import { checkAgentsConfig, runsLocally } from '../shared/agents'
 import { t } from '../shared/i18n'
 import { checkAnalyses } from '../shared/savedAnalysis'
 import { FINNHUB_KEY_RE, SYMBOL_RE } from '../shared/types'
@@ -76,12 +76,13 @@ setBafinSource(async (isin) => {
     throw e
   }
 })
+const me = async () => (await import('./link')).deviceId()
 const progress = new Set<(pct: number) => void>()
 const agentEvents = new Set<(e: AgentsEvent) => void>()
-// "Abbrechen" ends the wait at once, also while the PC cannot be told.
+// "Abbrechen" keeps a start still waiting in line from being sent; a run under way ends by PcRun.cancel.
 let cancelRun = false
 const steps = new Set<(s: Step | null) => void>()
-// The same for the own analysis, apart: cancelling one run must not end the wait for the other.
+// The same for the own analysis, apart; a run on this phone ends by it.
 let cancelOwn = false
 // The way of the analysis run in flight: cancel and the shown route follow it, not a later check.
 let inFlight: 'pc' | 'own' | null = null
@@ -210,14 +211,15 @@ export async function createMobileApi(): Promise<Api> {
     // Field by field: replay dates and the live book never go from the phone (the PC drops them too). Provider and model are
     // the ones shown here; the PC refuses the run if it has others by now.
     const sent = { method: req.method, symbols: req.symbols, provider: req.provider, model: req.model, sourceId: req.sourceId, folderId: req.folderId, ...(req.method === 'peers' && req.peers !== undefined && { peers: req.peers }), ...(req.book === 'test' && { book: 'test' }) }
-    return onPairedPc(pc, usePcStatus, () => cancelOwn, async (run) => {
+    return onPairedPc(pc, usePcStatus, () => cancelOwn, me, async (run) => {
       analysisPc = run
       const { call, left } = run
       await KandleNative.requestNotify().catch(() => {})
       const started = await run.start('analysis.start', sent)
       await KandleNative.watchAnalysis({ symbol: req.symbols[0], started, op: 'analysis.job' }).catch(() => {})
       try {
-        const end = await waitForRun<AnalysisJob, AnalysisEnd>(call, started, (j) => steps.forEach((cb) => cb(j.step)), undefined, () => cancelOwn, undefined, 'analysis.job', left)
+        const end = await waitForRun<AnalysisJob, AnalysisEnd>(call, started, (j) => steps.forEach((cb) => cb(j.step)), undefined, undefined, 'analysis.job', left, runsLocally(req.provider, req.model))
+        run.ended()
         if (end.error) throw new Error(end.error)
         // No list: the run is done all the same, and "PC not reachable" would invite a second paid one.
         const list = (await Promise.race([(end.folderId ? call('analysis.listFolder', end.folderId, 15_000) : call('analysis.list', req.symbols[0], 15_000)).catch(() => []), left])) as NewAnalysis[]
@@ -226,7 +228,7 @@ export async function createMobileApi(): Promise<Api> {
         return done
       } finally {
         steps.forEach((cb) => cb(null))
-        await KandleNative.unwatchAnalysis().catch(() => {})
+        if (!run.lost()) await KandleNative.unwatchAnalysis().catch(() => {})
       }
     }).finally(() => (analysisPc = null))
   }
@@ -339,7 +341,7 @@ export async function createMobileApi(): Promise<Api> {
       setKey: notHere,
       run: async (req) => {
         cancelRun = false
-        return onPairedPc(pc, usePcStatus, () => cancelRun, async (run) => {
+        return onPairedPc(pc, usePcStatus, () => cancelRun, me, async (run) => {
           agentsPc = run
           const { call, left } = run
           await KandleNative.requestNotify().catch(() => {})
@@ -352,27 +354,34 @@ export async function createMobileApi(): Promise<Api> {
               started,
               (j) => agentEvents.forEach((cb) => cb({ event: 'tool', node: j.node, name: j.tool, calls: j.calls, tokensIn: j.tokensIn, tokensOut: j.tokensOut })),
               undefined,
-              () => cancelRun,
               undefined,
               'agents.job',
               left
             )
+            run.ended()
             if (end.error) throw new Error(end.error)
             const done = (await Promise.race([results(req.symbol, call), left])).find((a) => a.id === end.id)
             if (!done) throw new Error(t('Die Analyse ist fertig, ließ sich aber nicht laden'))
             return done
           } finally {
-            await KandleNative.unwatchAnalysis().catch(() => {})
+            if (!run.lost()) await KandleNative.unwatchAnalysis().catch(() => {})
           }
-        }).finally(() => (agentsPc = null))
+        })
+          .catch((e) => {
+            // Its panel may be closed by now, and the chart has no sign for this analysis.
+            if (goesOn(e)) void tell((e as Error).message)
+            throw e
+          })
+          .finally(() => (agentsPc = null))
       },
       onEvent: (cb) => {
         agentEvents.add(cb)
         return () => void agentEvents.delete(cb)
       },
-      cancel: async () => {
+      cancel: async (started) => {
         cancelRun = true
-        await (agentsPc ? agentsPc.cancel('agents.cancel') : pc('agents.cancel', undefined, undefined, jobPc)).catch(() => {})
+        // One shown from `job` is named by its start; without a name nothing is sent, as the PC may run another one by now.
+        await (agentsPc ? agentsPc.cancel('agents.cancel') : started !== undefined ? pc('agents.cancel', started, undefined, jobPc) : Promise.resolve()).catch(() => {})
       },
       job: async () => {
         const { pcId } = usePcStatus.getState()

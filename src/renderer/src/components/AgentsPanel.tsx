@@ -148,6 +148,8 @@ interface Running {
   tokensOut: number
   /** A run this window did not start: 'pc' or the id of the phone that did (main/agents.ts AgentsJob). */
   by?: string
+  /** Its start by the PC's clock: names it for "Abbrechen". */
+  run?: number
 }
 
 // A run outlives the panel: a tab or language switch rebuilds the chart and this panel while the paid run goes on.
@@ -177,6 +179,7 @@ export default function AgentsPanel({ open, setupOpen, symbol, price, onClose, o
   const [saved, setSaved] = useState<Saved[]>([])
   const [shownId, setShownId] = useState<string | null>(null)
   const own = useRun((s) => s.running)
+  const cancelled = useRun((s) => s.cancelled)
   // A run this window did not start: from the phone (on the PC), or on the PC after the phone app was reopened.
   const [foreign, setForeign] = useState<Running | null>(null)
   const running = own ?? foreign
@@ -212,7 +215,7 @@ export default function AgentsPanel({ open, setupOpen, symbol, price, onClose, o
       window.api.agents
         .job()
         // The PC's clock may differ from this one: the start moves into this clock by the PC's own elapsed time.
-        .then((j) => live && setForeign(j.running && { ...j.running, started: Date.now() - (j.now - j.running.started) }))
+        .then((j) => live && setForeign(j.running && { ...j.running, run: j.running.started, started: Date.now() - (j.now - j.running.started) }))
         .catch(() => {})
         .finally(() => {
           if (live) timer = window.setTimeout(ask, 3000)
@@ -385,10 +388,12 @@ export default function AgentsPanel({ open, setupOpen, symbol, price, onClose, o
             <button
               onClick={() => {
                 useRun.setState({ cancelled: true })
-                // While the phone still prepares, the PC has no run of it: a cancel would end one the PC started itself.
-                if (!(IS_MOBILE && useRun.getState().running?.prep)) void window.api.agents.cancel()
+                // While an own run is prepared there is nothing to stop: start() checks `cancelled` before the paid run.
+                const mine = useRun.getState().running
+                if (!mine?.prep) void window.api.agents.cancel(mine ? undefined : running.run)
               }}
-              className="mt-3 rounded-lg px-3 py-1.5 text-muted ring-1 ring-line hover:text-down"
+              disabled={!!own && cancelled}
+              className="mt-3 rounded-lg px-3 py-1.5 text-muted ring-1 ring-line hover:text-down disabled:opacity-50"
             >
               {t('Abbrechen')}
             </button>

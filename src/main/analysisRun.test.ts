@@ -15,10 +15,12 @@ import type { Candidate } from '../data/sec/peers.ts'
 import { secRisks, type SecRisks } from '../data/sec/filing.ts'
 import type { Risk } from '../shared/sec/filingText.ts'
 import { SYMBOL_RE, symbolFolder } from '../shared/types.ts'
-import { checkImported, checkRunRequest, checkSaved, companyBlock, FOLDER_ID_RE, inGroups, ownTexts, runAnalysis, settleDue, type NewAnalysis, type RunDeps, type RunRequest, type Step } from './analysisRun.ts'
+import { checkImported, checkRunRequest, checkSaved, companyBlock, FOLDER_ID_RE, inGroups, ownTexts, runAnalysis, settleDue, withCost, type NewAnalysis, type RunDeps, type RunRequest, type Step } from './analysisRun.ts'
 import { addFact, contextBudget, estimateTokens, newSheet, sheetBlock } from '../shared/analysis/facts.ts'
 import { checkNumbers } from '../shared/analysis/numberCheck.ts'
 import { TERMS } from '../shared/analysis/terms.ts'
+import { lessonTries } from '../shared/analysis/lessons.ts'
+import { chat, chatTools } from './llm.ts'
 
 const foreign = (s: ReturnType<typeof newSheet>): string[] => (s.reading ?? []).map((r) => r.text)
 import type { Daily } from '../shared/analysis/asof.ts'
@@ -54,6 +56,8 @@ const books = (): ((k: BookKind) => Book) => {
   }
 }
 
+const triesOn = (disk: { v?: unknown } = {}) => lessonTries({ read: async () => disk.v, write: async (v) => void (disk.v = v) })
+
 function deps(over: Partial<RunDeps> = {}, answer = 'Der Kurs [1] ist da.'): RunDeps & { steps: Step[]; asked: ChatRequest[]; tooled: ToolRequest[] } {
   const steps: Step[] = []
   const asked: ChatRequest[] = []
@@ -82,6 +86,7 @@ function deps(over: Partial<RunDeps> = {}, answer = 'Der Kurs [1] ist da.'): Run
     record: async () => null,
     saved: async () => null,
     book: books(),
+    lessonTries: triesOn(),
     // By default the model may use tools and asks for nothing more.
     canUseTools: async () => ({ ok: true }),
     chatTools: async (r) => (tooled.push(r), toolStep([], 0)),
@@ -394,6 +399,81 @@ test('a cancel during the lessons sends no further paid request', async () => {
   await d.book('live').add({ ...due, id: '2026-11-11_1', asOf: DUE_AT + 86400, decidedAt: (DUE_AT + 86400) * 1000, baseTime: DUE_AT + 86400 })
   await assert.rejects(runAnalysis(rating, d), { message: t('Analyse abgebrochen') })
   assert.equal(a.asked.length, 1)
+})
+
+test('a lesson that is refused or fails is asked at most twice, over a restart too; one that surely cost nothing does not count', async () => {
+  const isLesson = (x: ChatRequest) => x.messages[0].content.startsWith('Write 2 to 4 sentences')
+  const disk = {}
+  const book = books()
+  await book('live').add(due)
+  const run = async (lesson: string | Error) => {
+    const a = answers(DRAFT, COUNTER, lesson)
+    // A new counter on the same file, as after a restart.
+    const r = await runAnalysis(rating, deps({ chat: a.chat, book, lessonTries: triesOn(disk) }))
+    assert.equal(r.rating?.final, 'Underweight')
+    return a.asked.filter(isLesson).length
+  }
+  const offline = Object.assign(new Error('offline'), { cost: 'none' })
+  assert.deepEqual([await run(offline), await run(offline), await run(offline)], [1, 1, 1])
+  assert.deepEqual([await run('Up 5 %.'), await run(new Error('timeout')), await run('It held.')], [1, 1, 0])
+  assert.deepEqual((await book('live').read()).lessons, {})
+})
+
+test('a lesson out of tries does not use up the ones of a run; tries that cannot be counted ask none and stop no run', async () => {
+  const a = answers(DRAFT, COUNTER)
+  const book = books()
+  const id = (day: number) => `2026-11-0${day}_1`
+  for (const day of [1, 2, 3, 4]) {
+    await book('live').add({ ...due, id: id(day) })
+    await book('live').settle(id(day), 20, { ...s20, id: id(day) })
+  }
+  await runAnalysis(rating, deps({ chat: a.chat, book, lessonTries: { take: async () => { throw new Error('EACCES') }, giveBack: async () => true } }))
+  assert.deepEqual((await book('live').read()).lessons, {})
+  await runAnalysis(rating, deps({ chat: a.chat, book, lessonTries: triesOn({ v: { [id(1)]: 2, [id(2)]: 2 } }) }))
+  assert.deepEqual(Object.keys((await book('live').read()).lessons).sort(), [id(3), id(4)])
+})
+
+test('answers without usable text are paid for: the saved run counts them, whichever step they came in', async () => {
+  // The real chat with a made-up transport; 100 in and 10 out each, the draft and the good answers too.
+  const reply = (content: string, finish_reason: string) => ({ status: 200, ok: true, json: async () => ({ choices: [{ message: { content }, finish_reason }], usage: { prompt_tokens: 100, completion_tokens: 10 } }), text: async () => '', setCookies: [] })
+  const run = async (by: { lesson?: [string, string]; counter?: [string, string]; revise?: [string, string]; tools?: [string, string] }) => {
+    let sent = 0
+    const via = async (_url: string, init: { body?: string }) => {
+      sent++
+      const b = JSON.parse(init.body!)
+      const sys = b.messages[0].content as string
+      const a = b.tools ? by.tools : sys.startsWith('You write a counter-review') ? by.counter : sys.startsWith('Write 2 to 4 sentences') ? by.lesson : sys.startsWith('You write the final report') ? (by.revise ?? [FINAL, 'stop']) : undefined
+      return reply(...(a ?? [b.tools ? 'DONE' : sys.startsWith('You write a counter-review') ? COUNTER : sys.startsWith('Write 2 to 4 sentences') ? 'It held.' : DRAFT, 'stop'] as [string, string]))
+    }
+    const d = deps({ chat: (r) => chat(r, 'K', via), chatTools: (r) => chatTools(r, 'K', via) })
+    await d.book('live').add(due)
+    const r = await runAnalysis({ ...rating, provider: 'openai', model: 'm' }, d)
+    assert.deepEqual(r.tokens, { in: 100 * sent, out: 10 * sent }, JSON.stringify(by))
+    return { sent, r }
+  }
+  assert.equal((await run({})).sent, 5)
+  assert.equal((await run({ counter: ['', 'length'] })).sent, 4)
+  assert.equal((await run({ counter: ['', 'content_filter'] })).sent, 4)
+  assert.equal((await run({ revise: ['', 'length'] })).sent, 5)
+  assert.equal((await run({ lesson: ['', 'length'] })).sent, 5)
+  const refused = (await run({ tools: ['', 'content_filter'] })).r
+  assert.deepEqual(refused.followUp?.tokens, { in: 100, out: 10 })
+})
+
+test('withCost: a failed run names its tokens, and a request that may be billed without an answer, once', async () => {
+  const cost = async (fail: Error, used = { in: 0, out: 0 }) => {
+    const e = await runAnalysis(req, deps({ chat: async () => { throw fail } }), used).then(() => assert.fail('no error'), (e: Error) => e)
+    return withCost(e, used).message
+  }
+  const TOKENS = /(Bereits verbrauchte Tokens \(werden berechnet\): 7 ein, 3 aus|Tokens already used \(billed\): 7 in, 3 out)/
+  const MAY = t('Eine fehlgeschlagene Anfrage kann beim Anbieter trotzdem Geld kosten.')
+  const empty = await cost(Object.assign(new Error('empty'), { cost: { in: 7, out: 3 } }))
+  assert.match(empty, TOKENS)
+  assert.ok(empty.startsWith('empty\n') && !empty.includes(MAY))
+  assert.equal(await cost(new Error('cut')), `cut\n${MAY}`)
+  assert.equal(await cost(Object.assign(new Error('offline'), { cost: 'none' })), 'offline')
+  const said = `Anthropic: ${t('Keine Antwort vom Server. Die Anfrage kann beim Anbieter trotzdem Geld kosten.')}`
+  assert.equal(await cost(new Error(said)), said)
 })
 
 const RISK = 'KANDLEOS-RISK: Ein Rückschlag ist möglich.'

@@ -2,6 +2,7 @@
 // showed, kept in the book and shown to later runs of the same value, but only those finished before their cut-off.
 import type { ChatMessage } from '../../main/llm.ts'
 import { t } from '../i18n.ts'
+import { isObj } from '../types.ts'
 import { asOfDay } from './asof.ts'
 import { BOOK_VERSION, horizonsOf, type BookData, type BookEntry, type BookSettlement, type H } from './book.ts'
 import { addFact, readingText, type FactSheet } from './facts.ts'
@@ -41,7 +42,28 @@ export function lessonMessages(e: BookEntry, s: BookSettlement, lang: 'de' | 'en
   ]
 }
 
-// shortcut: a refused lesson is tried again in the next run (at most LESSONS_PER_RUN per run); add a failure counter if a model keeps missing.
+/** How often this device asks for the lesson of an entry in all: a refused or failed one is paid for too. */
+const LESSON_TRIES = 2
+
+/** Counts the tries beside the book, so no format of it changes; never synced or backed up. A broken file counts none. */
+export function lessonTries(io: { read(): Promise<unknown>; write(v: unknown): Promise<void> }) {
+  const change = async (id: string, by: 1 | -1): Promise<boolean> => {
+    const v = await io.read()
+    const all = isObj(v) ? v : {}
+    const n = typeof all[id] === 'number' ? all[id] : 0
+    if (by > 0 && n >= LESSON_TRIES) return false
+    await io.write({ ...all, [id]: n + by })
+    return true
+  }
+  return {
+    /** Before the request, so a crash does not forget it; false when the entry had its tries. Throws when it cannot be counted. */
+    take: (id: string) => change(id, 1),
+    /** Surely nothing was computed for the try just taken. */
+    giveBack: (id: string) => change(id, -1)
+  }
+}
+export type LessonTries = ReturnType<typeof lessonTries>
+
 export function acceptLesson(text: string, lang: 'de' | 'en'): string | null {
   const r = checkNumbers(text, [], lang)
   const clean = text.trim()

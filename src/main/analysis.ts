@@ -25,13 +25,13 @@ import { WATCH_MAX } from '../shared/analysis/watchlist'
 import { getLang, t } from '../shared/i18n'
 import { SYMBOL_RE } from '../shared/types'
 import { agentsBusy, readKeys, setOtherRun } from './agents'
-import { providerById } from '../shared/agents'
+import { providerById, runsLocally } from '../shared/agents'
 import { createJobs } from './analysisJob'
-import { checkRunRequest, checkSaved, FOLDER_ID_RE, METHODS, runAnalysis, settleDue, SOURCE_ID_RE, type NewAnalysis, type RunRequest, type Step } from './analysisRun'
+import { checkRunRequest, checkSaved, FOLDER_ID_RE, METHODS, runAnalysis, settleDue, SOURCE_ID_RE, withCost, type NewAnalysis, type RunRequest, type Step, type Used } from './analysisRun'
 import { atMostEvery } from './atMostEvery'
 import { writeFileAtomic } from './atomicFile'
 import { finnhubKey } from './keys'
-import { createBook, type PcBook } from './decisionsFile'
+import { createBook, lessonTriesFile, type PcBook } from './decisionsFile'
 import { fileCache } from './secCache'
 import { archive } from './archive'
 import { hasRun, listRuns, phoneRuns, readRun, removeRun, runDir, runsOf, saveRunIfNew, watchDir } from './analysisFiles'
@@ -64,11 +64,13 @@ const longWait: Http = async (url, init) => {
   } catch (e) {
     // Chromium names failures by code (net::ERR_CONNECTION_REFUSED); say what it means.
     const msg = (e as Error).message ?? ''
-    if (cloud && /ERR_CONNECTION_REFUSED/.test(msg)) throw new Error(t('Keine Antwort vom Server'))
-    if (cloud && /ERR_INTERNET_DISCONNECTED|ERR_ADDRESS_UNREACHABLE|ERR_NAME_NOT_RESOLVED/.test(msg)) throw new Error(t('Keine Internetverbindung'))
-    if (/ERR_CONNECTION_REFUSED|ERR_ADDRESS_UNREACHABLE|ERR_NAME_NOT_RESOLVED/.test(msg)) throw new Error(t('Keine Verbindung zum lokalen Server – läuft er?'))
-    if ((e as Error).name === 'TimeoutError' || /ERR_TIMED_OUT/.test(msg)) throw new Error(t('Keine Antwort vom Server'))
-    throw e
+    // `cause`: whether the request ever left (http.ts neverSent).
+    const failed = (text: string) => new Error(text, { cause: msg })
+    if (cloud && /ERR_CONNECTION_REFUSED/.test(msg)) throw failed(t('Keine Antwort vom Server'))
+    if (cloud && /ERR_INTERNET_DISCONNECTED|ERR_ADDRESS_UNREACHABLE|ERR_NAME_NOT_RESOLVED/.test(msg)) throw failed(t('Keine Internetverbindung'))
+    if (/ERR_CONNECTION_REFUSED|ERR_ADDRESS_UNREACHABLE|ERR_NAME_NOT_RESOLVED/.test(msg)) throw failed(t('Keine Verbindung zum lokalen Server – läuft er?'))
+    if ((e as Error).name === 'TimeoutError' || /ERR_TIMED_OUT/.test(msg)) throw failed(t('Keine Antwort vom Server'))
+    throw failed(msg)
   }
   return { status: res.status, ok: res.ok, json: () => res.json(), text: () => res.text(), setCookies: [] }
 }
@@ -102,8 +104,7 @@ const tools = () =>
 const jobs = createJobs()
 export const jobView = jobs.view
 export const analysisRunning = (): boolean => jobs.view().running !== null
-let cancel = false
-export const cancelRun = (): void => void (cancel = true)
+export const cancelRun = jobs.cancel
 
 const refuseIfBusy = (): void => {
   if (analysisRunning() || agentsBusy()) throw new Error(t('Es läuft bereits eine Analyse'))
@@ -129,7 +130,7 @@ async function run(reqArg: unknown, onStep: (s: Step) => void, by: string): Prom
   const req = checkRunRequest(reqArg)
   refuseStart(req)
   const started = jobs.begin(req, by)
-  cancel = false
+  const used: Used = { in: 0, out: 0 }
   try {
     const keys = readKeys()
     const watch = sourceWatch(load)
@@ -139,7 +140,7 @@ async function run(reqArg: unknown, onStep: (s: Step) => void, by: string): Prom
       rates: (asOf, currency) => ratesFor(asOf, currency, { ...rateOpts(), fredKey: keys.fred || '' }),
       chat: (r) => chat(r, keys[r.provider] ?? null, longWait),
       chatTools: (r) => chatTools(r, keys[r.provider] ?? null, longWait),
-      waitForModel: (r) => waitForPause(r, () => cancel),
+      waitForModel: (r) => waitForPause(r, jobs.cancelled),
       canUseTools: (provider, model, serverUrl) => tools().can(provider, model, serverUrl),
       now: () => Date.now(),
       lang: getLang,
@@ -147,7 +148,7 @@ async function run(reqArg: unknown, onStep: (s: Step) => void, by: string): Prom
         jobs.step(s)
         onStep(s)
       },
-      cancelled: () => cancel,
+      cancelled: jobs.cancelled,
       appVersion: app.getVersion(),
       modelReady,
       forecast: (s, g) => forecast(s, g, () => {}),
@@ -155,6 +156,7 @@ async function run(reqArg: unknown, onStep: (s: Step) => void, by: string): Prom
       record: (k) => archive().summary(k).then((r) => r[k] ?? null),
       saved,
       book: (kind) => watch.book(book(kind)),
+      lessonTries: lessonTriesFile(join(app.getPath('userData'), 'lesson-tries.json')),
       company: (symbol) => companyFor(symbol, secOpts(), homeIsins),
       insider: (symbol, asOf) => secInsider(symbol, asOf, secOpts(), homeIsins),
       risks: (symbol, asOf) => secRisks(symbol, asOf, secOpts(), homeIsins),
@@ -165,15 +167,17 @@ async function run(reqArg: unknown, onStep: (s: Step) => void, by: string): Prom
       splitFactor: splitFactorOf,
       candidates: (sic, year, revenue) => candidatePool(sic, year, revenue, secOpts()),
       contextLength
-    })
+    }, used)
     const dir = runDir(analysisRoot(), a)
     await mkdir(dir, { recursive: true })
     await writeFileAtomic(join(dir, `${a.id}.json`), JSON.stringify(a))
     jobs.end(started, { a })
     return a
   } catch (e) {
-    jobs.end(started, { error: (e as Error).message })
-    throw e
+    // Here, as only the text of an error reaches the window or a phone. A local model costs nothing.
+    const err = runsLocally(req.provider, req.model) ? (e as Error) : withCost(e as Error, used)
+    jobs.end(started, { error: err.message })
+    throw err
   }
 }
 
@@ -297,7 +301,7 @@ export function registerAnalysisIpc(): void {
     // null: the run is over, however it ended (the window may have been rebuilt since it started).
     return run(req, send, 'pc').finally(() => send(null))
   })
-  ipcMain.handle('analysis:cancel', () => cancelRun())
+  ipcMain.handle('analysis:cancel', () => void cancelRun())
   ipcMain.handle('analysis:list', (_e, symbol) => list(symbol))
   ipcMain.handle('analysis:listFolder', (_e, id) => listFolder(id))
   ipcMain.handle('analysis:book', (_e, kind) => bookView(kind))

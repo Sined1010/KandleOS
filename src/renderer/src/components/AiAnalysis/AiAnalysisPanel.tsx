@@ -9,6 +9,7 @@ import { counterLine, dataNote, headlineOf, holdShown, placeOf, plainSentence, r
 import { locale, t } from '../../../../shared/i18n'
 import { ask } from '../../../../mobile/MessageBox'
 import { KEEP_OPEN, useAiRoute, useOwnWay } from '../../../../mobile/aiRoute'
+import { goesOn } from '../../../../mobile/remote'
 import { beginAiRun, endAiRun, endInView, stepAiRun, useAiRun } from '../../lib/aiRun'
 import { useAiLage } from '../../lib/aiLage'
 import { fixed, ipcError } from '../../lib/format'
@@ -200,7 +201,7 @@ export default function AiAnalysisPanel({ symbol, open, setupOpen, replayTime, o
         return a
       }
     } catch (e) {
-      endAiRun(ipcError(e))
+      endAiRun(ipcError(e), goesOn(e))
     }
     return null
   }
@@ -225,6 +226,7 @@ export default function AiAnalysisPanel({ symbol, open, setupOpen, replayTime, o
             useAiRun.setState({ cancelled: true })
             void window.api.analysis.cancel()
           }}
+          disabled={aiRun.cancelled}
           className={GHOST}
         >
           {t('Abbrechen')}

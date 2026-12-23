@@ -2,7 +2,7 @@
 // OpenAI-compatible (OpenAI, DeepSeek, Qwen, Ollama, LM Studio), Anthropic, Google. `chat` for text, `chatTools` for
 // tool calls (stage 1c). Main process only: keys never reach the window, and errors are scrubbed of them.
 // No electron import, so node --test can load it.
-import { http, pauseLeft, type Http, type HttpInit } from '../data/http.ts'
+import { http, neverSent, pauseLeft, type Http, type HttpInit } from '../data/http.ts'
 import { hideSecrets, LMSTUDIO_URL, OLLAMA_URL, serverRoot, type ProviderId } from '../shared/agents.ts'
 import { t } from '../shared/i18n.ts'
 
@@ -96,7 +96,7 @@ export function readChat(provider: ProviderId, body: unknown): ChatResult {
     const text = parts.filter((p: any) => !p?.thought && typeof p?.text === 'string').map((p: any) => p.text).join('')
     const r = c.finishReason
     const stop = r === 'STOP' ? 'end' : r === 'MAX_TOKENS' ? 'length' : r === 'SAFETY' || r === 'PROHIBITED_CONTENT' ? 'refusal' : 'other'
-    return { text, stop, tokensIn: num(b.usageMetadata?.promptTokenCount), tokensOut: num(b.usageMetadata?.candidatesTokenCount) }
+    return { text, stop, tokensIn: num(b.usageMetadata?.promptTokenCount), tokensOut: num(b.usageMetadata?.candidatesTokenCount) + num(b.usageMetadata?.thoughtsTokenCount) }
   }
   const choice = obj(Array.isArray(b.choices) ? b.choices[0] : null)
   const content = choice.message?.content
@@ -122,6 +122,14 @@ const LABEL: Record<ProviderId, string> = {
   lmstudio: 'LM Studio'
 }
 
+/** What a failed request cost: the tokens of an answer without usable text, 'none' when surely nothing was computed; undefined: nobody knows. */
+export type Cost = { in: number; out: number } | 'none'
+export const costOf = (e: unknown): Cost | undefined => (e as { cost?: Cost } | null)?.cost
+const failed = (text: string, cost?: Cost): Error => Object.assign(new Error(text), { cost })
+/** An answer that is no use; without a token count it may have been cut off on the way. */
+const useless = (text: string, a: { tokensIn: number; tokensOut: number }): Error =>
+  failed(text, a.tokensIn + a.tokensOut > 0 ? { in: a.tokensIn, out: a.tokensOut } : undefined)
+
 /** Sends one request and gives the parsed answer; transport and HTTP errors become a message without the key. */
 async function send(provider: ProviderId, url: string, init: HttpInit, key: string | null, longWait?: Http): Promise<unknown> {
   const hide = (s: string) => hideSecrets(s, { API_KEY: key ?? '' })
@@ -129,7 +137,7 @@ async function send(provider: ProviderId, url: string, init: HttpInit, key: stri
   try {
     res = await (LOCAL(provider) && longWait ? longWait(url, init) : http(url, init, longWait))
   } catch (e) {
-    throw new Error(hide(`${LABEL[provider]}: ${(e as Error).message}`))
+    throw failed(hide(`${LABEL[provider]}: ${(e as Error).message}`), neverSent(e) ? 'none' : undefined)
   }
   const body = await res.json().catch(() => null)
   if (!res.ok) {
@@ -137,7 +145,9 @@ async function send(provider: ProviderId, url: string, init: HttpInit, key: stri
     const message = res.status >= 300 && res.status < 400
       ? t('Die Anfrage wurde umgeleitet. KandleOS folgt dem nicht, damit dein API-Key nicht woanders landet.')
       : String(b.error?.message ?? b.error ?? b.message ?? '').slice(0, 300)
-    throw new Error(hide(`${LABEL[provider]} HTTP ${res.status}${message ? ': ' + message : ''}`))
+    // Refused, or overloaded (503, 529). Behind any other 5xx (a gateway's timeout) the model may have done the work.
+    const refused = res.status < 500 || res.status === 503 || res.status === 529
+    throw failed(hide(`${LABEL[provider]} HTTP ${res.status}${message ? ': ' + message : ''}`), refused ? 'none' : undefined)
   }
   return body
 }
@@ -149,10 +159,10 @@ async function send(provider: ProviderId, url: string, init: HttpInit, key: stri
 export async function chat(req: ChatRequest, key: string | null, longWait?: Http): Promise<ChatResult> {
   const { url, init } = chatHttp(req, key)
   const result = readChat(req.provider, await send(req.provider, url, init, key, longWait))
-  if (result.stop === 'refusal') throw new Error(t('Das Modell hat die Anfrage abgelehnt'))
+  if (result.stop === 'refusal') throw useless(t('Das Modell hat die Anfrage abgelehnt'), result)
   const text = stripThinking(result.text)
   if (!text)
-    throw new Error(result.stop === 'length' ? t('Das Modell hat die Längengrenze erreicht, bevor es Text geschrieben hat') : t('Das Modell hat keinen Text geliefert'))
+    throw useless(result.stop === 'length' ? t('Das Modell hat die Längengrenze erreicht, bevor es Text geschrieben hat') : t('Das Modell hat keinen Text geliefert'), result)
   return { ...result, text }
 }
 
@@ -252,7 +262,7 @@ export function readToolStep(provider: ProviderId, body: unknown): ToolStep {
 export async function chatTools(req: ToolRequest, key: string | null, longWait?: Http): Promise<ToolStep> {
   const { url, init } = toolHttp(req, key)
   const step = readToolStep(req.provider, await send(req.provider, url, init, key, longWait))
-  if (step.stop === 'refusal') throw new Error(t('Das Modell hat die Anfrage abgelehnt'))
+  if (step.stop === 'refusal') throw useless(t('Das Modell hat die Anfrage abgelehnt'), step)
   return step
 }
 

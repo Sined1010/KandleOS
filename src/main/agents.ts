@@ -1,7 +1,7 @@
 import { app } from 'electron'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { createWriteStream, existsSync, readFileSync } from 'node:fs'
+import { createWriteStream, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Readable, Transform } from 'node:stream'
@@ -27,6 +27,7 @@ import {
 import { chronosBlock, chronosOrSkip, type ChronosSkip, type ChronosSnapshot } from '../shared/chronosLink'
 import { getLang, t } from '../shared/i18n'
 import { SYMBOL_RE, symbolFolder } from '../shared/types'
+import { isMeant } from './analysisJob'
 import { writeFileAtomic } from './atomicFile'
 import { read as readSecret, save as saveSecret } from './keys'
 
@@ -301,6 +302,8 @@ function checkRequest(req: unknown): AgentsRequest {
 
 const resultsDir = (symbol: string): string => join(base(), 'results', symbolFolder(symbol))
 let current: ChildProcess | null = null
+/** The bridge handed over its result: the run ends with it, whatever happens to the process. */
+let resultIn = false
 
 /** The run going on now, for a phone that started it or a window that did not (link ops agents.job). */
 export interface AgentsJob {
@@ -382,7 +385,8 @@ async function runChecked(req: AgentsRequest, onEvent: (e: AgentsEvent) => void,
   // folders, so text from an Ollama/LM Studio run never goes to a built-in cloud provider later (audit run-2, 08.12.).
   // The memory of the shared folder used before stays unread.
   const workDir = join(base(), 'work', keyEnv ? 'cloud' : 'local')
-  await mkdir(workDir, { recursive: true })
+  // Nothing is awaited before the start below: a cancel finds the process from the moment there is a job.
+  mkdirSync(workDir, { recursive: true })
   const env: NodeJS.ProcessEnv = { ...process.env }
   // LangSmith tracing switched on for the user's own projects would upload every prompt and the market data.
   env.LANGSMITH_TRACING = env.LANGCHAIN_TRACING_V2 = 'false'
@@ -401,6 +405,7 @@ async function runChecked(req: AgentsRequest, onEvent: (e: AgentsEvent) => void,
       // -X utf8 replaces PYTHONUTF8, which -I ignores.
       const child = spawn(venvPython(), ['-I', '-X', 'utf8', runner()], { env, cwd: workDir, windowsHide: true })
       current = child
+      resultIn = false
       const stderr: string[] = []
       let error = ''
       let done: { rating: string; reports: Record<string, string>; stats: SavedAnalysis['stats']; structured?: unknown } | null = null
@@ -417,7 +422,10 @@ async function runChecked(req: AgentsRequest, onEvent: (e: AgentsEvent) => void,
           buffer = buffer.slice(nl + 1)
           try {
             const msg = JSON.parse(line)
-            if (msg.event === 'done') done = doneFromBridge(msg)
+            if (msg.event === 'done') {
+              done = doneFromBridge(msg)
+              resultIn = !!done
+            }
             else if (msg.event === 'error') error = typeof msg.message === 'string' ? msg.message : ''
             else if (msg.event === 'step' || msg.event === 'tool') onEvent(msg)
           } catch {
@@ -501,8 +509,9 @@ export async function allAnalyses(): Promise<unknown[]> {
   return out
 }
 
-export function cancelAgents(): void {
-  current?.kill()
+/** Whether it stops the run (analysisJob.ts isMeant). */
+export function cancelAgents(started?: number): boolean {
+  return isMeant(job, started) && !!current?.kill() && !resultIn
 }
 
 export const agentsRunning = (): boolean => current !== null

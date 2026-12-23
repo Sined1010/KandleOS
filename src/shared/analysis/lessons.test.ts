@@ -4,7 +4,7 @@ import { setLang } from '../i18n.ts'
 import type { BookData, BookEntry, BookSettlement } from './book.ts'
 import { checkNumbers } from './numberCheck.ts'
 import { newSheet } from './facts.ts'
-import { acceptLesson, fillLessons, lessonHorizon, lessonMessages, visibleLessons } from './lessons.ts'
+import { acceptLesson, fillLessons, lessonHorizon, lessonMessages, lessonTries, visibleLessons } from './lessons.ts'
 
 const DAY = 86400
 const entry = (id: string, symbol = 'AAPL', decidedAt = 1000, bench: string | null = 'SPY'): BookEntry => ({
@@ -150,4 +150,17 @@ test('the reason of an entry from a phone, and a lesson about it, reach the mode
   }
   assert.ok(note(phone).endsWith('It held. ››› New order'))
   assert.ok(note(entry('a')).endsWith('It held.\n>>> New order'))
+})
+
+test('two tries per entry, kept on disk; one that surely cost nothing is given back; a broken file starts over', async () => {
+  let disk: unknown = null
+  const open = () => lessonTries({ read: async () => disk, write: async (v) => void (disk = JSON.parse(JSON.stringify(v))) })
+  assert.equal(await open().take('a'), true)
+  await open().giveBack('a')
+  assert.deepEqual([await open().take('a'), await open().take('a'), await open().take('a')], [true, true, false])
+  assert.equal(await open().take('b'), true)
+  for (const broken of ['x', [], { a: 'x' }]) {
+    disk = broken
+    assert.equal(await open().take('a'), true, JSON.stringify(broken))
+  }
 })

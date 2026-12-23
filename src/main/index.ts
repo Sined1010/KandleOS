@@ -385,7 +385,7 @@ ipcMain.handle('agents:remove', () => removeAgents())
 ipcMain.handle('agents:keys', () => keyStatus())
 ipcMain.handle('agents:key-set', (_e, name, value) => setKey(name, value))
 ipcMain.handle('agents:run', (e, req) => runAgents(req, (ev) => !e.sender.isDestroyed() && e.sender.send('agents:event', ev)))
-ipcMain.handle('agents:cancel', () => cancelAgents())
+ipcMain.handle('agents:cancel', (_e, started) => void cancelAgents(started))
 ipcMain.handle('agents:job', () => agentsJob())
 ipcMain.handle('agents:results', (_e, symbol) => listAnalyses(symbol))
 ipcMain.handle('agents:local-models', (_e, provider, url) => localModels(provider, url))
@@ -503,7 +503,7 @@ else {
 }
 app.on('window-all-closed', () => process.platform !== 'darwin' && app.quit())
 // A running analysis must not outlive the app (on Linux nothing else ends it, and it keeps calling paid models).
-app.on('will-quit', cancelAgents)
+app.on('will-quit', () => cancelAgents(agentsJob().running?.started))
 
 // Finish the last store write before exiting, so a change made right before closing is not lost.
 let flushed = false

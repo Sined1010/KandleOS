@@ -37,6 +37,14 @@ test('a cancelled run leaves no sign, one that finished anyway does', () => {
   assert.equal(sign()?.kind, 'done')
 })
 
+test('"Abbrechen" that did not reach the PC is no cancel: the sign says so while the panel is closed', () => {
+  beginAiRun('AAPL')
+  useAiRun.setState({ cancelled: true })
+  endAiRun('PC nicht erreichbar', true)
+  assert.deepEqual(sign(), { kind: 'failed', other: '' })
+  assert.equal(useAiRun.getState().ended?.error, 'PC nicht erreichbar')
+})
+
 test('a run not started here ends with its null and never takes the name of a refused own one', () => {
   beginAiRun('MSFT')
   endAiRun('Es läuft bereits eine Analyse')

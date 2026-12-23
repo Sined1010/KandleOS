@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { fetchHttp, setHttp } from '../data/http.ts'
-import { chat, chatHttp, chatTools, contextLength, readChat, readToolStep, stripThinking, toolHttp, googleSchema, waitForPause, type ChatRequest, type ToolRequest } from './llm.ts'
+import { fetchHttp, netError, setHttp } from '../data/http.ts'
+import { chat, chatHttp, chatTools, contextLength, costOf, readChat, readToolStep, stripThinking, toolHttp, googleSchema, waitForPause, type ChatRequest, type ToolRequest } from './llm.ts'
 
 const msgs: ChatRequest['messages'] = [
   { role: 'system', content: 'Regeln' },
@@ -126,6 +126,24 @@ test('length without text has its own error', async () => {
 test('a refusal is an error', async () => {
   setHttp(async () => reply(200, { content: [], stop_reason: 'refusal' }))
   await assert.rejects(chat(req('anthropic'), 'K'), /abgelehnt|declined/)
+})
+
+test('a failed request says what it cost: the tokens of an answer without text, none when nothing was computed, else unknown', async () => {
+  const cost = async (answer: () => Promise<ReturnType<typeof reply>>, ask: () => Promise<unknown> = () => chat(req('anthropic'), 'K')) => {
+    setHttp(answer)
+    return costOf(await ask().then(() => assert.fail('no error'), (e) => e))
+  }
+  const usage = { input_tokens: 700, output_tokens: 80 }
+  assert.deepEqual(await cost(async () => reply(200, { content: [], stop_reason: 'max_tokens', usage })), { in: 700, out: 80 })
+  assert.deepEqual(await cost(async () => reply(200, { content: [], stop_reason: 'refusal', usage })), { in: 700, out: 80 })
+  assert.deepEqual(await cost(async () => reply(200, { content: [], stop_reason: 'refusal', usage }), () => chatTools(toolReq('anthropic'), 'K')), { in: 700, out: 80 })
+  // Google counts the thinking apart, and bills it: often it is all there is when the limit was hit.
+  assert.deepEqual(await cost(async () => reply(200, { candidates: [{ finishReason: 'MAX_TOKENS' }], usageMetadata: { promptTokenCount: 5, thoughtsTokenCount: 900 } }), () => chat(req('google'), 'K')), { in: 5, out: 900 })
+  assert.equal(await cost(async () => { throw netError('', 'UnknownHostException') }), 'none')
+  for (const status of [400, 401, 503, 529]) assert.equal(await cost(async () => reply(status, null)), 'none', String(status))
+  for (const answer of [async () => { throw netError('unexpected end of stream', 'IOException') }, async () => reply(504, null), async () => reply(200, null)])
+    assert.equal(await cost(answer), undefined)
+  setHttp(fetchHttp)
 })
 
 test('a good answer comes back without its thinking', async () => {

@@ -15,6 +15,10 @@ export const useAiRoute = create<{ route: Route; pcOld: boolean; pcFailed: boole
 /** Whether this phone runs it itself; the one place that says so for every component. The PC window has no route. */
 export const useOwnWay = (): boolean => useAiRoute((s) => s.route === 'own')
 
+/** Whether an own run is under way on this phone (ownRun.ts sets it). */
+export const useOwnRunning = create<{ running: boolean }>(() => ({ running: false }))
+export const OWN_RUNS = msg('Gerade läuft eine Analyse auf diesem Handy. Bitte warten oder abbrechen.')
+
 /** Why a paired phone runs it itself; null without a PC, or while the PC was not asked yet. */
 export function whyOwn(pc: 'none' | 'online' | 'offline', said: { pcOld: boolean; pcFailed: boolean }): 'off' | 'old' | 'failed' | null {
   if (pc === 'none') return null

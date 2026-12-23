@@ -39,7 +39,8 @@ export interface RemoteDeps {
     start(req: unknown, device: string): Promise<{ started: number }>
     /** With `started`, `last` is the end of that run (or null). */
     job(started?: number): unknown
-    cancel(): void
+    /** Stops the run that began then, no other; false when it does not. */
+    cancel(started: number): boolean
     results(symbol: unknown): Promise<unknown[]>
   }
   /** The own AI analysis. */
@@ -48,7 +49,7 @@ export interface RemoteDeps {
     calibrate(): boolean
     start(req: unknown, device: string): { started: number }
     job(started?: number): unknown
-    cancel(): void
+    cancel(started: number): boolean
     coverage(method: unknown, symbols: unknown): Promise<unknown>
     peers(symbol: unknown): Promise<unknown>
     list(symbol: unknown): Promise<unknown>
@@ -74,21 +75,28 @@ export interface ModelState {
 const PATH = /file:|\b[A-Za-z]:[\\/]|(?<![\w:/.<~])[.~]*[\\/](?=\S)/i
 
 /**
- * An error for the phone without file paths: they name the user. The text ends where the first one begins, as a path may hold
- * spaces and nobody can tell where it ends.
+ * An error for the phone without file paths: they name the user. A line ends where the first one begins, as a path may hold
+ * spaces and nobody can tell where it ends; what a failed run cost stands on a line of its own.
  */
-function withoutPaths(text: string): string {
+const withoutPaths = (text: string): string => text.split('\n').map(lineWithoutPaths).join('\n')
+function lineWithoutPaths(text: string): string {
   const home = homedir()
   const at = [text.search(PATH), home.length > 3 ? text.toLowerCase().indexOf(home.toLowerCase()) : -1].filter((i) => i >= 0)
   return at.length ? `${text.slice(0, Math.min(...at)).replace(/[\s'"`(]+$/, '')} …`.trim() : text
 }
 
-type Job = { running?: { by?: string } | null; last?: { by?: string; error?: string } | null } | null
+type Job = { running?: { started?: number; by?: string } | null; last?: { by?: string; error?: string } | null } | null
 /** The same for how a run ended: that error is part of an answer. Another phone that started a run stays without its id. */
 function jobFor(job: unknown, device: string): unknown {
   const j = job as Job
   const by = <T extends { by?: string }>(x: T): T => (x.by === undefined || x.by === 'pc' || x.by === device ? x : { ...x, by: 'phone' })
   return j && { ...j, ...(j.running && { running: by(j.running) }), ...(j.last && { last: { ...by(j.last), ...(j.last.error && { error: withoutPaths(j.last.error) }) } }) }
+}
+
+/** "Abbrechen" on a phone: true when it stopped the run the phone names. A 1.1 phone names none and means what is running. */
+const stop = (of: { job(): unknown; cancel(started: number): boolean }) => (named: unknown): boolean => {
+  const started = named ?? (of.job() as Job)?.running?.started
+  return typeof started === 'number' && of.cancel(started)
 }
 
 /** Which phone a run, entry or result came from is the PC's own note. */
@@ -195,7 +203,7 @@ export function createRemoteOps(deps: RemoteDeps): (op: string, args: unknown, d
       )
     },
     'agents.job': (started, device) => jobFor(deps.agents.job(Number.isFinite(started) ? (started as number) : undefined), device),
-    'agents.cancel': () => deps.agents.cancel(),
+    'agents.cancel': stop(deps.agents),
     'agents.results': (symbol) => deps.agents.results(symbol),
     'events.bafin': (isin) => {
       if (typeof isin !== 'string' || !isin.startsWith('DE') || !isinValid(isin)) throw new Error('bad-isin')
@@ -236,7 +244,7 @@ export function createRemoteOps(deps: RemoteDeps): (op: string, args: unknown, d
       )
     },
     'analysis.job': (started: unknown, device: string) => jobFor(an.job(Number.isFinite(started) ? (started as number) : undefined), device),
-    'analysis.cancel': () => an.cancel(),
+    'analysis.cancel': stop(an),
     'analysis.list': inTurn(async (symbol) => noDevices(await an.list(symbol))),
     'analysis.listFolder': inTurn(async (id) => noDevices(await an.listFolder(id))),
     'analysis.book': async (kind: unknown) => bookWithout(await an.book(kind)),

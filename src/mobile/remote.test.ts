@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { switchPc, usePcStatus } from '../renderer/src/lib/pcStatus.ts'
-import { onPairedPc, trimSeries, waitForModel, waitForRun, type Call } from './remote.ts'
+import { t } from '../shared/i18n.ts'
+import { goesOn, onPairedPc, PC_LOST, trimSeries, waitForModel, waitForRun, type Call } from './remote.ts'
 
 const noSleep = async () => {}
 /** A fake PC answering each call with the next entry; an Error entry is thrown. */
@@ -66,24 +67,26 @@ test('waitForRun ignores another run and an older ending', async () => {
 test('waitForRun gives up when the PC no longer knows the run (it was restarted)', async () => {
   const none = { running: null, last: null }
   const call = scripted({ 'agents.job': [none, none, none] })
-  await assert.rejects(waitForRun(call, 7, () => {}, noSleep), /unterbrochen|interrupted/)
+  // How far it got nobody knows: it may be billed, unless its model is on the PC itself.
+  const cost = t('Eine fehlgeschlagene Anfrage kann beim Anbieter trotzdem Geld kosten.')
+  await assert.rejects(waitForRun(call, 7, () => {}, noSleep), { message: `${t('Die Analyse am PC wurde unterbrochen')}\n${cost}` })
+  const local = scripted({ 'agents.job': [none, none, none] })
+  await assert.rejects(waitForRun(local, 7, () => {}, noSleep, undefined, undefined, undefined, true), { message: t('Die Analyse am PC wurde unterbrochen') })
 })
 
-test('waitForRun asks for its own run and stops on "Abbrechen" even with the PC off', async () => {
+test('waitForRun asks for its own run', async () => {
   const args: unknown[] = []
-  let polls = 0
-  const off: Call = async (_op, a) => {
-    args.push(a)
-    polls++
-    throw new Error('offline')
+  const pc: Call = async (_op, a) => {
+    if (args.push(a) < 3) throw new Error('offline')
+    return { running: null, last: { started: 7 } }
   }
-  await assert.rejects(waitForRun(off, 7, () => {}, noSleep, () => polls >= 3), /Abgebrochen|Canceled/)
+  await waitForRun(pc, 7, () => {}, noSleep)
   assert.deepEqual(args, [7, 7, 7])
 })
 
 test('waitForRun asks analysis.job when told', async () => {
   const call = scripted({ 'analysis.job': [{ running: null, last: { started: 7, symbol: 'AAPL', by: 'p', id: 'a1' } }] })
-  const end = await waitForRun(call, 7, () => {}, noSleep, undefined, undefined, 'analysis.job')
+  const end = await waitForRun(call, 7, () => {}, noSleep, undefined, 'analysis.job')
   assert.deepEqual(call.calls, ['analysis.job'])
   assert.equal(end.id, 'a1')
 })
@@ -98,7 +101,6 @@ test('the phone waits out a lost PC', async () => {
     (j) => steps.push(j.step),
     noSleep,
     undefined,
-    undefined,
     'analysis.job'
   )
   assert.deepEqual(steps, ['model'])
@@ -112,9 +114,10 @@ test('waitForRun gives up after 3 hours of waiting', async () => {
     now += 60 * 60 * 1000
     throw new Error('offline')
   }
-  await assert.rejects(waitForRun(off, 7, () => {}, noSleep, () => false, () => now), /unterbrochen|interrupted/)
+  await assert.rejects(waitForRun(off, 7, () => {}, noSleep, () => now), /unterbrochen|interrupted/)
 })
 
+const me = async () => 'phone-1'
 /** A run on PC A, followed as api.ts does; `job` answers its polls. */
 function followed(job: () => Promise<unknown>) {
   usePcStatus.setState({ state: 'online', pcId: 'A' })
@@ -123,9 +126,10 @@ function followed(job: () => Promise<unknown>) {
     async (op, _args, _ms, only, before) => (before?.(), sent.push([op, only]), op === 'analysis.job' ? job() : { started: 7 }),
     usePcStatus,
     () => false,
+    me,
     async ({ call, start, left }) => {
       const started = await start('analysis.start')
-      return waitForRun(call, started, () => {}, () => new Promise((r) => setImmediate(r)), undefined, undefined, 'analysis.job', left)
+      return waitForRun(call, started, () => {}, () => new Promise((r) => setImmediate(r)), undefined, 'analysis.job', left)
     }
   )
   return { sent, done }
@@ -156,10 +160,11 @@ test('the PC only offline, or found again at a new address: the run is waited fo
   assert.deepEqual(await done, { started: 7, id: 'x' })
 })
 
-/** Only the start of a run on PC A. `turn`: the line reaches the start, which is sent then unless it refuses; `answer`: the PC's word on it. */
-function starting() {
+/** Only the start of a run on PC A. `turn`: the line reaches the start, which is sent then unless it refuses; `answer`: the PC's word on it; `by`: whose run is there after. */
+function starting(by = 'phone-1') {
   usePcStatus.setState({ state: 'online', pcId: 'A' })
   const sent: string[] = []
+  const named: unknown[] = []
   let cancelled = false
   let turn!: () => void
   let answer!: (r: { started: number } | Error) => void
@@ -167,17 +172,19 @@ function starting() {
   const answered = new Promise<{ started: number }>((ok, no) => (answer = (r) => (r instanceof Error ? no(r) : ok(r))))
   let cancel!: (op: 'analysis.cancel') => Promise<unknown>
   const done = onPairedPc(
-    async (op, _args, _ms, _only, before) => {
+    async (op, args, _ms, _only, before) => {
       if (op === 'analysis.start') await inLine
       before?.()
       sent.push(op)
-      return op === 'analysis.start' ? answered : true
+      if (op === 'analysis.cancel') named.push(args)
+      return op === 'analysis.start' ? answered : op === 'analysis.job' ? { running: { started: 9, by }, last: null } : true
     },
     usePcStatus,
     () => cancelled,
+    me,
     (pc) => ((cancel = pc.cancel), pc.start('analysis.start'))
   ).then(String, (e: Error) => e.message)
-  return { sent, turn, answer, done, press: () => ((cancelled = true), cancel('analysis.cancel')) }
+  return { sent, named, turn, answer, done, press: () => ((cancelled = true), cancel('analysis.cancel')) }
 }
 const turnOver = () => new Promise((r) => setImmediate(r))
 
@@ -189,9 +196,15 @@ test('"Abbrechen" before the start went out: neither the start nor a cancel is s
   assert.deepEqual(s.sent, [])
 })
 
-test('"Abbrechen" while the PC has not answered the start: told once it took the run or its answer is lost, not when it refused', async () => {
-  for (const [word, told] of [[{ started: 7 }, true], [new Error('offline'), true], [new Error('Es läuft bereits eine Analyse'), false]] as const) {
-    const s = starting()
+test('"Abbrechen" while the PC has not answered the start: told once it took the run, or its answer is lost and a run of this phone is there; never for another one', async () => {
+  const cancel = 'analysis.cancel'
+  for (const [word, by, then, named] of [
+    [{ started: 7 }, 'phone-1', [cancel], [7]],
+    [new Error('offline'), 'phone-1', ['analysis.job', cancel], [9]],
+    [new Error('offline'), 'pc', ['analysis.job'], []],
+    [new Error('Es läuft bereits eine Analyse'), 'phone-1', [], []]
+  ] as const) {
+    const s = starting(by)
     s.turn()
     await turnOver()
     const pressed = s.press()
@@ -199,7 +212,8 @@ test('"Abbrechen" while the PC has not answered the start: told once it took the
     assert.deepEqual(s.sent, ['analysis.start'])
     s.answer(word)
     await Promise.all([pressed, s.done])
-    assert.deepEqual(s.sent, told ? ['analysis.start', 'analysis.cancel'] : ['analysis.start'])
+    assert.deepEqual([s.sent, s.named], [['analysis.start', ...then], named])
+    if (word instanceof Error && word.message === 'offline') assert.equal(await s.done, t(PC_LOST))
   }
 })
 
@@ -223,4 +237,83 @@ test('unpaired while the start waits for its answer: over at once, saying the ru
   again.turn()
   await turnOver()
   assert.deepEqual(again.sent, [])
+})
+
+/** A run on PC A that is under way; `stop` answers its cancel, `job` its polls. `list`: what api.ts does once the run's end is known. */
+async function underWay(stop: () => Promise<unknown>, job: () => unknown, list?: () => Promise<void>) {
+  usePcStatus.setState({ state: 'online', pcId: 'A' })
+  const cancels: unknown[] = []
+  let cancel!: () => Promise<unknown>
+  let lost!: () => boolean
+  let failed: unknown
+  let polled!: () => void
+  const first = new Promise<void>((r) => (polled = r))
+  const done = onPairedPc(
+    async (op, args, _ms, _only, before) => {
+      if (op === 'agents.cancel') await turnOver()
+      before?.()
+      if (op === 'agents.start') return { started: 7 }
+      if (op === 'agents.cancel') return cancels.push(args), stop()
+      polled()
+      return job()
+    },
+    usePcStatus,
+    () => false,
+    me,
+    async (pc) => {
+      cancel = () => pc.cancel('agents.cancel')
+      lost = pc.lost
+      const started = await pc.start('agents.start')
+      const end = await waitForRun(pc.call, started, () => {}, turnOver as () => Promise<void>, undefined, 'agents.job', pc.left)
+      pc.ended()
+      await Promise.race([list?.(), pc.left])
+      if (end.error) throw new Error(end.error)
+      return end.id
+    }
+  ).then((id) => `done ${id}`, (e: Error) => ((failed = e), e.message))
+  await first
+  // `lost`: the background check stays; `goesOn`: the end counts as no cancel.
+  return { cancels, done, cancel, after: () => ({ lost: lost(), goesOn: goesOn(failed) }) }
+}
+const RUNS = { running: { started: 7 }, last: null }
+const DONE = { running: null, last: { started: 7, id: 'x' } }
+
+test('"Abbrechen" of a run on the PC: canceled only on the PC\'s word; unreachable says the run may go on and cost', async () => {
+  const stopped = await underWay(async () => true, () => RUNS)
+  await stopped.cancel()
+  assert.equal(await stopped.done, t('Abgebrochen'))
+  assert.deepEqual(stopped.cancels, [7], 'names the run')
+  assert.deepEqual(stopped.after(), { lost: false, goesOn: false })
+  const lost = await underWay(async () => { throw new Error('offline') }, () => RUNS)
+  await lost.cancel()
+  assert.equal(await lost.done, t(PC_LOST))
+  assert.equal(lost.cancels.length, 1, 'not tried again')
+  assert.deepEqual(lost.after(), { lost: true, goesOn: true })
+  const left = await underWay(async () => true, () => RUNS)
+  await switchPc(null, store)
+  await left.done
+  assert.deepEqual(left.after(), { lost: false, goesOn: true }, 'no pairing left to ask with')
+})
+
+test('"Abbrechen" too late: the result of the run counts', async () => {
+  let over = false
+  const s = await underWay(async () => (over = true, false), () => (over ? DONE : RUNS))
+  await s.cancel()
+  assert.equal(await s.done, 'done x')
+})
+
+test('a 1.1 PC stops whatever runs and says nothing: the end of the run tells, and nothing is sent once that is known', async () => {
+  let killed = false
+  const old = await underWay(async () => (killed = true, null), () => (killed ? { running: null, last: { started: 7, error: 'Abgebrochen' } } : RUNS))
+  await old.cancel()
+  assert.equal(await old.done, 'Abgebrochen')
+  // Its end is known, only the result is still loading: a cancel now would hit the next run there.
+  let loaded!: () => void
+  const late = await underWay(async () => null, () => DONE, () => new Promise((r) => (loaded = r)))
+  await turnOver()
+  await turnOver()
+  await late.cancel()
+  loaded()
+  assert.equal(await late.done, 'done x')
+  assert.deepEqual(late.cancels, [])
 })

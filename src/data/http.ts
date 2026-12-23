@@ -23,7 +23,15 @@ export interface HttpRes {
 }
 export type Http = (url: string, init: HttpInit) => Promise<HttpRes>
 
-const NO_NET = /unable to resolve host|no address associated|failed to connect|network is unreachable|connection abort/i
+const NO_NET = /unable to resolve host|no address associated|failed to connect|network is unreachable/i
+/** How Android and Chromium (main/analysis.ts) name what else fails before a request is sent: no address, no connection, no trusted server. Not ERR_TIMED_OUT or ERR_SSL_PROTOCOL_ERROR: those come later too. */
+const BEFORE_SENDING = /^(UnknownHostException|SSLHandshakeException)|ERR_(CONNECTION_REFUSED|CONNECTION_TIMED_OUT|INTERNET_DISCONNECTED|ADDRESS_UNREACHABLE|NAME_NOT_RESOLVED|PROXY_CONNECTION_FAILED|CERT_\w+)/
+/** Whether a request without an answer surely never went out, by the transport's own words in `cause`; any other may have reached the server and been billed. */
+export const neverSent = (e: unknown): boolean => {
+  const cause = String((e as Error | null)?.cause ?? '')
+  return NO_NET.test(cause) || BEFORE_SENDING.test(cause)
+}
+const CUT = /connection abort|connection reset|unexpected end of stream/i
 
 /**
  * A request that got no answer, named as fetch names it (TypeError, a timeout TimeoutError): stocks.ts counts those as
@@ -34,7 +42,7 @@ const NO_NET = /unable to resolve host|no address associated|failed to connect|n
 export function netError(msg: string, code?: string): Error {
   const timeout = code === 'SocketTimeoutException' || /timeout|timed out/i.test(msg)
   const offline = code === 'UnknownHostException' || (!timeout && NO_NET.test(msg))
-  const err = new Error(offline ? t('Keine Internetverbindung') : timeout || !msg ? t('Keine Antwort vom Server') : msg, { cause: [code, msg].filter(Boolean).join(': ') })
+  const err = new Error(offline ? t('Keine Internetverbindung') : timeout || !msg || CUT.test(msg) ? t('Keine Antwort vom Server') : msg, { cause: [code, msg].filter(Boolean).join(': ') })
   // Android reads a 4xx without a body as FileNotFoundException: the server did answer, so no source failure.
   if (code !== 'FileNotFoundException') err.name = timeout ? 'TimeoutError' : 'TypeError'
   return err

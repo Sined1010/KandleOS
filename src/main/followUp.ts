@@ -8,7 +8,7 @@ import { alreadyAsked, checkCall, FETCH_REASONS, fillNews, fillPeer, fillReturn,
 import type { Risk } from '../shared/sec/filingText.ts'
 import type { EventsResult } from '../shared/events.ts'
 import { t } from '../shared/i18n.ts'
-import type { ChatMessage, ToolCall, ToolStep } from './llm.ts'
+import { costOf, type ChatMessage, type ToolCall, type ToolStep } from './llm.ts'
 
 export interface FollowUpDeps {
   ask(messages: ChatMessage[], timeoutMs: number): Promise<ToolStep>
@@ -68,6 +68,11 @@ export async function followUp(sheet: FactSheet, loaded: Map<string, Daily>, dep
       step = await deps.ask(followUpMessages(sheet, alreadyAsked(calls)), FOLLOW_UP.stepMs[env])
     } catch (e) {
       halt()
+      const cost = costOf(e)
+      if (cost && cost !== 'none') {
+        tokens.in += cost.in
+        tokens.out += cost.out
+      }
       stopped = t('Nachholen abgebrochen: {reason}', { reason: (e as Error).message })
       break
     }

@@ -3,6 +3,7 @@
 // runs in one queue.
 import { checkImported, checkSaved, SOURCE_ID_RE, type NewAnalysis } from '../main/analysisRun.ts'
 import type { BookEntry, H } from '../shared/analysis/book.ts'
+import { lessonTries } from '../shared/analysis/lessons.ts'
 import { isObj, symbolFolder } from '../shared/types.ts'
 import { bookFiles, dataOf, EMPTY, linesOf, ownBookOn, type Kind, type Origin, type OwnBook, type PcSide } from './ownBook.ts'
 import { readJsonFile, readTextFile, writeFileAtomic, type Files } from './storeFile.ts'
@@ -22,6 +23,7 @@ const DIR: Record<Origin, string> = { own: 'ai/runs', backup: 'ai/restored' }
 const PENDING = 'ai/pending.json'
 const SENT = 'ai/sent.json'
 const ASKED = 'ai/asked.json'
+const TRIES = 'ai/lesson-tries.json'
 /** Written and deleted again before a paid run: room for the run, its temp file and its book line. Nothing reads it. */
 const TRIAL = 'ai/trial.txt'
 const TRIAL_BYTES = 512 * 1024
@@ -188,6 +190,8 @@ export function createOwnStore(f: Files, clock: () => number = Date.now) {
       }),
     /** The providers this phone started a run with; in no backup and never sent to a PC. */
     asked: (): Promise<string[]> => serial(readAsked),
+    /** In no backup and never sent to a PC either. */
+    lessonTries: lessonTries({ read: () => serial(() => json(TRIES)), write: (v) => serial(() => write(TRIES, v)) }),
     /** False when the id was there already, or a restored run is not well-formed (it names its own file). */
     saveRun: (a: NewAnalysis, line: BookEntry | null, origin: Origin = 'own'): Promise<boolean> =>
       serial(async () => {

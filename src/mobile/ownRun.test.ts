@@ -103,7 +103,7 @@ test('runOwn refuses before any model call: local provider, server address, past
     [{ serverUrl: 'http://localhost:1234' }, /Nur mit dem PC möglich|Only possible with the PC/],
     [{ book: 'replay', asOf: 1_700_000_000 }, /Nur mit dem PC möglich|Only possible with the PC/],
     [{ method: 'scenarios' }, /Nur mit dem PC möglich|Only possible with the PC/],
-    [{ provider: 'openai' }, /API-Key|API key/]
+    [{ provider: 'openai' }, /(Kein API-Key für OpenAI hinterlegt|No API key saved for OpenAI)$/]
   ]
   for (const [over, re] of cases) {
     const { o, screen } = opts()
@@ -137,7 +137,7 @@ test('a failing second call names the tokens the first one used', async () => {
   answers = [ok('DONE', 111, 22), fail]
   await assert.rejects(runOwn(req, o, deps()), (e: Error) => /HTTP 500/.test(e.message) && /(Tokens already used \(billed\): 111 in, 22 out|Bereits verbrauchte Tokens \(werden berechnet\): 111 ein, 22 aus)/.test(e.message) && !/test-key/.test(e.message))
   assert.equal(calls.length, 2)
-  assert.deepEqual(o.used, { in: 111, out: 22 })
+  assert.deepEqual(o.used, { in: 111, out: 22, unsure: true })
   assert.deepEqual(screen, [true, false])
 })
 
@@ -282,16 +282,60 @@ test('a model answer that never ends frees the phone after 10 minutes; its late 
   assert.equal(calls.length, 4)
   assert.equal(a.rating?.final, 'Underweight')
   assert.deepEqual(second.o.used, { in: 45, out: 66 })
-  assert.deepEqual(first.o.used, { in: 0, out: 0 })
+  assert.deepEqual(first.o.used, { in: 0, out: 0, unsure: true })
   assert.deepEqual(await first.o.store.list('ETHUSDT'), [])
   assert.equal(await first.o.store.book('live').ownText(), '')
 })
 
-test('a timeout of the phone\'s own HTTP names the possible cost too; any other failure keeps its text', async () => {
-  answers = [async () => Promise.reject(netError('timeout', 'SocketTimeoutException'))]
-  await assert.rejects(runOwn({ ...req, followUp: false }, opts().o, deps()), NO_ANSWER)
-  answers = [async () => Promise.reject(netError('', 'UnknownHostException'))]
-  await assert.rejects(runOwn({ ...req, followUp: false }, opts().o, deps()), (e: Error) => e.message === `Anthropic: ${t('Keine Internetverbindung')}`)
+test('a request that got no answer names the possible cost, without Android\'s own words; one that surely never left does not', async () => {
+  const said = async (...failed: Error[]) => {
+    answers = failed.map((e) => async () => Promise.reject(e))
+    return runOwn({ ...req, followUp: failed.length > 1 }, opts().o, deps()).then(() => assert.fail('no error'), (e: Error) => e.message)
+  }
+  const may = `Anthropic: ${t('Keine Antwort vom Server. Die Anfrage kann beim Anbieter trotzdem Geld kosten.')}`
+  for (const e of [netError('timeout', 'SocketTimeoutException'), netError('unexpected end of stream on com.android.okhttp.Address@1f', 'IOException'), netError('Software caused connection abort', 'SocketException'), netError('Read error: ssl=0x7: I/O error during system call', 'SSLException'), netError('')])
+    assert.equal(await said(e), may)
+  const offline = netError('', 'UnknownHostException')
+  for (const e of [offline, netError('failed to connect to api.anthropic.com/1.2.3.4 (port 443)', 'ConnectException'), netError('Network is unreachable', 'ConnectException')])
+    assert.equal(await said(e), `Anthropic: ${t('Keine Internetverbindung')}`)
+  assert.equal(await said(netError('failed to connect to api.anthropic.com/1.2.3.4 (port 443) after 600000ms', 'SocketTimeoutException')), `Anthropic: ${t('Keine Antwort vom Server')}`)
+  assert.equal(await said(netError('java.security.cert.CertPathValidatorException: Trust anchor not found', 'SSLHandshakeException')), `Anthropic: ${t('Keine Antwort vom Server')}`)
+  // An error answer without a body: Android does not tell a refusal from a gateway's timeout, behind which the work may be done.
+  assert.equal(await said(netError('https://api.anthropic.com/v1/messages', 'FileNotFoundException')), `Anthropic: ${t('Der Anbieter hat mit einem Fehler geantwortet')}\n${t('Eine fehlgeschlagene Anfrage kann beim Anbieter trotzdem Geld kosten.')}`)
+  // Cut in the follow-up, then offline: the last error alone would read as if nothing had been sent.
+  assert.equal(await said(netError('Software caused connection abort', 'SocketException'), offline), `Anthropic: ${t('Keine Internetverbindung')}\n${t('Eine fehlgeschlagene Anfrage kann beim Anbieter trotzdem Geld kosten.')}`)
+})
+
+test('a key that cannot be read in the middle of a run: nothing was sent, no word of a cost', async () => {
+  let reads = 0
+  const { o } = opts({ key: async () => { if (reads++) throw new Error('keystore locked'); return 'test-key' } })
+  await assert.rejects(runOwn({ ...req, followUp: false }, o, deps()), { message: 'keystore locked' })
+  assert.deepEqual(calls, [])
+})
+
+test('an answer without usable text is billed: the failed run names its tokens, a saved one counts them', async () => {
+  const empty = (stop_reason: string, input_tokens: number, output_tokens: number): HttpRes => ({ ...ok(''), json: async () => ({ content: [], stop_reason, usage: { input_tokens, output_tokens } }) })
+  for (const stop of ['max_tokens', 'refusal']) {
+    const { o } = opts()
+    answers = [empty(stop, 111, 22)]
+    await assert.rejects(runOwn({ ...req, followUp: false }, o, deps()), /(Tokens already used \(billed\): 111 in, 22 out|Bereits verbrauchte Tokens \(werden berechnet\): 111 ein, 22 aus)$/)
+    assert.equal(calls.length, 1)
+    calls = []
+  }
+  const { o } = opts()
+  answers = [ok(DRAFT, 10, 20), ok(COUNTER, 30, 40), empty('max_tokens', 5, 600)]
+  const a = await runOwn({ ...req, method: 'rating', followUp: false }, o, deps())
+  assert.deepEqual(a.tokens, { in: 45, out: 660 })
+  assert.deepEqual((await o.store.list('ETHUSDT'))[0].tokens, { in: 45, out: 660 })
+})
+
+test('the tries for a lesson stay on this phone over a restart, in a file of their own', async () => {
+  const disk = new Map<string, string>()
+  const store = () => createOwnStore(memFiles(disk)).lessonTries
+  assert.deepEqual([await store().take('2026-12-01_1'), await store().take('2026-12-01_1'), await store().take('2026-12-01_1')], [true, true, false])
+  assert.deepEqual([...disk.keys()], ['ai/lesson-tries.json'])
+  const { o } = opts({}, createOwnStore(memFiles(disk)))
+  assert.equal(await ownDeps(o, ALONE).lessonTries.take('2026-12-01_1'), false)
 })
 
 test('a follow-up step that never ends stops after its own shorter limit; it is not asked again and the report is written', async (ctx) => {
@@ -312,7 +356,7 @@ test('a follow-up step that never ends stops after its own shorter limit; it is 
   assert.match(a.report, NO_ANSWER)
   late(ok('DONE', 100, 200))
   await new Promise((r) => setImmediate(r))
-  assert.deepEqual(o.used, { in: 3, out: 4 })
+  assert.deepEqual(o.used, { in: 3, out: 4, unsure: true })
 })
 
 test('a quarterly review runs on the phone with its own deps: one model call, no rate, no market cap', async () => {

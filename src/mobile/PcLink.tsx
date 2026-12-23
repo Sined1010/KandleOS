@@ -5,7 +5,7 @@ import { fixed } from '../renderer/src/lib/format'
 import { providerById } from '../shared/agents'
 import { msg, t } from '../shared/i18n'
 import { decodePairing } from '../shared/link'
-import { CLOUD } from './aiRoute'
+import { CLOUD, OWN_RUNS, useOwnRunning } from './aiRoute'
 import { beforePairing } from './api'
 import Layer from './Layer'
 import { pairWith, unpair, usePcStatus } from './link'
@@ -26,7 +26,6 @@ const WHY: Record<Miss['why'], string> = {
 /** How long the camera may find nothing before the page says so. */
 const BLIND_MS = 10_000
 
-const RUNS = msg('Gerade läuft eine Analyse auf diesem Handy. Bitte warten oder abbrechen.')
 // Loaded on use: it pulls in the whole run.
 const ownRun = () => import('./ownRun')
 /** Pairing changes the keys and the price source under an own run: none may start until the returned function is called; null while one runs. */
@@ -109,7 +108,7 @@ function PairPage({ onDone }: { onDone(): void }) {
     let release: (() => void) | null = null
     try {
       release = await holdRuns()
-      if (!release) throw new Error(t(RUNS))
+      if (!release) throw new Error(t(OWN_RUNS))
       // Another PC may use another price source: what is due is settled first, and what stays open is named.
       if (code.pc !== usePcStatus.getState().pcId && code.pc !== agreed.current) {
         const open = await beforePairing().catch(() => 0)
@@ -241,6 +240,7 @@ function PairPage({ onDone }: { onDone(): void }) {
 /** The phone's own AI keys, only to delete them: with the PC there, nothing else leads to their setup. */
 function StoredKeys() {
   const stored = useStoredKeys(true)
+  const running = useOwnRunning((s) => s.running)
   const [error, setError] = useState('')
   const there = CLOUD.filter((p) => stored?.[p])
   if (!there.length) return null
@@ -253,12 +253,13 @@ function StoredKeys() {
             <span id={`phone-key-${p}`} className="inline-flex items-center gap-1 text-slate-200">
               <Check size={15} className="text-up" aria-hidden /> {t(providerById(p).label)}
             </span>
-            <button type="button" aria-describedby={`phone-key-${p}`} onClick={() => void removeKey(p).then(setError)} className="min-h-11 px-3 text-down-soft">
+            <button type="button" disabled={running} aria-describedby={`phone-key-${p}`} onClick={() => void removeKey(p).then(setError)} className="min-h-11 px-3 text-down-soft disabled:opacity-40">
               {t('Löschen')}
             </button>
           </li>
         ))}
       </ul>
+      {running && <p role="status" className="text-xs text-muted">{t(OWN_RUNS)}</p>}
       {error && <p role="alert" className="text-down-soft">{error}</p>}
     </div>
   )
@@ -269,10 +270,10 @@ export default function PcLink() {
   const { state, pcName, lastSeen, syncFailed } = usePcStatus()
   const [pairing, setPairing] = useState(false)
   const [leaving, setLeaving] = useState(false)
-  const pair = async () => ((await ownRun()).ownRunning() ? tell(t(RUNS)) : setPairing(true))
+  const pair = async () => ((await ownRun()).ownRunning() ? tell(t(OWN_RUNS)) : setPairing(true))
   const leave = async () => {
     const release = await holdRuns()
-    if (!release) return void tell(t(RUNS))
+    if (!release) return void tell(t(OWN_RUNS))
     try {
       const yes = await ask(
         t('Vom PC entkoppeln? Die vom PC übernommenen Kurs-Keys werden auf dem Handy gelöscht. Am PC das Gerät unter „Handy koppeln“ ebenfalls entfernen.'),
