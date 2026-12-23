@@ -767,6 +767,8 @@ export const EN: Record<string, string> = {
     '{n} analyses were not imported: they are already on this phone but cannot be read.',
   '1 Analyse in der Datei ist beschädigt und wurde nicht übernommen.':
     '1 analysis in the file is damaged and was not imported.',
+  '1 Analyse konnte nicht übernommen werden.': '1 analysis could not be imported.',
+  '{n} Analysen konnten nicht übernommen werden.': '{n} analyses could not be imported.',
   '{n} Analysen in der Datei sind beschädigt und wurden nicht übernommen.':
     '{n} analyses in the file are damaged and were not imported.',
   'Das Entscheidungs-Buch auf diesem Handy lässt sich nicht lesen. Es bleibt, wie es ist; Einträge aus der Datei fehlen darin.':
@@ -1996,6 +1998,7 @@ export const EN: Record<string, string> = {
   'Gegenprüfung ohne gültige Bewertungszeile – Bewertung aus dem ersten Bericht': 'Counter-review without a valid rating line – rating from the first report',
   'Keine gültige Bewertung erkannt – kein Eintrag im Entscheidungs-Buch': 'No valid rating found – no entry in the decision book',
   'Diese Analyse lässt sich nicht prüfen (zu alt oder nicht gefunden)': 'This analysis cannot be reviewed (too old or not found)',
+  'Diese Analyse ist zu lang für das gewählte Modell': 'This analysis is too long for the chosen model',
   'Prognose fehlgeschlagen': 'Forecast failed',
   'Kein Eintrag im Entscheidungs-Buch (Speichern fehlgeschlagen)': 'No entry in the decision book (saving failed)',
   Szenarien: 'Scenarios',

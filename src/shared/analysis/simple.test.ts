@@ -81,6 +81,13 @@ const KEEP = [
   'Der Kurs steigt auf ein neues Hoch.', 'Die Kurse steigen, die Umsätze auch.', 'Wenn sie die Prognose verfehlen, droht Druck.', 'Die Marktposition ist stark.', 'Das Unternehmen will Schulden abbauen.'
 ]
 
+test('plainSentence refuses a text longer than any saved sentence, at once', () => {
+  assert.equal(plainSentence('steig '.repeat(73)), 'steig '.repeat(73).trim())
+  const start = performance.now()
+  assert.equal(plainSentence('steig '.repeat(50_000)), null)
+  assert.ok(performance.now() - start < 100)
+})
+
 test('plainSentence drop/keep table in DE and EN', () => {
   for (const s of DROP) assert.equal(plainSentence(s), null, s)
   for (const s of KEEP) assert.equal(plainSentence(s), s, s)

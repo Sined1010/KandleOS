@@ -303,3 +303,14 @@ test('an entry with the rates part (stage 2-3a) passes the check unchanged; old 
     assert.deepEqual(parseBookEntry(structuredClone(e)), e)
   }
 })
+
+test('parseBookEntry refuses a cut-off more than a day after the decision', () => {
+  const { decidedAt } = entry()
+  const after = (sec: number) => parseBookEntry({ ...entry(), asOf: decidedAt / 1000 + sec })
+  assert.ok(after(DAY))
+  assert.equal(after(DAY + 1), null)
+  // No date at all: a later asOfDay would throw and cost a paid run its lessons.
+  assert.equal(parseBookEntry({ ...entry(), asOf: 1e300 }), null)
+  // A replay's cut-off lies long before.
+  assert.ok(after(-3 * 365 * DAY))
+})

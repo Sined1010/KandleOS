@@ -7,10 +7,10 @@ import { writeFileAtomic } from './atomicFile'
 import { allAnalyses, readKeys, saveAnalysis, writeKeys } from './agents'
 import { saveAlpacaKeys } from '../data/alpaca'
 import { archive } from './archive'
-import { analysisRoot, book } from './analysis'
-import { allRuns, saveRunIfNew } from './analysisFiles'
-import { checkImported } from './analysisRun'
+import { analysisRoot, book, importIo } from './analysis'
+import { allRuns } from './analysisFiles'
 import type { BookKind } from '../shared/analysis/book'
+import { importBackup } from './phoneImport'
 import { practice } from './practice'
 import { keyNames, MIN_PASSWORD, openKeys, sealKeys, type BackupKeys } from './backupFormat'
 import { backupName, importedStore, MAX_BACKUP_BYTES, pcBackup, readPicked, summaryOf, type Backup, type BackupSummary, type PickedList } from '../shared/backup'
@@ -103,17 +103,16 @@ export async function pickBackup(wc: WebContents): Promise<BackupSummary | Picke
 /**
  * Applies the picked backup: the store first (index.ts writes it and hands in the current one), then keys (only with the right password; empty
  * skips them), analyses and the archive. Nothing is written if the password is wrong; a store that cannot be written
- * stops it before anything else changed.
+ * stops it before anything else changed. Returns how many analyses of a phone's file did not come in.
  */
-export async function applyBackup(password: unknown, writeStore: (build: (own: string | null) => string) => Promise<void>): Promise<void> {
+export async function applyBackup(password: unknown, writeStore: (build: (own: string | null) => string) => Promise<void>): Promise<number> {
   const backup = pending
   if (!backup) throw new Error(t('Keine Sicherung ausgewählt'))
   const keys = backup.keys && typeof password === 'string' && password ? openKeys(backup.keys, password) : null
   if (backup.store) await writeStore((own) => importedStore(backup, own, 'pc')!)
   // Only now: after a full disk the same file can be tried again.
   pending = null
-  // A phone's runs and book are foreign input: checkImported below is not enough for them, so for now they stay out.
-  if (backup.from === 'phone') return
+  // A phone's file has none of this up to the runs (parseBackup).
   if (keys?.finnhub) await saveFinnhubKey(keys.finnhub)
   if (keys?.alpaca) await saveAlpacaKeys(keys.alpaca)
   if (keys?.agents) await writeKeys({ ...readKeys(), ...keys.agents })
@@ -121,9 +120,5 @@ export async function applyBackup(password: unknown, writeStore: (build: (own: s
   // A backup with an archive replaces it; one from before the archive leaves the current one alone.
   if (backup.archive) await archive().importData(backup.archive)
   if (backup.practice !== undefined) await practice().importData(backup.practice)
-  for (const a of backup.aiAnalyses ?? []) {
-    const run = checkImported(a)
-    if (run) await saveRunIfNew(analysisRoot(), run)
-  }
-  for (const k of KINDS) if (backup.decisions?.[k]) await book(k).merge(backup.decisions[k], k)
+  return importBackup(backup, importIo)
 }

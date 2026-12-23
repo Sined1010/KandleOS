@@ -33,7 +33,7 @@ import { finnhubKey } from './keys'
 import { createBook, type Book } from './decisionsFile'
 import { fileCache } from './secCache'
 import { archive } from './archive'
-import { listRuns, runDir, saveRunIfNew, watchDir } from './analysisFiles'
+import { hasRun, listRuns, runDir, saveRunIfNew, watchDir } from './analysisFiles'
 import { importBatch, noSourceIds } from './phoneImport'
 import { forecast, modelReady } from './forecast'
 import { chat, chatTools, contextLength, waitForPause } from './llm'
@@ -230,14 +230,17 @@ export async function bookView(kind: unknown): Promise<BookView> {
   return { ...data, rows: bookSummary(data.entries, data.settled), noSource: noSourceIds(data.entries, open, (s) => sourcesOf(s, hasFinnhub)) }
 }
 
-/** Takes a phone's runs and book lines (checked in phoneImport.ts). */
-export const importFromPhone = (batch: unknown) =>
-  importBatch(batch, {
-    saveRun: (a) => saveRunIfNew(analysisRoot(), a),
-    // A rating (the only method that writes an entry) is never a folder run, so it lies under its symbol.
-    runOf: saved,
-    book
-  })
+/** Where the runs and book lines of a phone or a backup go (checked in phoneImport.ts). */
+export const importIo = {
+  saveRun: (a: NewAnalysis) => saveRunIfNew(analysisRoot(), a),
+  hasRun: (a: NewAnalysis) => hasRun(analysisRoot(), a),
+  // A rating (the only method that writes an entry) is never a folder run, so it lies under its symbol.
+  runOf: saved,
+  book
+}
+
+/** Takes a phone's runs and book lines. */
+export const importFromPhone = (batch: unknown) => importBatch(batch, importIo)
 
 /** The live or test book as it is on disk, for a phone's copy; '' for anything else. */
 export const bookText = (kind: unknown): Promise<string> => (kind === 'live' || kind === 'test' ? book(kind).exportData() : Promise.resolve(''))

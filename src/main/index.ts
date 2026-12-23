@@ -15,6 +15,7 @@ import {
   setKey
 } from './agents'
 import icon from '../../resources/icon.png?asset'
+import { refusedNote } from '../renderer/src/lib/importNotes'
 import { setLang, t } from '../shared/i18n'
 import { FINNHUB_KEY_RE } from '../shared/types'
 import { VERSION_RE } from '../shared/version'
@@ -245,13 +246,14 @@ ipcMain.handle('backup:pick', (e) => pickBackup(e.sender))
 ipcMain.handle('backup:apply', async (e, password) => {
   let wrote = false
   try {
-    await applyBackup(password, async (build) => {
+    const refused = await applyBackup(password, async (build) => {
       importing = true
       // The current store is read only after its last save: the import keeps its sync memory.
       await writeQueue
       await writeFileAtomic(storeFile(), build(readForImport(storeFile(), storeLocked)))
       wrote = true
     })
+    if (refused) notify(t('Daten importieren'), refusedNote(refused))
   } catch (err) {
     // Before the store: nothing changed, the page may save again. After it: the old page must not save over the
     // imported store, so it reloads anyway and the error goes out as a notice.

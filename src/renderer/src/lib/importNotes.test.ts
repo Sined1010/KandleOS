@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { setLang } from '../../../shared/i18n.ts'
-import { importNotes } from './importNotes.ts'
+import { importNotes, refusedNote } from './importNotes.ts'
 
 const PC = 'Beim nächsten Abgleich wird auch der Stand auf deinem PC ersetzt. Tipp: Sichere ihn vorher am PC unter Einstellungen → „Daten sichern“.'
 const PHONE = 'Beim nächsten Abgleich wird auch der Stand auf dem gekoppelten Handy ersetzt.'
@@ -25,4 +25,14 @@ test('before an import the notes say what goes, what stays, and that the paired 
   } finally {
     setLang('en')
   }
+})
+
+test('after an import the note names how many analyses did not come in', () => {
+  setLang('de')
+  try {
+    assert.deepEqual([refusedNote(1), refusedNote(3)], ['1 Analyse konnte nicht übernommen werden.', '3 Analysen konnten nicht übernommen werden.'])
+  } finally {
+    setLang('en')
+  }
+  assert.deepEqual([refusedNote(1), refusedNote(3)], ['1 analysis could not be imported.', '3 analyses could not be imported.'])
 })

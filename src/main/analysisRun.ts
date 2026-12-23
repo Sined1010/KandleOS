@@ -241,7 +241,10 @@ export function checkSaved(v: unknown): NewAnalysis | null {
 }
 
 const OUTCOMES = ['added', 'none', 'refused', 'failed', 'repeat', 'limit']
-const isMarks = (c: unknown) => !!c && typeof c === 'object' && Number.isFinite((c as { untagged: number }).untagged) && Number.isFinite((c as { mismatched: number }).mismatched)
+const isMarks = (c: unknown) => {
+  const m = c as { untagged: unknown; mismatched: unknown; misquoted?: unknown } | null
+  return !!m && typeof m === 'object' && Number.isFinite(m.untagged) && Number.isFinite(m.mismatched) && (m.misquoted === undefined || Number.isFinite(m.misquoted))
+}
 
 /** A run from a backup: checkSaved plus every field the panel reads unguarded (own older files may lack them). */
 export function checkImported(v: unknown): NewAnalysis | null {
@@ -461,8 +464,11 @@ export async function runAnalysis(reqArg: unknown, deps: RunDeps): Promise<NewAn
     // A rating has its counter-review already; a thesis review is not reviewed again; a watchlist holds no thesis.
     if (!saved?.raw || saved.method === 'rating' || saved.method === 'thesis' || saved.method === 'watchlist') throw new Error(t('Diese Analyse lässt sich nicht prüfen (zu alt oder nicht gefunden)'))
     const sheet = structuredClone(saved.sheet)
+    const messages = counterMessages(sheet, saved.raw)
+    const loaded = await deps.contextLength(req.provider, req.model, req.serverUrl).catch(() => null)
+    if (!fitsContext(req.provider, loaded, req.localContext ?? LOCAL_CONTEXT.standard, messages)) throw new Error(t('Diese Analyse ist zu lang für das gewählte Modell'))
     step('write')
-    const answer = await ask(counterMessages(sheet, saved.raw))
+    const answer = await ask(messages)
     step('check')
     return single(saved.asOf, sheet, answer, ALLOWED[sheet.method], { symbols: saved.symbols, sourceId: req.sourceId, ...(saved.replay && { replay: true as const }) })
   }

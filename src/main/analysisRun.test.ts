@@ -15,14 +15,14 @@ import { secRisks, type SecRisks } from '../data/sec/filing.ts'
 import type { Risk } from '../shared/sec/filingText.ts'
 import { SYMBOL_RE, symbolFolder } from '../shared/types.ts'
 import { checkImported, checkRunRequest, checkSaved, companyBlock, FOLDER_ID_RE, inGroups, ownTexts, runAnalysis, settleDue, type NewAnalysis, type RunDeps, type RunRequest, type Step } from './analysisRun.ts'
-import { addFact, estimateTokens, newSheet } from '../shared/analysis/facts.ts'
+import { addFact, contextBudget, estimateTokens, newSheet, sheetBlock } from '../shared/analysis/facts.ts'
 import { checkNumbers } from '../shared/analysis/numberCheck.ts'
 import { TERMS } from '../shared/analysis/terms.ts'
 
 const foreign = (s: ReturnType<typeof newSheet>): string[] => (s.reading ?? []).map((r) => r.text)
 import type { Daily } from '../shared/analysis/asof.ts'
 import { BOOK_VERSION, type BookEntry, type BookKind } from '../shared/analysis/book.ts'
-import { COMPANY_READING, counterMessages, INSIDER_READING, WEIGHING, writeMessages } from '../shared/analysis/prompts.ts'
+import { COMPANY_READING, counterMessages, INSIDER_READING, reviseMessages, WEIGHING, writeMessages } from '../shared/analysis/prompts.ts'
 import { counterLine } from '../shared/analysis/simple.ts'
 import { createBook, type Book } from './decisionsFile.ts'
 import type { EventsResult } from '../shared/events.ts'
@@ -475,6 +475,41 @@ test('thesis keeps the saved cut-off', async () => {
   // The id's day is the run's, so the list (sorted by name) keeps the review among the newest.
   assert.match(r.id, /^2026-12-10_\d+$/)
   assert.equal((await d.book('live').read()).entries.length, 0)
+})
+
+test('a thesis review of a run too large for the model fails before any request, of an own run too', async () => {
+  const own = await runAnalysis(req, deps())
+  const long = async () => ({ ...own, raw: 'x'.repeat(40_000 * 3.5) })
+  // About 12 000 tokens: fits a cloud model, not a local one at the standard setting.
+  const middle = async () => ({ ...own, raw: 'x'.repeat(12_000 * 3.5) })
+  const TOO_LONG = new RegExp(`^Error: ${t('Diese Analyse ist zu lang für das gewählte Modell')}$`)
+  const refused = async (over: Partial<RunDeps>, r: object) => {
+    const d = deps(over)
+    await assert.rejects(runAnalysis({ ...thesis, ...r }, d), TOO_LONG)
+    assert.deepEqual([d.asked, d.tooled], [[], []])
+  }
+  const cloud = { provider: 'anthropic', model: 'claude-test' }
+  await refused({ saved: long }, cloud)
+  await refused({ saved: long }, {})
+  await refused({ saved: middle }, {})
+  // The server does not answer: the setting counts.
+  await refused({ saved: middle, contextLength: async () => Promise.reject(new Error('down')) }, {})
+  await runAnalysis({ ...thesis, ...cloud }, deps({ saved: middle }))
+  await runAnalysis(thesis, deps({ saved: middle, contextLength: async () => 32_000 }))
+  await runAnalysis({ ...thesis, localContext: 32_000 }, deps({ saved: middle }))
+})
+
+test('a thesis review of a run with a full fact sheet and a report of 5 000 tokens still starts with a cloud model', async () => {
+  const own = await runAnalysis(req, deps())
+  const sheet = structuredClone(own.sheet)
+  // Full as addCompany fills it: up to the budget beside the longest guide.
+  const full = { ...sheet, method: 'rating' as const, about: { text: '', source: '', date: '' } }
+  const guide = Math.max(...[writeMessages(full, true), counterMessages(full, '', true, true), reviseMessages(full, '', '', true)].map((m) => estimateTokens(m[0].content)))
+  const budget = contextBudget('anthropic', null, 0, guide)
+  while (estimateTokens(sheetBlock(sheet)) < budget) addFact(sheet, { label: 'Umsatz, Veränderung gegenüber dem Vorjahresquartal', value: 12.34, unit: 'pct', source: 'SEC', date: '2026-12-10' })
+  const d = deps({ saved: async () => ({ ...own, sheet, raw: 'x'.repeat(5_000 * 3.5) }) })
+  assert.equal((await runAnalysis({ ...thesis, provider: 'anthropic', model: 'claude-test' }, d)).method, 'thesis')
+  assert.equal(d.asked.length, 1)
 })
 
 test('a value without index books no index', async () => {

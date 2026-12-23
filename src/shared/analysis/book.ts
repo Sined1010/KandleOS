@@ -213,6 +213,8 @@ export function parseBookEntry(v: unknown): BookEntry | null {
     SYMBOL_RE.test(e.symbol) &&
     finite(e.asOf, 0) &&
     finite(e.decidedAt, 0) &&
+    // A replay's cut-off lies before the decision; none can lie after it (a day of slack, as for a phone's run).
+    e.asOf <= e.decidedAt / 1000 + 86400 &&
     finite(e.baseTime, 0) &&
     validZone(e.timeZone) &&
     rating(e.rating) &&

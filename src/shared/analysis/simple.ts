@@ -31,10 +31,13 @@ const ACTION_WORDS =
 const HARMLESS =
   /long-term|short-term|verkaufsdruck|kaufdruck|kaufkraft|buying pressure|selling pressure|as long as|so long as|fall(?:s|ing)? short|short of|sell-?off|ausverkauf|rückkäuf|buyback|einkaufsmanager|(?<=\b(?:konsumenten|verbraucher|kunden|haushalte)\s)kauf(?:en|t|ten)\b(?!\s+sie\b)/gi
 
+/** runAnalysis saves at most 440 characters; only a foreign file has more, and ACTION_WORDS grows with the square of the length. */
+const SENTENCE_MAX = 1000
+
 /** Plain-language reason or risk: no figures (nothing unchecked without a mark) and no action or rating words. */
 export function plainSentence(s: string | null | undefined): string | null {
   const x = s?.trim()
-  return x && !/\p{Nd}|%|prozent|percent/iu.test(x) && !ACTION_WORDS.test(x.replace(HARMLESS, ' ')) ? x : null
+  return x && x.length <= SENTENCE_MAX && !/\p{Nd}|%|prozent|percent/iu.test(x) && !ACTION_WORDS.test(x.replace(HARMLESS, ' ')) ? x : null
 }
 
 const shortWord = (d: Direction): string => (d === 'up' ? t('eher steigend') : d === 'down' ? t('eher fallend') : t('keine klare Richtung'))

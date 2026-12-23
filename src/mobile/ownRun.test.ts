@@ -14,6 +14,9 @@ import type { BookEntry } from '../shared/analysis/book.ts'
 import { FOLLOW_UP } from '../shared/analysis/tools.ts'
 import type { PcSide } from './ownBook.ts'
 import { createPhoneKeys } from './phoneKeys.ts'
+import type { NewAnalysis } from '../main/analysisRun.ts'
+import { checkPhoneRun, importBatch } from '../main/phoneImport.ts'
+import { bookOn } from '../shared/analysis/bookStore.ts'
 import { openStock, ownBook, ownCoverage, ownDeps, ownGiveUp, ownPeers, ownSettle, holdRuns, MODEL_LIMIT_MS, ownRunning, runOwn, type OwnOpts } from './ownRun.ts'
 
 ;(globalThis as { __APP_VERSION__?: string }).__APP_VERSION__ = '0.0.0-test'
@@ -178,6 +181,65 @@ test('a rating on the phone is listed and its entry is in the own live book', as
   assert.equal(await ownGiveUp(o.store, 'live', a.id, base + 400 * 86400), true)
   assert.equal((await ownBook(o, 'live')).dropped.length, 2)
   assert.equal(await ownGiveUp(o.store, 'live', '../x'), false)
+})
+
+test('the PC takes what a run on the phone saves, whatever the method, and the entry of a rating', async () => {
+  const aapl = JSON.parse(readFileSync(join(import.meta.dirname, '../shared/sec/testdata/quarter/aapl.json'), 'utf8'))
+  const { o } = opts()
+  // Real headlines quote; the longest ones a source sends.
+  const news = Array.from({ length: 20 }, (_, i) => ({ time: NOW / 1000 - 3600 * i, headline: `${i} „Größte Übernahme“ `.padEnd(300, 'ü'), source: 'Reuters', url: 'https://example.com/' + i }))
+  let at = NOW
+  const own = deps({
+    now: () => at,
+    daily: async (s) => (s === 'GONE' ? { what: 'Kurse GONE', reason: 'off' } : { ...daily(s), currency: 'USD', timeZone: 'America/New_York', source: 'Yahoo' }),
+    company: async () => aapl,
+    insider: async () => ({ what: 'Insider', reason: 'off' }),
+    description: async () => 'Makes phones and computers.',
+    tenYear: async () => ({ pct: 4.2, date: '2026-12-09' }),
+    splitFactor: async () => 1,
+    candidates: async () => ({ what: 'Firmen', reason: 'off' }),
+    events: async () => ({ deals: [], filings: [], news, notes: [], source: 'Finnhub', fetchedAt: 0 })
+  })
+  const start = (method: string, over: object = {}) => (at++, runOwn({ ...req, method, symbols: ['AAPL'], followUp: false, ...over } as RunRequest, o, own))
+  const text = 'Der Kurs ist da. „Größte Übernahme“ steigt um 5 %.'
+  const runs: NewAnalysis[] = []
+  for (const method of ['technical', 'risk', 'valuation', 'profile', 'quarter']) {
+    answers = [ok(text)]
+    runs.push(await start(method))
+  }
+  answers = [ok(text)]
+  // A value without prices stays out of the sheet, not out of the run.
+  runs.push(await start('compare', { symbols: ['AAPL', 'MSFT', 'GONE'] }))
+  assert.deepEqual(runs.at(-1)!.sheet.symbols, ['AAPL', 'MSFT'])
+  answers = [ok(text)]
+  runs.push(await start('watchlist', { symbols: ['AAPL', 'MSFT', 'NVDA'], folderId: '12345678-1234-1234-1234-123456789abc' }))
+  // A thesis review keeps the older cut-off of its source, here a replay run copied from the PC; on the phone too it starts for a normal run.
+  answers = [ok(text)]
+  at++
+  runs.push(await runOwn({ ...req, method: 'thesis', symbols: ['AAPL'], sourceId: runs[0].id }, opts({}, { ...o.store, saved: async () => ({ ...runs[0], replay: true, asOf: runs[0].asOf - 60 * 86400 }) } as OwnStore).o, own))
+  answers = [ok(DRAFT), ok(COUNTER), ok(FINAL)]
+  const rating = await start('rating')
+  answers = [ok(DRAFT), fail]
+  runs.push(await start('rating', { book: 'test' }))
+  // As it arrives: through JSON.
+  for (const a of [...runs, rating]) assert.equal(typeof checkPhoneRun(JSON.parse(JSON.stringify(a)), NOW), 'object', a.method)
+
+  const saved: NewAnalysis[] = []
+  let book = ''
+  const pc = bookOn({ read: async () => book, append: async (s) => void (book += s) })
+  const io = { saveRun: async (a: NewAnalysis) => saved.push(a) > 0, runOf: async (_s: string, id: string) => saved.find((a) => a.id === id) ?? null, book: () => pc }
+  const r = await importBatch(JSON.parse(JSON.stringify({ runs: [rating], books: { live: await o.store.book('live').ownText() } })), io, NOW)
+  assert.deepEqual(r, { kept: [rating.id], refused: [], lines: 1 })
+  assert.equal((await pc.read()).entries[0].id, rating.id)
+})
+
+test('a thesis review too long for the model costs nothing on the phone', async () => {
+  const { o } = opts()
+  answers = [ok('Der Kurs ist da.')]
+  const a = await runOwn({ ...req, followUp: false }, o, deps())
+  const long = { ...o.store, saved: async () => ({ ...a, raw: 'x'.repeat(200_000) }) } as OwnStore
+  await assert.rejects(runOwn({ ...req, method: 'thesis', sourceId: a.id }, opts({}, long).o, deps()), (e: Error) => e.message === t('Diese Analyse ist zu lang für das gewählte Modell'))
+  assert.equal(calls.length, 1)
 })
 
 /** Without an answer the request may be billed all the same: the text says so. */
