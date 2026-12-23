@@ -1,5 +1,5 @@
 // The SEC answers cached in the app's files (sec/<key>.json); the file keeps its save time, as Files has no mtime.
-// Not part of the outbox or any transfer to the PC. No Capacitor here, so tests can use memory files.
+// Never sent to the PC. No Capacitor here, so tests can use memory files.
 import type { SecCache } from '../data/sec/client.ts'
 import { writeFileAtomic, type Files } from './storeFile.ts'
 

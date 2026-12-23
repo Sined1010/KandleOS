@@ -11,7 +11,7 @@ import { splitFactorOf, stockCandles, yahooDescription } from '../data/stocks.ts
 import { ecbFx } from '../data/ecb.ts'
 import { ratesFor, tenYearFor } from '../data/rates.ts'
 import { isGap } from '../shared/analysis/asof.ts'
-import { bookSummary, type BookView } from '../shared/analysis/book.ts'
+import { bookSummary, type BookEntry, type BookView } from '../shared/analysis/book.ts'
 import { coverageOf, type MethodId, type SourceChoice } from '../shared/analysis/coverage.ts'
 import { getLang, t } from '../shared/i18n.ts'
 import { SYMBOL_RE, symbolFolder } from '../shared/types.ts'
@@ -20,8 +20,9 @@ import { checkRunRequest, FOLDER_ID_RE, runAnalysis, SOURCE_ID_RE, type NewAnaly
 import { chat, chatTools, waitForPause } from '../main/llm.ts'
 import { peerPreview } from '../main/peerRun.ts'
 import { CLOUD, type CloudProvider } from './aiRoute.ts'
+import type { OwnBook, PcSide } from './ownBook.ts'
 import { ownRunning, setOwnRunning } from './ownGate.ts'
-import { OUTBOX_MAX, type OwnStore } from './ownStore.ts'
+import type { Kind, OwnStore } from './ownStore.ts'
 
 export interface OwnOpts {
   store: OwnStore
@@ -42,8 +43,16 @@ const isCloud = (p: string): p is CloudProvider => CLOUD.includes(p as CloudProv
 const key = async (o: OwnOpts, p: string) => (isCloud(p) ? o.key(p) : null)
 const load = (o: OwnOpts) => ({ stock: (s: string) => stockCandles(s, '1D', o.finnhub(), false), binance: binanceDaily })
 
-export function ownDeps(o: OwnOpts): RunDeps {
+const NOT_PAIRED: PcSide = { pcId: null, refused: new Set(), taken: new Set() }
+
+/** `held`: the book entry the run made, for saveRun. */
+type OwnDeps = RunDeps & { held(): BookEntry | null }
+
+/** The deps of one run: its book entry is held in here. */
+export function ownDeps(o: OwnOpts): OwnDeps {
+  const books: Partial<Record<Kind, ReturnType<OwnBook['forRun']>>> = {}
   return {
+    held: () => books.live?.held() ?? books.test?.held() ?? null,
     daily: (symbol, asOf) => dailyCandles(symbol, asOf, load(o)),
     // Loaded on use: its imports carry no .ts extension, so node (the tests) cannot load it.
     events: async (symbol) => (await import('../data/events/symbolEvents')).symbolEvents(symbol, o.finnhub()),
@@ -71,7 +80,7 @@ export function ownDeps(o: OwnOpts): RunDeps {
     book: (kind) => {
       // Replay runs only on the PC (runOwn refuses them).
       if (kind === 'replay') throw new Error(t('Nur mit dem PC möglich'))
-      return o.store.book(kind)
+      return (books[kind] ??= o.store.book(kind).forRun(NOT_PAIRED)).book
     },
     now: () => Date.now(),
     lang: getLang,
@@ -102,22 +111,20 @@ export function ownDeps(o: OwnOpts): RunDeps {
   }
 }
 
-/** One own run: every refusal comes before any model call; the result is kept and waits for the PC. */
-export async function runOwn(reqArg: RunRequest, o: OwnOpts, deps: RunDeps = ownDeps(o)): Promise<NewAnalysis> {
+/** One own run: every refusal comes before any model call; the result stays on the phone. */
+export async function runOwn(reqArg: RunRequest, o: OwnOpts, deps: OwnDeps = ownDeps(o)): Promise<NewAnalysis> {
   if (ownRunning()) throw new Error(t('Es läuft bereits eine Analyse'))
   setOwnRunning(true)
   try {
     const req = checkRunRequest(reqArg)
     if (!isCloud(req.provider) || req.serverUrl !== undefined || req.asOf !== undefined || req.book === 'replay' || req.method === 'scenarios')
       throw new Error(t('Nur mit dem PC möglich'))
-    const n = await o.store.outboxCount()
-    if (n >= OUTBOX_MAX) throw new Error(t('Erst mit dem PC verbinden: {n} Analysen warten auf die Übertragung.', { n: fixed(n, 0) }))
     if (!(await o.key(req.provider))) throw new Error(t('Kein API-Key für {provider} hinterlegt', { provider: req.provider }))
     await o.screen?.(true).catch(() => {})
     try {
       const a = await runAnalysis(req, deps)
-      // An outbox error fails like any other (token sentence below); saveRun itself swallows a list-only error.
-      await o.store.saveRun(a)
+      // A run that cannot be saved fails like any other (token sentence below).
+      await o.store.saveRun(a, deps.held())
       return a
     } catch (e) {
       const { in: tin, out } = o.used
@@ -150,10 +157,10 @@ export const ownListFolder = (store: OwnStore, id: unknown): Promise<NewAnalysis
 
 const isKind = (k: unknown): k is 'live' | 'test' => k === 'live' || k === 'test'
 
-/** The book as the phone sees it (PC copy plus own lines); settling is the PC's. */
+/** The phone's own book. */
 export async function ownBook(store: OwnStore, kind: unknown): Promise<BookView> {
   if (!isKind(kind)) return { rows: [], entries: [], settled: [], dropped: [], lessons: {} }
-  const data = await store.book(kind).read()
+  const data = await store.book(kind).view(NOT_PAIRED)
   return { ...data, rows: bookSummary(data.entries, data.settled) }
 }
 

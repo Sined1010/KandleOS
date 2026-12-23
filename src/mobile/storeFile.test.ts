@@ -22,6 +22,7 @@ function memFiles() {
       disk.delete(a)
       disk.set(b, s)
     },
+    list: async (d) => [...new Set([...disk.keys()].filter((p) => p.startsWith(d + '/')).map((p) => p.slice(d.length + 1).split('/')[0]))],
     remove: async (p) => void disk.delete(p)
   }
   return f
@@ -39,6 +40,41 @@ test('a write killed before its rename leaves the previous store readable', asyn
   f.crashNextRename()
   await writeAtomic(f, '{"state":{"v":2},"version":8}').catch(() => {})
   assert.equal(await readStore(f), '{"state":{"v":1},"version":8}')
+})
+
+test('killed between delete and rename, then in the middle of the next write: the newest finished store is still there', async () => {
+  const f = memFiles()
+  // What Android leaves: the old file deleted, the new one still under its temp name.
+  f.disk.set('store.json.tmp', '{"state":{"v":2},"version":8}')
+  const torn: Files = {
+    ...f,
+    write: async (p, s) => {
+      await f.write(p, s.slice(0, 9))
+      throw new Error('killed')
+    }
+  }
+  await assert.rejects(writeAtomic(torn, '{"state":{"v":3},"version":8}'), /killed/)
+  assert.equal(await readStore(f), '{"state":{"v":2},"version":8}')
+})
+
+test('half a temp file of the very first write is never put in place', async () => {
+  const f = memFiles()
+  f.disk.set('store.json.tmp', '{"state":{"v"')
+  await assert.rejects(writeAtomic({ ...f, write: async () => { throw new Error('disk full') } }, '{}'), /disk full/)
+  assert.equal(f.disk.has('store.json'), false)
+  await writeAtomic(f, '{"state":{"v":1},"version":8}')
+  assert.equal(await readStore(f), '{"state":{"v":1},"version":8}')
+})
+
+test('an unreadable temp file is not overwritten while it is the only copy; beside the store file it stops no save', async () => {
+  const f = memFiles()
+  f.disk.set('store.json.tmp', '{"state":{"v":2},"version":8}')
+  const bad: Files = { ...f, read: async (p) => (p.endsWith('.tmp') ? Promise.reject(new Error('io')) : f.read(p)) }
+  await assert.rejects(writeAtomic(bad, '{"state":{"v":3},"version":8}'), /io/)
+  assert.equal(f.disk.get('store.json.tmp'), '{"state":{"v":2},"version":8}')
+  f.disk.set('store.json', '{"state":{"v":1},"version":8}')
+  await writeAtomic(bad, '{"state":{"v":3},"version":8}')
+  assert.equal(f.disk.get('store.json'), '{"state":{"v":3},"version":8}')
 })
 
 test('readStore falls back to a valid temp file when the store file is gone', async () => {

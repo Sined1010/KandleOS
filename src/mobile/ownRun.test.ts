@@ -6,7 +6,7 @@ import { setHttp, type HttpInit, type HttpRes } from '../data/http.ts'
 import type { Daily } from '../shared/analysis/asof.ts'
 import type { RunRequest, Step } from '../main/analysisRun.ts'
 import type { Files } from './storeFile.ts'
-import { createOwnStore, OUTBOX_MAX, type OwnStore } from './ownStore.ts'
+import { createOwnStore, type OwnStore } from './ownStore.ts'
 import { setStockSource } from '../data/stocks.ts'
 import { t } from '../shared/i18n.ts'
 import { ownBook, ownCoverage, ownDeps, ownGiveUp, ownList, ownListFolder, ownPeers, runOwn, type OwnOpts } from './ownRun.ts'
@@ -24,6 +24,7 @@ function memFiles(): Files {
       disk.delete(a)
       disk.set(b, s)
     },
+    list: async (d) => [...new Set([...disk.keys()].filter((p) => p.startsWith(d + '/')).map((p) => p.slice(d.length + 1).split('/')[0]))],
     remove: async (p) => void disk.delete(p)
   }
 }
@@ -63,7 +64,7 @@ beforeEach(() => {
   })
 })
 
-function opts(over: Partial<OwnOpts> = {}, store: OwnStore = createOwnStore(memFiles(), () => NOW)) {
+function opts(over: Partial<OwnOpts> = {}, store: OwnStore = createOwnStore(memFiles())) {
   const steps: Step[] = []
   const screen: boolean[] = []
   const o: OwnOpts = {
@@ -100,14 +101,6 @@ test('runOwn refuses before any model call: local provider, server address, past
     assert.deepEqual(calls, [])
     assert.deepEqual(screen, [])
   }
-})
-
-test('runOwn refuses with a full outbox', async () => {
-  const store = { ...createOwnStore(memFiles()), outboxCount: async () => OUTBOX_MAX }
-  const { o, screen } = opts({}, store)
-  await assert.rejects(runOwn(req, o, deps(o)), /(Erst mit dem PC verbinden|Connect to the PC first): 50 /)
-  assert.deepEqual(calls, [])
-  assert.deepEqual(screen, [])
 })
 
 test('a second run while the first one runs is refused; the first one keeps the screen on', async () => {
@@ -150,7 +143,7 @@ const DRAFT = 'Draft without figures.\n\nKANDLEOS-RATING: Hold; HORIZON: MEDIUM\
 const COUNTER = 'The case against.\n\nKANDLEOS-RATING: Underweight; HORIZON: SHORT\nKANDLEOS-REASON: The risks weigh more.'
 const FINAL = 'Final report.\n\nKANDLEOS-RATING: Underweight; HORIZON: SHORT\nKANDLEOS-REASON: The risks weigh more.'
 
-test('a rating on the phone is listed, waits in the outbox and adds its entry to the own live lines', async () => {
+test('a rating on the phone is listed and its entry is in the own live book', async () => {
   const { o, steps, screen } = opts()
   // Draft, counter-review and the final report, as on the PC.
   answers = [ok(DRAFT, 10, 20), ok(COUNTER, 30, 40), ok(FINAL, 5, 6)]
@@ -167,17 +160,14 @@ test('a rating on the phone is listed, waits in the outbox and adds its entry to
   assert.deepEqual(o.used, { in: 45, out: 66 })
   assert.deepEqual(screen, [true, false])
   assert.deepEqual((await ownList(o.store, 'ETHUSDT')).map((x) => x.id), [a.id])
-  const pending = await o.store.pending()
-  assert.deepEqual(pending.runs.map((x) => x.id), [a.id])
-  assert.match(pending.books.live, new RegExp(a.id))
-  assert.equal(pending.books.test, '')
+  assert.match(await o.store.book('live').ownText(), new RegExp(a.id))
+  assert.equal(await o.store.book('test').ownText(), '')
   const view = await ownBook(o.store, 'live')
   assert.deepEqual(view.entries.map((e) => e.id), [a.id])
   assert.equal(view.rows.length, 1)
   // Nothing past its expected end yet: nothing to give up.
   const base = view.entries[0].baseTime
   assert.equal(await ownGiveUp(o.store, 'live', a.id, base + 86400), false)
-  // Given up on the phone: the give-up line waits in the outbox too.
   assert.equal(await ownGiveUp(o.store, 'live', a.id, base + 400 * 86400), true)
   assert.equal((await ownBook(o.store, 'live')).dropped.length, 2)
   assert.equal(await ownGiveUp(o.store, 'live', '../x'), false)
@@ -193,7 +183,7 @@ test('a quarterly review runs on the phone with its own deps: one model call, no
   assert.equal(calls.length, 1)
   assert.ok(a.sheet.facts.length > 0)
   assert.ok(!a.sheet.facts.some((f) => f.label.startsWith(t('Börsenwert'))))
-  assert.deepEqual((await o.store.pending()).runs.map((x) => x.id), [a.id])
+  assert.deepEqual(await o.store.ownIds(), [{ key: 'AAPL', id: a.id, origin: 'own' }])
 })
 
 test('ownRun filing ends with the gap "only with the PC" before any request', async () => {
@@ -285,8 +275,8 @@ test('ownCoverage: no model; the forecast row says it needs the PC; rates withou
   assert.equal(ownCoverage('rating', ['AAPL'], { source: 'alpaca', yahooExtra: false, hasFinnhub: false }).find((r) => r.part === 'riskFree')?.state, 'full')
 })
 
-test('an outbox error after a finished run fails with the token sentence', async () => {
-  const store = { ...createOwnStore(memFiles(), () => NOW), saveRun: async () => { throw new Error('disk full') } } as OwnStore
+test('a run that cannot be saved fails with the token sentence', async () => {
+  const store = { ...createOwnStore(memFiles()), saveRun: async () => { throw new Error('disk full') } } as OwnStore
   const { o } = opts({}, store)
   answers = [ok('DONE'), ok('Der Kurs ist da.')]
   await assert.rejects(runOwn(req, o, deps(o)), (e: Error) => /disk full/.test(e.message) && /Tokens|tokens/.test(e.message))

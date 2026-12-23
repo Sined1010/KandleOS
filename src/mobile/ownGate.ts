@@ -6,14 +6,8 @@ export function ownAllowed(info: () => Promise<{ debug: boolean }>): Promise<boo
   return memo
 }
 
-/** After a good hello the debug phone hands its own runs to the PC; never rejects, so it cannot fail the hello. */
-export const afterHello = (allowed: () => Promise<boolean>, run: () => Promise<unknown>): Promise<void> =>
-  allowed()
-    .then(async (ok) => void (ok && (await run())))
-    .catch(() => {})
-
 let running = false
-/** An own run is under way: its book line may be in the outbox before its run, so no transfer until it ends. */
+/** An own run is under way: no second one until it ends. */
 export const ownRunning = (): boolean => running
 export function setOwnRunning(on: boolean): void {
   running = on

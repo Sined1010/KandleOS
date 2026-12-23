@@ -2099,7 +2099,6 @@ export const EN: Record<string, string> = {
   'Nur mit dem PC möglich': 'Only possible with the PC',
   'Kurs-Szenarien nur mit dem PC': 'Price scenarios only with the PC',
   'Bereits verbrauchte Tokens (werden berechnet): {in} ein, {out} aus': 'Tokens already used (billed): {in} in, {out} out',
-  'Erst mit dem PC verbinden: {n} Analysen warten auf die Übertragung.': 'Connect to the PC first: {n} analyses are waiting to be transferred.',
   'Analyse {symbol} fertig': 'Analysis {symbol} done',
   'App während der Analyse offen lassen.': 'Keep the app open during the analysis.',
   'App während der Analyse offen lassen. Den Chart kannst du weiter benutzen.': 'Keep the app open during the analysis. You can keep using the chart.',

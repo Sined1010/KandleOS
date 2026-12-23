@@ -13,6 +13,7 @@ const memFiles = (): Files & { disk: Map<string, string> } => {
       disk.set(b, disk.get(a)!)
       disk.delete(a)
     },
+    list: async (d) => [...new Set([...disk.keys()].filter((p) => p.startsWith(d + '/')).map((p) => p.slice(d.length + 1).split('/')[0]))],
     remove: async (p) => void disk.delete(p)
   }
 }

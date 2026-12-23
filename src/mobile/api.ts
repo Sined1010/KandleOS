@@ -95,7 +95,7 @@ const pcGone = () => {
 // The phone's own analysis (debug build, no PC that offers it): loaded on first use, it pulls in the whole run.
 const ownRun = () => import('./ownRun')
 let ownStore: Promise<OwnStore> | undefined
-/** The one store of the own runs (its queue is per instance): the run and the transfer to the PC share it. */
+/** The one store of the own runs: its queue is per instance, so everything shares it. */
 export const appOwnStore = (): Promise<OwnStore> =>
   (ownStore ??= import('./ownStore').then(
     (m) => m.createOwnStore(appFiles),

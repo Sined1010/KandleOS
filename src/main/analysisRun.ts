@@ -165,6 +165,8 @@ export interface NewAnalysis {
   folderId?: string
   /** A run with a past cut-off (replay): its text may know later events. */
   replay?: true
+  /** PC: taken over from a phone. Phone: an own run in the list it shares with the PC's. */
+  from?: 'phone'
 }
 
 export const METHODS: MethodId[] = ['technical', 'risk', 'compare', 'watchlist', 'scenarios', 'rating', 'thesis', 'balance', 'valuation', 'profile', 'peers', 'quarter', 'filing']
