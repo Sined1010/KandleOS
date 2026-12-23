@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { backupName, importedStore, parseBackup, phoneBackup, summaryOf } from './backup.ts'
+import type { NewAnalysis } from '../main/analysisRun.ts'
+import { backupName, fitRuns, importedStore, MAX_BACKUP_BYTES, parseBackup, pcBackup, PHONE_BACKUP_BYTES, phoneBackup, summaryOf, type Backup } from './backup.ts'
 import { checkAnalyses, checkAnalysis } from './savedAnalysis.ts'
 
 const analysis = {
@@ -160,17 +161,68 @@ const file = (state: Record<string, unknown>, over: Record<string, unknown> = {}
 const own = (state: Record<string, unknown>) => JSON.stringify({ state, version: 8 })
 const folder = (id: string) => ({ id, name: id, symbols: ['AAPL'], collapsed: false })
 
-test('a phone file carries nothing that could replace PC-only data', () => {
+const aiRun = (id: string, over: Record<string, unknown> = {}) => ({ id, ...over }) as unknown as NewAnalysis
+const bytes = (s: string) => Buffer.byteLength(s)
+const idsOf = (text: string) => (parseBackup(text).aiAnalyses as { id: string }[]).map((a) => a.id)
+
+test('a phone file brings runs and the live/test book, nothing else that lives on the PC', () => {
   const store = JSON.stringify({ state: { folders: [], sync: { stamps: {}, seen: {}, bases: { pc: [] } } }, version: 8 })
-  const text = phoneBackup(store, '1.2.0', new Date('2026-12-22T10:00:00Z'))
+  const { text, left } = phoneBackup(store, '1.2.0', new Date('2026-12-22T10:00:00Z'), { runs: [aiRun('2026-12-01_1'), aiRun('2026-12-02_2')], decisions: { live: 'a\n', test: 'b\n' }, restored: ['2026-12-01_1'] })
+  assert.equal(left, 0)
   const v = JSON.parse(text)
-  for (const k of ['archive', 'practice', 'aiAnalyses', 'decisions']) assert.ok(!(k in v), k)
-  assert.equal(v.keys, null)
-  assert.deepEqual(v.analyses, [])
+  for (const k of ['archive', 'practice']) assert.ok(!(k in v), k)
   assert.ok(!('sync' in v.store.state))
-  const b = parseBackup(text)
-  assert.deepEqual([b.from, b.archive, b.practice, b.appVersion], ['phone', undefined, undefined, '1.2.0'])
+  const b64 = 'AAAA'
+  const keys = { kdf: 'scrypt', n: 2 ** 15, r: 8, p: 1, salt: b64, iv: b64, tag: b64, data: b64 }
+  // Even if someone wrote the rest in.
+  const b = parseBackup(JSON.stringify({ ...v, analyses: [analysis], keys, archive: { archive: '', summary: {} }, practice: '', decisions: { ...v.decisions, replay: 'c\n' } }))
+  assert.deepEqual(b, {
+    app: 'KandleOS', format: 1, from: 'phone', appVersion: '1.2.0', exportedAt: '2026-12-22T10:00:00.000Z', store: { state: { folders: [] }, version: 8 }, analyses: [], keys: null,
+    aiAnalyses: [{ id: '2026-12-02_2' }, { id: '2026-12-01_1' }], decisions: { live: 'a\n', test: 'b\n' }, restored: ['2026-12-01_1']
+  })
+  assert.equal(summaryOf(b).analyses, 2)
   assert.equal(backupName(b.exportedAt), 'KandleOS-Sicherung-2026-12-22.json')
+  // A mark that cannot be read would turn restored runs into own ones, which go to the PC.
+  assert.throws(() => parseBackup(JSON.stringify({ ...v, restored: 'x' })))
+  // A phone file from before the analyses.
+  const { aiAnalyses: _a, decisions: _d, restored: _r, ...old } = v
+  const o = parseBackup(JSON.stringify(old))
+  assert.deepEqual([o.from, o.aiAnalyses, o.decisions, o.restored], ['phone', undefined, undefined, undefined])
+})
+
+test('fitRuns keeps the first that fit; one too big does not keep smaller ones out', () => {
+  assert.deepEqual(fitRuns([3, 9, 3, 3], (n) => n, 7), { kept: [3, 3], left: 2 })
+  assert.deepEqual(fitRuns([1], (n) => n, -5), { kept: [], left: 1 })
+})
+
+test('over the phone limit: the book and the newest runs stay, left names the rest, the file loads again', () => {
+  // Two bytes per letter: counted as characters, all ten would seem to fit.
+  const runs = Array.from({ length: 10 }, (_, i) => aiRun(`2026-12-0${i}_${i}`, { report: 'ä'.repeat(1.5 * 1024 * 1024) }))
+  const { text, left } = phoneBackup(own({ folders: [] }), '1.2.0', new Date(), { runs, decisions: { live: 'book\n' }, restored: [] })
+  assert.equal(left, 4)
+  assert.ok(bytes(text) <= PHONE_BACKUP_BYTES)
+  assert.deepEqual(idsOf(text), ['2026-12-09_9', '2026-12-08_8', '2026-12-07_7', '2026-12-06_6', '2026-12-05_5', '2026-12-04_4'])
+  assert.equal(parseBackup(text).decisions?.live, 'book\n')
+})
+
+test('the PC over 50 MB: raw archive goes first, then the oldest phone runs, then the oldest others', () => {
+  const MB = 1024 * 1024
+  const pc = (aiAnalyses: NewAnalysis[], over: Partial<Backup> = {}) =>
+    pcBackup({ app: 'KandleOS', format: 1, appVersion: '1.2.0', exportedAt: '', store: null, analyses: [], keys: null, archive: { archive: 'x'.repeat(15 * MB), summary: { a: 1 } }, ...over, aiAnalyses })
+  const run = (id: string, mb: number, over = {}) => aiRun(id, { report: 'x'.repeat(mb * MB), ...over })
+  const phone = { from: 'phone' }
+  const small = pc([run('2026-12-01_1', 1)])
+  assert.deepEqual([small.left, small.noArchive, parseBackup(small.text).archive?.archive.length], [0, false, 15 * MB])
+  const noArchive = pc([run('2026-12-01_1', 20), run('2026-12-02_2', 20, phone)])
+  assert.deepEqual([noArchive.left, noArchive.noArchive, idsOf(noArchive.text).length, parseBackup(noArchive.text).archive], [0, true, 2, { archive: '', summary: { a: 1 } }])
+  // The PC's own old runs outlast newer ones from the phone.
+  const cut = pc([run('2026-12-01_1', 20), run('2026-12-02_2', 20), run('2026-12-03_3', 4, phone), run('2026-12-04_4', 4, phone), run('2026-12-05_5', 4, phone)].reverse())
+  assert.deepEqual([cut.left, idsOf(cut.text)], [1, ['2026-12-02_2', '2026-12-01_1', '2026-12-05_5', '2026-12-04_4']])
+  assert.ok(bytes(cut.text) <= MAX_BACKUP_BYTES)
+  const own = pc([run('2026-12-01_1', 20), run('2026-12-02_2', 20), run('2026-12-03_3', 20), run('2026-12-04_4', 1, phone)])
+  assert.deepEqual([own.left, idsOf(own.text)], [1, ['2026-12-03_3', '2026-12-02_2', '2026-12-04_4']])
+  // Too big without a single run: an error, not a file that never loads.
+  assert.throws(() => pc([run('2026-12-01_1', 1)], { practice: 'x'.repeat(51 * MB) }), /50 MB/)
 })
 
 test('the sync memory of a file never comes in; the own one stays', () => {
@@ -218,16 +270,4 @@ test('the summary names what is in the file; an unknown origin counts as the PC'
   const s = summaryOf(parseBackup(file({ folders: [folder('F'), folder('G')] }, { from: 'x', analyses: [analysis], aiAnalyses: [{}] })))
   assert.deepEqual(s, { appVersion: '0.1.0', exportedAt: '2026-10-23T10:00:00.000Z', symbols: 1, analyses: 2, hasKeys: false, from: 'pc' })
   assert.equal(summaryOf(parseBackup(file({}, { from: 'phone' }))).from, 'phone')
-})
-
-test('a phone file never brings what only the PC keeps, even if someone wrote it in', () => {
-  const b64 = 'AAAA'
-  const b = parseBackup(
-    JSON.stringify({
-      app: 'KandleOS', format: 1, from: 'phone', appVersion: '1.2.0', exportedAt: '', store: { state: { folders: [] }, version: 8 }, analyses: [],
-      keys: { kdf: 'scrypt', n: 2 ** 15, r: 8, p: 1, salt: b64, iv: b64, tag: b64, data: b64 },
-      archive: { archive: '', summary: {} }, practice: '', aiAnalyses: [], decisions: { live: '' }
-    })
-  )
-  assert.deepEqual(b, { app: 'KandleOS', format: 1, from: 'phone', appVersion: '1.2.0', exportedAt: '', store: { state: { folders: [] }, version: 8 }, analyses: [], keys: null })
 })

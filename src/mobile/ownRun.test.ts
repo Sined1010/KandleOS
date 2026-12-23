@@ -12,7 +12,7 @@ import { setStockSource } from '../data/stocks.ts'
 import { t } from '../shared/i18n.ts'
 import type { BookEntry } from '../shared/analysis/book.ts'
 import type { PcSide } from './ownBook.ts'
-import { openStock, ownBook, ownCoverage, ownDeps, ownGiveUp, ownPeers, ownSettle, MODEL_LIMIT_MS, ownRunning, runOwn, type OwnOpts } from './ownRun.ts'
+import { openStock, ownBook, ownCoverage, ownDeps, ownGiveUp, ownPeers, ownSettle, holdRuns, MODEL_LIMIT_MS, ownRunning, runOwn, type OwnOpts } from './ownRun.ts'
 
 ;(globalThis as { __APP_VERSION__?: string }).__APP_VERSION__ = '0.0.0-test'
 
@@ -648,4 +648,21 @@ test('the 51st run without a PC starts', async () => {
     await runOwn({ ...req, followUp: false }, o, deps({ now: () => NOW + i * 1000 }))
   }
   assert.equal((await o.store.ownIds()).length, 51)
+})
+
+test('an import keeps runs out before any paid request; a run under way keeps the import out', async () => {
+  const { o } = opts()
+  const release = holdRuns()
+  assert.ok(release)
+  await assert.rejects(runOwn({ ...req }, o, deps()), /Sicherung|backup/)
+  assert.equal(calls.length, 0)
+  release()
+  let answer!: (r: HttpRes) => void
+  answers = [() => new Promise((r) => (answer = r))]
+  const run = runOwn({ ...req, followUp: false }, o, deps())
+  await sentCalls(1)
+  assert.equal(holdRuns(), null)
+  answer(ok('Text.'))
+  await run
+  holdRuns()!()
 })

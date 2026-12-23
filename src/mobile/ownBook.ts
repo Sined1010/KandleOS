@@ -40,7 +40,7 @@ export interface OwnBook {
 
 export const EMPTY: BookData = { entries: [], settled: [], dropped: [], lessons: {} }
 
-const joined = (a: string, b: string) => (a && !a.endsWith('\n') ? `${a}\n${b}` : a + b)
+export const joined = (a: string, b: string) => (a && !a.endsWith('\n') ? `${a}\n${b}` : a + b)
 
 /** A book as the lines of a book file. */
 export const linesOf = (d: BookData): string =>
@@ -169,7 +169,12 @@ export function bookFiles(f: Files, kind: Kind) {
       await writeFileAtomic(f, PC, JSON.stringify({ pcId, data: pc }))
     },
     ownText: async () => joined(await readTextFile(f, KEPT), await readTextFile(f, OWN)),
-    backupText: () => readTextFile(f, BACKUP)
+    backupText: () => readTextFile(f, BACKUP),
+    /** The phone's lines file by file, in the order of ownText; null for one that cannot be read. */
+    texts: async (): Promise<{ origin: Origin; text: string | null }[]> => {
+      const text = (file: string) => readTextFile(f, file).catch(() => null)
+      return [{ origin: 'own', text: await text(KEPT) }, { origin: 'own', text: await text(OWN) }, { origin: 'backup', text: await text(BACKUP) }]
+    }
   }
   return files
 }

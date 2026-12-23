@@ -1,12 +1,21 @@
 // Settings → Back up data on the phone: the same file as the PC's (shared/backup.ts), without the API keys. No Capacitor
-// here; api.ts hands in the store and the file dialogs (backupFiles.ts).
+// here; api.ts hands in the store, the own analyses and the file dialogs (backupFiles.ts).
 import type { Api } from '../preload'
 import { backupName, importedStore, readPicked, phoneBackup, summaryOf, type Backup } from '../shared/backup.ts'
 import { t } from '../shared/i18n.ts'
+import type { OwnStore } from './ownStore.ts'
+
+const ownBackup = () => import('./ownBackup.ts')
 
 export interface PhoneBackupDeps {
   /** The store as text; null when it could not be read. */
   store(): string | null
+  /** The phone's runs and decision book. */
+  own(): Promise<OwnStore>
+  /** Keeps own analyses from starting until the returned function is called; null while one runs (ownRun.ts holdRuns). */
+  holdRuns(): Promise<(() => void) | null>
+  /** Shows what did not come in; resolves once it was read. */
+  notice(text: string): Promise<unknown>
   /** Writes the store; nothing is saved over it until the reload (storeFile.ts createStoreSaver). */
   replace(build: (own: string | null) => string): Promise<void>
   /** Ends a running sync first and starts no new one; the returned function lets them start again (services/syncGate.ts). */
@@ -21,14 +30,16 @@ export interface PhoneBackupDeps {
 }
 
 export function createPhoneBackup(d: PhoneBackupDeps): Api['backup'] {
-  let picked: Backup | null = null
+  let picked: { b: Backup; broken: number } | null = null
   return {
     export: async () => {
       const store = d.store()
       if (store === null) throw new Error(t('Gespeicherte Daten gesperrt'))
       const now = d.now()
       const name = backupName(now.toISOString())
-      return (await d.saveAs(name, phoneBackup(store, d.version, now))) ? { path: name, keys: [] } : null
+      const { notes, ...ai } = await (await ownBackup()).ownParts(await d.own())
+      const { text, left } = phoneBackup(store, d.version, now, ai)
+      return (await d.saveAs(name, text)) ? { path: name, keys: [], left, notes } : null
     },
     exportList: async (text, name) => ((await d.saveAs(name, text, 'text/plain')) ? name : null),
     pick: async () => {
@@ -38,20 +49,31 @@ export function createPhoneBackup(d: PhoneBackupDeps): Api['backup'] {
       const b = readPicked(file.text, file.name)
       if ('list' in b) return b
       if (!b.store) throw new Error(t('Keine gültige KandleOS-Sicherung'))
-      picked = b
-      return summaryOf(b)
+      const runs = (await ownBackup()).readable(b.aiAnalyses)
+      picked = { b: { ...b, aiAnalyses: runs }, broken: (b.aiAnalyses?.length ?? 0) - runs.length }
+      // Only what comes in here: a PC file's TradingAgents reports do not.
+      return { ...summaryOf(b), analyses: runs.length }
     },
     apply: async () => {
-      const b = picked
-      if (!b) throw new Error(t('Keine Sicherung ausgewählt'))
-      const resumeSync = await d.pauseSync()
+      if (!picked) throw new Error(t('Keine Sicherung ausgewählt'))
+      const { b, broken } = picked
+      // The reload would end a run that is already paid for.
+      const releaseRuns = await d.holdRuns()
+      if (!releaseRuns) throw new Error(t('Auf diesem Handy läuft gerade eine Analyse. Der Import würde sie abbrechen; warte, bis sie fertig ist.'))
+      let resumeSync = () => {}
+      let notes: string[]
       try {
+        resumeSync = await d.pauseSync()
+        // Before the store: if it fails here or there, the same file can be imported again and only adds what is missing.
+        notes = await (await ownBackup()).restoreOwn(await d.own(), b, broken)
         await d.replace((own) => importedStore(b, own, 'phone')!)
       } catch (e) {
         resumeSync()
+        releaseRuns()
         throw e
       }
       picked = null
+      if (notes.length) await d.notice(notes.join(' '))
       d.reload()
     }
   }

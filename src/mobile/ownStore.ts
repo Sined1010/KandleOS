@@ -45,12 +45,16 @@ export function createOwnStore(f: Files) {
 
   let ready: Promise<void> | null = null
   let queue: Promise<unknown> = Promise.resolve()
-  const serial = <T>(fn: () => Promise<T>): Promise<T> => {
-    // A failed start is tried again on the next call instead of sticking.
-    const run = queue.then(() => (ready ??= start().catch((e) => ((ready = null), Promise.reject(e))))).then(fn)
+  // A failed start is tried again on the next call instead of sticking.
+  const begin = () => (ready ??= start().catch((e) => ((ready = null), Promise.reject(e))))
+  const after = <T>(before: () => Promise<void>, fn: () => Promise<T>): Promise<T> => {
+    const run = queue.then(before).then(fn)
     queue = run.catch(() => {})
     return run
   }
+  const serial = <T>(fn: () => Promise<T>): Promise<T> => after(begin, fn)
+  /** Also when the start fails (a marker or an old file that cannot be read): it must not lock the backup for good. */
+  const lenient = <T>(fn: () => Promise<T>): Promise<T> => after(() => begin().catch(() => {}), fn)
   const start = async () => {
     await takeOver()
     await recover()
@@ -114,6 +118,15 @@ export function createOwnStore(f: Files) {
   /** The run files of one key, from their names only. */
   const idsIn = async (origin: Origin, key: string) =>
     (await f.list(`${DIR[origin]}/${key}`)).filter((n) => n.endsWith('.json')).map((n) => n.slice(0, -5)).filter((id) => SOURCE_ID_RE.test(id))
+  /** Every run by its file name; `failed` gets the error of a folder that cannot be listed. */
+  async function allIds(failed: (e: unknown) => void): Promise<{ key: string; id: string; origin: Origin }[]> {
+    const none = (e: unknown): string[] => (failed(e), [])
+    const out: { key: string; id: string; origin: Origin }[] = []
+    for (const origin of ORIGINS)
+      for (const key of (await f.list(DIR[origin]).catch(none)).filter((n) => !/\.(json|tmp)$/.test(n)))
+        for (const id of await idsIn(origin, key).catch(none)) out.push({ key, id, origin })
+    return out
+  }
   async function readRun(key: string, id: string): Promise<NewAnalysis | null> {
     for (const o of ORIGINS) {
       const a = checkSaved(await json(runFile(o, key, id)))
@@ -176,13 +189,11 @@ export function createOwnStore(f: Files) {
         return (await readRun(key, id)) ?? (await pcRuns(pcId, key)).find((a) => a.id === id) ?? null
       }),
     ownIds: (): Promise<{ key: string; id: string; origin: Origin }[]> =>
-      serial(async () => {
-        const out: { key: string; id: string; origin: Origin }[] = []
-        for (const origin of ORIGINS)
-          for (const key of (await f.list(DIR[origin])).filter((n) => !/\.(json|tmp)$/.test(n)))
-            for (const id of await idsIn(origin, key)) out.push({ key, id, origin })
-        return out
-      }),
+      serial(() =>
+        allIds((e) => {
+          throw e
+        })
+      ),
     readRun: (key: string, id: string): Promise<NewAnalysis | null> => serial(() => readRun(key, id)),
     setPcRuns: (pcId: string, key: string, runs: NewAnalysis[]): Promise<void> => serial(() => write(`${PC_RUNS}/${key}.json`, { pcId, runs: checked(runs) })),
     pcRuns: (pcId: string, key: string): Promise<NewAnalysis[]> => serial(() => pcRuns(pcId, key)),
@@ -201,7 +212,43 @@ export function createOwnStore(f: Files) {
         const v = all[pcId]
         await write(SENT, { ...all, [pcId]: { runs: { ...v?.runs, ...add.runs }, entries: { ...v?.entries, ...add.entries } } })
       }),
-    book: (kind: Kind): OwnBook => queued[kind]
+    book: (kind: Kind): OwnBook => queued[kind],
+    /** For the backup file (ownBackup.ts): one file that cannot be read keeps nothing else from it, and is never written over. */
+    backup: {
+      /** `whole`: false when a folder could not be read, or a run is still on its way into its place. */
+      ids: () =>
+        lenient(async () => {
+          let whole = ready !== null && (await recover().then((left) => !left.length, () => false))
+          const ids = await allIds(() => (whole = false))
+          return { ids, whole }
+        }),
+      /** Null when the file cannot be read or holds no run. */
+      read: (r: { key: string; id: string; origin: Origin }): Promise<NewAnalysis | null> => lenient(async () => checkSaved(await json(runFile(r.origin, r.key, r.id)).catch(() => null))),
+      texts: (kind: Kind) => lenient(books[kind].texts),
+      /** Adds a run checkImported took, unless it is here; false when its file here cannot be read. A failed write throws. */
+      addRun: (a: NewAnalysis, origin: Origin): Promise<boolean> =>
+        lenient(async () => {
+          const key = keyOf(a)
+          let at = origin
+          try {
+            for (const o of ORIGINS) {
+              const path = runFile(o, key, a.id)
+              const there = (await f.read(path)) !== null
+              if (there && checkSaved(await json(path))) return true
+              // writeFileAtomic looks at it too: unreadable, it would fail like a full disk.
+              await f.read(path + '.tmp')
+              // A file that holds no run gives way to the good one.
+              if (there) at = o
+            }
+          } catch {
+            return false
+          }
+          // No marker: killed on the way, the run is still in the backup file.
+          await write(runFile(at, key, a.id), a)
+          return true
+        }),
+      addText: (kind: Kind, text: string, origin: Origin): Promise<number> => lenient(() => books[kind].addText(text, origin))
+    }
   }
 }
 

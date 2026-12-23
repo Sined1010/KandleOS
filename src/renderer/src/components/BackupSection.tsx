@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { BackupSummary } from '../../../shared/backup'
+import { MAX_BACKUP_BYTES, PHONE_BACKUP_BYTES, type BackupSummary } from '../../../shared/backup'
 import { t } from '../../../shared/i18n'
 import { listName, listText, parseList, type ParsedList } from '../../../shared/tvList'
 import { MIN_PASSWORD } from '../../../shared/types'
@@ -31,6 +31,8 @@ export default function BackupSection({ paired = false }: { paired?: boolean }) 
   const [keyPassword, setKeyPassword] = useState('')
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState('')
+  // What an export had to leave out: must not pass for a plain "saved".
+  const [missing, setMissing] = useState('')
 
   const passwordHint = !withKeys
     ? ''
@@ -43,6 +45,7 @@ export default function BackupSection({ paired = false }: { paired?: boolean }) 
   const run = async (fn: () => Promise<void>) => {
     setBusy(true)
     setStatus('')
+    setMissing('')
     try {
       await fn()
     } catch (e) {
@@ -56,6 +59,13 @@ export default function BackupSection({ paired = false }: { paired?: boolean }) 
     run(async () => {
       const saved = await window.api.backup.export(withKeys, withKeys ? password : '')
       if (!saved) return
+      const mb = (IS_MOBILE ? PHONE_BACKUP_BYTES : MAX_BACKUP_BYTES) / 1024 / 1024
+      const left = !saved.left
+        ? ''
+        : saved.left === 1
+          ? t('1 ältere Analyse passte nicht mehr in die Datei (Grenze {mb} MB).', { mb })
+          : t('{n} ältere Analysen passten nicht mehr in die Datei (Grenze {mb} MB).', { n: saved.left, mb })
+      setMissing([left, ...saved.notes].filter(Boolean).join(' '))
       if (IS_MOBILE) return setStatus(t('Gespeichert'))
       const keys = !withKeys ? '' : saved.keys.length ? t('Enthaltene API-Keys: {names}.', { names: saved.keys.join(', ') }) : t('Keine API-Keys gefunden, die Datei enthält keine.')
       setStatus(`${t('Gespeichert: {path}', { path: saved.path })} ${keys}`)
@@ -74,6 +84,7 @@ export default function BackupSection({ paired = false }: { paired?: boolean }) 
     setPicked(null)
     setList(null)
     setStatus('')
+    setMissing('')
   }
 
   // Either kind of file may be picked in either view; the view follows the file, so its text fits what is shown.
@@ -123,7 +134,7 @@ export default function BackupSection({ paired = false }: { paired?: boolean }) 
         {onlyList
           ? t('Die Werte deiner Watchlist als Textdatei (.txt). Liest auch Listen von TradingView. Beim Importieren kommen Werte nur dazu, nichts wird ersetzt.')
           : IS_MOBILE
-            ? t('Watchlist, Zeichnungen, Chart-Stände, Alarme, Indikatoren, Chart-Tabs und Einstellungen als Datei sichern, z. B. für ein neues Handy. Die Datei passt auch am PC. API-Keys sind nicht enthalten.')
+            ? t('Watchlist, Zeichnungen, Chart-Stände, Alarme, Indikatoren, Chart-Tabs, Einstellungen, KI-Analysen und das Entscheidungs-Buch als Datei sichern, z. B. für ein neues Handy. Die Datei passt auch am PC. API-Keys sind nicht enthalten.')
             : t('Watchlist, Zeichnungen, Chart-Stände, Alarme, Indikatoren, Chart-Tabs, Einstellungen, gespeicherte Analysen, das Prognose-Archiv und das Übungskonto als Datei sichern, z. B. für einen neuen Rechner.')}
       </p>
       {!IS_MOBILE && !onlyList && (
@@ -180,7 +191,7 @@ export default function BackupSection({ paired = false }: { paired?: boolean }) 
         // Below the buttons and, on the phone, often below the screen: brought into view as it appears.
         <div ref={intoView} className="mt-3 rounded-lg p-3 text-xs leading-relaxed text-slate-300 ring-1 ring-line">
           <p>
-            {IS_MOBILE || picked.from === 'phone'
+            {!IS_MOBILE && picked.from === 'phone'
               ? t('Sicherung vom {date} (KandleOS {version}): {symbols} Werte in der Watchlist.', { date, version: picked.appVersion || '?', symbols: String(picked.symbols) })
               : t('Sicherung vom {date} (KandleOS {version}): {symbols} Werte in der Watchlist, {analyses} gespeicherte Analysen.', {
                   date,
@@ -222,6 +233,7 @@ export default function BackupSection({ paired = false }: { paired?: boolean }) 
       {status && (
         <p className="mt-2 break-all text-xs text-muted" role="status">
           {status}
+          {missing && <span className="mt-1 block break-normal text-amber-200">{missing}</span>}
         </p>
       )}
     </section>

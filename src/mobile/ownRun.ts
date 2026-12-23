@@ -158,10 +158,18 @@ export function ownDeps(o: OwnOpts, side: PcSide): OwnDeps {
 let running = false
 /** An own run is under way: no second one until it ends. */
 export const ownRunning = (): boolean => running
+let held = false
+/** Keeps own runs out during an import, which ends in a reload; null when one is under way. The returned function lets them in again. */
+export function holdRuns(): (() => void) | null {
+  if (running) return null
+  held = true
+  return () => void (held = false)
+}
 
 /** One own run: every refusal comes before any model call; the result stays on the phone. `over`: tests only. */
 export async function runOwn(reqArg: RunRequest, o: OwnOpts, over: Partial<RunDeps> = {}): Promise<NewAnalysis> {
   if (running) throw new Error(t('Es läuft bereits eine Analyse'))
+  if (held) throw new Error(t('Gerade wird eine Sicherung eingespielt. Starte die Analyse danach.'))
   running = true
   try {
     const req = checkRunRequest(reqArg)

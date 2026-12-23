@@ -257,6 +257,9 @@ export async function createMobileApi(): Promise<Api> {
     // An unreadable store cannot be exported, but a backup may replace it.
     backup: createPhoneBackup({
       store: saver.text,
+      own: appOwnStore,
+      holdRuns: async () => (await ownRun()).holdRuns(),
+      notice: (text) => tell(text, { title: t('Nicht alles wurde übernommen') }),
       replace: saver.replace,
       pauseSync: async () => (await import('../renderer/src/services/sync')).pauseSync(),
       saveAs,

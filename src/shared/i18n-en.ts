@@ -752,6 +752,36 @@ export const EN: Record<string, string> = {
     'Import …',
   'Importieren':
     'Import',
+  '1 Analyse ließ sich nicht lesen und fehlt in der Datei.':
+    '1 analysis could not be read and is missing from the file.',
+  '{n} Analysen ließen sich nicht lesen und fehlen in der Datei.':
+    '{n} analyses could not be read and are missing from the file.',
+  'Das Entscheidungs-Buch ließ sich nicht ganz lesen; Einträge fehlen in der Datei.':
+    'The decision book could not be read completely; entries are missing from the file.',
+  'Der Speicher der KI-Analysen ließ sich nicht ganz lesen; in der Datei können Analysen fehlen.':
+    'The storage of the AI analyses could not be read completely; analyses may be missing from the file.',
+  '1 Analyse wurde nicht übernommen: Auf diesem Handy gibt es sie schon, sie lässt sich aber nicht lesen.':
+    '1 analysis was not imported: it is already on this phone but cannot be read.',
+  '{n} Analysen wurden nicht übernommen: Auf diesem Handy gibt es sie schon, sie lassen sich aber nicht lesen.':
+    '{n} analyses were not imported: they are already on this phone but cannot be read.',
+  '1 Analyse in der Datei ist beschädigt und wurde nicht übernommen.':
+    '1 analysis in the file is damaged and was not imported.',
+  '{n} Analysen in der Datei sind beschädigt und wurden nicht übernommen.':
+    '{n} analyses in the file are damaged and were not imported.',
+  'Das Entscheidungs-Buch auf diesem Handy lässt sich nicht lesen. Es bleibt, wie es ist; Einträge aus der Datei fehlen darin.':
+    'The decision book on this phone cannot be read. It stays as it is; entries from the file are missing in it.',
+  'Nicht alles wurde übernommen':
+    'Not everything was imported',
+  'Auf diesem Handy läuft gerade eine Analyse. Der Import würde sie abbrechen; warte, bis sie fertig ist.':
+    'An analysis is running on this phone. The import would cut it off; wait until it is done.',
+  'Gerade wird eine Sicherung eingespielt. Starte die Analyse danach.':
+    'A backup is being imported. Start the analysis afterwards.',
+  'Die einzelnen Prognosen aus dem Prognose-Archiv passten nicht mehr in die Datei (Grenze {mb} MB); ihre Bilanz ist enthalten.':
+    'The individual forecasts of the forecast archive no longer fit into the file (limit {mb} MB); their record is included.',
+  '1 ältere Analyse passte nicht mehr in die Datei (Grenze {mb} MB).':
+    '1 older analysis no longer fit into the file (limit {mb} MB).',
+  '{n} ältere Analysen passten nicht mehr in die Datei (Grenze {mb} MB).':
+    '{n} older analyses no longer fit into the file (limit {mb} MB).',
   'Gespeichert: {path}':
     'Saved: {path}',
   'Enthaltene API-Keys: {names}.':
@@ -772,18 +802,18 @@ export const EN: Record<string, string> = {
     'Replaces the watchlist, drawings, saved charts, alarms, settings, forecast archive and practice account on this computer; saved analyses are added. KandleOS then reloads.',
   'Ersetzt Watchlist, Chart-Tabs, Zeichnungen, Chart-Stände, Indikatoren und Alarme auf diesem Rechner. Einstellungen, Analysen, Prognose-Archiv und Übungskonto bleiben. KandleOS lädt danach neu.':
     'Replaces the watchlist, chart tabs, drawings, saved charts, indicators and alarms on this computer. Settings, analyses, forecast archive and practice account stay. KandleOS then reloads.',
-  'Ersetzt Watchlist, Chart-Tabs, Zeichnungen, Chart-Stände, Indikatoren, Alarme und Einstellungen auf diesem Handy; die Kursquelle bleibt. KandleOS lädt danach neu.':
-    'Replaces the watchlist, chart tabs, drawings, saved charts, indicators, alarms and settings on this phone; the price source stays. KandleOS then reloads.',
-  'Ersetzt Watchlist, Chart-Tabs, Zeichnungen, Chart-Stände, Indikatoren und Alarme auf diesem Handy. Einstellungen bleiben; Analysen, Prognose-Archiv, Übungskonto und API-Keys aus der Datei werden nicht übernommen. KandleOS lädt danach neu.':
-    'Replaces the watchlist, chart tabs, drawings, saved charts, indicators and alarms on this phone. Settings stay; analyses, forecast archive, practice account and API keys in the file are not imported. KandleOS then reloads.',
+  'Ersetzt Watchlist, Chart-Tabs, Zeichnungen, Chart-Stände, Indikatoren, Alarme und Einstellungen auf diesem Handy; die Kursquelle bleibt. KI-Analysen und Entscheidungs-Buch kommen dazu. KandleOS lädt danach neu.':
+    'Replaces the watchlist, chart tabs, drawings, saved charts, indicators, alarms and settings on this phone; the price source stays. AI analyses and the decision book are added. KandleOS then reloads.',
+  'Ersetzt Watchlist, Chart-Tabs, Zeichnungen, Chart-Stände, Indikatoren und Alarme auf diesem Handy. Einstellungen bleiben; KI-Analysen und Entscheidungs-Buch kommen dazu. TradingAgents-Berichte, Prognose-Archiv, Übungskonto und API-Keys aus der Datei werden nicht übernommen. KandleOS lädt danach neu.':
+    'Replaces the watchlist, chart tabs, drawings, saved charts, indicators and alarms on this phone. Settings stay; AI analyses and the decision book are added. TradingAgents reports, forecast archive, practice account and API keys in the file are not imported. KandleOS then reloads.',
   'Beim nächsten Abgleich wird auch der Stand auf deinem PC ersetzt. Tipp: Sichere ihn vorher am PC unter Einstellungen → „Daten sichern“.':
     'The next sync also replaces the data on your PC. Tip: back it up there first under Settings → “Back up data”.',
   'Beim nächsten Abgleich wird auch der Stand auf dem gekoppelten Handy ersetzt.':
     'The next sync also replaces the data on the paired phone.',
   'Alarme aus der Datei, deren Marke inzwischen erreicht wurde, melden sich danach.':
     'Alarms in the file whose level has been reached meanwhile will then go off.',
-  'Watchlist, Zeichnungen, Chart-Stände, Alarme, Indikatoren, Chart-Tabs und Einstellungen als Datei sichern, z. B. für ein neues Handy. Die Datei passt auch am PC. API-Keys sind nicht enthalten.':
-    'Save the watchlist, drawings, saved charts, alarms, indicators, chart tabs and settings to a file, e.g. for a new phone. The file also works on the PC. API keys are not included.',
+  'Watchlist, Zeichnungen, Chart-Stände, Alarme, Indikatoren, Chart-Tabs, Einstellungen, KI-Analysen und das Entscheidungs-Buch als Datei sichern, z. B. für ein neues Handy. Die Datei passt auch am PC. API-Keys sind nicht enthalten.':
+    'Save the watchlist, drawings, saved charts, alarms, indicators, chart tabs, settings, AI analyses and the decision book to a file, e.g. for a new phone. The file also works on the PC. API keys are not included.',
   'Sicherung vom {date} (KandleOS {version}): {symbols} Werte in der Watchlist.':
     'Backup from {date} (KandleOS {version}): {symbols} symbols in the watchlist.',
   'Gespeichert':

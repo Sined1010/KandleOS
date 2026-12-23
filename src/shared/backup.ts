@@ -1,8 +1,9 @@
-// The backup file (Settings → Back up data), read by PC and phone alike: store, saved analyses, forecast archive and
-// practice account (PC only) and, only with a password, the API keys. A backup may come from someone else, so everything
-// read from it is checked here before anything is written. No node modules: the phone uses this too; sealing the keys is
-// main/backupFormat.ts.
+// The backup file (Settings → Back up data), read by PC and phone alike: store, own-analysis runs and decision book, saved
+// analyses, forecast archive and practice account (PC only) and, only with a password, the API keys. A backup may come
+// from someone else, so everything read from it is checked here (runs and book lines where they are taken in) before
+// anything is written. No node modules: the phone uses this too; sealing the keys is main/backupFormat.ts.
 import type { SavedAnalysis } from '../main/agents'
+import type { NewAnalysis } from '../main/analysisRun'
 import type { BookKind } from './analysis/book.ts'
 import { t } from './i18n.ts'
 import { checkAnalyses } from './savedAnalysis.ts'
@@ -12,6 +13,9 @@ import { isBackupText, MAX_LIST_BYTES } from './tvList.ts'
 import { isObj } from './types.ts'
 
 export const MAX_BACKUP_BYTES = 50 * 1024 * 1024
+/** What the phone writes; it reads up to MAX_BACKUP_BYTES. */
+// shortcut: 20 MB on the phone, raise to MAX_BACKUP_BYTES once a big file went through the Capacitor bridge on a real device
+export const PHONE_BACKUP_BYTES = 20 * 1024 * 1024
 /** Fixed cost of deriving the key: an imported file cannot pick parameters that make it hang. */
 export const KDF = { n: 2 ** 15, r: 8, p: 1 } as const
 
@@ -49,6 +53,15 @@ export interface Backup {
   aiAnalyses?: unknown[]
   /** Decision book files by kind as text; checked line by line when main merges them. */
   decisions?: Partial<Record<BookKind, string>>
+  /** Phone file: ids of its runs and entries that came from a PC backup; they never go to a PC. */
+  restored?: string[]
+}
+
+/** The phone's part of the AI analysis (mobile/ownBackup.ts). */
+export interface PhoneAi {
+  runs: NewAnalysis[]
+  decisions: Partial<Record<'live' | 'test', string>>
+  restored: string[]
 }
 
 export type Device = 'pc' | 'phone'
@@ -124,6 +137,7 @@ export function parseBackup(text: string): Backup {
   if (!Array.isArray(v.analyses) || v.analyses.length > 10_000) return fail()
   if (v.aiAnalyses !== undefined && (!Array.isArray(v.aiAnalyses) || v.aiAnalyses.length > 10_000)) return fail()
   if (v.decisions !== undefined && !(isObj(v.decisions) && Object.entries(v.decisions).every(([k, x]) => (k === 'live' || k === 'replay' || k === 'test') && typeof x === 'string'))) return fail()
+  if (v.restored !== undefined && !(Array.isArray(v.restored) && v.restored.every((x) => typeof x === 'string'))) return fail()
   const keys = v.keys
   if (keys !== null) {
     if (!isObj(keys) || keys.kdf !== 'scrypt' || keys.n !== KDF.n || keys.r !== KDF.r || keys.p !== KDF.p) return fail()
@@ -146,15 +160,19 @@ export function parseBackup(text: string): Backup {
     cleanStore = { state, version: cleanStore.version }
   }
   const head = { app: 'KandleOS' as const, format: 1 as const, appVersion: str(v.appVersion, 40) ? v.appVersion : '', exportedAt: str(v.exportedAt, 40) ? v.exportedAt : '', store: cleanStore }
+  const runs = v.aiAnalyses !== undefined && { aiAnalyses: v.aiAnalyses }
   // The rest lives on the PC only: in a phone file it is foreign and would replace the archive and practice account.
-  if (v.from === 'phone') return { ...head, from: 'phone', analyses: [], keys: null }
+  if (v.from === 'phone') {
+    const { replay: _, ...decisions } = (v.decisions ?? {}) as NonNullable<Backup['decisions']>
+    return { ...head, from: 'phone', analyses: [], keys: null, ...runs, ...(v.decisions !== undefined && { decisions }), ...(v.restored !== undefined && { restored: v.restored }) }
+  }
   return {
     ...head,
     analyses: checkAnalyses(v.analyses),
     keys: keys as SealedKeys | null,
     ...(isObj(v.archive) && typeof v.archive.archive === 'string' && { archive: { archive: v.archive.archive, summary: v.archive.summary } }),
     ...(typeof v.practice === 'string' && { practice: v.practice }),
-    ...(v.aiAnalyses !== undefined && { aiAnalyses: v.aiAnalyses }),
+    ...runs,
     ...(v.decisions !== undefined && { decisions: v.decisions as Backup['decisions'] })
   }
 }
@@ -173,15 +191,57 @@ export function summaryOf(b: Backup): BackupSummary {
 
 export const backupName = (exportedAt: string): string => `KandleOS-Sicherung-${exportedAt.slice(0, 10)}.json`
 
+const bytes = (s: string): number => new TextEncoder().encode(s).length
+
+/** The runs that fit into `room`; their order is their priority. One that is too big does not keep smaller ones out. */
+export function fitRuns<T>(runs: T[], size: (r: T) => number, room: number): { kept: T[]; left: number } {
+  const kept = runs.filter((r) => {
+    const n = size(r)
+    if (n > room) return false
+    room -= n
+    return true
+  })
+  return { kept, left: runs.length - kept.length }
+}
+
+/** The file's text with the runs that fit into `max` bytes. No indents: each run then costs its own JSON and a comma. */
+function fitted(b: Backup, runs: NewAnalysis[], max: number): { text: string; left: number } {
+  const { kept, left } = fitRuns(runs, (r) => bytes(JSON.stringify(r)) + 1, max - bytes(JSON.stringify({ ...b, aiAnalyses: [] })))
+  return { text: JSON.stringify({ ...b, aiAnalyses: kept }), left }
+}
+
+/** Import refuses bigger files, so a backup that would never load back is not written at all. */
+function loadable<T extends { text: string }>(file: T): T {
+  if (bytes(file.text) > MAX_BACKUP_BYTES) throw new Error(t('Die Sicherung wäre größer als 50 MB (zu viele gespeicherte Analysen).'))
+  return file
+}
+
+// The id starts with the day and ends with the time.
+const newestFirst = (a: NewAnalysis, b: NewAnalysis): number => (a.id < b.id ? 1 : -1)
+
 /**
- * The phone's backup. Archive, practice account and decision books live on the PC: their fields stay out entirely, for
- * an empty one would replace the PC's.
+ * The PC's file; `left`: runs that did not fit, `noArchive`: the raw archive did not. Over the limit the raw archive goes first (its summary stays), then the
+ * oldest runs taken over from a phone, then the oldest others.
  */
-export function phoneBackup(store: string, appVersion: string, now: Date): string {
+export function pcBackup(b: Backup & { aiAnalyses: NewAnalysis[] }): { text: string; left: number; noArchive: boolean } {
+  const runs = [...b.aiAnalyses].sort((x, y) => Number(x.from === 'phone') - Number(y.from === 'phone') || newestFirst(x, y))
+  const all = fitted(b, runs, MAX_BACKUP_BYTES)
+  if (!all.left && bytes(all.text) <= MAX_BACKUP_BYTES) return { ...all, noArchive: false }
+  return { ...loadable(fitted({ ...b, archive: b.archive && { ...b.archive, archive: '' } }, runs, MAX_BACKUP_BYTES)), noArchive: !!b.archive?.archive }
+}
+
+/**
+ * The phone's backup; `left`: its oldest runs that did not fit. Archive and practice account live on the PC: their fields
+ * stay out entirely, for an empty one would replace the PC's.
+ */
+export function phoneBackup(store: string, appVersion: string, now: Date, ai: PhoneAi): { text: string; left: number } {
   const { state, version } = JSON.parse(store) as { state: Record<string, unknown>; version: number }
-  const { sync: _, ...rest } = state
-  const b: Backup = { app: 'KandleOS', format: 1, from: 'phone', appVersion, exportedAt: now.toISOString(), store: { state: rest, version }, analyses: [], keys: null }
-  return JSON.stringify(b, null, 1)
+  const { sync: _, finnhubKey: _k, ...rest } = state
+  const b: Backup = {
+    app: 'KandleOS', format: 1, from: 'phone', appVersion, exportedAt: now.toISOString(), store: { state: rest, version }, analyses: [], keys: null,
+    decisions: ai.decisions, restored: ai.restored
+  }
+  return loadable(fitted(b, [...ai.runs].sort(newestFirst), PHONE_BACKUP_BYTES))
 }
 
 // What goes between PC and phone: the parts the sync carries (SyncSlice) and the open tab, no settings of the device.

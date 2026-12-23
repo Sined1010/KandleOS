@@ -18,8 +18,8 @@ function show(box: Omit<Box, 'done'>): Promise<boolean> {
 }
 /** Question with Cancel and `ok`; true when confirmed. `danger` paints `ok` red (deleting). */
 export const ask = (text: string, ok: string, o: Opts = {}): Promise<boolean> => show({ text, ok, ...o })
-/** Plain notice with one OK. */
-export const tell = (text: string, o: Opts = {}): void => void show({ text, ...o })
+/** Plain notice with one OK; resolves once it is closed. */
+export const tell = (text: string, o: Opts = {}): Promise<unknown> => show({ text, ...o })
 
 /** Rendered once by MobileApp and once by the PC's App (inside the fullscreen area, so it shows there too). */
 export default function MessageBox() {

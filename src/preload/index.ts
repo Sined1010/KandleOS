@@ -61,8 +61,8 @@ const api = {
   events: (symbol: string, key: string): Promise<EventsResult> => ipcRenderer.invoke('events:get', symbol, key),
   /** Backup file: main shows the file dialogs; keys go into the file only encrypted with the password. */
   backup: {
-    /** Resolves to the saved path and the names of the keys in the file, or null if the dialog was cancelled. */
-    export: (withKeys: boolean, password: string): Promise<{ path: string; keys: string[] } | null> =>
+    /** Resolves to the saved path, the names of the keys in the file and how many analyses did not fit and sentences on what else is missing, or null if the dialog was cancelled. */
+    export: (withKeys: boolean, password: string): Promise<{ path: string; keys: string[]; left: number; notes: string[] } | null> =>
       ipcRenderer.invoke('backup:export', { withKeys, password }),
     /** Saves the watchlist as a text list; its path (on the phone its name), or null if cancelled. */
     exportList: (text: string, name: string): Promise<string | null> => ipcRenderer.invoke('backup:exportList', text, name),

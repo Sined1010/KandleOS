@@ -43,7 +43,7 @@ function sync(pc: Dev, phone: Dev, lost = false): void {
 const stored = (d: Dev) => JSON.stringify({ state: d.s, version: 8 })
 const backupOf = (d: Dev) =>
   d.kind === 'phone'
-    ? phoneBackup(stored(d), '1.2.0', new Date())
+    ? phoneBackup(stored(d), '1.2.0', new Date(), { runs: [], decisions: {}, restored: [] }).text
     : JSON.stringify({ app: 'KandleOS', format: 1, appVersion: '1.2.0', exportedAt: '', store: JSON.parse(stored(d)), analyses: [], keys: null })
 const importInto = (d: Dev, file: string) => {
   const s = JSON.parse(importedStore(parseBackup(file), stored(d), d.kind)!).state

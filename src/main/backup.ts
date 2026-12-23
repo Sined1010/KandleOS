@@ -13,7 +13,7 @@ import { checkImported } from './analysisRun'
 import type { BookKind } from '../shared/analysis/book'
 import { practice } from './practice'
 import { keyNames, MIN_PASSWORD, openKeys, sealKeys, type BackupKeys } from './backupFormat'
-import { backupName, importedStore, MAX_BACKUP_BYTES, readPicked, summaryOf, type Backup, type BackupSummary, type PickedList } from '../shared/backup'
+import { backupName, importedStore, MAX_BACKUP_BYTES, pcBackup, readPicked, summaryOf, type Backup, type BackupSummary, type PickedList } from '../shared/backup'
 import { alpacaKeysFromDisk, finnhubKey, keysUnreadable, saveFinnhubKey } from './keys'
 import { t } from '../shared/i18n'
 import { MAX_LIST_BYTES } from '../shared/tvList'
@@ -34,19 +34,20 @@ function currentKeys(): BackupKeys {
   return keys
 }
 
-/** Writes a backup file the user picks; resolves to its path and the names of the keys in it, or null if the dialog was cancelled. */
-export async function exportBackup(wc: WebContents, store: string | null, opts: unknown): Promise<{ path: string; keys: string[] } | null> {
+/** Writes a backup file the user picks; resolves to its path, the names of the keys in it, how many runs did not fit and what else is missing, or null if the dialog was cancelled. */
+export async function exportBackup(wc: WebContents, store: string | null, opts: unknown): Promise<{ path: string; keys: string[]; left: number; notes: string[] } | null> {
   const { withKeys, password } = (opts ?? {}) as { withKeys?: unknown; password?: unknown }
   if (withKeys === true && (typeof password !== 'string' || password.length < MIN_PASSWORD))
     throw new Error(t('Das Passwort muss mindestens {n} Zeichen haben.', { n: String(MIN_PASSWORD) }))
   if (withKeys === true && keysUnreadable())
     throw new Error(t('Die gespeicherten API-Keys lassen sich gerade nicht lesen (gesperrter Schlüsselbund?). Es wurde keine Datei geschrieben.'))
   const keys = withKeys === true ? currentKeys() : null
-  const backup: Backup = {
+  const exportedAt = new Date().toISOString()
+  const { text, left, noArchive } = pcBackup({
     app: 'KandleOS',
     format: 1,
     appVersion: app.getVersion(),
-    exportedAt: new Date().toISOString(),
+    exportedAt,
     store: store === null ? null : JSON.parse(store),
     analyses: (await allAnalyses()) as Backup['analyses'],
     keys: keys && Object.keys(keys).length ? sealKeys(keys, password as string) : null,
@@ -54,25 +55,17 @@ export async function exportBackup(wc: WebContents, store: string | null, opts: 
     practice: await practice().exportData(),
     aiAnalyses: await allRuns(analysisRoot()),
     decisions: Object.fromEntries(await Promise.all(KINDS.map(async (k) => [k, await book(k).exportData()])))
-  }
-  // The archive's raw lines are capped at 20 MB, but saved analyses share the file's limit: if both together are
-  // too much, only the summary goes in, so the file can still be imported.
-  let json = JSON.stringify(backup, null, 1)
-  if (Buffer.byteLength(json) > MAX_BACKUP_BYTES) {
-    backup.archive!.archive = ''
-    json = JSON.stringify(backup, null, 1)
-  }
-  // Import refuses bigger files, so a backup that would never load back is not written at all.
-  if (Buffer.byteLength(json) > MAX_BACKUP_BYTES) throw new Error(t('Die Sicherung wäre größer als 50 MB (zu viele gespeicherte Analysen).'))
+  })
   const { canceled, filePath } = await dialog.showSaveDialog(BrowserWindow.fromWebContents(wc)!, {
     title: t('Daten exportieren'),
-    defaultPath: backupName(backup.exportedAt),
+    defaultPath: backupName(exportedAt),
     filters: FILTERS
   })
   if (canceled || !filePath) return null
   // Over an older backup: a crash or a full disk midway must leave that one whole, not two broken files.
-  await writeFileAtomic(filePath, json)
-  return { path: filePath, keys: keyNames(keys ?? {}) }
+  await writeFileAtomic(filePath, text)
+  const notes = noArchive ? [t('Die einzelnen Prognosen aus dem Prognose-Archiv passten nicht mehr in die Datei (Grenze {mb} MB); ihre Bilanz ist enthalten.', { mb: MAX_BACKUP_BYTES / 1024 / 1024 })] : []
+  return { path: filePath, keys: keyNames(keys ?? {}), left, notes }
 }
 
 // The file picked by pickBackup, waiting for the user to confirm (and enter the password) in applyBackup.
@@ -119,6 +112,8 @@ export async function applyBackup(password: unknown, writeStore: (build: (own: s
   if (backup.store) await writeStore((own) => importedStore(backup, own, 'pc')!)
   // Only now: after a full disk the same file can be tried again.
   pending = null
+  // A phone's runs and book are foreign input: checkImported below is not enough for them, so for now they stay out.
+  if (backup.from === 'phone') return
   if (keys?.finnhub) await saveFinnhubKey(keys.finnhub)
   if (keys?.alpaca) await saveAlpacaKeys(keys.alpaca)
   if (keys?.agents) await writeKeys({ ...readKeys(), ...keys.agents })
