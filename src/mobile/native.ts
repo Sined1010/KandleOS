@@ -30,8 +30,6 @@ export interface KandleNativePlugin {
    * as `name`. Never pass the text itself (backupFiles.ts).
    */
   saveFile(o: { cache: string; name: string; type?: 'text/plain' }): Promise<{ saved: boolean }>
-  /** Whether this is the debug APK (BuildConfig.DEBUG); the phone's own analysis is allowed only there (ownGate.ts). */
-  buildInfo(): Promise<{ debug: boolean }>
   /** Keeps the screen on during a cloud call: with the screen off the app has no internet and the call would die. */
   keepScreenOn(o: { on: boolean }): Promise<void>
 }
@@ -86,9 +84,6 @@ class KandleNativeWeb extends WebPlugin implements KandleNativePlugin {
   async watchAnalysis() {}
   async unwatchAnalysis() {}
   async clearClipboard() {}
-  async buildInfo() {
-    return { debug: import.meta.env.DEV }
-  }
   async keepScreenOn() {}
   async saveFile({ cache, name, type }: { cache: string; name: string; type?: 'text/plain' }) {
     const { data } = await Filesystem.readFile({ path: cache, directory: Directory.Cache, encoding: Encoding.UTF8 })

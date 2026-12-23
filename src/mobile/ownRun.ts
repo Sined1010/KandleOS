@@ -1,4 +1,4 @@
-// The phone's own analysis (debug build, no usable PC): the same run as on the PC, with a cloud model and the phone's
+// The phone's own analysis (no usable PC): the same run as on the PC, with a cloud model and the phone's
 // own key, no forecast model, and its own book. api.ts loads this file on first use.
 import { dailyCandles, sourcesOf, type Loader } from '../data/analysisData.ts'
 import { binanceDaily } from '../data/binance.ts'
@@ -24,7 +24,6 @@ import { noSourceIds } from '../main/phoneImport.ts'
 import { CLOUD, type CloudProvider } from './aiRoute.ts'
 import { deadline } from './linkClient.ts'
 import type { OwnBook, PcSide } from './ownBook.ts'
-import { ownRunning, setOwnRunning } from './ownGate.ts'
 import type { Kind, OwnStore } from './ownStore.ts'
 
 export interface OwnOpts {
@@ -155,10 +154,14 @@ export function ownDeps(o: OwnOpts, side: PcSide): OwnDeps {
   }
 }
 
+let running = false
+/** An own run is under way: no second one until it ends. */
+export const ownRunning = (): boolean => running
+
 /** One own run: every refusal comes before any model call; the result stays on the phone. `over`: tests only. */
 export async function runOwn(reqArg: RunRequest, o: OwnOpts, over: Partial<RunDeps> = {}): Promise<NewAnalysis> {
-  if (ownRunning()) throw new Error(t('Es läuft bereits eine Analyse'))
-  setOwnRunning(true)
+  if (running) throw new Error(t('Es läuft bereits eine Analyse'))
+  running = true
   try {
     const req = checkRunRequest(reqArg)
     if (!isCloud(req.provider) || req.serverUrl !== undefined || req.asOf !== undefined || req.book === 'replay' || req.method === 'scenarios')
@@ -180,7 +183,7 @@ export async function runOwn(reqArg: RunRequest, o: OwnOpts, over: Partial<RunDe
       await o.screen?.(false).catch(() => {})
     }
   } finally {
-    setOwnRunning(false)
+    running = false
   }
 }
 

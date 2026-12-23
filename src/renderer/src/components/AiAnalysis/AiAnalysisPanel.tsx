@@ -1,15 +1,14 @@
 import { BrainCircuit, ChevronDown, ChevronRight, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { NewAnalysis, RunRequest } from '../../../../main/analysisRun'
-import { localContextOf, modelName, modelsFor, providerName, serverUrlOf } from '../../../../shared/agents'
+import { localContextOf, modelName, providerName, serverUrlOf } from '../../../../shared/agents'
 import { costLine, costText, startLine } from '../../../../shared/analysis/cost'
 import type { CoverageRow, MethodId } from '../../../../shared/analysis/coverage'
 import { HORIZON_LABEL } from '../../../../shared/analysis/rating'
 import { counterLine, dataNote, headlineOf, plainSentence, replayAsk, runsInView, shownFor, tally, tallyLine } from '../../../../shared/analysis/simple'
 import { locale, t } from '../../../../shared/i18n'
 import { ask } from '../../../../mobile/MessageBox'
-import { CLOUD, useAiRoute } from '../../../../mobile/aiRoute'
-import PhoneAiSettings from '../../../../mobile/PhoneAiSettings'
+import { KEEP_OPEN, useAiRoute, useOwnWay } from '../../../../mobile/aiRoute'
 import { beginAiRun, endAiRun, endInView, stepAiRun, useAiRun } from '../../lib/aiRun'
 import { useAiLage } from '../../lib/aiLage'
 import { fixed, ipcError } from '../../lib/format'
@@ -17,13 +16,13 @@ import { IS_MOBILE, PANEL_CLOSE, SIDE_PANEL } from '../../lib/platform'
 import { useStore } from '../../store/useStore'
 import { BrandLoader } from '../ForecastLoader'
 import AdvancedTabs from './AdvancedTabs'
-import AiNeeds, { lageText } from './AiNeeds'
+import AiNeeds, { aiButton, lageText, ownWayNote } from './AiNeeds'
 import DataBox from './DataBox'
 import ModelField from './ModelField'
 import { METHOD, STEP } from './labels'
 
 const dateTime = (ms: number, dateStyle: 'short' | 'medium' = 'short') => new Date(ms).toLocaleString(locale(), { dateStyle, timeStyle: 'short' })
-const GHOST = 'rounded-md bg-bg px-2 py-1 text-muted ring-1 ring-line hover:bg-line hover:text-white disabled:opacity-50'
+const GHOST = `rounded-md bg-bg px-2 py-1 text-muted ring-1 ring-line hover:bg-line hover:text-white disabled:opacity-50 ${IS_MOBILE ? 'min-h-11' : ''}`
 
 function Row({ label, text }: { label: string; text: string | null }) {
   if (!text) return null
@@ -47,14 +46,14 @@ export default function AiAnalysisPanel({ symbol, open, setupOpen, replayTime, o
 }) {
   const config = useStore((s) => s.agentsConfig)
   const calibrate = useStore((s) => s.forecastRun.calibrate)
-  const phoneAi = useStore((s) => s.phoneAi)
   // The phone's way (api.ts sets it); the PC window stays at 'none'.
-  const route = useAiRoute((s) => s.route)
-  const { lage, provider: pcProvider, keys } = useAiLage(open, setupOpen)
+  const { route, ownRuns } = useAiRoute()
+  const ai = useAiLage(open, setupOpen)
+  const { lage, model, keys } = ai
+  const provider = ai.provider.id
   const finnhubKey = useStore((s) => s.finnhubKey)
   const ready = lage === 'ready' || lage === 'running'
-  const ownWay = IS_MOBILE && route === 'own'
-  const [settings, setSettings] = useState(false)
+  const ownWay = useOwnWay()
   const [rows, setRows] = useState<CoverageRow[]>([])
   // Counts the model downloads finished here: the coverage is asked again.
   const [modelLoads, setModelLoads] = useState(0)
@@ -159,9 +158,6 @@ export default function AiAnalysisPanel({ symbol, open, setupOpen, replayTime, o
   const headline = shown && headlineOf(shown)
   if (!open) return null
 
-  // On the phone's own way its own choice (PhoneAiSettings), never a local server.
-  const provider = ownWay ? (phoneAi?.provider ?? CLOUD[0]) : config.provider
-  const model = ownWay ? (phoneAi?.model ?? modelsFor(provider).deep) : modelsFor(config.provider, config.models[config.provider]).deep
   // One run path for the simple part and the tabs; a run of another method goes to the tabs, as a pick does.
   // The result only when it is now on top here; null when it failed, was cancelled, or belongs elsewhere.
   // `past` gives the cost in the replay question (a watchlist's runs are listed under its folder).
@@ -244,11 +240,21 @@ export default function AiAnalysisPanel({ symbol, open, setupOpen, replayTime, o
   // The phone only names the model (chosen on the PC or in its own settings); while the PC is away it does not know it.
   const modelLine = !IS_MOBILE ? (
     <ModelField keys={keys} checking={lage === 'checking'} disabled={running} info={costLine(provider, model, saved, 'rating')} onSetup={onSetup} />
+  ) : ownWay ? (
+    ready && (
+      <>
+        {!ownRuns && !running && <p className="leading-snug text-slate-300">{t('Das Symbol und die gezeigten Daten gehen an {provider}. Die Kosten laufen über deinen eigenen API-Key.', { provider: providerName(provider, model) })}</p>}
+        <div className="text-[11px] leading-snug text-muted">
+          <p>{modelName(model)} · {costLine(provider, model, saved, 'rating')}</p>
+          {ownWayNote(ai) ? <p className="text-amber-200">{ownWayNote(ai)}</p> : <p>{t('Rechnet auf diesem Handy')}</p>}
+        </div>
+      </>
+    )
   ) : (
     (ready || lage === 'noKey') && (
       <>
         <p className="text-[11px] leading-snug text-muted">{line('rating', saved)}</p>
-        {route !== 'none' && <p className="text-[11px] text-muted">{route === 'own' ? t('Rechnet auf diesem Handy') : t('Rechnet auf deinem PC')}</p>}
+        {route !== 'none' && <p className="text-[11px] text-muted">{t('Rechnet auf deinem PC')}</p>}
       </>
     )
   )
@@ -256,22 +262,20 @@ export default function AiAnalysisPanel({ symbol, open, setupOpen, replayTime, o
     !ready &&
     (!IS_MOBILE && lage === 'noKey' ? (
       <button onClick={onSetup} className="w-full rounded-lg bg-brand px-3 py-1.5 font-semibold text-white shadow-glow hover:brightness-110">
-        {t('API-Key für {provider} eintragen', { provider: t(pcProvider.label) })}
+        {t('API-Key für {provider} eintragen', { provider: t(ai.provider.label) })}
       </button>
     ) : (
       <div className="rounded-lg bg-bg p-2 ring-1 ring-line">
-        <AiNeeds lage={lage} provider={pcProvider} onSetup={onSetup} onClose={onClose} />
+        <AiNeeds ai={ai} onSetup={onSetup} onClose={onClose} />
       </div>
     ))
-  // The phone's own run needs the app open (the screen stays on), and its own provider and key.
-  const ownNote = ownWay && (
+  // Under the start button of the phone's own run.
+  const ownNote = ownWay && lage === 'ready' && (
     <>
-      <p className="text-[11px] leading-snug text-slate-300">{t('App während der Analyse offen lassen.')}</p>
-      <button onClick={() => setSettings((v) => !v)} aria-expanded={settings} className={`flex items-center gap-1 ${GHOST}`}>
-        {settings ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-        {t('KI am Handy (ohne PC)')}
+      <p className="text-[11px] leading-snug text-muted">{t(KEEP_OPEN)}</p>
+      <button onClick={onSetup} className={aiButton(true)}>
+        {t('Einrichtung ändern')}
       </button>
-      {settings && <PhoneAiSettings />}
     </>
   )
   const testNote = test && !replay && <p className="text-[11px] text-muted">{t('Test-Lauf (eigenes Buch)')}</p>
@@ -346,7 +350,6 @@ export default function AiAnalysisPanel({ symbol, open, setupOpen, replayTime, o
               {progress || dataBox(t('Daten für die nächste Analyse'))}
               {modelLine}
               {replayNote}
-              {!progress && ownNote}
               {needs}
               <div className="flex flex-wrap items-center gap-1.5">
                 {!progress && !needs && (
@@ -357,22 +360,23 @@ export default function AiAnalysisPanel({ symbol, open, setupOpen, replayTime, o
                 {testNote}
                 {picker}
               </div>
+              {ownNote}
             </>
           ) : (
             <>
               {progress || dataBox(t('Verwendete Daten'))}
               {modelLine}
               {replayNote}
-              {!progress && ownNote}
               {needs ||
                 (!progress && (
                   <>
-                    <p className="text-[11px] leading-snug text-slate-300">{dataNote(provider, model, ownWay ? undefined : serverUrlOf(config).serverUrl)}</p>
-                    <button onClick={() => void start()} className="w-full rounded-lg bg-brand px-3 py-1.5 font-semibold text-white shadow-glow hover:brightness-110">
+                    {!ownWay && <p className="text-[11px] leading-snug text-slate-300">{dataNote(provider, model, serverUrlOf(config).serverUrl)}</p>}
+                    <button onClick={() => void start()} className={`w-full rounded-lg bg-brand px-3 py-1.5 font-semibold text-white shadow-glow hover:brightness-110 ${IS_MOBILE ? 'min-h-11' : ''}`}>
                       {t('Analyse starten')}
                     </button>
                   </>
                 ))}
+              {ownNote}
               {testNote}
               {/* Here no rating run of this symbol exists; a picked run of another method is in the tabs. */}
               {loaded && !picked && !progress && <p className="text-[11px] leading-snug text-muted">{t('Noch keine Analyse für {symbol}.', { symbol })} {t('Die KI liest Kursverlauf, Schwankungen, die Prognose und Meldungen und fasst zusammen, was diese Daten zeigen.')}</p>}
@@ -390,7 +394,7 @@ export default function AiAnalysisPanel({ symbol, open, setupOpen, replayTime, o
           {advanced ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
           {t('Erweitert')}
         </button>
-        {advanced && <AdvancedTabs symbol={symbol} shown={(folderRun && runsInView([folderRun], replayTime).listed[0]) ?? picked ?? own.newest} toReport={toReport} running={running} loaded={loaded} notReady={lageText(lage, pcProvider)} test={test} onTest={setTest} onRun={run} line={line} replayTime={replayTime} modelLoads={modelLoads} />}
+        {advanced && <AdvancedTabs symbol={symbol} shown={(folderRun && runsInView([folderRun], replayTime).listed[0]) ?? picked ?? own.newest} toReport={toReport} running={running} loaded={loaded} notReady={lageText(ai)} test={test} onTest={setTest} onRun={run} line={line} replayTime={replayTime} modelLoads={modelLoads} />}
       </div>
     </aside>
   )

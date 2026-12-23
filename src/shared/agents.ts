@@ -248,24 +248,25 @@ export function analysisLage(o: {
 }
 
 /** Where the own AI analysis stands, for the KI menu and its panel. */
-export type AiLage = 'pair' | 'pcOff' | 'pcOld' | 'checking' | 'noKey' | 'running' | 'ready'
+export type AiLage = 'pcOff' | 'pcOld' | 'checking' | 'noKey' | 'ownNoKey' | 'running' | 'ready'
 
 /**
- * `own`: the phone runs it itself, with its own key (its panel asks for it). `pcOld`: the paired PC's app has no such
- * analysis yet. `hasKey` is undefined while asking and null when the PC gave no answer.
+ * `route`: the phone's way ('own': it runs it itself, so `hasKey` is about its own key), 'none' until known. `pcOld`: the paired PC's app
+ * has no such analysis yet. `hasKey` is undefined while asking and null when the PC gave no answer.
  */
 export function aiLage(o: {
   mobile: boolean
   pc: 'none' | 'online' | 'offline'
-  own: boolean
+  route: 'pc' | 'own' | 'none'
   pcOld: boolean
   hasKey: boolean | undefined | null
   running: boolean
 }): AiLage {
   if (o.running) return 'running'
   if (o.mobile) {
-    if (o.own) return 'ready'
-    if (o.pc === 'none') return 'pair'
+    if (o.route === 'own') return o.hasKey === undefined ? 'checking' : o.hasKey ? 'ready' : 'ownNoKey'
+    // Not asked yet, or just unpaired and about to be asked again.
+    if (o.route === 'none' || o.pc === 'none') return 'checking'
     if (o.pc === 'offline') return 'pcOff'
     if (o.pcOld) return 'pcOld'
   }

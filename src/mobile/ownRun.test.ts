@@ -12,8 +12,7 @@ import { setStockSource } from '../data/stocks.ts'
 import { t } from '../shared/i18n.ts'
 import type { BookEntry } from '../shared/analysis/book.ts'
 import type { PcSide } from './ownBook.ts'
-import { ownRunning } from './ownGate.ts'
-import { openStock, ownBook, ownCoverage, ownDeps, ownGiveUp, ownList, ownListFolder, ownPeers, ownSettle, MODEL_LIMIT_MS, runOwn, type OwnOpts } from './ownRun.ts'
+import { openStock, ownBook, ownCoverage, ownDeps, ownGiveUp, ownList, ownListFolder, ownPeers, ownSettle, MODEL_LIMIT_MS, ownRunning, runOwn, type OwnOpts } from './ownRun.ts'
 
 ;(globalThis as { __APP_VERSION__?: string }).__APP_VERSION__ = '0.0.0-test'
 

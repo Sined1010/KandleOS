@@ -7,18 +7,27 @@ import { msg, t } from '../shared/i18n.ts'
 export type CloudProvider = 'anthropic' | 'openai' | 'google' | 'deepseek' | 'qwen'
 export const CLOUD: CloudProvider[] = ['anthropic', 'openai', 'google', 'deepseek', 'qwen']
 
-/** Where an AI analysis runs: on the paired PC, on this phone, or nowhere. */
+/** Where an AI analysis runs: on the paired PC or on this phone; 'none' until the way was asked for. */
 export type Route = 'pc' | 'own' | 'none'
 
-/** The way the panel shows, and whether the paired PC's app is too old for this analysis; set only by analysis.available() (api.ts). */
-export const useAiRoute = create<{ route: Route; pcOld: boolean }>(() => ({ route: 'none', pcOld: false }))
+/** The way the panel shows, whether the paired PC's app is too old for this analysis or gave no proper answer, and whether this phone has a run of its own; set only by analysis.available() (api.ts). */
+export const useAiRoute = create<{ route: Route; pcOld: boolean; pcFailed: boolean; ownRuns: boolean }>(() => ({ route: 'none', pcOld: false, pcFailed: false, ownRuns: false }))
+/** Whether this phone runs it itself; the one place that says so for every component. The PC window has no route. */
+export const useOwnWay = (): boolean => useAiRoute((s) => s.route === 'own')
 
+/** Why a paired phone runs it itself; null without a PC, or while the PC was not asked yet. */
+export function whyOwn(pc: 'none' | 'online' | 'offline', said: { pcOld: boolean; pcFailed: boolean }): 'off' | 'old' | 'failed' | null {
+  if (pc === 'none') return null
+  return pc === 'offline' ? 'off' : said.pcOld ? 'old' : said.pcFailed ? 'failed' : null
+}
+
+/** Stands at every start on this phone. */
+export const KEEP_OPEN = msg('App während der Analyse offen lassen. Schließt du sie, kann das Ergebnis verloren sein, bezahlt ist es trotzdem.')
 export const PC_OLD = msg('Dein PC kennt diese Analyse noch nicht. Bitte KandleOS am PC aktualisieren.')
 
-/** The PC when it offers the analysis; else this phone, but only in a debug build. */
-export async function chooseRoute(pcOnline: boolean, pcOffers: () => Promise<boolean>, own: () => Promise<boolean>): Promise<Route> {
-  if (pcOnline && (await pcOffers().then((r) => r === true, () => false))) return 'pc'
-  return (await own().then((r) => r === true, () => false)) ? 'own' : 'none'
+/** The PC when it offers the analysis; else this phone. */
+export async function chooseRoute(pcOnline: boolean, pcOffers: () => Promise<boolean>): Promise<'pc' | 'own'> {
+  return pcOnline && (await pcOffers().then((r) => r === true, () => false)) ? 'pc' : 'own'
 }
 
 /** The way a run takes: always the one `shown` at the click, so a run shown as "on your PC" never becomes a paid run here. */

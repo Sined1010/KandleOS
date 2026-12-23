@@ -5,7 +5,7 @@ import { listBlocked, peersFor, type PeerList } from '../../../../shared/analysi
 import { runsInView } from '../../../../shared/analysis/simple'
 import { WATCH_MAX, WATCH_MIN } from '../../../../shared/analysis/watchlist'
 import { locale, msg, t } from '../../../../shared/i18n'
-import { useAiRoute } from '../../../../mobile/aiRoute'
+import { KEEP_OPEN, useAiRoute, useOwnWay } from '../../../../mobile/aiRoute'
 import { fixed } from '../../lib/format'
 import { IS_MOBILE } from '../../lib/platform'
 import { useStore } from '../../store/useStore'
@@ -34,7 +34,7 @@ export default function MoreAnalyses({ symbol, running, notReady, test, onTest, 
   const folders = useStore((s) => s.folders)
   const route = useAiRoute((s) => s.route)
   // The phone's own run has no forecast model.
-  const pcOnly = IS_MOBILE && route === 'own'
+  const pcOnly = useOwnWay()
   const [chosen, setMethod] = useState<MethodId>('technical')
   const replay = replayTime !== undefined
   const asOf = replay ? Math.floor(replayTime) : undefined
@@ -179,12 +179,14 @@ export default function MoreAnalyses({ symbol, running, notReady, test, onTest, 
       {!NO_FOLLOW_UP.includes(method) && <p className="text-[11px] text-muted">{followUpOn ? t('Nachholen: an (Einstellungen)') : t('Nachholen: aus (Einstellungen)')}</p>}
       {/* Watchlist runs are listed under their folder, not this symbol. */}
       <p className="text-[11px] leading-snug text-muted">{line(method, method === 'watchlist' ? folderRuns : saved)}</p>
+      {pcOnly && <p className="text-[11px] text-muted">{t('Rechnet auf diesem Handy')}</p>}
       {replay && <p className="text-[11px] leading-snug text-muted">{t('Replay-Analyse: nur ein Rückblick (Backtest). Mit einem Cloud-Modell kostet sie trotzdem echtes Geld.')}</p>}
       {noScenarios && <p className="text-muted">{t('Nur mit dem PC möglich')}</p>}
       {notReady && <p className="text-slate-200">{notReady}</p>}
-      <button onClick={start} disabled={blocked} className="w-full rounded-lg bg-brand px-3 py-1.5 font-semibold text-white shadow-glow hover:brightness-110 disabled:opacity-50">
+      <button onClick={start} disabled={blocked} className={`w-full rounded-lg bg-brand px-3 py-1.5 font-semibold text-white shadow-glow hover:brightness-110 disabled:opacity-50 ${IS_MOBILE ? 'min-h-11' : ''}`}>
         {t('Analyse starten')}
       </button>
+      {pcOnly && !blocked && <p className="text-[11px] leading-snug text-muted">{t(KEEP_OPEN)}</p>}
       {method === 'watchlist' && shownFolderRuns.length > 0 && (
         <select value="" onChange={(e) => onShow(shownFolderRuns.find((a) => a.id === e.target.value)!)} className={FIELD} aria-label={t('Gespeicherte Analysen')}>
           <option value="" disabled>

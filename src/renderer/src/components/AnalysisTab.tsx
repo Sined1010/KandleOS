@@ -2,13 +2,13 @@ import { BrainCircuit, ChevronRight } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { analysisLage, modelName, providerById, providerName } from '../../../shared/agents'
 import { locale, t } from '../../../shared/i18n'
-import { useAiRoute } from '../../../mobile/aiRoute'
+import { useAiRoute, useOwnWay } from '../../../mobile/aiRoute'
 import { useAiLage } from '../lib/aiLage'
 import { usePcStatus } from '../lib/pcStatus'
 import { IS_MOBILE } from '../lib/platform'
 import { useStore } from '../store/useStore'
 import { useRun } from './AgentsPanel'
-import AiNeeds, { aiButton } from './AiAnalysis/AiNeeds'
+import AiNeeds, { aiButton, ownWayNote } from './AiAnalysis/AiNeeds'
 
 /** Opens the AI analysis panel (from this tab, whose menu closes meanwhile, or the KI button); ChartArea holds the open state. */
 export const OPEN_AI_ANALYSIS = 'kandleos:analysis'
@@ -35,15 +35,20 @@ export default function AnalysisTab({ symbol, onOpenAnalysis, onSetup, onClose }
   const [keys, setKeys] = useState<Record<string, boolean>>({})
   const [saved, setSaved] = useState<Saved>([])
   const [job, setJob] = useState<Job | null>(null)
-  const { lage, provider: aiProvider, model } = useAiLage(true)
-  const route = useAiRoute((s) => s.route)
+  const ai = useAiLage(true)
+  const { lage, provider: aiProvider, model } = ai
+  const ownRuns = useAiRoute((s) => s.ownRuns)
+  const ownWay = useOwnWay()
+  const note = ownWay ? ownWayNote(ai) : ''
   // undefined until the list has come: then nothing is said about it.
   const [lastAt, setLastAt] = useState<number | null | undefined>(undefined)
   const ready = lage === 'ready'
+  // Without a key the phone's saved analyses are still there to read.
+  const listed = ready || lage === 'ownNoKey'
   useEffect(() => {
     let live = true
     setLastAt(undefined)
-    if (ready)
+    if (listed)
       void window.api.analysis.list(symbol).then(
         (l) => live && setLastAt(l.length ? Math.max(...l.map((a) => a.createdAt)) : null),
         () => {}
@@ -51,7 +56,7 @@ export default function AnalysisTab({ symbol, onOpenAnalysis, onSetup, onClose }
     return () => {
       live = false
     }
-  }, [symbol, ready])
+  }, [symbol, listed])
 
   useEffect(() => {
     let live = true
@@ -132,20 +137,19 @@ export default function AnalysisTab({ symbol, onOpenAnalysis, onSetup, onClose }
           </>
         ) : ready ? (
           <>
-            {/* A phone that runs it itself has its own provider, shown in the panel. */}
-            {route !== 'own' && (
-              <>
-                <p className="text-slate-200">{providerName(aiProvider.id, model)}</p>
-                <p className="text-[11px] leading-snug text-muted">{modelName(model)}</p>
-              </>
-            )}
+            {note && <p className="mb-2 text-amber-200">{note}</p>}
+            <p className="text-slate-200">{providerName(aiProvider.id, model)}</p>
+            <p className="text-[11px] leading-snug text-muted">
+              {/* The note above already says where. */}
+              {[modelName(model), IS_MOBILE && !note && (ownWay ? t('Rechnet auf diesem Handy') : t('Rechnet auf deinem PC'))].filter(Boolean).join(' · ')}
+            </p>
             <p className="text-[11px] leading-snug text-muted">
               {lastAt === undefined ? '\u00a0' : lastAt === null ? t('Noch keine Analyse zu {symbol}', { symbol }) : t('Letzte Analyse zu {symbol}: {date}', { symbol, date: new Date(lastAt).toLocaleDateString(locale()) })}
             </p>
             <button onClick={openAi} className={aiButton()}>
               {t('Analyse öffnen')}
             </button>
-            {!IS_MOBILE && (
+            {(!IS_MOBILE || ownWay) && (
               <button onClick={onSetup} className={aiButton(true)}>
                 {t('Einrichtung ändern')}
               </button>
@@ -153,9 +157,9 @@ export default function AnalysisTab({ symbol, onOpenAnalysis, onSetup, onClose }
           </>
         ) : (
           <>
-            <AiNeeds lage={lage} provider={aiProvider} onSetup={onSetup} onClose={onClose} />
+            <AiNeeds ai={ai} onSetup={onSetup} onClose={onClose} />
             {/* The saved analyses need no key. */}
-            {lage === 'noKey' && (
+            {(lage === 'noKey' || (lage === 'ownNoKey' && (lastAt || ownRuns))) && (
               <button onClick={openAi} className={aiButton(true)}>
                 {t('Analyse öffnen')}
               </button>

@@ -172,20 +172,29 @@ test('analysisLage picks what the analysis tab shows, phone link first', () => {
 })
 
 test('aiLage: a run, then the phone link, then the key', () => {
-  const base = { mobile: true, pc: 'online' as const, own: false, pcOld: false, hasKey: true, running: false }
+  const base = { mobile: true, pc: 'online' as const, route: 'pc' as const, pcOld: false, hasKey: true, running: false }
   assert.equal(aiLage(base), 'ready')
   assert.equal(aiLage({ ...base, pc: 'offline', running: true }), 'running')
-  assert.equal(aiLage({ ...base, pc: 'none', own: true, hasKey: false }), 'ready')
-  assert.equal(aiLage({ ...base, pc: 'none', hasKey: undefined }), 'pair')
+  // The phone's own way: its own key decides, whatever the PC is.
+  for (const pc of ['none', 'online', 'offline'] as const) {
+    assert.equal(aiLage({ ...base, pc, route: 'own', hasKey: true }), 'ready')
+    assert.equal(aiLage({ ...base, pc, route: 'own', hasKey: false }), 'ownNoKey')
+    assert.equal(aiLage({ ...base, pc, route: 'own', hasKey: undefined }), 'checking')
+    // The way is not known yet: no start, however fast the key was read.
+    assert.equal(aiLage({ ...base, pc, route: 'none', hasKey: true }), 'checking')
+  }
+  // Just unpaired: the old way is still there until it was asked again.
+  assert.equal(aiLage({ ...base, pc: 'none', hasKey: true }), 'checking')
   // Never "no key" while the PC is away or did not answer.
   assert.equal(aiLage({ ...base, pc: 'offline', hasKey: false }), 'pcOff')
   assert.equal(aiLage({ ...base, hasKey: null }), 'pcOff')
   assert.equal(aiLage({ ...base, pcOld: true, hasKey: null }), 'pcOld')
   assert.equal(aiLage({ ...base, hasKey: undefined }), 'checking')
+  // The PC is on without a key: the phone does not step in.
   assert.equal(aiLage({ ...base, hasKey: false }), 'noKey')
   // The PC window has no link to itself.
-  assert.equal(aiLage({ ...base, mobile: false, pc: 'none' }), 'ready')
-  assert.equal(aiLage({ ...base, mobile: false, pc: 'none', hasKey: false }), 'noKey')
+  assert.equal(aiLage({ ...base, mobile: false, pc: 'none', route: 'none' }), 'ready')
+  assert.equal(aiLage({ ...base, mobile: false, pc: 'none', route: 'none', hasKey: false }), 'noKey')
 })
 
 test('local server addresses: host and port, optionally /v1, nothing else', () => {

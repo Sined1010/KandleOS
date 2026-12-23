@@ -74,6 +74,7 @@ import { drawingOf, lineNow } from '../lib/lineAlarms'
 import AgentsPanel from './AgentsPanel'
 import AiAnalysisPanel from './AiAnalysis/AiAnalysisPanel'
 import { OPEN_AI_ANALYSIS } from './AnalysisTab'
+import PhoneAiSettings from '../../../mobile/PhoneAiSettings'
 import ForecastQuality from './ForecastQuality'
 import { archiveForecast, settleDue, type ArchiveContext } from '../services/archive'
 import AgentsSetup from './AgentsSetup'
@@ -2178,7 +2179,8 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
           onClose={() => setQualityOpen(false)}
         />
       </div>
-      {agentsSetup && <AgentsSetup agents={agentsSetup === 'agents'} onClose={() => setAgentsSetup(false)} />}
+      {/* The phone sets up only its own AI; the PC's is set up there. */}
+      {agentsSetup && (IS_MOBILE ? <PhoneAiSettings onClose={() => setAgentsSetup(false)} /> : <AgentsSetup agents={agentsSetup === 'agents'} onClose={() => setAgentsSetup(false)} />)}
       {/* mobile-ranges: hidden in the phone's full screen (mobile.css). */}
       <div className="mobile-ranges relative flex h-8 shrink-0 items-center border-t border-line bg-panel px-2">
         {/* The picture's footer (lib/chartSnap.ts fills in the text): over the bar, only while a picture is taken; it's cut like the picture when the side panel is open. */}

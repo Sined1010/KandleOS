@@ -1,85 +1,127 @@
-import { Check } from 'lucide-react'
+import { Check, X } from 'lucide-react'
 import { useState } from 'react'
 import { modelName, modelsFor, providerById } from '../shared/agents'
 import { t } from '../shared/i18n'
 import { ipcError } from '../renderer/src/lib/format'
+import { PAGE } from '../renderer/src/lib/platform'
 import { useStore } from '../renderer/src/store/useStore'
-import { CLOUD } from './aiRoute'
+import { CLOUD, type CloudProvider } from './aiRoute'
+import { ask } from './MessageBox'
+import { phoneKeys, useStoredKeys } from './phoneKeys'
+import { useBack } from './useBack'
 
-const FIELD = 'w-full rounded-md bg-bg px-1.5 py-1 text-slate-200 outline-none ring-1 ring-line'
-// As on the PC (agents.setKey): printable ASCII, no spaces.
-const KEY_RE = /^[\x21-\x7e]{1,300}$/
+const FIELD = 'min-h-11 w-full min-w-0 rounded-lg bg-bg px-2.5 text-slate-200 outline-none ring-1 ring-line'
 
-/** The phone's own AI (without the PC): cloud provider, model and key; the key goes straight to the encrypted store. */
-export default function PhoneAiSettings() {
+/** The phone's own AI (without the PC), a page over the KI menu or the analysis panel: cloud provider, model and key. */
+export default function PhoneAiSettings({ onClose }: { onClose(): void }) {
   const phoneAi = useStore((s) => s.phoneAi)
   const setPhoneAi = useStore((s) => s.setPhoneAi)
   const provider = phoneAi?.provider ?? CLOUD[0]
   const model = phoneAi?.model ?? modelsFor(provider).deep
+  const label = t(providerById(provider).label)
+  const stored = useStoredKeys(true)
   const [key, setKey] = useState('')
-  // The provider the last key was saved for: "saved" never stands under another one.
-  const [savedFor, setSavedFor] = useState<string | null>(null)
   const [error, setError] = useState('')
+  useBack('phone-ai', true, onClose)
 
+  const pick = (id: CloudProvider) => {
+    // A tap on the chosen one keeps its model.
+    if (id === provider) return
+    // A key typed for one provider must not be saved for (and sent to) another.
+    setKey('')
+    setError('')
+    setPhoneAi({ provider: id, model: modelsFor(id).deep })
+  }
   const save = async () => {
     const value = key.trim()
     setKey('')
-    setSavedFor(null)
-    if (!KEY_RE.test(value)) return setError(t('Ungültiger Schlüssel'))
+    setError('')
     try {
-      // Loaded here: native.ts pulls in Capacitor, which the PC window must not load.
-      await (await import('./native')).KandleNative.secureSet({ name: `ai-${provider}`, value })
-      setError('')
-      setSavedFor(provider)
+      await (await phoneKeys()).set(provider, value)
+    } catch (e) {
+      setError(ipcError(e))
+    }
+  }
+  const remove = async () => {
+    if (!(await ask(t('API-Key für {provider} von diesem Handy löschen?', { provider: label }), t('Löschen'), { danger: true }))) return
+    setError('')
+    try {
+      await (await phoneKeys()).remove(provider)
     } catch (e) {
       setError(ipcError(e))
     }
   }
 
   return (
-    <div className="space-y-1.5 rounded-lg bg-bg p-2 ring-1 ring-line">
-      <p className="text-[11px] leading-snug text-muted">{t('Nur Cloud-Anbieter. Der Schlüssel bleibt verschlüsselt auf diesem Handy.')}</p>
-      <div className="flex flex-wrap gap-1">
-        {CLOUD.map((id) => (
-          <button
-            key={id}
-            type="button"
-            aria-pressed={provider === id}
-            onClick={() => setPhoneAi({ provider: id, model: modelsFor(id).deep })}
-            className={`rounded-md px-2 py-1 ${provider === id ? 'bg-accent/14 text-accent-soft' : 'text-muted hover:bg-line hover:text-white'}`}
-          >
-            {t(providerById(id).label)}
+    <div className={PAGE?.backdrop}>
+      <div role="dialog" aria-modal="true" aria-labelledby="phone-ai-title" className={PAGE?.dialog}>
+        <div className={`${PAGE?.head} flex items-center justify-between`}>
+          <h2 id="phone-ai-title" className="text-base font-semibold text-white">
+            {t('KI am Handy einrichten')}
+          </h2>
+          <button type="button" onClick={onClose} className="mobile-icon -mr-2" aria-label={t('Schließen')}>
+            <X size={22} />
           </button>
-        ))}
+        </div>
+        <p className="text-xs text-muted">{t('Nur Cloud-Anbieter. Der Schlüssel bleibt verschlüsselt auf diesem Handy.')}</p>
+        <div className="mt-2 flex flex-wrap gap-1.5">
+          {CLOUD.map((id) => (
+            <button
+              key={id}
+              type="button"
+              aria-pressed={provider === id}
+              onClick={() => pick(id)}
+              className={`flex min-h-11 items-center gap-1 rounded-lg px-3 ${provider === id ? 'bg-accent/14 text-accent-soft' : 'text-muted ring-1 ring-line'}`}
+            >
+              {t(providerById(id).label)}
+              {stored?.[id] && <Check size={15} className="text-up" aria-label={t('Key gespeichert')} />}
+            </button>
+          ))}
+        </div>
+        <label className="mt-3 block text-xs text-muted" htmlFor="phone-ai-model">
+          {t('Modell')}
+        </label>
+        <select id="phone-ai-model" value={model} onChange={(e) => setPhoneAi({ provider, model: e.target.value })} className={FIELD}>
+          {[...new Set([model, ...providerById(provider).deep])].map((m) => (
+            <option key={m} value={m}>
+              {modelName(m)}
+            </option>
+          ))}
+        </select>
+        <label className="mt-3 block text-xs text-muted" htmlFor="phone-ai-key">
+          {t('API-Key für {provider}', { provider: label })}
+        </label>
+        {stored?.[provider] && (
+          <div className="flex items-center justify-between">
+            <p role="status" className="inline-flex items-center gap-1 text-up">
+              <Check size={15} /> {t('Key gespeichert')}
+            </p>
+            <button type="button" onClick={() => void remove()} className="min-h-11 px-3 text-down-soft">
+              {t('Löschen')}
+            </button>
+          </div>
+        )}
+        <div className="flex gap-2">
+          <input
+            id="phone-ai-key"
+            type="password"
+            value={key}
+            onChange={(e) => setKey(e.target.value)}
+            placeholder={stored?.[provider] ? t('Neuen API-Key einfügen') : t('API-Key einfügen')}
+            spellCheck={false}
+            autoComplete="off"
+            className={FIELD}
+          />
+          <button type="button" disabled={!key.trim()} onClick={() => void save()} className="min-h-11 shrink-0 rounded-lg px-3 text-slate-300 ring-1 ring-line disabled:opacity-40">
+            {t('Speichern')}
+          </button>
+        </div>
+        {error && (
+          <p role="alert" className="mt-2 text-down-soft">
+            {error}
+          </p>
+        )}
       </div>
-      <select value={model} onChange={(e) => setPhoneAi({ provider, model: e.target.value })} className={FIELD} aria-label={t('Modell für Entscheidungen')}>
-        {[...new Set([model, ...providerById(provider).deep])].map((m) => (
-          <option key={m} value={m}>
-            {modelName(m)}
-          </option>
-        ))}
-      </select>
-      <div className="flex gap-1.5">
-        <input
-          type="password"
-          value={key}
-          onChange={(e) => setKey(e.target.value)}
-          placeholder={t('API-Key einfügen')}
-          aria-label={t('API-Key für {provider}', { provider: t(providerById(provider).label) })}
-          spellCheck={false}
-          autoComplete="off"
-          className={FIELD}
-        />
-        <button type="button" disabled={!key.trim()} onClick={() => void save()} className="rounded-md bg-brand px-2.5 font-semibold text-white disabled:opacity-40">
-          {t('Speichern')}
-        </button>
-      </div>
-      {savedFor === provider && (
-        <p className="inline-flex items-center gap-0.5 text-up">
-          <Check size={12} /> {t('gespeichert')}
-        </p>
-      )}
-      {error && <p className="text-down">{error}</p>}
     </div>
   )
 }

@@ -1,25 +1,18 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { cancelsPc, chooseRoute, keptRoute, runPath, useAiRoute } from './aiRoute.ts'
+import { cancelsPc, chooseRoute, keptRoute, runPath, useAiRoute, whyOwn } from './aiRoute.ts'
 
 const yes = async () => true
 const no = async () => false
 
-test('chooseRoute: a PC that offers wins; else the own way only in a debug build', async () => {
-  assert.equal(await chooseRoute(true, yes, yes), 'pc')
-  assert.equal(await chooseRoute(true, no, yes), 'own')
-  assert.equal(await chooseRoute(true, no, no), 'none')
-  assert.equal(await chooseRoute(false, no, no), 'none')
-  assert.equal(await chooseRoute(false, yes, yes), 'own')
-})
-
-test('chooseRoute: an offline PC is not asked; a throwing offer counts as no offer, a throwing gate as release', async () => {
+test('chooseRoute: a PC that offers wins, else this phone; an offline PC is not asked', async () => {
+  assert.equal(await chooseRoute(true, yes), 'pc')
+  assert.equal(await chooseRoute(true, no), 'own')
+  assert.equal(await chooseRoute(true, async () => { throw new Error('unknown-op') }), 'own')
+  assert.equal(await chooseRoute(true, (async () => 'yes') as never), 'own')
   let asked = 0
-  assert.equal(await chooseRoute(false, async () => (asked++, true), no), 'none')
+  assert.equal(await chooseRoute(false, async () => (asked++, true)), 'own')
   assert.equal(asked, 0)
-  assert.equal(await chooseRoute(true, async () => { throw new Error('unknown-op') }, yes), 'own')
-  assert.equal(await chooseRoute(true, (async () => 'yes') as never, no), 'none')
-  assert.equal(await chooseRoute(true, no, async () => { throw new Error('no plugin') }), 'none')
 })
 
 test('runPath keeps the shown way: pc never turns into own', () => {
@@ -49,7 +42,19 @@ test('runPath refuses when the way shown is no longer the way', () => {
 })
 
 test('the route store starts at none', () => {
-  assert.deepEqual(useAiRoute.getState(), { route: 'none', pcOld: false })
+  assert.deepEqual(useAiRoute.getState(), { route: 'none', pcOld: false, pcFailed: false, ownRuns: false })
+})
+
+test('whyOwn: the reason a paired phone runs it itself, none for a phone without a PC', () => {
+  const said = { pcOld: false, pcFailed: false }
+  assert.equal(whyOwn('offline', said), 'off')
+  assert.equal(whyOwn('online', { ...said, pcOld: true }), 'old')
+  assert.equal(whyOwn('online', { ...said, pcFailed: true }), 'failed')
+  // Back online and not asked again yet: nothing is claimed about the PC.
+  assert.equal(whyOwn('online', said), null)
+  // Off now, or unpaired: an older answer no longer counts.
+  assert.equal(whyOwn('offline', { ...said, pcFailed: true }), 'off')
+  assert.equal(whyOwn('none', { pcOld: true, pcFailed: true }), null)
 })
 
 test('a run in flight keeps its way: the route stays, and cancel goes where the run goes', () => {

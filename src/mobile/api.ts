@@ -37,7 +37,6 @@ import { secCache } from './secCache'
 import { KandleNative } from './native'
 import { createStoreSaver, readStore } from './storeFile'
 import { cancelsPc, chooseRoute, keptRoute, runPath, useAiRoute } from './aiRoute'
-import { ownAllowed } from './ownGate'
 import type { OwnStore } from './ownStore'
 
 // window.api on the phone: the same contract the desktop preload offers (src/preload/index.ts), so the
@@ -92,7 +91,7 @@ const pcGone = () => {
   if (pcOff()) throw new Error('offline')
 }
 
-// The phone's own analysis (debug build, no PC that offers it): loaded on first use, it pulls in the whole run.
+// The phone's own analysis (no PC that offers it): loaded on first use, it pulls in the whole run.
 const ownRun = () => import('./ownRun')
 let ownStore: Promise<OwnStore> | undefined
 /** The one store of the own runs: its queue is per instance, so everything shares it. */
@@ -106,6 +105,9 @@ export const appOwnStore = (): Promise<OwnStore> =>
     }
   ))
 const ownWay = () => useAiRoute.getState().route === 'own'
+// Runs are never deleted: once there is one, the folders are not read again.
+let ownRuns = false
+const hasOwnRuns = async () => (ownRuns ||= await appOwnStore().then((s) => s.ownIds()).then((l) => l.some((r) => r.origin === 'own'), () => false))
 // Shares the id of AnalysisWorker.java: a newer "done" replaces the older one.
 const DONE_NOTIFICATION = 0x10000001
 
@@ -341,26 +343,30 @@ export async function createMobileApi(): Promise<Api> {
       results: (symbol) => results(symbol),
       localModels: async () => null
     },
-    // The own analysis runs on the PC, as TradingAgents above (a PC app before 1.2 answers unknown-op), or, in a debug
-    // build without such a PC, on this phone. `available` chooses the way and the panel shows it; every call below follows it.
+    // The own analysis runs on the PC, as TradingAgents above (a PC app before 1.2 answers unknown-op), or, without
+    // such a PC, on this phone. `available` chooses the way and the panel shows it; every call below follows it.
     analysis: {
       available: async () => {
         let pcOld = false
+        let pcFailed = false
         const route = await chooseRoute(
           !pcOff(),
           async () => {
             try {
-              return (await pc('analysis.available')) === true
+              pcFailed = (await pc('analysis.available')) !== true
+              return !pcFailed
             } catch (e) {
               pcOld = (e as Error).message === 'unknown-op'
+              pcFailed = !pcOld
               return false
             }
-          },
-          () => ownAllowed(() => KandleNative.buildInfo())
+          }
         )
+        const known = await hasOwnRuns()
+        // Nothing is awaited from here on: a run may start meanwhile, and its way stays.
         const shown = keptRoute(useAiRoute.getState().route, route, inFlight)
-        useAiRoute.setState({ route: shown, pcOld })
-        return shown !== 'none'
+        useAiRoute.setState({ route: shown, pcOld, pcFailed, ownRuns: known })
+        return true
       },
       coverage: async (method, symbols) =>
         ownWay()
