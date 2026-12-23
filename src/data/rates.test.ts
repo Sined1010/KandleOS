@@ -208,7 +208,7 @@ test('ratesFor EUR: curve strictly before the cut-off day, HICP after the 20th',
   // 2026-12-20 is a Sunday; 18:00 UTC is 13:00 in New York.
   assert.deepEqual(rates(await ratesFor(Date.UTC(2026, 11, 20, 18) / 1000, 'EUR', mem())).inflation, { pct: 3.7, date: '2026-11', kind: 'reported', source: 'EZB' })
   setHttp(source({ ...EU, hicp: [hp('2026-11', '3.7')] }))
-  assert.deepEqual(rates(await ratesFor(DEC_14, 'EUR', mem())).inflation, { what: 'Inflation Euroraum (Vorjahr)', reason: 'Kein Wert bis zum Stichtag' })
+  assert.deepEqual(rates(await ratesFor(DEC_14, 'EUR', mem())).inflation, { what: 'Inflation Euroraum (gegenüber Vorjahr)', reason: 'Kein Wert bis zum Stichtag' })
 })
 
 test('ratesFor EUR: December HICP counts from 20 January; deposit at most 14 days old', async () => {
@@ -273,7 +273,7 @@ test('ratesFor: a side source down leaves the curve', async () => {
   setHttp(source({ ...EU, hicp: 503, deposit: 500 }))
   const eu = rates(await ratesFor(DEC_14, 'EUR', mem()))
   assert.equal(eu.now.day, '2026-12-11')
-  assert.deepEqual(eu.inflation, { what: 'Inflation Euroraum (Vorjahr)', reason: down })
+  assert.deepEqual(eu.inflation, { what: 'Inflation Euroraum (gegenüber Vorjahr)', reason: down })
   assert.deepEqual(eu.deposit, { what: 'EZB-Einlagesatz', reason: down })
 })
 
@@ -388,7 +388,7 @@ test('ratesFor USD without a FRED key makes no FRED request: a visible gap on th
   const log: string[] = []
   setHttp(withFred({ observations: [obs('2024-04-01', '3.4')] }, log))
   // The PC without a key: the user can add one, so the sheet says what is missing.
-  assert.deepEqual(rates(await ratesFor(JUNE_5, 'USD', { ...mem(), fredKey: '' })).reported, { what: 'Inflation USA (Vorjahr, damaliger Stand)', reason: 'Nur mit FRED-Schlüssel' })
+  assert.deepEqual(rates(await ratesFor(JUNE_5, 'USD', { ...mem(), fredKey: '' })).reported, { what: 'Inflation USA (gegenüber Vorjahr, damaliger Stand)', reason: 'Nur mit FRED-Schlüssel' })
   // The phone cannot hold a key: no gap the user could not act on.
   assert.equal(rates(await ratesFor(JUNE_5, 'USD', mem())).reported, undefined)
   const eu = source(EU)
@@ -418,7 +418,7 @@ test('ratesFor USD: a rejected FRED key says so, without the key; other errors s
   for (const [status, reason] of [[400, 'FRED-Schlüssel abgelehnt'], [401, 'FRED-Schlüssel abgelehnt'], [403, 'FRED-Schlüssel abgelehnt'], [500, 'Quelle hat nicht geantwortet'], [429, 'Quelle hat nicht geantwortet']] as const) {
     setHttp(withFred(status, []))
     const r = rates(await ratesFor(JUNE_5, 'USD', { ...mem(), fredKey: 'KEY123' }))
-    assert.deepEqual(r.reported, { what: 'Inflation USA (Vorjahr, damaliger Stand)', reason }, String(status))
+    assert.deepEqual(r.reported, { what: 'Inflation USA (gegenüber Vorjahr, damaliger Stand)', reason }, String(status))
     assert.ok(!JSON.stringify(r).includes('KEY123'))
   }
 })

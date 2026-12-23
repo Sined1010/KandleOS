@@ -42,7 +42,7 @@ function expected(nominal: Curve[], real: RealRow[] | null, day: string): Rates[
 
 /** The newest HICP month already published at `day`: month M counts from the 20th of month M+1. */
 function reported(hicp: { month: string; pct: number }[] | null, day: string): Rates['inflation'] {
-  const what = t('Inflation Euroraum (Vorjahr)')
+  const what = t('Inflation Euroraum (gegenüber Vorjahr)')
   if (!hicp) return down(what)
   const hit = lastUpTo(hicp.map((h) => ({ ...h, day: `${monthsBack(`${h.month}-01`, -1).slice(0, 7)}-20` })), day)
   return hit ? { pct: hit.pct, date: hit.month, kind: 'reported', source: 'EZB' } : none(what)
@@ -57,7 +57,7 @@ function depositAt(rows: { day: string; pct: number }[] | null, day: string): Po
 
 /** US CPI change over a year as published by `day` (ALFRED real-time period = that day); the key is never cached or put in a message. */
 async function fredReported(day: string, key: string): Promise<Point & { source: 'FRED' } | Gap> {
-  const what = t('Inflation USA (Vorjahr, damaliger Stand)')
+  const what = t('Inflation USA (gegenüber Vorjahr, damaliger Stand)')
   // The day before: CPI comes out 08:30 New York, and FRED refuses a real-time period in the future.
   const vintage = shift(day, -1)
   try {
@@ -133,7 +133,7 @@ export async function ratesFor(asOf: number, currency: 'USD' | 'EUR', o: RateOpt
   const usd = currency === 'USD'
   const real = usd ? settled(Promise.all(years(day, shift(day, -7)).map((y) => treasuryYear(y, 'real', o))).then((r) => r.flat())) : null
   // No key option at all (the phone): no FRED part, as the user cannot add a key there.
-  const fred = usd && o.fredKey !== undefined ? (o.fredKey ? fredReported(day, o.fredKey) : { what: t('Inflation USA (Vorjahr, damaliger Stand)'), reason: t('Nur mit FRED-Schlüssel') }) : null
+  const fred = usd && o.fredKey !== undefined ? (o.fredKey ? fredReported(day, o.fredKey) : { what: t('Inflation USA (gegenüber Vorjahr, damaliger Stand)'), reason: t('Nur mit FRED-Schlüssel') }) : null
   const hicp = usd ? null : settled(ecbHicp(day, o))
   const deposit = usd ? null : settled(ecbDeposit(day, o))
   const rows = await curveRows(asOf, day, usd, o)

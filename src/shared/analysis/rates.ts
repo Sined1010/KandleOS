@@ -37,12 +37,12 @@ export function fillRates(s: FactSheet, r: Rates | Gap): boolean {
   if (isGap(inf)) s.gaps.push(inf)
   else {
     const reported = inf.kind === 'reported'
-    addFact(s, { label: reported ? t('Inflation Euroraum (Vorjahr)') : t('Inflationserwartung 10 Jahre (Markt)'), value: inf.pct, unit: 'pct', source: inf.source, date: inf.date })
+    addFact(s, { label: reported ? t('Inflation Euroraum (gegenüber Vorjahr)') : t('Inflationserwartung 10 Jahre (Markt)'), value: inf.pct, unit: 'pct', source: inf.source, date: inf.date })
     if (reported) s.notes.push(t('Inflation: heutiger Stand der Reihe; kann nach dem Stichtag noch korrigiert worden sein'))
   }
   if (r.reported) {
     if (isGap(r.reported)) s.gaps.push(r.reported)
-    else addFact(s, { label: t('Inflation USA (Vorjahr, damaliger Stand)'), value: r.reported.pct, unit: 'pct', source: r.reported.source, date: r.reported.date })
+    else addFact(s, { label: t('Inflation USA (gegenüber Vorjahr, damaliger Stand)'), value: r.reported.pct, unit: 'pct', source: r.reported.source, date: r.reported.date })
   }
   if (isGap(r.deposit)) s.gaps.push(r.deposit)
   else if (r.deposit) addFact(s, { label: t('EZB-Einlagesatz'), value: r.deposit.pct, unit: 'pct', source: r.source, date: r.deposit.date })

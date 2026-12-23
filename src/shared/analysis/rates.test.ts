@@ -68,7 +68,7 @@ test('fillRates: EUR reported inflation carries the correction note; missing 12-
     deposit: { pct: 2, date: '2026-12-10' }
   })
   assert.equal(fillRates(s, eur), true)
-  assert.equal(fact(s, 'Inflation Euroraum (Vorjahr)')?.date, '2026-10')
+  assert.equal(fact(s, 'Inflation Euroraum (gegenüber Vorjahr)')?.date, '2026-10')
   assert.equal(fact(s, 'EZB-Einlagesatz')?.value, 2)
   assert.ok(s.notes.some((n) => n.startsWith('Inflation: heutiger Stand')))
   assert.ok(fact(s, 'Zins 2 Jahre, Veränderung 3 Monate (Prozentpunkte)'))
@@ -161,12 +161,12 @@ test('the number check accepts a tagged rate and a change in percentage points, 
 test('fillRates: reported US inflation is a fact with FRED and its month; a gap goes to the gaps', () => {
   const s = sheet()
   fillRates(s, usd({ reported: { pct: 3.4, date: '2024-04', source: 'FRED' } }))
-  const f = fact(s, 'Inflation USA (Vorjahr, damaliger Stand)')!
+  const f = fact(s, 'Inflation USA (gegenüber Vorjahr, damaliger Stand)')!
   assert.deepEqual([f.value, f.unit, f.source, f.date], [3.4, 'pct', 'FRED', '2024-04'])
   const g = sheet()
-  fillRates(g, usd({ reported: { what: 'Inflation USA (Vorjahr, damaliger Stand)', reason: 'Quelle hat nicht geantwortet' } }))
+  fillRates(g, usd({ reported: { what: 'Inflation USA (gegenüber Vorjahr, damaliger Stand)', reason: 'Quelle hat nicht geantwortet' } }))
   assert.ok(g.gaps.some((x) => x.what.startsWith('Inflation USA')))
-  assert.equal(fact(sheet(), 'Inflation USA (Vorjahr, damaliger Stand)'), undefined)
+  assert.equal(fact(sheet(), 'Inflation USA (gegenüber Vorjahr, damaliger Stand)'), undefined)
 })
 
 test('fillRates: a level missing on the newest day comes from an earlier day, with that date', () => {
