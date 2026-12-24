@@ -22,6 +22,7 @@ export const EN: Record<string, string> = {
   // Forecast and price data (main process)
   'Modell-Download fehlgeschlagen (HTTP {status})': 'Model download failed (HTTP {status})',
   'Modell-Download beschädigt (Prüfsumme falsch)': 'Model download corrupted (checksum mismatch)',
+  'Die Prognose wurde unerwartet beendet. Bitte noch einmal versuchen.': 'The forecast ended unexpectedly. Please try again.',
   'Ungültige Prognose-Anfrage': 'Invalid forecast request',
   'Ungültige Prognose-Gruppen': 'Invalid forecast groups',
   'Zu wenige Kursdaten für eine Prognose (mindestens {min} Kerzen)':

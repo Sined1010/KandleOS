@@ -1,17 +1,14 @@
-import { app } from 'electron'
+import { app, utilityProcess, type UtilityProcess } from 'electron'
 import { createHash } from 'node:crypto'
 import { createWriteStream } from 'node:fs'
 import { mkdir, rename, rm, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
-import type { InferenceSession } from 'onnxruntime-node'
 import { t } from '../shared/i18n'
 import { groupBatches } from '../shared/forecast'
 import { FORECAST_MIN_BARS } from '../shared/types'
-
-// ONNX Runtime sends usage data to Microsoft by default on Linux and macOS; it reads this once, when it loads (docs/Privacy.md there).
-process.env.ORT_DISABLE_TELEMETRY = '1'
+import type { ForecastAnswer, ForecastJob } from './forecastWorker'
 
 // Chronos-2 (amazon/chronos-2, Apache-2.0) as fp32 ONNX export by sktime: 2048 bars in, 64 steps x 21 quantiles out.
 const MODEL = {
@@ -57,30 +54,56 @@ async function download(onProgress: (share: number) => void): Promise<void> {
 /** The model file is there in full, so a forecast needs no download first. */
 export const modelReady = (): Promise<boolean> => stat(modelFile()).then((s) => s.size === MODEL.bytes, () => false)
 
-let session: Promise<InferenceSession> | null = null
+let fetching: Promise<void> | null = null
 // Everyone waiting for the model hears the download, not only whoever started it (the window or a phone).
 const listeners = new Set<(share: number) => void>()
 
-function getSession(onProgress: (share: number) => void): Promise<InferenceSession> {
+function ensureModel(onProgress: (share: number) => void): Promise<void> {
   listeners.add(onProgress)
-  session ??= (async () => {
-    const complete = await stat(modelFile()).then((s) => s.size === MODEL.bytes, () => false)
-    if (!complete) await download((share) => listeners.forEach((l) => l(share)))
-    // Loaded lazily: the native runtime is only needed once someone asks for a forecast.
-    const ort = await import('onnxruntime-node')
-    return ort.InferenceSession.create(modelFile())
-  })().catch((e) => {
-    session = null
-    throw e
+  fetching ??= (async () => {
+    if (!(await modelReady())) await download((share) => listeners.forEach((l) => l(share)))
+  })().finally(() => (fetching = null))
+  return fetching.finally(() => listeners.delete(onProgress))
+}
+
+// The child that holds the model (forecastWorker.ts), started with the first forecast; it ends with the app.
+let child: UtilityProcess | null = null
+let lastId = 0
+const waiting = new Map<number, { resolve: (q: Float32Array[]) => void; reject: (e: Error) => void }>()
+
+function startChild(): UtilityProcess {
+  const p = utilityProcess.fork(join(__dirname, 'forecastWorker.js'), [], { serviceName: 'KandleOS forecast' })
+  p.on('message', (a: ForecastAnswer) => {
+    const w = waiting.get(a.id)
+    waiting.delete(a.id)
+    if ('error' in a) w?.reject(new Error(a.error))
+    else w?.resolve(a.quantiles)
   })
-  return session.finally(() => listeners.delete(onProgress))
+  // A fatal error is followed by 'exit'; without a listener it would be thrown here in main.
+  p.on('error', () => {})
+  p.on('exit', () => {
+    child = null
+    for (const w of waiting.values()) w.reject(new Error(t('Die Prognose wurde unerwartet beendet. Bitte noch einmal versuchen.')))
+    waiting.clear()
+  })
+  return p
+}
+
+/** Runs the model calls in the child; none only loads the model there. */
+function compute(calls: ForecastJob['calls']): Promise<Float32Array[]> {
+  const to = (child ??= startChild())
+  const job: ForecastJob = { id: ++lastId, file: modelFile(), calls }
+  return new Promise((resolve, reject) => {
+    waiting.set(job.id, { resolve, reject })
+    to.postMessage(job)
+  })
 }
 
 /** Downloads (if needed) and loads the model, for the window's AI panel and a paired phone (which then asks for the progress). */
-export const loadModel = (onProgress: (share: number) => void): Promise<unknown> => getSession(onProgress)
+export const loadModel = (onProgress: (share: number) => void): Promise<unknown> => ensureModel(onProgress).then(() => compute([]))
 
 /**
- * Forecasts the next 64 bars of each price series (up to the last 2048 values each) in one model run.
+ * Forecasts the next 64 bars of each price series (up to the last 2048 values each).
  * Returns per series and step the 21 quantile values. Series with the same group id are forecast together
  * (Chronos-2 lets them inform each other, e.g. close, high and low of one chart); without groups every
  * series stands alone.
@@ -109,33 +132,32 @@ export async function forecast(
     throw new Error(t('Ungültige Prognose-Gruppen'))
   }
   const all = (seriesArg as number[][]).map((c) => c.slice(-CONTEXT))
-  const s = await getSession(onProgress)
-  const ort = await import('onnxruntime-node')
+  await ensureModel(onProgress)
+  const results = await compute(
+    batches.map((idx) => {
+      // Group ids only need to match within one call.
+      const ids = new Map<number, number>()
+      const local = idx.map((i) => {
+        const g = (groups as number[])[i]
+        if (!ids.has(g)) ids.set(g, ids.size)
+        return ids.get(g)!
+      })
+      // Shorter histories are left-padded with NaN, which the model treats as missing.
+      const context = new Float32Array(idx.length * CONTEXT).fill(NaN)
+      idx.forEach((i, b) => context.set(all[i], (b + 1) * CONTEXT - all[i].length))
+      return { context, groups: local }
+    })
+  )
   const out: number[][][] = new Array(all.length)
-  for (const idx of batches) {
-    const series = idx.map((i) => all[i])
-    // Group ids only need to match within one call.
-    const ids = new Map<number, number>()
-    const local = idx.map((i) => {
-      const g = (groups as number[])[i]
-      if (!ids.has(g)) ids.set(g, ids.size)
-      return ids.get(g)!
-    })
-    // Shorter histories are left-padded with NaN, which the model treats as missing.
-    const context = new Float32Array(series.length * CONTEXT).fill(NaN)
-    series.forEach((closes, b) => context.set(closes, (b + 1) * CONTEXT - closes.length))
-    const res = await s.run({
-      context: new ort.Tensor('float32', context, [series.length, CONTEXT]),
-      group_ids: new ort.Tensor('int64', BigInt64Array.from(local, (g) => BigInt(g)), [series.length])
-    })
-    const q = res.quantiles.data as Float32Array
-    const steps = q.length / series.length / LEVELS
+  batches.forEach((idx, k) => {
+    const q = results[k]
+    const steps = q.length / idx.length / LEVELS
     // The model can output slightly crossing quantiles; sorted once here, bands, median and backtests all see a valid order.
     idx.forEach((orig, b) => {
       out[orig] = Array.from({ length: steps }, (_, i) =>
         Array.from(q.subarray((b * steps + i) * LEVELS, (b * steps + i + 1) * LEVELS)).sort((x, y) => x - y)
       )
     })
-  }
+  })
   return out
 }

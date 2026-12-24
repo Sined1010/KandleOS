@@ -6,7 +6,8 @@ import { readFileSync } from 'node:fs'
 const { version } = JSON.parse(readFileSync('package.json', 'utf8'))
 
 export default defineConfig({
-  main: {},
+  // forecastWorker runs as a process of its own (forecast.ts), so it needs a file of its own in out/main.
+  main: { build: { rollupOptions: { input: { index: 'src/main/index.ts', forecastWorker: 'src/main/forecastWorker.ts' } } } },
   preload: {},
   renderer: {
     plugins: [react(), tailwindcss()],
