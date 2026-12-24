@@ -118,7 +118,9 @@ export function startAlarmWatch(): () => void {
   const offSync = useStore.subscribe((s, prev) => {
     // A moved line or a new alarm end changes the table the background check reads.
     const lineMoved = s.drawings !== prev.drawings && s.alarms.some((a) => a.line && s.drawings[a.line.key] !== prev.drawings[a.line.key])
-    if (s.alarms !== prev.alarms || s.instantAlarms !== prev.instantAlarms || lineMoved) scheduleSync()
+    // The background check asks the source it was handed, and leaves out an alarm without one.
+    const source = s.stockSource !== prev.stockSource || s.yahooExtra !== prev.yahooExtra
+    if (s.alarms !== prev.alarms || s.instantAlarms !== prev.instantAlarms || lineMoved || source) scheduleSync()
     // An alarm re-armed or deleted (here or on the PC) loses its old "reached" notification: Android would update
     // that one without a sound at the next hit.
     if (s.alarms !== prev.alarms)

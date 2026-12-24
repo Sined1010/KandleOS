@@ -58,7 +58,8 @@ async function applyKeys(k: SourceKeys): Promise<void> {
 const deviceName = () => /Android [\d.]+; ([^;)]+)/.exec(navigator.userAgent)?.[1]?.replace(/\s*Build\/.*$/, '').trim() || 'Android'
 
 interface Hello {
-  keysVersion: string
+  /** Missing while the PC's window is still loading: it does not know its stock source yet. */
+  keysVersion?: string
   pcNow: number
   app?: string
 }
@@ -84,7 +85,7 @@ export async function hello(): Promise<void> {
   let reached: Hello | null = null
   try {
     const res = (await call('hello')) as Hello
-    if (res.keysVersion !== p.keysVersion) {
+    if (res.keysVersion !== undefined && res.keysVersion !== p.keysVersion) {
       const keys = (await call('keys')) as SourceKeys
       // Unpaired or paired anew while the keys were on their way: they belong to a pairing that is gone.
       if (gen !== pairingGen) return

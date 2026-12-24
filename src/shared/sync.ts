@@ -120,7 +120,8 @@ function fixOrder(u: Units, key: string, ids: string[]): void {
 /**
  * Three-way merge per unit. Only one side changed → that side. Both changed → the later stamp (theirs moved into my
  * clock with `offset`); a delete never beats a change, so nothing disappears silently. Afterwards a child that
- * survived (symbol, drawing) brings back a deleted parent (folder, tab), and order lists are made whole.
+ * survived (symbol, drawing) brings back a deleted parent (folder, tab), and order lists are made whole. When each side
+ * closed the other's last tab, the closes cancel each other out: an app always has a tab, and the drawings were open.
  */
 export function mergeUnits(base: Units, mine: Units, theirs: Units, stampsMine: Stamps, stampsTheirs: Stamps, offset: number): Units {
   const out: Units = {}
@@ -147,6 +148,9 @@ export function mergeUnits(base: Units, mine: Units, theirs: Units, stampsMine: 
     const [a, b, won] = [mine[d], theirs[d], out[d]].map((u) => checkDrawing(parse<unknown>(u, null)))
     if (a && b && won && lineMoved(a, b)) out[k] = lineMoved(a, won) ? theirs[k] : mine[k]
   }
+  if (!Object.keys(out).some((k) => k.startsWith('tab:') || k.startsWith('drawing:')))
+    for (const side of [theirs, mine])
+      for (const k of Object.keys(side)) if (/^(tab|drawing):/.test(k) || (k.startsWith('alarm:') && isObj(parse<Partial<Alarm> | null>(side[k], null)?.line))) out[k] ??= side[k]
   return normalize(out, [mine, theirs, base])
 }
 

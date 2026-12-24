@@ -687,6 +687,43 @@ test('capTabs takes the line alarms of a closed tab with it', () => {
   assert.equal(out.alarms.some((a) => a.id === 'la'), false)
 })
 
+test('each device closed the other tab: both tabs come back with their drawings and line alarms, on both devices', () => {
+  const tab = (id: string, symbol: string) => ({ id, symbol, timeframe: '1h' as const, range: null })
+  const line = (id: string, key: string): SyncSlice['alarms'][number] => ({ id, symbol: key.slice(2), op: 'above', price: 9, createdAt: 1, line: { key, drawing: `h${key[0]}`, part: 'main' } })
+  const both = slice({
+    tabs: [tab('a', 'BTCUSDT'), tab('b', 'ETHUSDT')],
+    drawings: { 'a:BTCUSDT': [{ id: 'ha', type: 'hline', price: 1 }], 'b:ETHUSDT': [{ id: 'hb', type: 'hline', price: 2 }] },
+    alarms: [line('la', 'a:BTCUSDT'), line('lb', 'b:ETHUSDT')]
+  })
+  const only = (id: 'a' | 'b'): SyncSlice => ({
+    ...both,
+    tabs: both.tabs.filter((x) => x.id === id),
+    drawings: Object.fromEntries(Object.entries(both.drawings).filter(([k]) => k.startsWith(id))),
+    alarms: both.alarms.filter((x) => x.id === `l${id}`)
+  })
+  const labels = { fromPhone: 'x', clash: 'x' }
+  const ask = (s: SyncSlice, baseId: string | null, now: number) => ({ format: SYNC_FORMAT, units: unitsOf(s), stamps: {}, phoneNow: now, baseId })
+  const first = answerSync(both, emptySync(), 'p', ask(both, null, 1000), 1000, labels)
+  const got = receiveSync(both, emptySync(), 'pc', unitsOf(both), first.reply, 1000)
+
+  const [pc, phone] = [only('a'), only('b')]
+  const second = answerSync(pc, first.sync, 'p', ask(phone, first.reply.baseId, 2000), 2000, labels)
+  const back = receiveSync(phone, got.sync, 'pc', unitsOf(phone), second.reply, 2000)
+  for (const s of [second.slice, back.slice]) {
+    assert.deepEqual(s.tabs.map((x) => x.id).sort(), ['a', 'b'])
+    assert.deepEqual(Object.values(s.drawings).flat().map((d) => d.id).sort(), ['ha', 'hb'])
+    assert.deepEqual(s.alarms.map((x) => x.id).sort(), ['la', 'lb'])
+  }
+  // The next sync changes nothing more.
+  const third = answerSync(second.slice, second.sync, 'p', ask(back.slice, second.reply.baseId, 3000), 3000, labels)
+  assert.deepEqual(unitsOf(third.slice), unitsOf(second.slice))
+
+  // With a tab left open on both, a tab closed on either side stays closed.
+  const c = { ...both, tabs: [...both.tabs, tab('c', 'SOLUSDT')] }
+  const m = mergeUnits(unitsOf(c), unitsOf({ ...pc, tabs: [...pc.tabs, tab('c', 'SOLUSDT')] }), unitsOf({ ...phone, tabs: [...phone.tabs, tab('c', 'SOLUSDT')] }), {}, {}, 0)
+  assert.deepEqual(Object.keys(m).filter((k) => /^(tab|drawing):/.test(k)), ['tab:c'])
+})
+
 test('a refused sync says which side is older: the PC names its format, a PC that does not is 1.0.0 or before', () => {
   const sent = unitsOf(slice({ drawings: {} }))
   const older = checkSyncRequest({ format: SYNC_FORMAT - 1, units: sent, stamps: {}, phoneNow: 1, baseId: null })!

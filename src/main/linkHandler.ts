@@ -110,11 +110,15 @@ export async function handleRequest(env: unknown, state: LinkState, ctx: LinkCon
   // (a forecast) need not hold up other requests.
   await ctx.accepted?.(next)
 
+  // The window tells the source once it has loaded (index.ts). Until then "no source" would take the phone's away: its
+  // start window opens and its stock alarms leave the background check.
+  const known = ctx.keys().stockSource !== null
   let body: Record<string, unknown>
   try {
+    if (op === 'keys' && !known) throw new Error('starting')
     const res =
       op === 'hello'
-        ? { pcNow: ctx.now, keysVersion: await keysVersion(ctx.keys()), app: ctx.app }
+        ? { pcNow: ctx.now, ...(known && { keysVersion: await keysVersion(ctx.keys()) }), app: ctx.app }
         : op === 'keys'
           ? ctx.keys()
           : await ctx.forward(String(op), args, device.id)

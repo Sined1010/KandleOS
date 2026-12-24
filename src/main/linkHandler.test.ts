@@ -89,6 +89,24 @@ test('hello names the app version, answers with the PC time and a keys version, 
   assert.equal(r.state.devices[0].lastSeen, 700)
 })
 
+test('until the window has told the stock source, a phone keeps its own: hello names no version and the keys are refused', async () => {
+  const { state } = await pairPhone()
+  const dev = state.devices[0]
+  const key = fromB64url(dev.key)!
+  const starting = { ...ctx(700), keys: () => ({ ...keys, stockSource: null }) }
+  const ask = async (ctr: number, op: string) => {
+    const r = await handleRequest(await sealEnvelope(key, dev.id, { ctr, op }, 'req'), state, starting)
+    const opened = await openEnvelope(key, r.reply as Envelope, 0, 'res')
+    assert.ok(opened.ok)
+    return opened.body as Record<string, unknown>
+  }
+  assert.deepEqual((await ask(10, 'hello')).res, { pcNow: 700, app: '1.2.0' })
+  // A phone before 1.2 asks for the keys then: no answer it could take as "no source".
+  const old = await ask(11, 'keys')
+  assert.equal(old.res, undefined)
+  assert.equal(typeof old.error, 'string')
+})
+
 test('a replayed message from a paired phone gets no answer', async () => {
   const { state } = await pairPhone()
   const dev = state.devices[0]
