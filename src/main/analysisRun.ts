@@ -515,7 +515,7 @@ export async function runAnalysis(reqArg: unknown, from: RunDeps, used: Used = {
     // Stray rating lines are no report text: checked, shown and stored without them.
     const raw = readRating(answer.text).text
     const checked = checkNumbers(raw, sheet.facts, sheet.lang, allowed, sheet.notes, foreignTexts(sheet), false, [], ownTexts(sheet))
-    const notes = [...pastNote(req.asOf !== undefined || rest.replay === true), ...cutNote([answer]), ...fetched.notes, ...markNote(checked.untagged, checked.mismatched, checked.misquoted)]
+    const notes = [...pastNote(req.asOf !== undefined || rest.replay === true), ...cutNote([answer], req.provider), ...fetched.notes, ...markNote(checked.untagged, checked.mismatched, checked.misquoted)]
     const check = { untagged: checked.untagged, mismatched: checked.mismatched, misquoted: checked.misquoted }
     const fu = fetched.followUp
     return done(asOf, sheet, answer, { report: compose([checked.text], notes, sheet, table), check, raw, ...(fu && { followUp: fu }), ...rest })
@@ -531,7 +531,7 @@ export async function runAnalysis(reqArg: unknown, from: RunDeps, used: Used = {
     return p
   }
   // The model may fetch a few more figures before it writes; any failure only ends that, with a note for the report.
-  const fetchMore = async (sheet: FactSheet, loaded: Map<string, Daily>, report: Pick<FollowUpDeps, 'risks' | 'report'> = {}): Promise<Fetched> => {
+  const askMore = async (sheet: FactSheet, loaded: Map<string, Daily>, report: Pick<FollowUpDeps, 'risks' | 'report'> = {}): Promise<Fetched> => {
     if (req.followUp === false) return NOT_FETCHED
     step('fetch')
     let r: FollowUpResult
@@ -554,9 +554,13 @@ export async function runAnalysis(reqArg: unknown, from: RunDeps, used: Used = {
       // followUp turns errors of the model's answers into a note itself: what lands here is unexpected, and its text may name a local path.
       return { notes: [t('Nachholen abgebrochen: {reason}', { reason: FETCH_REASONS.failed() })] }
     }
-    // A 429 in the follow-up pauses the provider in http(): the write waits it out instead of failing (step() sees a cancel).
-    await deps.waitForModel(req).catch(() => {})
     return { notes: r.stopped ? [r.stopped] : [], followUp: r }
+  }
+  // A 429 before (a lesson, the follow-up) pauses the provider in http(): the write waits it out instead of failing (step() sees a cancel).
+  const fetchMore = async (...a: Parameters<typeof askMore>): Promise<Fetched> => {
+    const r = await askMore(...a)
+    await deps.waitForModel(req).catch(() => {})
+    return r
   }
 
   if (req.method === 'thesis') {
@@ -754,7 +758,7 @@ export async function runAnalysis(reqArg: unknown, from: RunDeps, used: Used = {
     const shown = c3 ? [c3] : [c1, ...(c2 ? [c2] : [])]
     const notes = [
       ...pastNote(req.asOf !== undefined),
-      ...cutNote(r3 ? [a3!] : a2 ? [a1, a2] : [a1]),
+      ...cutNote(r3 ? [a3!] : a2 ? [a1, a2] : [a1], req.provider),
       ...fetched.notes,
       ...markNote(sum(shown, 'untagged'), sum(shown, 'mismatched'), sum(shown, 'misquoted')),
       ...(failed ? [t('Gegenprüfung fehlgeschlagen: {reason}', { reason: failed })] : []),
@@ -1192,7 +1196,11 @@ function weighing(text: string, lang: 'de' | 'en'): string | null {
 
 const pastNote = (replay: boolean): string[] => (replay ? [t('Das Modell kann spätere Ereignisse kennen.')] : [])
 const sum = (checks: { untagged: number; mismatched: number; misquoted: number }[], k: 'untagged' | 'mismatched' | 'misquoted'): number => checks.reduce((n, c) => n + c[k], 0)
-const cutNote = (answers: ChatResult[]): string[] => (answers.some((a) => a.stop === 'length') ? [t('Bericht abgeschnitten (Längengrenze des Modells)')] : [])
+const cutNote = (answers: ChatResult[], provider: ProviderId): string[] => {
+  if (answers.some((a) => a.stop === 'length')) return [t('Bericht abgeschnitten (Längengrenze des Modells)')]
+  // shortcut: local servers may name no reason at all ('other' too), so their early ends stay unnamed; tell the two apart in readChat if that matters.
+  return provider !== 'ollama' && provider !== 'lmstudio' && answers.some((a) => a.stop === 'other') ? [t('Bericht möglicherweise unvollständig (der Anbieter hat die Antwort vorzeitig beendet)')] : []
+}
 const markNote = (u: number, m: number, q: number): string[] => [
   ...(u || m ? [t('Markiert: {u} Zahlen ohne Kennung [?], {m} Zahlen, die nicht zum Faktenblatt passen [n≠].', { u, m })] : []),
   ...(q ? [t('{q} Zitate, die so nicht in der Quelle stehen [z≠].', { q })] : [])

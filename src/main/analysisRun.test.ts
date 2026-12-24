@@ -151,6 +151,13 @@ test('a cut-off answer gets a note', async () => {
   assert.match((await runAnalysis(req, d)).report, /abgeschnitten|cut off/)
 })
 
+test('an answer the provider ended for another reason gets a note, a local server that names no reason does not', async () => {
+  const d = () => deps({ chat: async () => ({ text: 'Text', stop: 'other', tokensIn: 1, tokensOut: 1 }) })
+  const EARLY = /> (Bericht möglicherweise unvollständig|Report may be incomplete)/
+  assert.match((await runAnalysis({ ...req, provider: 'google', model: 'gemini-x' }, d())).report, EARLY)
+  for (const provider of ['lmstudio', 'ollama']) assert.doesNotMatch((await runAnalysis({ ...req, provider }, d())).report, EARLY)
+})
+
 test('cancel between steps stops before the model is asked', async () => {
   let n = 0
   const d = deps({ cancelled: () => n++ > 0 })
@@ -1083,6 +1090,23 @@ test('a 429 in the follow-up waits out the pause, then writes: no analysis lost'
   const r = await runAnalysis({ ...rating, ...cloud }, rd)
   assert.equal(r.bookEntry, true)
   assert.equal((await rd.book('live').read()).entries.length, 1)
+})
+
+test('a 429 on a lesson is waited out before the rating is written, also without follow-up', async () => {
+  let paused = false
+  const a = answers(DRAFT, COUNTER)
+  const d = deps({
+    chat: async (r) => {
+      if (r.messages[0].content.startsWith('Write 2 to 4 sentences')) paused = true
+      // As http(): after the 429 every request is refused until the pause is over.
+      if (paused) throw Object.assign(new Error('Anthropic HTTP 429'), { cost: 'none' })
+      return a.chat(r)
+    },
+    waitForModel: async () => void (paused = false)
+  })
+  await d.book('live').add(due)
+  const r = await runAnalysis({ ...rating, provider: 'anthropic', model: 'claude-x', followUp: false }, d)
+  assert.equal(r.bookEntry, true)
 })
 
 test('a cancel while waiting out the pause stops the run', async () => {

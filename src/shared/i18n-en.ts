@@ -1942,6 +1942,7 @@ export const EN: Record<string, string> = {
   'Dieser Bericht ist noch nicht gespeichert ({error}). KandleOS versucht es beim nächsten Öffnen erneut. Beendest du die App vorher, ist er weg.':
     'This report is not saved yet ({error}). KandleOS tries again the next time you open it. If you quit the app before that, it is gone.',
   'Bericht abgeschnitten (Längengrenze des Modells)': 'Report cut off (the model\'s length limit)',
+  'Bericht möglicherweise unvollständig (der Anbieter hat die Antwort vorzeitig beendet)': 'Report may be incomplete (the provider ended the answer early)',
   'Markiert: {u} Zahlen ohne Kennung [?], {m} Zahlen, die nicht zum Faktenblatt passen [n≠].': 'Marked: {u} figures without an id [?], {m} figures that do not match the fact sheet [n≠].',
   '{q} Zitate, die so nicht in der Quelle stehen [z≠].': '{q} quotes that do not appear in the source as written [z≠].',
   'Technik': 'Technical',
