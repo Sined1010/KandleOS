@@ -1,24 +1,35 @@
-// Prices in USD per 1 million tokens. Source: Anthropic API price list (platform.claude.com), as of 2026-12-22.
-// Only Anthropic models have a row; every other model gets "cost not known".
+// Prices in USD per 1 million tokens, from the providers' own price lists; output includes the thinking.
+// Only Anthropic and Google models have a row; every other model gets "cost not known".
 import { fixed } from '../../renderer/src/lib/format.ts'
 import type { NewAnalysis } from '../../main/analysisRun.ts'
 import { modelName, providerName, runsLocally, type ProviderId } from '../agents.ts'
 import { t } from '../i18n.ts'
 import type { MethodId } from './coverage.ts'
 
-export const PRICES: Record<string, { in: number; out: number; asOf: string; source: string }> = Object.fromEntries(
-  (
-    [
-      ['anthropic/claude-opus-5-6', 4, 20],
-      ['anthropic/claude-opus-5-5', 4, 20],
-      ['anthropic/claude-fable-5-2', 8, 40],
-      ['anthropic/claude-fable-5-1', 10, 50],
-      ['anthropic/claude-sonnet-5-6', 2, 10],
-      ['anthropic/claude-sonnet-5-5', 2, 10],
-      ['anthropic/claude-sonnet-5', 2, 10]
-    ] as const
-  ).map(([key, i, o]) => [key, { in: i, out: o, asOf: '2026-12-22', source: 'Anthropic API price list (platform.claude.com)' }])
-)
+const rows = (asOf: string, source: string, list: readonly (readonly [string, number, number])[]) => list.map(([key, i, o]) => [key, { in: i, out: o, asOf, source }] as const)
+
+export const PRICES: Record<string, { in: number; out: number; asOf: string; source: string }> = Object.fromEntries([
+  ...rows('2026-12-22', 'Anthropic API price list (platform.claude.com)', [
+    ['anthropic/claude-opus-5-6', 4, 20],
+    ['anthropic/claude-opus-5-5', 4, 20],
+    ['anthropic/claude-fable-5-2', 8, 40],
+    ['anthropic/claude-fable-5-1', 10, 50],
+    ['anthropic/claude-sonnet-5-6', 2, 10],
+    ['anthropic/claude-sonnet-5-5', 2, 10],
+    ['anthropic/claude-sonnet-5', 2, 10]
+  ]),
+  ...rows('2026-12-24', 'Gemini API price list (aistudio.google.com), standard tier', [
+    ['google/gemini-4-carbon', 4, 20],
+    ['google/gemini-4-neon', 3, 15],
+    ['google/gemini-helium', 1.5, 7.5],
+    ['google/gemini-4-hydrogen', 1.5, 7.5],
+    // Both Flash prices hold from 2027-01-01; until then Google takes half.
+    ['google/gemini-3.8-flash', 1.5, 7.5],
+    ['google/gemini-3.6-flash', 1.5, 7.5],
+    // Prompts up to 200k tokens; no request of an analysis comes near that.
+    ['google/gemini-3.1-pro-preview', 2, 12]
+  ])
+])
 
 /** The cost of one analysis, estimated as the mean of the (up to 5) newest earlier runs of the same method and model. */
 export function costText(provider: ProviderId, model: string, past: NewAnalysis[], method: MethodId): string {

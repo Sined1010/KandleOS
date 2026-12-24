@@ -28,8 +28,8 @@ test('unknown model', () => {
 test('no earlier run', () => {
   setLang('de')
   assert.equal(costText('anthropic', 'claude-sonnet-5', [], 'risk'), 'Kosten nicht bekannt (noch kein Lauf)')
-  // Every Claude model the app offers for the analysis has a price.
-  for (const m of providerById('anthropic').deep) assert.ok(PRICES[`anthropic/${m}`], m)
+  // Every Claude and Gemini model the app offers for the analysis has a price.
+  for (const id of ['anthropic', 'google'] as const) for (const m of providerById(id).deep) assert.ok(PRICES[`${id}/${m}`], m)
   const other = [{ ...run(1, { in: 1, out: 1 }), method: 'compare' } as NewAnalysis, run(2, { in: NaN, out: 1 })]
   assert.equal(costText('anthropic', 'claude-sonnet-5', other, 'risk'), 'Kosten nicht bekannt (noch kein Lauf)')
   setLang('en')
@@ -43,6 +43,12 @@ test('estimate', () => {
   assert.equal(costText('anthropic', 'claude-sonnet-5', past, 'risk'), 'etwa 3,67 $ je Analyse')
   setLang('en')
   assert.equal(costText('anthropic', 'claude-sonnet-5', past, 'risk'), 'about $3.67 per analysis')
+})
+
+test('estimate for Gemini, from the tokens of a real run (AAPL, 24.12.)', () => {
+  const neon = { ...run(1, { in: 68775, out: 67167 }, 'gemini-4-neon', 453), provider: 'google' } as NewAnalysis
+  setLang('de')
+  assert.equal(costText('google', 'gemini-4-neon', [neon], 'risk'), 'etwa 1,21 $ je Analyse')
 })
 
 test('estimate uses only the 5 newest runs', () => {
