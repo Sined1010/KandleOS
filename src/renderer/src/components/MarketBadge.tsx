@@ -90,9 +90,10 @@ export default function MarketBadge({ symbol, timeZone, plain, ext, sep }: { sym
     )
   return (
     <span data-hint={d.label} data-hint-detail={d.title} className="pointer-events-auto inline-flex min-w-0 items-center gap-1.5 font-medium text-slate-200">
-      <span className={`h-2 w-2 rounded-full ${d.dot}`} aria-hidden />
-      {d.label}
-      {d.detail && <span className="truncate font-normal text-muted">· {d.detail}</span>}
+      <span className={`h-2 w-2 shrink-0 rounded-full ${d.dot}`} aria-hidden />
+      {/* One line even when "Price error" takes the room ("Pre-market" broke at its hyphen, pushing the buttons down): the detail gives way first. */}
+      <span className="truncate">{d.label}</span>
+      {d.detail && <span className="shrink-999 truncate font-normal text-muted">· {d.detail}</span>}
     </span>
   )
 }
