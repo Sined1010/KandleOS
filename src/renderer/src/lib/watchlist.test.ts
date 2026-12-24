@@ -59,3 +59,7 @@ test('upDown: each symbol once, zero counts as up, missing or NaN not at all', (
 test('sortSymbols: NaN sorts like a missing quote', () => {
   assert.deepEqual(sortSymbols(['N', 'A'], 'up', (s) => ({ N: NaN, A: 1 })[s], (s) => s), ['A', 'N'])
 })
+
+test('a target folder that is gone (deleted on the other device) leaves the symbol where it is', () => {
+  assert.equal(moveSymbolTo(folders, 'NVDA', 'a', 'gone'), folders)
+})

@@ -15,7 +15,8 @@ export function moveSymbolTo<F extends SymbolFolder>(
   toId: string,
   before: string | null = null
 ): F[] {
-  if (before === symbol) return folders
+  // The target may be gone meanwhile (deleted on the other device): the symbol then stays where it is.
+  if (before === symbol || !folders.some((f) => f.id === toId)) return folders
   return folders.map((f) => {
     if (f.id !== fromId && f.id !== toId) return f
     const rest = f.symbols.filter((s) => s !== symbol)
