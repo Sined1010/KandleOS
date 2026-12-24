@@ -10,6 +10,9 @@ import { t } from '../shared/i18n'
 import { groupBatches } from '../shared/forecast'
 import { FORECAST_MIN_BARS } from '../shared/types'
 
+// ONNX Runtime sends usage data to Microsoft by default on Linux and macOS; it reads this once, when it loads (docs/Privacy.md there).
+process.env.ORT_DISABLE_TELEMETRY = '1'
+
 // Chronos-2 (amazon/chronos-2, Apache-2.0) as fp32 ONNX export by sktime: 2048 bars in, 64 steps x 21 quantiles out.
 const MODEL = {
   // A fixed revision, not `main`: a new export there would fail the checksum below for every new install.
