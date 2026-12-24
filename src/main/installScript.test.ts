@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -29,5 +29,29 @@ test('install.sh --uninstall also removes the start-at-login entry, and leaves t
     assert.ok(existsSync(at('kandleos')))
   } finally {
     rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test('install.sh run again from the installed folder keeps the app, also when the home lies behind a link', { skip: process.platform === 'win32' }, () => {
+  const root = mkdtempSync(join(tmpdir(), 'kandleos-'))
+  try {
+    const archive = join(root, 'archive')
+    mkdirSync(archive)
+    copyFileSync('linux/install.sh', join(archive, 'install.sh'))
+    for (const f of ['kandleos', 'chrome_crashpad_handler', 'chrome-sandbox', 'icon.svg']) writeFileSync(join(archive, f), 'x')
+    mkdirSync(join(root, 'real'))
+    symlinkSync('real', join(root, 'home'))
+    const HOME = join(root, 'home')
+    const app = join(HOME, '.local/share/kandleos-app')
+    // No terminal: it asks nothing and leaves the sandbox helper as it is.
+    const run = (script: string) => execFileSync('bash', [script], { env: { HOME, PATH: process.env.PATH }, stdio: ['ignore', 'ignore', 'pipe'] })
+    run(join(archive, 'install.sh'))
+    const files = readdirSync(app).sort()
+    assert.equal(files.length, 5)
+    // The script itself advises this, to set up the sandbox later.
+    run(join(app, 'install.sh'))
+    assert.deepEqual(readdirSync(app).sort(), files)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
   }
 })

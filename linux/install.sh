@@ -72,7 +72,8 @@ if [ "${1:-}" = "--update" ]; then
   exit 0
 fi
 
-if [ "$SRC" != "$DEST" ]; then
+# The same folder, not the same name: DEST may lead through a link, and rm would then delete the source.
+if ! [ "$SRC" -ef "$DEST" ]; then
   echo "Installiere nach $DEST …"
   rm -rf "$DEST"
   mkdir -p "$DEST"
