@@ -355,3 +355,67 @@ test('the search finds a US share class typed with a dot; an exchange suffix hal
   for (const q of ['BMW.F', 'SAP.DE', 'St. Gobain']) await searchSymbols(q)
   assert.deepEqual(asked, ['BMW.F', 'SAP.DE', 'St. Gobain'])
 })
+
+/**
+ * Yahoo as it answered on 2026-12-24: range=… ends with the last trading day until the market opens, only an explicit
+ * span has today's bars; chartPreviousClose is the close before the span asked for, and a fund has only that one.
+ */
+const yahooDays = (bars: [time: number, close: number][], today: number, fund = false) => (url: string) => {
+  const q = new URL(url).searchParams
+  const [from, to] = q.has('period1') ? [Number(q.get('period1')), Number(q.get('period2'))] : [0, today]
+  const got = bars.filter(([time]) => time >= from && time < to)
+  const closes = got.map(([, close]) => close)
+  return reply(200, { chart: { result: [{
+    meta: { regularMarketPrice: 100, ...(!fund && { previousClose: 80 }), chartPreviousClose: q.has('period1') ? 100 : 80, regularMarketTime: bars[0][0], exchangeTimezoneName: 'America/New_York' },
+    timestamp: got.map(([time]) => time),
+    indicators: { quote: [{ open: closes, high: closes, low: closes, close: closes, volume: closes }] }
+  }] } })
+}
+const utc = (day: number, hour: number, minute = 0) => Date.UTC(2026, 10, day, hour, minute) / 1000 // New York is 5 h behind
+// Monday evening, Tuesday 07:55 before the open.
+const tuesday = yahooDays([[utc(23, 20, 55), 100], [utc(24, 0, 55), 102], [utc(24, 12, 55), 105]], utc(24, 5))
+const useYahoo = (answer: (url: string) => HttpRes) => {
+  const urls: string[] = []
+  setHttp(async (url) => (urls.push(url), answer(url)))
+  setStockSource('yahoo')
+  return urls
+}
+
+test('before the open Yahoo\'s price is this morning\'s, not last evening\'s, and the day\'s change stays right', async () => {
+  useYahoo(tuesday)
+  const { quotes } = await at(utc(24, 13) * 1000, () => stockQuotes(['AAPL', 'BRK.B']))
+  for (const q of [quotes.AAPL, quotes['BRK.B']]) {
+    assert.deepEqual(q.ext && [q.ext.phase, q.ext.price, q.ext.time], ['pre', 105, utc(24, 12, 55)])
+    assert.deepEqual([q.price, q.prevClose, q.changePct], [100, 80, 25])
+  }
+})
+
+test('before the open the chart with extended hours has this morning\'s candles; without them it asks as before', async () => {
+  const urls = useYahoo(tuesday)
+  const last = async (extended: boolean) => (await at(utc(24, 13) * 1000, () => stockCandles('AAPL', '5m', undefined, extended))).candles.at(-1)?.close
+  assert.equal(await last(true), 105)
+  await last(false)
+  assert.ok(urls.length === 2 && urls[1].includes('range=1mo'))
+})
+
+test('a fund on a Monday morning keeps its change of the day: its only previous close belongs to the span asked for', async () => {
+  useYahoo(yahooDays([[utc(20, 14, 30), 100]], utc(23, 5), true))
+  const { quotes } = await at(utc(23, 13) * 1000, () => stockQuotes(['VTSAX']))
+  assert.deepEqual([quotes.VTSAX.prevClose, quotes.VTSAX.changePct], [80, 25])
+})
+
+test('a device clock an hour slow: after the open neither an old pre-market price nor a chart that ends early', async () => {
+  useYahoo(yahooDays([[utc(23, 20, 55), 100], [utc(24, 13, 55), 105], [utc(24, 14, 55), 110]], utc(25, 5)))
+  const slow = utc(24, 14) * 1000 // really 10:00 in New York
+  assert.equal((await at(slow, () => stockQuotes(['AAPL']))).quotes.AAPL.ext, undefined)
+  assert.equal((await at(slow, () => stockCandles('AAPL', '5m', undefined, true))).candles.at(-1)?.close, 110)
+})
+
+test('outside the pre-market Yahoo is asked as before: an explicit span would lose Friday\'s evening price at the weekend', async () => {
+  const urls = useYahoo(tuesday)
+  for (const day of [24, 28]) {
+    assert.equal((await at(utc(day, 15) * 1000, () => stockQuotes(['AAPL']))).quotes.AAPL.ext?.price, 102)
+    await at(utc(day, 15) * 1000, () => stockCandles('AAPL', '5m', undefined, true))
+  }
+  assert.ok(urls.length === 4 && urls.every((u) => u.includes('range=')))
+})

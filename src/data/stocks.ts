@@ -285,13 +285,20 @@ function validTimeZone(tz: unknown): string | undefined {
   }
 }
 
+/**
+ * Until the market opens Yahoo's range=… ends with the last trading day; only an explicit span has today's pre-market.
+ * Null outside it. The span ends tomorrow: with a slow device clock it would end before the latest bars.
+ */
+const preMarketSpan = (symbol: string, now: number, from: number): string | null =>
+  phaseAt(symbol, timeZoneForSymbol(symbol), now) === 'pre' ? `period1=${from}&period2=${now + 86400}` : null
+
 async function yahooCandles(symbol: string, tf: Timeframe, extended = false, before?: number): Promise<CandleData> {
   const [interval, range, days] = YAHOO[tf]
   const now = Math.floor(Date.now() / 1000)
   let span: string
   if (before === undefined) {
     // With range=max Yahoo silently coarsens long histories (monthly becomes quarterly); an explicit span does not.
-    span = range === 'max' ? `period1=0&period2=${now}` : `range=${range}`
+    span = range === 'max' ? `period1=0&period2=${now}` : ((extended && preMarketSpan(symbol, now, aligned(now - days * 86400, tf))) || `range=${range}`)
   } else {
     // Older sections end at a bar's time, not the local clock (which may be off); only Yahoo's cap uses it.
     const window = sectionWindow(days, before, now, YAHOO_CAP[interval])
@@ -544,14 +551,18 @@ export async function symbolName(symbolArg: unknown): Promise<string | null> {
 async function yahooQuote(symbol: string): Promise<Quote> {
   // 5-minute bars including pre- and after-market: the metadata holds the regular session,
   // the last bar the latest extended-hours price.
-  const d = await getJson(
-    `https://query1.finance.yahoo.com/v8/finance/chart/${yahooTicker(symbol)}?interval=5m&range=1d&includePrePost=true`
-  )
+  const ask = (span: string) =>
+    getJson(`https://query1.finance.yahoo.com/v8/finance/chart/${yahooTicker(symbol)}?interval=5m&${span}&includePrePost=true`)
+  const now = Math.floor(Date.now() / 1000)
+  const early = preMarketSpan(symbol, now, now - 86400)
+  let d = await ask(early ?? 'range=1d')
+  // Funds come without previousClose, and chartPreviousClose belongs to the span asked for: after a weekend it is the price itself.
+  if (early && d.chart?.result?.[0]?.meta?.previousClose == null) d = await ask('range=1d')
   const r = d.chart?.result?.[0]
   const m = r?.meta
   if (!m?.regularMarketPrice) throw new Error(t('Yahoo: kein Kurs für {symbol}', { symbol }))
   const price: number = m.regularMarketPrice
-  const prev = m.chartPreviousClose ?? m.previousClose ?? price
+  const prev = m.previousClose ?? m.chartPreviousClose ?? price
   const timezone = validTimeZone(m.exchangeTimezoneName)
   const quote: Quote = { price, changePct: (price / prev - 1) * 100, time: m.regularMarketTime, prevClose: prev, timezone }
   const times: number[] = r.timestamp ?? []
