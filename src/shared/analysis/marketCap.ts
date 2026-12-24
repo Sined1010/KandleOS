@@ -41,7 +41,7 @@ export function marketCap(d: Daily, f: Fundamentals, factor: number | Gap, fx: {
   const unit = priceUnit(d.currency)
   const convert = unit.cur !== f.currency
   if (!s) return { what, reason: t('Aktienzahl nicht gemeldet') }
-  if (isGap(factor)) return { what, reason: t('Splits nicht bekannt') }
+  if (isGap(factor)) return { what, reason: factor.reason }
   if (!last) return { what, reason: t('Keine Kurse') }
   if (convert && !fx) return { what, reason: t('Wechselkurs nicht verfügbar') }
   if (convert && isGap(fx)) return { what, reason: t('Bestandteil fehlt: {names}', { names: `${fx.what} (${fx.reason})` }) }

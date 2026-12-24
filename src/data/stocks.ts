@@ -1,4 +1,4 @@
-import { http, type HttpRes } from './http.ts'
+import { askAgain, http, type HttpRes } from './http.ts'
 import {
   alpacaAsset,
   alpacaCandles,
@@ -325,13 +325,13 @@ async function yahooCandles(symbol: string, tf: Timeframe, extended = false, bef
 }
 
 /** Product of all splits strictly after `day` (YYYY-MM-DD, New York) from Yahoo's chart events. */
-export async function yahooSplitFactor(symbol: string, day: string): Promise<number | Gap> {
+export async function yahooSplitFactor(symbol: string, day: string, sleep?: (ms: number) => Promise<void>): Promise<number | Gap> {
   const what = t('Splits')
   try {
-    const d = await getJson(
+    const d = await askAgain(() => getJson(
       `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=1d` +
         `&period1=${Math.floor(Date.parse(day) / 1000)}&period2=${Math.floor(Date.now() / 1000)}&events=split`
-    )
+    ), sleep)
     const r = d.chart?.result?.[0]
     if (!r) return { what, reason: t('Splits nicht bekannt') }
     let factor = 1
@@ -732,11 +732,11 @@ async function yahooInfo(symbol: string, retry = true): Promise<CompanyInfo> {
 }
 
 /** The company description for an analysis: only with Yahoo as the source or as Alpaca's extra; never throws, never Finnhub. */
-export async function yahooDescription(symbol: string): Promise<string | Gap> {
+export async function yahooDescription(symbol: string, sleep?: (ms: number) => Promise<void>): Promise<string | Gap> {
   const what = t('Firmenbeschreibung')
   if (!yahooOn()) return { what, reason: t('Nur mit Yahoo als Kursquelle oder Ergänzung') }
   try {
-    return (await yahooInfo(symbol)).description ?? { what, reason: t('Yahoo hat keinen Text dazu') }
+    return (await askAgain(() => yahooInfo(symbol), sleep)).description ?? { what, reason: t('Yahoo hat keinen Text dazu') }
   } catch {
     // The raw error may carry a status code or a path, and the sheet may go to a cloud model.
     return { what, reason: t('Quelle hat nicht geantwortet') }

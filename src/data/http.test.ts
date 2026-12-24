@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { t } from '../shared/i18n.ts'
-import { fetchHttp, http, netError, neverSent, pauseLeft, setHttp } from './http.ts'
+import { askAgain, fetchHttp, http, netError, neverSent, pauseLeft, setHttp } from './http.ts'
 
 async function serve(handler: (req: IncomingMessage, res: import('node:http').ServerResponse) => void) {
   const server = createServer(handler)
@@ -281,4 +281,24 @@ test('pauseLeft says how long http() still answers a server with 429 itself', as
     Date.now = real
     setHttp(fetchHttp)
   }
+})
+
+test('askAgain: a brief outage (5xx) is asked twice more, a refusal or a request that hung never', async () => {
+  const run = async (errors: Error[]) => {
+    const waits: number[] = []
+    let asked = 0
+    const got = await askAgain(async () => {
+      const e = errors[asked++]
+      if (e) throw e
+      return 'ok'
+    }, async (ms) => void waits.push(ms)).catch((e: Error) => e.message)
+    return { got, asked, waits }
+  }
+  const down = new Error('query1.finance.yahoo.com HTTP 502')
+  assert.deepEqual(await run([]), { got: 'ok', asked: 1, waits: [] })
+  assert.deepEqual(await run([down, down]), { got: 'ok', asked: 3, waits: [1500, 3000] })
+  assert.deepEqual(await run([down, down, down]), { got: down.message, asked: 3, waits: [1500, 3000] })
+  // Asking a hanging source again would eat the phone's 60 s for the similar companies, and all of them would be lost.
+  assert.equal((await run([netError('timeout')])).asked, 1)
+  for (const refusal of ['query1.finance.yahoo.com HTTP 429', 'query1.finance.yahoo.com HTTP 401', 'Symbol nicht gefunden']) assert.equal((await run([new Error(refusal)])).asked, 1, refusal)
 })

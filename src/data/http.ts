@@ -114,3 +114,19 @@ export async function http(url: string, init: HttpInit, via: Http = current): Pr
   }
   return res
 }
+
+/**
+ * For an analysis, which is paid for: asks up to twice more after a brief outage (5xx). Not for charts and quotes, they
+ * ask again by themselves. Not after a timeout: the phone's search for similar companies has 60 s in all.
+ */
+export async function askAgain<T>(ask: () => Promise<T>, sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms))): Promise<T> {
+  for (const ms of [1500, 3000]) {
+    try {
+      return await ask()
+    } catch (e) {
+      if (!/ HTTP 5\d\d$/.test((e as Error).message)) throw e
+    }
+    await sleep(ms)
+  }
+  return ask()
+}

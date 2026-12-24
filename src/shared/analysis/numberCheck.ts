@@ -213,7 +213,7 @@ const DOWN = new RegExp(
     'below', 'minus', 'negativ\\p{L}*', 'slip\\p{L}*', 'slid\\p{L}*', 'shr[aiu]nk\\p{L}*', 'weak\\p{L}*', 'under', 'underperform\\p{L}*', 'retreat\\p{L}*',
     'slump\\p{L}*', 'sank', 'sunk', 'sinks?', 'sinking', 'plung\\p{L}*', 'tumbl\\p{L}*', 'dip(?:s|ped)?',
     'fiel(?:en)?', 'gefallen', 'fällt', 'sanken', 'gesunken', 'sinkt', 'verl(?:or|oren|iert|ieren)', '\\p{L}*verlust\\p{L}*', '\\p{L}*rückgang\\p{L}*', 'rutsch\\p{L}*', 'verbillig\\p{L}*', 'korrigier\\p{L}*', 'gab(?:en)?(?=.*(?<!\\p{L})(?:nach|ab)(?!\\p{L}))', 'brach(?:en)?(?=.*(?<!\\p{L})ein(?!\\p{L}))', 'rückläufig\\p{L}*',
-    'zurück\\p{L}*', 'niedriger\\p{L}*', 'unterhalb', 'darunter', 'schwäch\\p{L}*', 'abwärts', 'nachgegeben', 'nachgab', 'büßt\\p{L}*', 'eingebüßt', 'abschlag\\p{L}*', 'bergab', 'eingebrochen'
+    'zurück\\p{L}*', 'niedriger\\p{L}*', 'unterhalb', 'darunter', 'schwäch\\p{L}*', 'abwärts', 'nachgegeben', 'nachgab(?:en)?', 'nachg(?:ibt|eben)', 'büßt\\p{L}*', 'eingebüßt', 'abschlag\\p{L}*', 'bergab', 'eingebrochen'
   ].join('|')})(?!\p{L})`,
   'iu'
 )

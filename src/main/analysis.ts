@@ -5,7 +5,7 @@ import { readFile, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { dailyCandles, sourcesOf, sourceWatch } from '../data/analysisData'
 import { binanceDaily } from '../data/binance'
-import type { Http } from '../data/http'
+import { askAgain, type Http } from '../data/http'
 import { symbolEvents } from '../data/events/symbolEvents'
 import { companyFor } from '../data/sec/company'
 import { secInsider } from '../data/sec/insider'
@@ -164,7 +164,7 @@ async function run(reqArg: unknown, onStep: (s: Step) => void, by: string): Prom
   const used: Used = { in: 0, out: 0 }
   try {
     const keys = readKeys()
-    const watch = sourceWatch(load)
+    const watch = sourceWatch({ ...load, stock: (s) => askAgain(() => load.stock(s)) })
     const a = await runAnalysis(req, {
       daily: (symbol, asOf) => dailyCandles(symbol, asOf, watch.load),
       events: (symbol) => symbolEvents(symbol, finnhubKey()),

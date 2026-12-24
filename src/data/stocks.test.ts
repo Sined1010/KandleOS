@@ -67,6 +67,7 @@ test('the phone offline counts as a source error too (its native HTTP fails with
 const splits = (...s: [number, number, number][]) => ({
   chart: { result: [{ events: { splits: Object.fromEntries(s.map(([date, numerator, denominator]) => [date, { date, numerator, denominator }])) } }] }
 })
+const noWait = async () => {}
 const JUN10 = Date.UTC(2024, 5, 10, 13, 30) / 1000
 
 test('yahooSplitFactor multiplies the splits after the day', async () => {
@@ -94,9 +95,21 @@ test('splitFactorOf: a source that cannot tell is a gap, asked without a request
   assert.deepEqual(await splitFactorOf('AAPL', '2024-06-10', 'Finnhub'), { what: t('Splits'), reason: t('Splits nicht bekannt') })
 })
 
+// 24.12.: Yahoo answered about half the requests with 502/503 for a while, and a paid report lost its whole valuation.
+test('a brief outage of Yahoo costs an analysis neither the splits nor the description', async () => {
+  setStockSource('yahoo')
+  let failed = 0
+  const flaky = (part: string, ok: (url: string) => ReturnType<typeof yahooReply>) => async (url: string) => (url.includes(part) && failed++ < 2 ? reply(502, {}) : ok(url))
+  setHttp(flaky('events=split', () => reply(200, splits([JUN10, 10, 1]))))
+  assert.equal(await yahooSplitFactor('NVDA', '2024-05-01', noWait), 10)
+  failed = 0
+  setHttp(flaky('quoteSummary', (url) => yahooReply(url, aboutOf('Software maker.'))))
+  assert.equal(await yahooDescription('AAPL', noWait), 'Software maker.')
+})
+
 test('yahooSplitFactor names a failed request with the neutral text, never the raw error', async () => {
   setHttp(async () => reply(503, {}))
-  assert.deepEqual(await yahooSplitFactor('NVDA', '2024-05-01'), { what: t('Splits'), reason: t('Quelle hat nicht geantwortet') })
+  assert.deepEqual(await yahooSplitFactor('NVDA', '2024-05-01', noWait), { what: t('Splits'), reason: t('Quelle hat nicht geantwortet') })
   setHttp(async () => { throw new Error('ECONNRESET') })
   assert.deepEqual(await yahooSplitFactor('NVDA', '2024-05-01'), { what: t('Splits'), reason: t('Quelle hat nicht geantwortet') })
 })
@@ -124,7 +137,7 @@ test('yahooDescription: no text and a failing source are gaps without the source
   setHttp(async (url) => yahooReply(url, aboutOf()))
   assert.deepEqual(await yahooDescription('AAPL'), { what: t('Firmenbeschreibung'), reason: t('Yahoo hat keinen Text dazu') })
   setHttp(async (url) => (url.includes('quoteSummary') ? reply(503, {}) : yahooReply(url, {})))
-  assert.deepEqual(await yahooDescription('AAPL'), { what: t('Firmenbeschreibung'), reason: t('Quelle hat nicht geantwortet') })
+  assert.deepEqual(await yahooDescription('AAPL', noWait), { what: t('Firmenbeschreibung'), reason: t('Quelle hat nicht geantwortet') })
   setHttp(async () => { throw new Error('ECONNRESET secret-host') })
   assert.deepEqual(await yahooDescription('AAPL'), { what: t('Firmenbeschreibung'), reason: t('Quelle hat nicht geantwortet') })
 })

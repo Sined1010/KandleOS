@@ -27,7 +27,9 @@ test('market cap = last close x share count x split factor', () => {
 })
 
 test('market cap gaps: splits unknown, currency differs without a rate, no share count, no prices', () => {
-  assert.deepEqual(marketCap(daily(), fund({ shares: sv(1) }), { what: 'Splits', reason: 'x' }, null), { what: 'Börsenwert', reason: 'Splits nicht bekannt' })
+  assert.deepEqual(marketCap(daily(), fund({ shares: sv(1) }), { what: 'Splits', reason: 'Splits nicht bekannt' }, null), { what: 'Börsenwert', reason: 'Splits nicht bekannt' })
+  // The source was down: the report must not read as if nobody knew the splits (24.12.).
+  assert.deepEqual(marketCap(daily(), fund({ shares: sv(1) }), { what: 'Splits', reason: 'Quelle hat nicht geantwortet' }, null), { what: 'Börsenwert', reason: 'Quelle hat nicht geantwortet' })
   assert.deepEqual(marketCap(daily('USD'), fund({ shares: sv(1) }, 'EUR'), 1, null), { what: 'Börsenwert', reason: 'Wechselkurs nicht verfügbar' })
   assert.deepEqual(marketCap(daily('USD'), fund({ shares: sv(1) }, 'EUR'), 1, { what: 'Wechselkurs', reason: 'Kein Kurs' }), { what: 'Börsenwert', reason: 'Bestandteil fehlt: Wechselkurs (Kein Kurs)' })
   // GOOGL and PLTR have no cover count; the normalizer then reports no share count at all

@@ -2,7 +2,7 @@
 // own key, no forecast model, and its own book. api.ts loads this file on first use.
 import { dailyCandles, sourcesOf, sourceWatch } from '../data/analysisData.ts'
 import { binanceDaily } from '../data/binance.ts'
-import { neverSent, plainHttp, type Http } from '../data/http.ts'
+import { askAgain, neverSent, plainHttp, type Http } from '../data/http.ts'
 import type { SecCache } from '../data/sec/client.ts'
 import { companyFor } from '../data/sec/company.ts'
 import { secInsider } from '../data/sec/insider.ts'
@@ -67,9 +67,10 @@ const isKind = (k: unknown): k is Kind => k === 'live' || k === 'test'
 type OwnDeps = RunDeps & { held(): BookEntry | null }
 
 /** The deps of one run (its book entry is held in here) or one settling; `side`: as it was at the start. */
-export function ownDeps(o: OwnOpts, side: PcSide): OwnDeps {
+export function ownDeps(o: OwnOpts, side: PcSide, settling = false): OwnDeps {
   const books: Partial<Record<Kind, ReturnType<OwnBook['forRun']>>> = {}
-  const watch = sourceWatch({ stock: (s) => stockCandles(s, '1D', o.finnhub(), false), binance: binanceDaily })
+  const stock = (s: string) => stockCandles(s, '1D', o.finnhub(), false)
+  const watch = sourceWatch({ stock: settling ? stock : (s) => askAgain(() => stock(s)), binance: binanceDaily })
   return {
     held: () => books.live?.held() ?? books.test?.held() ?? null,
     daily: (symbol, asOf) => dailyCandles(symbol, asOf, watch.load),
@@ -208,7 +209,7 @@ export async function ownBook(o: OwnOpts, kind: unknown): Promise<BookView> {
 export async function ownSettle(o: OwnOpts, kind: unknown, over: Partial<RunDeps> = {}): Promise<BookView> {
   if (isKind(kind)) {
     try {
-      const deps = { ...ownDeps(o, await o.side()), ...over }
+      const deps = { ...ownDeps(o, await o.side(), true), ...over }
       const book = deps.book(kind)
       const now = Math.floor(deps.now() / 1000)
       const hasFinnhub = !!o.finnhub()

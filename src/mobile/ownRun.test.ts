@@ -425,6 +425,22 @@ test('ownDeps: the SEC data with the app version as User-Agent, cached in the ph
   assert.deepEqual([...agents], ['KandleOS/0.0.0-test'])
 })
 
+test('ownDeps: prices are asked for again after a brief outage of the source, but not when only settling', async () => {
+  const { o } = opts()
+  let asked = 0
+  setHttp(async () => (asked++ ? yahooBars('MSFT') : answer({}, 502)))
+  setStockSource('yahoo')
+  try {
+    assert.ok('reason' in (await ownDeps(o, ALONE, true).daily('MSFT', NOW / 1000)))
+    assert.equal(asked, 1)
+    asked = 0
+    assert.ok('candles' in (await ownDeps(o, ALONE).daily('MSFT', NOW / 1000)))
+    assert.equal(asked, 2)
+  } finally {
+    setStockSource('none')
+  }
+})
+
 test('ownDeps: the company description only with Yahoo as the source or extra, without a key', async () => {
   const { o } = opts()
   setStockSource('alpaca')

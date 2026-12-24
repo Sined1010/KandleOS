@@ -94,6 +94,10 @@ test('a falling return written without a sign needs a direction word in its sent
     ['Merck: 7,39 % [130] im Minus.', 'de'],
     ['Merck is 7.39 % [130] lower over three months.', 'en'],
     ['Merck gab 7,39 % [130] nach.', 'de'],
+    // Gemini Neon, 24.12.
+    ['während Merck über drei Monate um 7,39 % [130] und Pfizer um 7,39 % [130] nachgaben.', 'de'],
+    ['weil Merck um 7,39 % [130] nachgibt.', 'de'],
+    ['Merck musste um 7,39 % [130] nachgeben.', 'de'],
     ['Merck mit einem Kursverlust von 7,39 % [130].', 'de'],
     ['Merck mit einem Kursrückgang von 7,39 % [130].', 'de'],
     ['Merck rutschte um 7,39 % [130] ab.', 'de'],
