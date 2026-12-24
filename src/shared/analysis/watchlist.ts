@@ -90,6 +90,7 @@ export function watchlistSheet(items: (Daily | Gap)[], bench: Daily | Gap, asOf:
       label: full ? t('{symbol}: Rendite {window}', { symbol: d.symbol, window: t('1 Jahr') }) : t('{symbol}: Rendite seit {date}', since),
       value: ret,
       unit: 'pct',
+      needsDirection: true,
       ...vat
     })
   })

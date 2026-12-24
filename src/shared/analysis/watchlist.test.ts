@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Daily, Gap } from './asof.ts'
 import { CLUSTER_AT, WATCH_LEAST, WATCH_MAX, WATCH_MIN, watchlistSheet } from './watchlist.ts'
+import { checkNumbers } from './numberCheck.ts'
 
 const START = Date.UTC(2025, 0, 1) / 1000
 const DAY = 86400
@@ -31,8 +32,8 @@ test('watchlist sheet: equal weights and shares', () => {
   const shares = facts(s, /share of portfolio risk|Anteil am Depot-Risiko/)
   assert.equal(shares.length, 4)
   assert.ok(Math.abs(shares.reduce((a, f) => a + f.value, 0) - 100) < 0.1)
-  const returns = facts(s, /^Portfolio: return |^Depot: Rendite /)
-  assert.ok(returns.length >= 2)
+  const returns = facts(s, /: return |: Rendite /)
+  assert.ok(returns.length >= 6)
   assert.deepEqual(s.facts.filter((f) => f.needsDirection), returns)
 })
 
@@ -93,4 +94,18 @@ test('watchlist sheet: no English weight note, a failed beta is a gap', () => {
   const b = watchlistSheet(four(), daily('IDX', moving(10, 5), 290), asOf, 'en')
   assert.ok(b.gaps.some((g) => /beta to IDX/.test(g.what)), JSON.stringify(b.gaps))
   assert.ok(!b.notes.some((n) => /^no beta/.test(n)))
+})
+
+test("a value's falling return told as a gain is marked, told as a fall or with its minus it is not", () => {
+  const s = sheetOf([daily('AAA', Array.from({ length: 400 }, (_, i) => 200 - i * 0.2 + Math.sin(i))), daily('BBB', moving(400, 8))])
+  const f = facts(s, /^AAA: (return|Rendite) /)[0]
+  assert.ok(f.value < 0)
+  const n = f.text.replace(/^[-−]/, '')
+  const wrong = (text: string, lang: 'en' | 'de') => checkNumbers(text, s.facts, lang).mismatched
+  assert.equal(wrong(`AAA gained ${n} [${f.id}] over the year.`, 'en'), 1)
+  assert.equal(wrong(`AAA fell ${n} [${f.id}] over the year.`, 'en'), 0)
+  assert.equal(wrong(`AAA returned ${f.text} [${f.id}] over the year.`, 'en'), 0)
+  const de = n.replace('.', ',')
+  assert.equal(wrong(`AAA erzielte im Jahr ${de} [${f.id}].`, 'de'), 1)
+  assert.equal(wrong(`AAA verlor im Jahr ${de} [${f.id}].`, 'de'), 0)
 })
