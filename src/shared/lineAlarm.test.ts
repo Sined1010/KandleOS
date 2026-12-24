@@ -211,3 +211,21 @@ test('a box moved in time keeps its lines; a changed price moves them', () => {
   assert.equal(lineMoved(longBox(1, 2), longBox(5, 9)), false)
   assert.equal(lineMoved(longBox(1, 2), longBox(1, 2, 53, 57)), true)
 })
+
+test('a line with a point after 2100 or before 1900 rises as one that ends inside (yearly candles reach that far)', () => {
+  const at = Date.UTC(2026, 11, 1, 15) / 1000
+  // 1 a year either way; beyond the known hours trading goes on at the same share of the time.
+  const price = (from: number, to: number) => {
+    const day = (y: number) => Date.UTC(y, 0, 2, 15) / 1000
+    return linePrice(lineKnots({ t1: day(from), p1: from, t2: day(to), p2: to }, 'AAPL', at, at + 86_400), at)!
+  }
+  for (const [a, b] of [[2020, 2099], [2020, 2101], [2020, 2160], [1850, 2030]]) assert.ok(Math.abs(price(a, b) - 2026.92) < 0.5, `${a} ${b}: ${price(a, b)}`)
+})
+
+test('lines over two centuries cost next to nothing each (20 of them froze every start for a minute)', () => {
+  const now = Date.UTC(2026, 11, 1) / 1000
+  const start = performance.now()
+  for (let i = 0; i < 300; i++)
+    lineKnots({ t1: -2_170_000_000 + i * 86_400, p1: 1, t2: 4_070_000_000 - i * 86_400, p2: 2 }, 'AAPL', now, now + 365 * 86_400, i % 2 ? '1h' : '1D')
+  assert.ok(performance.now() - start < 5_000, `${performance.now() - start} ms`)
+})

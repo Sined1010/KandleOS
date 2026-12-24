@@ -11,7 +11,7 @@ import { currentPatterns, findPatterns, PATTERN_NAME } from '../patterns.ts'
 import { isCrypto, type Candle } from '../types.ts'
 import { asOfDay, isGap, type Daily, type Gap } from './asof.ts'
 import { benchmarkFor } from './coverage.ts'
-import { addFact, newSheet, type FactSheet } from './facts.ts'
+import { addFact, cleanNews, newSheet, type FactSheet } from './facts.ts'
 // rates.ts imports this file; its functions are only called at run time, so the cycle is safe.
 import { fillMarket, fillRates, shortRate } from './rates.ts'
 import type { Rates } from './rateCurrency.ts'
@@ -320,7 +320,7 @@ export function fillRisk(s: FactSheet, d: Daily, bench: Daily | Gap, rates: Rate
     const filings = ev.filings.filter((f) => f.date > since(FILING_DAYS) && f.date <= day)
     if (filings.length) addFact(s, { label: t('8-K-Meldungen, 30 Tage vor dem Stichtag'), value: filings.length, unit: 'count', source: 'Finnhub', date: day })
   }
-  for (const n of [...ev.news].sort((a, b) => b.time - a.time).slice(0, 5))
+  for (const n of ev.news.map(cleanNews).sort((a, b) => b.time - a.time).slice(0, 5))
     s.notes.push(t('Schlagzeile vom {date} ({source}): „{headline}“', { date: asOfDay(n.time, d.timeZone), source: n.source, headline: n.headline }))
   if (!isCrypto(d.symbol) && !ev.news.length && !ev.missing?.includes('news')) s.notes.push(t('Keine Schlagzeilen in den 30 Tagen vor dem Stichtag'))
   s.gaps.push(...ev.gaps)

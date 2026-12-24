@@ -6,7 +6,7 @@
 // and the Android background check (AlarmCheck.java) only read that table, so all three agree.
 import { timeZoneForSymbol, utcOffset } from './calendar.ts'
 import { timeToLogical } from './candles.ts'
-import { openSessions, shareOpen } from './market.ts'
+import { openSeconds, openSessions, shareOpen } from './market.ts'
 import { TF_SECONDS, type Timeframe } from './types.ts'
 import { FIB_EXT_LEVELS, fibExtPrice } from '../renderer/src/lib/geometry.ts'
 import type { Drawing, Point } from '../renderer/src/store/useStore.ts'
@@ -14,6 +14,8 @@ import type { Drawing, Point } from '../renderer/src/store/useStore.ts'
 export type Knot = [number, number]
 /** How far ahead a table reaches without an end set (seconds). */
 export const LINE_HORIZON = 365 * 86_400
+/** A backup with more is refused, and so many tables are kept (lineAlarms.ts): beyond that every quote builds all of them again. */
+export const MAX_LINE_ALARMS = 1000
 /** Retracement levels as the chart draws them (DrawingOverlay). */
 export const FIB_LEVELS = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1]
 
@@ -50,8 +52,7 @@ function tradingSeconds(symbol: string, a: number, b: number): number {
   if (a === b) return 0
   const [lo, hi] = a < b ? [a, b] : [b, a]
   // shortcut: unknown exchange hours (indices, exchanges missing in market.ts) run in clock time; add the zone there.
-  const sessions = openSessions(symbol, timeZoneForSymbol(symbol), lo, hi)
-  const sum = sessions ? sessions.reduce((s, [x, y]) => s + y - x, 0) : hi - lo
+  const sum = openSeconds(symbol, timeZoneForSymbol(symbol), lo, hi) ?? hi - lo
   return a < b ? sum : -sum
 }
 
@@ -69,6 +70,8 @@ function priceOn(symbol: string, g: { t1: number; p1: number; t2: number; p2: nu
 const BAR_GRID = new Set<Timeframe>(['1h', '2h', '4h'])
 // Bars on either side of the window, so every time in it lies between two bars.
 const GRID_PAD = 7 * 86_400
+// No source has 1h to 4h bars nearly that far back; a longer line (foreign file or device) is counted in trading time.
+const GRID_MAX = 30 * 365 * 86_400
 
 /**
  * Bar starts of a share on `seconds` from `from` to `to`, on the grid aggregate() builds them on (stocks.ts finish):
@@ -76,7 +79,7 @@ const GRID_PAD = 7 * 86_400
  * the symbol has no such grid (crypto, currencies, futures, floor trading, unknown hours).
  */
 function barStarts(symbol: string, tf: Timeframe | undefined, from: number, to: number): number[] | null {
-  if (!tf || !BAR_GRID.has(tf)) return null
+  if (!tf || !BAR_GRID.has(tf) || to - from > GRID_MAX) return null
   const zone = timeZoneForSymbol(symbol)
   const open = shareOpen(symbol, zone)
   const sessions = open === undefined ? null : openSessions(symbol, zone, from, to)

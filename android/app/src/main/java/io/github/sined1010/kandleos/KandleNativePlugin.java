@@ -1,5 +1,6 @@
 package io.github.sined1010.kandleos;
 
+import com.getcapacitor.Bridge;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -11,6 +12,7 @@ import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
 
 import android.Manifest;
+import android.net.Uri;
 
 import androidx.activity.result.ActivityResult;
 import androidx.core.app.NotificationManagerCompat;
@@ -29,6 +31,20 @@ public class KandleNativePlugin extends Plugin {
     @Override
     public void load() {
         secure = new SecureStore(getContext());
+    }
+
+    /**
+     * Capacitor serves these paths at the app's own origin: a page another app hands out there would run with this
+     * bridge and could read the keys. The app uses neither path.
+     */
+    static boolean foreignContent(String path) {
+        return path != null && (path.startsWith(Bridge.CAPACITOR_CONTENT_START) || path.startsWith(Bridge.CAPACITOR_FILE_START));
+    }
+
+    /** Every tapped link passes here (reports, news, websites); null = Capacitor decides as before. */
+    @Override
+    public Boolean shouldOverrideLoad(Uri url) {
+        return foreignContent(url.getPath()) ? Boolean.TRUE : null;
     }
 
     @PluginMethod
@@ -57,8 +73,9 @@ public class KandleNativePlugin extends Plugin {
     public void secureRemove(PluginCall call) {
         String name = call.getString("name");
         if (name == null) { call.reject("name missing"); return; }
-        secure.remove(name);
-        call.resolve();
+        JSObject ret = new JSObject();
+        ret.put("saved", secure.remove(name));
+        call.resolve(ret);
     }
 
     @PluginMethod

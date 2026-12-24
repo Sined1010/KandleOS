@@ -114,3 +114,7 @@ test('reloading a saved chart keeps an unchanged drawing as it is (with its alar
   assert.deepEqual(out.drawings, [{ ...kept, alarmUntil: 500 }, moved])
   assert.deepEqual(out.replaced, ['b', 'c'])
 })
+
+test('isDirty: a saved chart without a drawing list (foreign file) counts as empty instead of breaking the top bar', () => {
+  assert.equal(isDirty({ timeframe: '1D' } as SavedChart, '1D', []), false)
+})

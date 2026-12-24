@@ -314,3 +314,13 @@ test('parseBookEntry refuses a cut-off more than a day after the decision', () =
   // A replay's cut-off lies long before.
   assert.ok(after(-3 * 365 * DAY))
 })
+
+test('parseBookEntry refuses times after 2100: no date function takes them, and every later rating of the value would fail', () => {
+  const far = 253_500_000_000 // the year 10003
+  assert.equal(parseBookEntry({ ...entry(), asOf: far, decidedAt: far * 1000, baseTime: far }), null)
+  assert.equal(parseBookEntry({ ...entry(), baseTime: far }), null)
+  assert.equal(parseBookEntry({ ...entry(), decidedAt: 1e300 }), null)
+  // A clock set wrong by some years keeps its own entries.
+  const wrong = Date.UTC(2060, 0, 1) / 1000
+  assert.ok(parseBookEntry({ ...entry(), asOf: wrong, decidedAt: wrong * 1000, baseTime: wrong }))
+})

@@ -22,6 +22,23 @@ export const TF_SECONDS: Record<Timeframe, number> = {
 /** Calendar months per candle for month-based timeframes (quarters, half-years and years start in January). */
 export const TF_MONTHS: Partial<Record<Timeframe, number>> = { '1M': 1, '3M': 3, '6M': 6, '12M': 12 }
 
+/**
+ * Not the name of a field every object has (__proto__, constructor): looked up in names or quotes, such a symbol gives
+ * that field instead of nothing, and showing it breaks the whole window.
+ */
+export const plainKey = (s: string): boolean => !(s in {})
+
+const MAX_DEPTH = 20
+/** Whether data from outside is nested deeper than any of ours. Level by level, never by recursion: no depth can crash it. */
+export function tooDeep(v: unknown): boolean {
+  let level = [v]
+  for (let d = 0; level.length; d++) {
+    if (d > MAX_DEPTH) return true
+    level = level.flatMap((x) => (x && typeof x === 'object' ? Object.values(x) : [])).filter((x) => x && typeof x === 'object')
+  }
+  return false
+}
+
 /** Button label; month candles read "1Mo", "3Mo", ... so they are not confused with the range presets (1M, 3M, 6M). */
 export const tfLabel = (tf: Timeframe): string => (TF_MONTHS[tf] ? tf + 'o' : tf)
 

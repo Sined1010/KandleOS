@@ -170,15 +170,22 @@ export function bookFiles(f: Files, kind: Kind, clock: () => number = Date.now) 
       const theirs = new Set([...(a.pc?.entries.map((e) => e.id) ?? []), ...side.taken])
       return new Set([...a.own.entries, ...a.backup.entries].map((e) => e.id).filter((id) => !theirs.has(id)))
     },
-    /** Keeps the PC's state of own entries for good: it stays valid without this PC, so its results pass the PC's own check. */
+    /**
+     * Keeps the PC's state of own entries for good: it stays valid without this PC, so its results pass the PC's own check.
+     * What a phone reported there may be another's: the own result stands in, or the entry stays open.
+     */
     keep: async (pc: BookData) => {
-      const mine = new Map((await own.read()).entries.map((e) => [e.id, e]))
-      const settled = pc.settled.filter((s) => {
+      const here = await own.read()
+      const mine = new Map(here.entries.map((e) => [e.id, e]))
+      const settled = pc.settled.flatMap((s) => {
         const e = mine.get(s.id)
-        return e && consistent(s, e, clock() + DAY_MS)
+        if (!e) return []
+        if (s.by) return here.settled.filter((x) => x.id === s.id && x.h === s.h)
+        return consistent(s, e, clock() + DAY_MS) ? [s] : []
       })
+      const dropped = pc.dropped.filter((d) => !d.manual || here.dropped.some((x) => x.id === d.id && x.h === d.h))
       // Results of an entry that is not there are ignored by merge.
-      if (await kept.merge(linesOf({ ...pc, settled, entries: pc.entries.filter((e) => mine.has(e.id)) }), kind)) own = openOwn()
+      if (await kept.merge(linesOf({ ...pc, settled, dropped, entries: pc.entries.filter((e) => mine.has(e.id)) }), kind)) own = openOwn()
     },
     setPc: async (pcId: string, answer: unknown) => {
       // Before any write: an answer that is no book throws here.

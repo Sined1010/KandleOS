@@ -79,9 +79,9 @@ test('what the PC notes about an entry of the phone comes back with its book, st
   const there: BookEntry = { ...e1, from: 'phone', gotAt: 9 }
   const byPhone: BookSettlement = { ...res(e1, 5), by: 'phone' }
   await b.setPc('A', data([there], { settled: [byPhone] }))
-  for (const s of [side('A'), ALONE]) {
+  for (const [s, settled] of [[side('A'), byPhone], [ALONE, res(e1, 5)]] as const) {
     const v = await b.view(s)
-    assert.deepEqual([v.entries, v.settled], [[there], [byPhone]])
+    assert.deepEqual([v.entries, v.settled], [[there], [settled]])
   }
   // The entry is still the PC's while paired, the phone's again without it.
   assert.deepEqual([await b.mine(e1.id, side('A')), await b.mine(e1.id, ALONE)], [false, true])
@@ -259,4 +259,17 @@ test('a result of the PC that does not fit its entry shows while paired, but is 
   }
   await b.setPc('A', data([e1, e2], { settled: [good] }))
   assert.deepEqual(rets(await b.view(ALONE)).sort(), [[e1.id, 5], [e2.id, 3]])
+})
+
+test('what another phone reported to the PC about an own entry is not kept for good: the own result counts again, or it is open', async () => {
+  const { b } = setup()
+  for (const e of [e1, e2, e3]) await b.add(e)
+  await b.forRun(ALONE).book.settle(e1.id, 20, res(e1, 5))
+  const other = (e: BookEntry): BookSettlement => ({ ...res(e, 9), by: 'phone' })
+  await b.setPc('A', data([e1, e2, e3], { settled: [other(e1), other(e2)], dropped: [{ id: e3.id, h: 20, manual: true }], lessons: { [e1.id]: lesson('Paid for.') } }))
+  assert.deepEqual(rets(await b.view(side('A'))).sort(), [[e1.id, 9], [e2.id, 9]])
+  const alone = await b.view(ALONE)
+  assert.deepEqual([rets(alone), alone.dropped], [[[e1.id, 5]], []])
+  // The lesson fits the own result and stays.
+  assert.equal(alone.lessons[e1.id].text, 'Paid for.')
 })

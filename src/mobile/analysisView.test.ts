@@ -209,15 +209,16 @@ test('settle asks the PC for its entries and settles only the others here', asyn
   assert.deepEqual(b.settled.map((s) => [s.id, s.h]), [[id(1), 20], [id(2), 5], [id(2), 20]])
 })
 
-test('giveUp of a PC entry goes to the PC; with the PC off it says so and writes nothing', async () => {
+test('giveUp of a PC entry goes to the PC and is noted here too, so it holds after unpairing; with the PC off it says so and writes nothing', async () => {
   const { f, store, pc, view } = phone()
   for (const k of [1, 2]) await store.book('live').add(entry(k))
   pc.answer['analysis.book'] = data([entry(1)])
   pc.answer['analysis.giveUp'] = true
   await view.book('live')
   pc.calls = []
-  const before = new Map(f.disk)
   assert.equal(await view.giveUp('live', id(1)), true)
+  assert.ok((await store.book('live').own()).dropped.some((d) => d.id === id(1)))
+  const before = new Map(f.disk)
   assert.deepEqual(pc.calls, [['analysis.giveUp', { kind: 'live', id: id(1) }]])
   pc.on = false
   await assert.rejects(view.giveUp('live', id(1)), /PC nicht erreichbar|PC not reachable/)

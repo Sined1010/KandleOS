@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { channelOffset, fanPrice, fibExtPrice, isTrough, measureLabel, rayEnd, sinePrice } from './geometry.ts'
+import { channelOffset, fanPrice, fibExtPrice, isTrough, measureLabel, rayEnd, sineBars, sinePrice } from './geometry.ts'
 
 test('fibExtPrice projects multiples of the move A → B from the pullback C', () => {
   // Move 100 → 120, pullback to 110: 100 % target 130, 161.8 % target 142.36.
@@ -45,4 +45,12 @@ test('measureLabel shows signed change, percent and bars', () => {
   const fmt = (p: number) => p.toFixed(2)
   assert.equal(measureLabel(100, 110, 12.4, fmt), '+10.00 (+10.00 %) · 12 candles')
   assert.equal(measureLabel(200, 150, -5, fmt), '−50.00 (−25.00 %) · 5 candles')
+})
+
+test('sineBars: about 32 points per half wave, 2000 at most, and an end also for times too big to step through', () => {
+  const s = sineBars(10, 42, 74)
+  assert.deepEqual([s.length, s[0], s[1], s.at(-1)], [65, 10, 11, 74])
+  assert.equal(sineBars(0, 1, 1e6).length, 2001)
+  assert.deepEqual(sineBars(5, 5, 9), [5, 9])
+  for (const [a, b] of [[1e17, 1e17 + 64], [1e300, 1.1e300], [-1e308, 1e308]]) assert.ok(sineBars(a, b, b).length <= 2001)
 })

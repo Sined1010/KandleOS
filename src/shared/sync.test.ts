@@ -13,6 +13,7 @@ import {
   receiveSync,
   sliceOf,
   stampChanges,
+  syncRequest,
   staleSide,
   SYNC_FORMAT,
   unitsOf,
@@ -746,4 +747,56 @@ test('a refused sync says which side is older: the PC names its format, a PC tha
   assert.equal(staleSide('sync-format'), 'pc')
   assert.equal(staleSide('bad-request'), 'pc')
   assert.equal(staleSide('store-stopped'), null)
+})
+
+test('symbols named like a built-in object field are skipped (the PC showed only an error page after one sync)', () => {
+  const s = slice()
+  const bad = {
+    ...unitsOf(s),
+    'order:tabs': '["t1","t9"]',
+    'tab:t9': JSON.stringify({ symbol: '__proto__', timeframe: '1h', range: null }),
+    'order:f1': '["BTCUSDT","__proto__","constructor"]',
+    'entry:f1:__proto__': '1',
+    'entry:f1:constructor': '1',
+    'order:pins': '["__proto__"]',
+    'pin:__proto__': '1',
+    'chart:c1': JSON.stringify({ id: 'c1', name: 'n', symbol: '__proto__', timeframe: '1h', drawings: [] }),
+    'alarm:a2': JSON.stringify({ id: 'a2', symbol: '__proto__', op: 'above', price: 1, createdAt: 1 })
+  }
+  const out = sliceOf(bad, s)
+  assert.deepEqual(out.tabs.map((t) => t.id), ['t1'])
+  assert.deepEqual(out.folders[0].symbols, ['BTCUSDT'])
+  assert.deepEqual([out.pinned, out.charts], [[], []])
+  assert.deepEqual(out.alarms.map((a) => a.id), ['a1'])
+})
+
+test('a chart or alarm whose inner id differs from its unit is skipped: with a space in it every phone refused the answer', () => {
+  const s = slice()
+  const bad = {
+    ...unitsOf(s),
+    'chart:abc': JSON.stringify({ id: 'a b', name: 'n', symbol: 'BTCUSDT', timeframe: '1h', drawings: [] }),
+    'chart:ok': JSON.stringify({ id: 'ok', name: 'n', symbol: 'BTCUSDT', timeframe: '1h', drawings: [] }),
+    'alarm:a2': JSON.stringify({ id: 'a 2', symbol: 'BTCUSDT', op: 'above', price: 1, createdAt: 1 })
+  }
+  const out = sliceOf(bad, s)
+  assert.deepEqual(out.charts.map((c) => c.id), ['ok'])
+  assert.deepEqual(out.alarms.map((a) => a.id), ['a1'])
+})
+
+test('a request the PC would cut off for its size says so instead of looking like "PC off"', () => {
+  const names = Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`S${i}`, 'x'.repeat(290_000)]))
+  assert.throws(() => syncRequest(unitsOf(slice({ names })), emptySync(), 'pc', 1), /sync-too-big/)
+  assert.ok(syncRequest(unitsOf(slice()), emptySync(), 'pc', 1))
+})
+
+test('a unit nested thousands deep is skipped: saved, it would end every start of the app', () => {
+  const s = slice()
+  const deep = '['.repeat(3_000) + ']'.repeat(3_000)
+  const u = {
+    ...unitsOf(s),
+    'chart:c1': `{"id":"c1","name":"n","symbol":"BTCUSDT","timeframe":"1h","drawings":[],"x":${deep}}`,
+    'drawing:t1:BTCUSDT:d9': `{"id":"d9","type":"hline","price":1,"x":${deep}}`
+  }
+  const out = sliceOf(u, s)
+  assert.deepEqual([out.charts, out.drawings['t1:BTCUSDT'].map((d) => d.id)], [[], ['d1', 'd2']])
 })

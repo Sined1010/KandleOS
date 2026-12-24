@@ -31,8 +31,9 @@ export function createPhoneKeys(s: KeyStore) {
     },
     remove: async (p: CloudProvider): Promise<void> => {
       refuseWhileRunning()
-      await s.secureRemove({ name: `ai-${p}` })
+      const done = await s.secureRemove({ name: `ai-${p}` })
       changed()
+      if (done && !done.saved) throw new Error(t('Der Key ließ sich nicht dauerhaft löschen und ist nach einem Neustart wieder da. Ist der Speicher voll?'))
     }
   }
 }

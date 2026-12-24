@@ -51,6 +51,8 @@ const EXCHANGES: Record<string, Hours> = {
 const GERMAN_FLOORS = new Set(['F', 'MU', 'SG', 'BE', 'DU', 'HM', 'HA'])
 
 interface Schedule {
+  /** Names these hours: symbols with the same ones share their years (openYear). */
+  id: string
   zone: string
   phase: (date: string, sec: number) => Phase
   /** Seconds of day at which the phase may change on that date. */
@@ -68,6 +70,7 @@ function exchange(zone: string, hours: Hours): Schedule {
     return early === undefined ? hours : { ...hours, close: early, post: hours.post && early + h(4) }
   }
   return {
+    id: `${zone} ${hours.open} ${hours.close}`,
     zone,
     phase: (date, sec) => {
       const d = today(date)
@@ -88,6 +91,7 @@ function exchange(zone: string, hours: Hours): Schedule {
 // CME Globex (futures, GC=F): Sunday 18:00 to Friday 17:00 New York time, with a break 17:00-18:00 on weekdays.
 // shortcut: CME holiday sessions are not modelled.
 const FUTURES: Schedule = {
+  id: 'futures',
   zone: 'America/New_York',
   phase: (date, sec) => {
     const wd = weekday(date)
@@ -99,6 +103,7 @@ const FUTURES: Schedule = {
 
 // Currencies (EURUSD=X) trade around the clock from Sunday 17:00 to Friday 17:00 New York time.
 const FOREX: Schedule = {
+  id: 'forex',
   zone: 'America/New_York',
   phase: (date, sec) => {
     const wd = weekday(date)
@@ -136,30 +141,77 @@ export function phaseAt(symbol: string, timeZone: string | undefined, t: number)
   return s.phase(date, sec)
 }
 
-/**
- * Regular trading time of a symbol between `from` and `to` (unix seconds) as sorted `[start, end)` intervals, cut to
- * the window. Pre-/after-market and midday breaks do not count. Crypto trades always; null when the hours are unknown.
- */
-export function openSessions(symbol: string, timeZone: string | undefined, from: number, to: number): [number, number][] | null {
-  if (isCrypto(symbol)) return from < to ? [[from, to]] : []
-  const s = scheduleFor(symbol, timeZone)
-  if (!s) return null
-  const out: [number, number][] = []
-  const last = wall(to, s.zone).date
-  for (let d = wall(from, s.zone).date; d <= last; d = nextDate(d)) {
+/** 1900 to 2100: beyond year 9999 a loop over the days would never end. */
+const HOURS_FROM = -2_208_988_800
+const HOURS_TO = 4_102_444_800
+
+/** Sorted intervals; one that starts where the last one ended continues it (futures and currencies trade across midnight). */
+function join(out: [number, number][], start: number, end: number): void {
+  const prev = out[out.length - 1]
+  if (prev && prev[1] === start) prev[1] = end
+  else out.push([start, end])
+}
+
+// Each year of an exchange once: a long line would otherwise walk through thousands of days for every table.
+const years = new Map<string, { open: [number, number][]; seconds: number }>()
+function openYear(s: Schedule, year: number): { open: [number, number][]; seconds: number } {
+  const key = `${s.id} ${year}`
+  const known = years.get(key)
+  if (known) return known
+  const open: [number, number][] = []
+  for (let d = `${year}-01-01`; d.startsWith(`${year}-`); d = nextDate(d)) {
     const cuts = [0, ...s.edges(d)]
     for (let i = 0; i < cuts.length; i++) {
       if (s.phase(d, cuts[i]) !== 'open') continue
-      const start = Math.max(from, fromWall(d, cuts[i], s.zone))
-      const end = Math.min(to, i + 1 < cuts.length ? fromWall(d, cuts[i + 1], s.zone) : fromWall(nextDate(d), 0, s.zone))
-      if (start >= end) continue
-      // Markets open across midnight (futures, currencies) continue the previous interval.
-      const prev = out[out.length - 1]
-      if (prev && prev[1] === start) prev[1] = end
-      else out.push([start, end])
+      const start = fromWall(d, cuts[i], s.zone)
+      const end = i + 1 < cuts.length ? fromWall(d, cuts[i + 1], s.zone) : fromWall(nextDate(d), 0, s.zone)
+      if (start < end) join(open, start, end)
     }
   }
+  const made = { open, seconds: open.reduce((n, [x, y]) => n + y - x, 0) }
+  years.set(key, made)
+  return made
+}
+const yearOf = (t: number, zone: string): number => Number(wall(t, zone).date.slice(0, 4))
+
+/**
+ * Regular trading time of a symbol between `from` and `to` (unix seconds) as sorted `[start, end)` intervals, cut to
+ * the window. Pre-/after-market and midday breaks do not count. Crypto trades always; null when the hours are unknown,
+ * also outside HOURS_FROM to HOURS_TO (times from a foreign file or device).
+ */
+export function openSessions(symbol: string, timeZone: string | undefined, from: number, to: number): [number, number][] | null {
+  if (isCrypto(symbol)) return from < to ? [[from, to]] : []
+  if (!(from >= HOURS_FROM && to <= HOURS_TO)) return null
+  const s = scheduleFor(symbol, timeZone)
+  if (!s) return null
+  const out: [number, number][] = []
+  if (from >= to) return out
+  for (let y = yearOf(from, s.zone); y <= yearOf(to, s.zone); y++)
+    for (const [a, b] of openYear(s, y).open) if (b > from && a < to) join(out, Math.max(from, a), Math.min(to, b))
   return out
+}
+
+/**
+ * How many seconds the symbol trades between `from` and `to` (from <= to); null when its hours are unknown. Beyond
+ * HOURS_FROM and HOURS_TO it goes on evenly at the share of the nearest year, so a line drawn that far keeps its slope.
+ */
+export function openSeconds(symbol: string, timeZone: string | undefined, from: number, to: number): number | null {
+  if (isCrypto(symbol)) return to - from
+  const s = scheduleFor(symbol, timeZone)
+  if (!s) return null
+  const share = (y: number) => openYear(s, y).seconds / (365 * 86_400)
+  const before = Math.min(to, HOURS_FROM) - from
+  const after = to - Math.max(from, HOURS_TO)
+  let sum = (before > 0 ? before * share(1900) : 0) + (after > 0 ? after * share(2099) : 0)
+  const [lo, hi] = [Math.max(from, HOURS_FROM), Math.min(to, HOURS_TO)]
+  if (!(lo < hi)) return sum
+  const [first, last] = [yearOf(lo, s.zone), yearOf(hi, s.zone)]
+  for (let y = first; y <= last; y++) {
+    const { open, seconds } = openYear(s, y)
+    if (y > first && y < last) sum += seconds
+    else for (const [a, b] of open) sum += Math.max(0, Math.min(hi, b) - Math.max(lo, a))
+  }
+  return sum
 }
 
 /** Trading status of a symbol at `now` (unix seconds); null when its exchange hours are unknown. */

@@ -1,6 +1,7 @@
 // The phone's own runs and decision book in a backup file, and back. No Capacitor here. Loaded on first use (backup.ts):
 // it pulls in the checks of a run.
 import { checkImported, type NewAnalysis } from '../main/analysisRun.ts'
+import { asOfDay } from '../shared/analysis/asof.ts'
 import { withoutDevice, type BookData } from '../shared/analysis/book.ts'
 import type { Backup, PhoneAi, StoredRun } from '../shared/backup.ts'
 import { t } from '../shared/i18n.ts'
@@ -9,12 +10,18 @@ import type { OwnStore } from './ownStore.ts'
 
 const KINDS: Kind[] = ['live', 'test']
 
+// A day of slack for another device's clock. The lists show the newest first and only so many: some runs or entries from
+// the future would hide every own one for good.
+const DAY_MS = 86_400_000
+
 /** The runs of a file that can be shown. Which phone the PC had one from is only for the PC. */
-export const readable = (runs: unknown[] = []): NewAnalysis[] =>
-  runs.flatMap((r) => {
+export const readable = (runs: unknown[] = [], now = Date.now()): NewAnalysis[] => {
+  const lastDay = asOfDay(Math.floor((now + DAY_MS) / 1000))
+  return runs.flatMap((r) => {
     const a = checkImported(r)
-    return a ? [withoutDevice(a)] : []
+    return a && a.id.slice(0, 10) <= lastDay && !(a.createdAt > now + DAY_MS) ? [withoutDevice(a)] : []
   })
+}
 
 /** What is on this phone, and where each run and entry belongs. An id names one analysis: own as a run or an entry, it is own as both. */
 async function look(own: OwnStore) {
@@ -50,7 +57,7 @@ const only = (b: BookData, of: (id: string) => boolean): BookData => ({
  * nothing. `broken`: runs of the file `readable` refused. `done` hears of each part that is through, with what of it did not come
  * in; a failed write throws.
  */
-export async function restoreOwn(own: OwnStore, b: Backup, broken: number, done: (part: string, notes: string[]) => void): Promise<void> {
+export async function restoreOwn(own: OwnStore, b: Backup, broken: number, done: (part: string, notes: string[]) => void, now = Date.now()): Promise<void> {
   const runs = (b.aiAnalyses ?? []) as NewAnalysis[]
   const here = await look(own)
   const restored = new Set(b.restored)
@@ -67,9 +74,15 @@ export async function restoreOwn(own: OwnStore, b: Backup, broken: number, done:
   ].filter((x) => x !== false)
   done(t('KI-Analysen'), notes)
   const lines = KINDS.filter((k) => b.decisions?.[k])
+  let future = 0
   for (const k of lines.filter(here.readable)) {
     const book = await dataOf(b.decisions![k]!)
-    for (const o of ['own', 'backup'] as const) await own.backup.addText(k, linesOf(only(book, (id) => originOf(id) === o)), o)
+    const out = new Set(book.entries.filter((e) => e.decidedAt > now + DAY_MS && !here.at.has(e.id)).map((e) => e.id))
+    future += out.size
+    for (const o of ['own', 'backup'] as const) await own.backup.addText(k, linesOf(only(book, (id) => originOf(id) === o && !out.has(id))), o)
   }
-  done(t('Entscheidungs-Buch'), lines.every(here.readable) ? [] : [t('Das Entscheidungs-Buch auf diesem Handy lässt sich nicht lesen. Es bleibt, wie es ist; Einträge aus der Datei fehlen darin.')])
+  done(t('Entscheidungs-Buch'), [
+    ...(future ? [t('Einträge im Entscheidungs-Buch der Datei mit einem Datum in der Zukunft, nicht übernommen: {n}', { n: future })] : []),
+    ...(lines.every(here.readable) ? [] : [t('Das Entscheidungs-Buch auf diesem Handy lässt sich nicht lesen. Es bleibt, wie es ist; Einträge aus der Datei fehlen darin.')])
+  ])
 }

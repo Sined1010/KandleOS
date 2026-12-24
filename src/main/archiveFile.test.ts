@@ -84,10 +84,23 @@ test('past the raw limit the oldest settled forecasts go and the summary keeps t
 })
 
 test('open forecasts cannot grow the file past twice the raw limit', async () => {
-  const a = createArchive(await dir(), 2000)
+  const a = createArchive(await dir(), 1100)
   const added = []
   for (let k = 0; k < 5; k++) added.push(await a.add(entry(k)))
   assert.deepEqual(added, [true, true, true, false, false])
+})
+
+test('a phone may add only while few forecasts are open, and in short numbers; the window goes on', async () => {
+  const d = await dir()
+  const a = createArchive(d)
+  const long = entry(0).steps.map((q) => q.map((x) => x + 1 / 3))
+  assert.equal(await a.add({ ...entry(0), base: 100 + 1 / 3, steps: long }, 2), true)
+  assert.doesNotMatch(await readFile(join(d, 'archive.jsonl'), 'utf8'), /\.\d{7}/)
+  assert.deepEqual([await a.add(entry(1), 2), await a.add(entry(2), 2)], [true, false])
+  assert.equal(await a.add(entry(3)), true)
+  await a.settle('e0', 'unsettleable')
+  await a.settle('e1', 'unsettleable')
+  assert.equal(await a.add(entry(2), 2), true)
 })
 
 test('a summary that cannot be read (not just missing) is never overwritten with recomputed totals', async () => {

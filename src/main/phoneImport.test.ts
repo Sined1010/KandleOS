@@ -97,6 +97,7 @@ function fakeIo(testBook = '', onPc: unknown[] = [], used = { n: 0, bytes: 0 }) 
       phoneRuns: async () => ({ n: used.n + saved.size, bytes: used.bytes + [...saved.values()].reduce((n, a) => n + JSON.stringify(a).length, 0) }),
       hasSource: (_e: BookEntry) => true,
       forgetPurges: async () => false,
+      isGone: (_id: string) => false,
       book: (kind: 'live' | 'test') => books[kind]
     }
   }
@@ -415,6 +416,7 @@ async function pcDisk() {
     removeRun,
     hasSource: (_e: BookEntry) => true,
     forgetPurges: () => purges.clear(),
+    isGone: (_id: string) => false,
     book: (kind: 'live' | 'test' | 'replay') => books[kind]
   }
   return {
@@ -468,7 +470,7 @@ test('a refused run of a phone file that the PC has already is not counted as mi
 })
 
 test('a PC backup comes in as before: local models, replay, results and entries without their run', async () => {
-  const own = run('2026-01-01_1', { provider: 'lmstudio', replay: true, book: 'replay', report: 'x'.repeat(LIMITS.runBytes) })
+  const own = run('2023-01-01_1', { provider: 'lmstudio', replay: true, book: 'replay', report: 'x'.repeat(LIMITS.runBytes) })
   const [live, replay] = [entry(1, { book: 'live', provider: 'ollama' }), entry(2, { book: 'replay' })]
   const settled = JSON.stringify({ settled: live.id, s: { id: live.id, h: 20, entryTime: 1, entry: 100, exitTime: 2, exit: 101, ret: 1, benchRet: null, excess: null } }) + '\n'
   const file = { app: 'KandleOS', format: 1, appVersion: '1.1.0', exportedAt: '', store: null, analyses: [], keys: null, aiAnalyses: [run(idAt(7), { junk: JSON.parse('['.repeat(4_000) + ']'.repeat(4_000)) }), own, { broken: true }], decisions: { live: lineOf(live) + settled, replay: lineOf(replay) } }
@@ -855,6 +857,35 @@ test('the PC notes which phone a run and an entry came from, whatever the phone 
   assert.deepEqual(await noted(back), await noted(pc))
 })
 
+test('a PC file cannot fill the places of the phones: runs of a phone no longer paired count as from a file', async () => {
+  const pc = await pcDisk()
+  const runs = [run(idAt(1), { from: 'phone', gotAt: NOW, device: A }), run(idAt(2), { from: 'phone', gotAt: NOW, device: B })]
+  await importBackup(parseBackup(pcFileOf(runs)), { ...pc.io, isGone: (id) => id === B }, NOW)
+  assert.deepEqual((await pc.runs()).map((r) => [r.id, r.device]).sort(), [[idAt(1), A], [idAt(2), 'file']])
+  assert.equal((await pc.io.phoneRuns()).n, 1)
+})
+
+test('a give-up a phone asked the PC for is noted as its own in every book, asked about and taken back with it', async () => {
+  const pc = await pcDisk()
+  const late = NOW / 1000 + 400 * DAY
+  const kinds = ['live', 'test', 'replay'] as const
+  for (const [i, k] of kinds.entries()) {
+    const e = entry(i + 1, { book: k })
+    await pc.books[k].add(e)
+    assert.equal(await pc.books[k].giveUp(e.id, late, A), true)
+  }
+  const n = (await takenFrom(A, pc.io)).results
+  assert.ok(n >= kinds.length)
+  await dropPhone(A, pc.io)
+  assert.deepEqual(await takenFrom(A, pc.io), NOTHING)
+  for (const k of kinds) assert.equal((await pc.books[k].due()).length, 1, k)
+  // The user's own stays.
+  const mine = entry(1, { book: 'live' })
+  await pc.books.live.giveUp(mine.id, late)
+  await dropPhone(A, pc.io)
+  assert.equal((await pc.books.live.due()).length, 0)
+})
+
 test('deleting what came from a phone takes its runs, entries, results and lessons, and nothing else', async () => {
   const pc = await fullPc()
   assert.deepEqual(await takenFrom(A, pc.io), { runs: 3, entries: 2, results: 0, unsure: false })
@@ -865,8 +896,8 @@ test('deleting what came from a phone takes its runs, entries, results and lesso
   // Letter by letter, the line of a newer app too.
   assert.equal(await pc.books.test.exportData(), before.filter((l) => !l.includes(pc.a1.id) || l.includes('note')).join('\n'))
   assert.deepEqual([await takenFrom(A, pc.io), await takenFrom(B, pc.io)], [NOTHING, { ...NOTHING, runs: 1, entries: 1 }])
-  // The places are free again, and the book goes on.
-  assert.equal((await pc.io.phoneRuns()).n, 3)
+  // The places are free again, and the book goes on. What a file brought takes no place of the phones.
+  assert.equal((await pc.io.phoneRuns()).n, 2)
   await pc.books.test.add(entry(9))
   assert.deepEqual((await createBook(join(pc.root, 'test')).read()).entries.map((e) => e.id), [pc.b1, pc.file, pc.old, pc.own, entry(9)].map((e) => e.id))
   // Never those without an id or from a file, whatever is asked for.
@@ -1049,6 +1080,17 @@ test('a damaged run of a PC file is counted, unless the PC has it', async () => 
   await pc.io.saveRun(there as unknown as NewAnalysis)
   const damaged = (r: object) => ({ ...r, junk: JSON.parse('['.repeat(4_000) + ']'.repeat(4_000)) })
   assert.deepEqual(await importBackup(parseBackup(pcFileOf([damaged(there), damaged(lost), null])), pc.io, NOW), { runs: 2, entries: 0 })
+})
+
+test('a PC file cannot hide the own runs and entries behind ones from the future; they are counted', async () => {
+  const pc = await pcDisk()
+  const soon = NOW + 20 * 3600 * 1000
+  // The second one's id is of today, but the panel shows the run made last.
+  const [now, zone, far, late] = [run(idAt(1)), run(idAt(soon)), run('9999-12-31_5'), run(idAt(2), { createdAt: 9e15 })]
+  const entries = [entry(1, { book: 'live' }), entry(2, { book: 'live', decidedAt: soon }), entry(3, { book: 'live', decidedAt: NOW + 2 * 86400 * 1000 })]
+  assert.deepEqual(await importBackup(parseBackup(pcFileOf([now, zone, far, late], { live: entries.map(lineOf).join('') })), pc.io, NOW), { runs: 2, entries: 1 })
+  assert.deepEqual((await pc.runs()).map((r) => r.id).sort(), [now.id, zone.id].sort())
+  assert.deepEqual((await pc.books.live.read()).entries.map((e) => e.id), entries.slice(0, 2).map((e) => e.id))
 })
 
 /** The PC with phone A paired or not, as link.ts keeps it: in memory, and on disk for the next start. */

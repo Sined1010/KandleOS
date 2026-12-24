@@ -2,6 +2,7 @@
 // one per watchlist folder, one file per run.
 import { mkdir, readdir, readFile, rm, stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
+import { FROM_FILE } from '../shared/analysis/book.ts'
 import type { StoredRun } from '../shared/backup.ts'
 import { isObj, symbolFolder } from '../shared/types.ts'
 import { checkImported, checkSaved, SOURCE_ID_RE, UNKNOWN_RUN, type NewAnalysis } from './analysisRun.ts'
@@ -53,7 +54,7 @@ export async function storedRuns(root: string): Promise<{ runs: StoredRun[]; who
       const a = checkSaved(runIn(await readFile(path, 'utf8').catch(() => '')))
       return a && JSON.stringify(a)
     }
-    if (size !== null) runs.push({ size, text, id: basename(name), phone: bytes > 0 })
+    if (size !== null) runs.push({ size, text, id: basename(name), phone: bytes !== 0 })
   }
   // The id starts with the day and ends with the time.
   return { runs: runs.sort((x, y) => Number(x.phone) - Number(y.phone) || (x.id < y.id ? 1 : -1)), whole }
@@ -61,7 +62,7 @@ export async function storedRuns(root: string): Promise<{ runs: StoredRun[]; who
 
 /**
  * Every run's file with its size when a phone sent it. The index beside the folders holds the size of every file seen
- * (0: a run of the PC itself), so each is read once: a deleted one drops out, a new one is read, without a usable index
+ * (0: a run of the PC itself, below 0: a phone's from a file), so each is read once: a deleted one drops out, a new one is read, without a usable index
  * all are. A folder or file that cannot be read now (`unread`), or holds no run, counts as none and is looked at again next time.
  * `broken`: the files named as a run that gave none; `whole`: whether every folder could be read.
  */
@@ -103,7 +104,8 @@ async function sizesIn(root: string): Promise<{ sizes: Map<string, number>; unre
           continue
         }
         // Not `from`: a thesis review of a phone's run has it too, but is the PC's own.
-        size = run.gotAt !== undefined ? Buffer.byteLength(text) : 0
+        // What the user took from a file must not take the places of the paired phones.
+        size = run.gotAt === undefined ? 0 : run.device === FROM_FILE ? -Buffer.byteLength(text) : Buffer.byteLength(text)
         fresh = true
       }
       sizes.set(name, size as number)

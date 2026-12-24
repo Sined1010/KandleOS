@@ -423,7 +423,7 @@ async function runChecked(req: AgentsRequest, onEvent: (e: AgentsEvent) => void,
           try {
             const msg = JSON.parse(line)
             if (msg.event === 'done') {
-              done = doneFromBridge(msg)
+              done = doneFromBridge(msg, env)
               resultIn = !!done
             }
             else if (msg.event === 'error') error = typeof msg.message === 'string' ? msg.message : ''

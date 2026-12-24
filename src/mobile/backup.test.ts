@@ -536,3 +536,13 @@ test('no import while an own analysis runs, as the reload would end it; until th
   await ph.api.apply('')
   assert.deepEqual([ph.p.held, ph.p.reloads], [true, 1])
 })
+
+test('a file cannot hide the own runs and entries behind ones from the future; what stays out is named', async () => {
+  const a = phone()
+  const far = { ...entry(2), id: '9999-12-31_9', decidedAt: Date.UTC(2027, 0, 1) }
+  const picked = await bring(a, pcFile({ aiAnalyses: [run(e1.id), run('9999-12-31_9'), run('2026-12-21_9', { createdAt: 9e15 })], decisions: { live: linesOf({ ...EMPTY, entries: [e1, far] }) } }))
+  assert.equal(picked && 'analyses' in picked && picked.analyses, 1)
+  assert.deepEqual((await a.own.list('AAPL')).map((r) => r.id), [e1.id])
+  assert.deepEqual((await a.own.book('live').view(ALONE)).entries.map((e) => e.id), [e1.id])
+  assert.match(a.p.notices.join(' '), /^2 .*(Zukunft|future).*: 1$/s)
+})

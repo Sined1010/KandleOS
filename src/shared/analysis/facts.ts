@@ -127,6 +127,9 @@ export function readingText(text: string, max: number): string {
   return line.length > max ? line.slice(0, max - cut.length).trimEnd() + cut : line
 }
 
+/** A headline as it goes into the notes: a line break in it could pass for a fact or an instruction there. */
+export const cleanNews = <N extends { headline: string; source: string }>(n: N): N => ({ ...n, headline: readingText(n.headline, 300), source: readingText(n.source, 100) })
+
 /** Foreign text for the report: markdown characters defused, addresses removed (the viewer would link them). */
 export const plainMarkdown = (text: string): string =>
   text.replace(/https?:\/\/\S*/gi, '').replace(/[\\`*_[\]#|!~]/g, '\\$&').replace(/^([-+]|\d+[.)])(?=\s)/, '\\$1').replace(/\s+/g, ' ').trim()

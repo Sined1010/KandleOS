@@ -4,7 +4,7 @@
 import { homedir } from 'node:os'
 import type { importBatch } from './phoneImport.ts'
 import { isinValid } from '../data/isin.ts'
-import { localContextOf, modelsFor, serverUrlFor, serverUrlOf, type ProviderId } from '../shared/agents.ts'
+import { localContextOf, modelsFor, runsLocally, serverUrlFor, serverUrlOf, type ProviderId } from '../shared/agents.ts'
 import { withoutDevice } from '../shared/analysis/book.ts'
 import { t } from '../shared/i18n.ts'
 import { isObj, TF_SECONDS, type Timeframe } from '../shared/types.ts'
@@ -56,10 +56,12 @@ export interface RemoteDeps {
     listFolder(id: unknown): Promise<unknown>
     book(kind: unknown): Promise<unknown>
     settle(kind: unknown): Promise<unknown>
-    giveUp(kind: unknown, id: unknown): Promise<unknown>
+    giveUp(kind: unknown, id: unknown, device: string): Promise<unknown>
     /** A phone's own runs and book lines, checked by the callee. */
     importFromPhone(batch: unknown, device: string): ReturnType<typeof importBatch>
   }
+  /** Told after a phone started a run that costs money: the PC's user sees it at once. */
+  paidRun(device: string, symbols: unknown[]): void
   /** BaFin's insider dealings of a German ISIN, fetched for a phone whose own request BaFin's headers break. */
   bafin(isin: string): Promise<unknown>
 }
@@ -97,6 +99,14 @@ function jobFor(job: unknown, device: string): unknown {
 const stop = (of: { job(): unknown; cancel(started: number): boolean }) => (named: unknown): boolean => {
   const started = named ?? (of.job() as Job)?.running?.started
   return typeof started === 'number' && of.cancel(started)
+}
+
+/** A phone removed: the run it started here must not go on costing money. */
+export function stopRunsOf(device: string, ...jobs: { job(): unknown; cancel(started: number): unknown }[]): void {
+  for (const of of jobs) {
+    const run = (of.job() as Job)?.running
+    if (run?.by === device && typeof run.started === 'number') of.cancel(run.started)
+  }
 }
 
 /** Which phone a run, entry or result came from is the PC's own note. */
@@ -181,14 +191,14 @@ export function createRemoteOps(deps: RemoteDeps): (op: string, args: unknown, d
       const c = deps.agents.config() as PcAgentsConfig | null
       return c?.provider ? { ...c, models: { ...c.models, [c.provider]: modelsFor(c.provider, c.models?.[c.provider]) } } : c
     },
-    'agents.start': (req, device) => {
+    'agents.start': async (req, device) => {
       // The phone picks only the value and its forecast. Provider, models (paid calls) and the local server address are
       // the PC's own settings, as the window would run them; runAgents checks the result as usual.
       const c = deps.agents.config() as PcAgentsConfig | null
       if (!c?.provider) throw new Error(t('Die umfassende Analyse ist noch nicht eingerichtet'))
       const r = req as { symbol?: unknown; chronos?: unknown } | null
       const models = modelsFor(c.provider, c.models?.[c.provider])
-      return deps.agents.start(
+      const started = await deps.agents.start(
         {
           symbol: r?.symbol,
           chronos: r?.chronos,
@@ -201,6 +211,8 @@ export function createRemoteOps(deps: RemoteDeps): (op: string, args: unknown, d
         },
         device
       )
+      if (!runsLocally(c.provider, models.deep) || !runsLocally(c.provider, models.quick)) deps.paidRun(device, [r?.symbol])
+      return started
     },
     'agents.job': (started, device) => jobFor(deps.agents.job(Number.isFinite(started) ? (started as number) : undefined), device),
     'agents.cancel': stop(deps.agents),
@@ -217,7 +229,7 @@ export function createRemoteOps(deps: RemoteDeps): (op: string, args: unknown, d
     'analysis.available': () => true,
     'analysis.coverage': (a: unknown) => an.coverage(o(a).method, o(a).symbols),
     'analysis.peers': oneEach('peers', (a) => an.peers(o(a).symbol)),
-    'analysis.start': (req: unknown, device: string) => {
+    'analysis.start': async (req: unknown, device: string) => {
       // Provider, model, server, follow-up and calibration are the PC's; replay dates never come from a phone. It may choose the test book; without that a run goes into the live one.
       const c = deps.agents.config() as PcAgentsConfig | null
       if (!c?.provider) throw new Error(t('KI-Analyse am PC noch nicht eingerichtet'))
@@ -225,7 +237,7 @@ export function createRemoteOps(deps: RemoteDeps): (op: string, args: unknown, d
       const model = modelsFor(c.provider, c.models?.[c.provider]).deep
       // The phone names the AI it showed: with another one by now, this could be a paid run nobody agreed to.
       if (r.provider !== c.provider || r.model !== model) throw new Error(t('Am PC ist inzwischen eine andere KI eingestellt. Bitte prüfen und noch einmal starten.'))
-      return an.start(
+      const started = await an.start(
         {
           method: r.method,
           symbols: r.symbols,
@@ -242,6 +254,8 @@ export function createRemoteOps(deps: RemoteDeps): (op: string, args: unknown, d
         },
         device
       )
+      if (!runsLocally(c.provider, model)) deps.paidRun(device, r.symbols as unknown[])
+      return started
     },
     'analysis.job': (started: unknown, device: string) => jobFor(an.job(Number.isFinite(started) ? (started as number) : undefined), device),
     'analysis.cancel': stop(an),
@@ -249,7 +263,7 @@ export function createRemoteOps(deps: RemoteDeps): (op: string, args: unknown, d
     'analysis.listFolder': inTurn(async (id) => noDevices(await an.listFolder(id))),
     'analysis.book': async (kind: unknown) => bookWithout(await an.book(kind)),
     'analysis.settle': async (kind: unknown) => bookWithout(await an.settle(kind)),
-    'analysis.giveUp': (a: unknown) => an.giveUp(o(a).kind, o(a).id),
+    'analysis.giveUp': (a: unknown, device: string) => an.giveUp(o(a).kind, o(a).id, device),
     'analysis.import': oneEach('import', (batch, device) => an.importFromPhone(batch, device))
   })
 

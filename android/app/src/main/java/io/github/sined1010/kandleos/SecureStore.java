@@ -67,7 +67,8 @@ public final class SecureStore {
         }
     }
 
-    public synchronized void remove(String name) {
-        prefs.edit().remove(name).commit();
+    /** false when the phone could not write it (storage full): the entry is back after a restart. */
+    public synchronized boolean remove(String name) {
+        return prefs.edit().remove(name).commit();
     }
 }

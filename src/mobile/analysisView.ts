@@ -70,9 +70,12 @@ export function createAnalysisView(d: { store: OwnStore; opts(): Promise<OwnOpts
     settle: (kind: BookKind): Promise<BookView> => bookBy('analysis.settle', 60_000, kind),
     giveUp: async (kind: BookKind, id: string): Promise<boolean> => {
       if (kind !== 'replay' && (await d.store.book(kind).mine(id, await (await d.opts()).side()))) return ownGiveUp(d.store, kind, id)
-      return fresh('analysis.giveUp', { kind, id }, 15_000, async (v) => v === true).catch((e) => {
+      const done = await fresh('analysis.giveUp', { kind, id }, 15_000, async (v) => v === true).catch((e) => {
         throw noAnswer(e) ? new Error(t('PC nicht erreichbar')) : e
       })
+      // Noted here too: only the phone's own give-ups are kept without the PC (ownBook.ts keep), and with them a lesson about them.
+      if (done && kind !== 'replay') await ownGiveUp(d.store, kind, id).catch(() => false)
+      return done
     },
     /**
      * The PC's stock keys come and go with the pairing: settles before that what is due (no lessons), then counts the open

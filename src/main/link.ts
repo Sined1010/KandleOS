@@ -1,10 +1,10 @@
 // "Phone access" (Android Abschnitt 2): a small HTTP service on the home network, only while switched on.
 // One endpoint, POST /k, encrypted envelopes only (shared/link.ts), private senders only; linkHandler.ts decides.
 import { app } from 'electron'
-import { createServer, type Server } from 'node:http'
+import { createServer, type IncomingMessage, type Server } from 'node:http'
 import { hostname, networkInterfaces } from 'node:os'
 import { decodePairing, encodePairing, isPrivateAddress, LINK_PORT, toB64url } from '../shared/link'
-import { handleRequest, mergeDevices, type LinkDevice, type LinkState, type SourceKeys } from './linkHandler'
+import { handleRequest, isKnown, mergeDevices, type LinkDevice, type LinkState, type SourceKeys } from './linkHandler'
 import { homeIfaces } from './firewall'
 import { t } from '../shared/i18n'
 import { createSlots } from './slots'
@@ -103,15 +103,17 @@ export function configureLink(o: { keys: () => SourceKeys; forward: typeof forwa
 
 /** `release` lets the next request in: once this one's counter is saved, or when it ends. */
 async function answer(raw: string, from: string, release: () => void): Promise<string | null> {
+  const f = load()
+  const before = f.devices
+  const open = pairing
+  const now: LinkState = { pcId: f.pcId, pcName: hostname(), devices: before, removed: f.removed ?? [], pairing: open }
+  if (!isKnown(raw, now)) return null
   let env: unknown
   try {
     env = JSON.parse(raw)
   } catch {
     return null
   }
-  const f = load()
-  const before = f.devices
-  const open = pairing
   // Every counted request changes lastSeen (an uncounted one changes nothing); the final save is skipped when nothing
   // changed after the one in `accepted`.
   let saved = before
@@ -125,13 +127,27 @@ async function answer(raw: string, from: string, release: () => void): Promise<s
     await save(s.devices)
     release()
   }
-  const { state, reply, badCode } = await handleRequest(env, { pcId: f.pcId, pcName: hostname(), devices: before, removed: f.removed ?? [], pairing: open }, { now: Date.now(), app: app.getVersion(), keys, forward, accepted })
+  const { state, reply, badCode } = await handleRequest(env, now, { now: Date.now(), app: app.getVersion(), keys, forward, accepted, stillPaired: isPaired })
   // `pairing` stays set after the code ran out, so a late scan counts too; with the wizard closed nothing is kept.
   if (badCode && open && pairing === open) knock = from.replace(/^::ffff:/, '')
   // The window may take seconds to answer a sync: meanwhile a phone may have been removed or a new QR shown.
   if (state.pairing !== open && pairing === open) pairing = state.pairing
   await save(state.devices)
   return reply ? JSON.stringify(reply) : null
+}
+
+// 8 MB in network pieces are some 6,000.
+const MAX_PIECES = 20_000
+/** Hands over the whole body; hangs up on one too big or in too many pieces, as each piece costs memory of its own. */
+export function readBody(req: IncomingMessage, done: (body: Buffer) => void): void {
+  const chunks: Buffer[] = []
+  let size = 0
+  req.on('data', (c: Buffer) => {
+    size += c.length
+    if (size > MAX_BODY || chunks.length >= MAX_PIECES) req.socket.destroy()
+    else chunks.push(c)
+  })
+  req.on('end', () => done(Buffer.concat(chunks)))
 }
 
 /** Resolves once the port is open or failed, so the status returned afterwards shows the error. */
@@ -144,20 +160,13 @@ function start(): Promise<void> {
       req.socket.destroy()
       return
     }
-    const chunks: Buffer[] = []
-    let size = 0
-    req.on('data', (c: Buffer) => {
-      size += c.length
-      if (size > MAX_BODY) req.socket.destroy()
-      else chunks.push(c)
-    })
-    req.on('end', () => {
+    readBody(req, (body) => {
       // One at a time until its counter is saved, so two requests cannot both pass the same counter (only the read-only
       // uncounted ops of linkHandler.ts may, on purpose); the op itself (a forecast taking seconds) then runs beside the
       // next requests.
       let release!: () => void
       const turn = new Promise<void>((ok) => (release = ok))
-      const run = queue.then(() => answer(Buffer.concat(chunks).toString('utf8'), req.socket.remoteAddress ?? '', release))
+      const run = queue.then(() => answer(body.toString('utf8'), req.socket.remoteAddress ?? '', release))
       queue = Promise.race([turn, run.then(() => {}, () => {})])
       run
         .then((out) => {

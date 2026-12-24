@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { marketStatus, openSessions, phaseAt } from './market.ts'
+import { marketStatus, openSeconds, openSessions, phaseAt } from './market.ts'
 
 const utc = (m: number, d: number, h = 0, min = 0) => Date.UTC(2026, m - 1, d, h, min) / 1000
 const NY = 'America/New_York'
@@ -80,4 +80,20 @@ test('openSessions: cut to the window; crypto trades always; unknown hours give 
   assert.deepEqual(openSessions('AAPL', NY, utc(11, 20, 18), utc(11, 20, 19)), [[utc(11, 20, 18), utc(11, 20, 19)]])
   assert.deepEqual(openSessions('BTCUSDT', undefined, 100, 200), [[100, 200]])
   assert.equal(openSessions('^GDAXI', undefined, 100, 200), null)
+})
+
+test('openSessions: outside 1900 to 2100 the hours count as unknown (a foreign alarm from the year 1000 froze every start)', () => {
+  const now = utc(11, 24)
+  for (const [from, to] of [[-30_600_000_000, now], [now, 1e12], [-3.2e12, now], [-1e20, now], [NaN, now], [1e25, 2e25]])
+    assert.equal(openSessions('AAPL', NY, from, to), null, `${from} ${to}`)
+  assert.ok(openSessions('AAPL', NY, now - 30 * 365 * 86_400, now)!.length > 7_000)
+})
+
+test('hours over the turn of a year: currencies and futures go on without a cut, and openSeconds is the sum of the sessions', () => {
+  // Thursday noon to Friday noon: no weekend and no daily break of the futures between 18:00 and 17:00.
+  const [a, b] = [Date.UTC(2026, 11, 31, 23, 30) / 1000, Date.UTC(2027, 0, 1, 12) / 1000]
+  for (const symbol of ['EURUSD=X', 'GC=F']) assert.deepEqual(openSessions(symbol, NY, a, b), [[a, b]], symbol)
+  for (const symbol of ['AAPL', 'EURUSD=X', 'GC=F'])
+    for (const [from, to] of [[a, b], [utc(3, 2, 15), Date.UTC(2029, 6, 4, 16) / 1000], [utc(11, 21), utc(11, 22)], [a, a]])
+      assert.equal(openSeconds(symbol, NY, from, to), openSessions(symbol, NY, from, to)!.reduce((n, [x, y]) => n + y - x, 0), `${symbol} ${from} ${to}`)
 })

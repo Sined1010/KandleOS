@@ -153,6 +153,12 @@ test('checkAgentsConfig keeps a boolean followUp only', () => {
   assert.deepEqual(checkAgentsConfig({ followUp: 'no' }), {})
 })
 
+test('doneFromBridge blanks a key a report quotes from an error; the figures and the run stay', () => {
+  const env = { FRED_API_KEY: '12345678', OPENAI_API_KEY: 'sk-"quoted\\key' }
+  const d = doneFromBridge({ rating: 'Buy', reports: { news: 'FRED: bad key 12345678, sk-"quoted\\key' }, stats: { calls: 1, tokensIn: 123456789, tokensOut: 1 } }, env)
+  assert.deepEqual([d.reports, d.stats.tokensIn], [{ news: 'FRED: bad key ***, ***' }, 123456789])
+})
+
 test('doneFromBridge cuts a long rating and huge reports to what a backup and the phone take back', () => {
   const d = doneFromBridge({ rating: '<think>' + 'x'.repeat(100) + '</think> BUY', reports: { market: 'y'.repeat(600_000) } })
   assert.equal(d.rating.length, 40)

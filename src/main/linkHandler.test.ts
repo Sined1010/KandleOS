@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { fromB64url, openEnvelope, sealEnvelope, toB64url, type Envelope } from '../shared/link.ts'
-import { handleRequest, mergeDevices, type LinkDevice, type LinkState, type SourceKeys } from './linkHandler.ts'
+import { handleRequest, isKnown, mergeDevices, type LinkDevice, type LinkState, type SourceKeys } from './linkHandler.ts'
 
 const pairKey = new Uint8Array(32).fill(7)
 const keys: SourceKeys = { finnhub: 'fh', alpaca: null, stockSource: 'yahoo', yahooExtra: false }
@@ -263,4 +263,33 @@ test('a phone that knocks with a wrong, used or expired code is reported; paired
   const device = ok.state.devices[0]
   const hello = await sealEnvelope(fromB64url(device.key)!, device.id, { ctr: 2, op: 'hello' }, 'req')
   assert.ok(!(await handleRequest(hello, ok.state, ctx())).badCode)
+})
+
+test('a phone removed between its request coming in and the op running starts nothing and gets no keys; it learns it is out', async () => {
+  const key = new Uint8Array(32).fill(3)
+  const state = { ...base(), devices: [{ id: 'dev', name: 'x', key: toB64url(key), lastCtr: 0, lastSeen: 0 }] }
+  for (const op of ['analysis.start', 'keys']) {
+    let ran = false
+    let paired = true
+    const r = await handleRequest(await sealEnvelope(key, 'dev', { ctr: 1, op }, 'req'), state, {
+      ...ctx(500, async () => ((ran = true), null)),
+      accepted: async () => void (paired = false),
+      stillPaired: () => paired
+    })
+    const opened = await openEnvelope(key, r.reply!, 0, 'res')
+    assert.deepEqual([ran, opened.ok && opened.body.error, opened.ok && opened.body.res], [false, 'removed', undefined], op)
+  }
+})
+
+test('only text that names a phone of this PC, or a pairing while one is open, is read at all', async () => {
+  const dev = { id: 'dev-1', name: 'x', key: 'k', lastCtr: 0, lastSeen: 0 }
+  const state: LinkState = { ...base(), devices: [dev], removed: [{ id: 'old', key: 'k' }] }
+  const long = 'A'.repeat(5_000)
+  for (const d of ['dev-1', 'old', 'pair']) {
+    // The key order is the sender's.
+    assert.equal(isKnown(JSON.stringify({ d, n: 'n', c: long }), state), true, d)
+    assert.equal(isKnown(JSON.stringify({ n: 'n', c: long, d }), state), true, d)
+  }
+  assert.equal(isKnown(JSON.stringify({ d: 'pair', n: 'n', c: long }), { ...state, pairing: null }), false)
+  for (const raw of ['', JSON.stringify({ d: 'dev', c: long }), `{"a":"${long}","x":"dev-1","b":"${long}"}`]) assert.equal(isKnown(raw, state), false)
 })

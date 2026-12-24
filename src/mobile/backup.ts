@@ -49,7 +49,7 @@ export function createPhoneBackup(d: PhoneBackupDeps): Api['backup'] {
       const b = readPicked(file.text, file.name)
       if ('list' in b) return b
       if (!b.store) throw new Error(t('Keine gültige KandleOS-Sicherung'))
-      const runs = (await ownBackup()).readable(b.aiAnalyses)
+      const runs = (await ownBackup()).readable(b.aiAnalyses, d.now().getTime())
       picked = { b: { ...b, aiAnalyses: runs }, broken: (b.aiAnalyses?.length ?? 0) - runs.length }
       // Only what comes in here: a PC file's TradingAgents reports do not.
       return { ...summaryOf(b), analyses: runs.length }
@@ -71,7 +71,7 @@ export function createPhoneBackup(d: PhoneBackupDeps): Api['backup'] {
         await (await ownBackup()).restoreOwn(await d.own(), b, broken, (part, left) => {
           missing.delete(part)
           notes.push(...left)
-        })
+        }, d.now().getTime())
         await d.replace((own) => importedStore(b, own, 'phone')!)
       } catch (e) {
         resumeSync()

@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { homedir } from 'node:os'
 import { modelsFor } from '../shared/agents.ts'
-import { createRemoteOps, type RemoteDeps } from './remoteOps.ts'
+import { createRemoteOps, stopRunsOf, type RemoteDeps } from './remoteOps.ts'
 
 // What a phone shows for a PC with Ollama and its default model.
 const OLLAMA = { provider: 'ollama', model: modelsFor('ollama').deep }
@@ -28,6 +28,7 @@ function deps(over: Partial<RemoteDeps> = {}): RemoteDeps & { loads: number; pro
       results: async () => []
     },
     bafin: async () => ({ deals: [], hidden: 0 }),
+    paidRun: () => {},
     analysis: analysisDeps().analysis,
     ...over
   }
@@ -345,7 +346,7 @@ test('analysis ops pass only what they need and take no asOf from the phone', as
   await op('analysis.import', { runs: [], books: {} }, 'p')
   assert.deepEqual(calls, [
     ['job', 1700], ['job', undefined], ['coverage', 'single', ['AAPL']], ['peers', 'AAPL'], ['list', 'AAPL'], ['listFolder', 'f1'],
-    ['book', 'test'], ['settle', 'test'], ['giveUp', 'test', 'a1'], ['cancel', 1700],
+    ['book', 'test'], ['settle', 'test'], ['giveUp', 'test', 'a1', 'p'], ['cancel', 1700],
     ['importFromPhone', { runs: [], books: {} }, 'p']
   ])
 })
@@ -392,4 +393,30 @@ test('what a failed run cost reaches the phone, also behind an error with a path
   const analysis = { ...analysisDeps().analysis, job: () => ({ running: null, last: { started: 1, error }, now: 5 }) }
   const j = (await createRemoteOps(deps({ analysis }))('analysis.job', 1, 'p')) as { last: { error: string } }
   assert.equal(j.last.error, 'ENOSPC: no space left on device, write …\nBereits verbrauchte Tokens (werden berechnet): 7 ein, 3 aus')
+})
+
+test('the PC is told of every run a phone starts with a paid AI, never of a local or a refused one', async () => {
+  const told: unknown[][] = []
+  const paidRun = (...a: unknown[]) => void told.push(a)
+  const ops = (config: object, start = async () => ({ started: 1 })) => {
+    const { analysis } = analysisDeps({ start })
+    return createRemoteOps(deps({ analysis, paidRun, agents: { ...deps().agents, config: () => config, start } }))
+  }
+  const cloud = { provider: 'anthropic', model: modelsFor('anthropic').deep }
+  const run = { method: 'rating', symbols: ['AAPL'] }
+  await ops({ provider: 'anthropic' })('analysis.start', { ...cloud, ...run }, 'p')
+  await ops({ provider: 'anthropic' })('agents.start', { symbol: 'MSFT' }, 'p')
+  await ops({ provider: 'ollama' })('analysis.start', { ...OLLAMA, ...run }, 'p')
+  await ops({ provider: 'ollama' })('agents.start', { symbol: 'MSFT' }, 'p')
+  const busy = ops({ provider: 'anthropic' }, async () => Promise.reject(new Error('busy')))
+  await assert.rejects(busy('analysis.start', { ...cloud, ...run }, 'p'))
+  await assert.rejects(busy('agents.start', { symbol: 'MSFT' }, 'p'))
+  assert.deepEqual(told, [['p', ['AAPL']], ['p', ['MSFT']]])
+})
+
+test('removing a phone stops the run it started, no other one', () => {
+  const got: unknown[] = []
+  const of = (running: { started: number; by: string } | null) => ({ job: () => ({ running, last: null, now: 1 }), cancel: (started: number) => (got.push(started), true) })
+  stopRunsOf('p', of({ started: 1, by: 'pc' }), of({ started: 2, by: 'q' }), of(null), of({ started: 3, by: 'p' }))
+  assert.deepEqual(got, [3])
 })

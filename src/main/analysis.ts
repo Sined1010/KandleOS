@@ -32,6 +32,7 @@ import { checkRunRequest, checkSaved, FOLDER_ID_RE, METHODS, runAnalysis, settle
 import { atMostEvery, oneAtATime } from './atMostEvery'
 import { writeFileAtomic } from './atomicFile'
 import { finnhubKey } from './keys'
+import { isGone } from './link'
 import { createBook, lessonTriesFile, type PcBook } from './decisionsFile'
 import { fileCache } from './secCache'
 import { archive } from './archive'
@@ -277,6 +278,7 @@ export const importIo = () => {
     runOf: (symbol: string, id: string) => readRun(analysisRoot(), { symbols: [symbol] }, id),
     phoneRuns: () => phoneRuns(analysisRoot()),
     forgetPurges: () => purges().clear(),
+    isGone,
     hasSource: (e: BookEntry) => !noSourceIds([e], () => true, (s) => sourcesOf(s, hasFinnhub)).length,
     book
   }
@@ -321,8 +323,9 @@ export async function settleView(kind: unknown): Promise<BookView> {
   return bookView(kind)
 }
 
-export async function giveUp(kind: unknown, id: unknown): Promise<boolean> {
-  return isKind(kind) && typeof id === 'string' && SOURCE_ID_RE.test(id) ? book(kind).giveUp(id, Date.now() / 1000) : false
+/** `device`: the phone that asked for it. */
+export async function giveUp(kind: unknown, id: unknown, device?: string): Promise<boolean> {
+  return isKind(kind) && typeof id === 'string' && SOURCE_ID_RE.test(id) ? book(kind).giveUp(id, Date.now() / 1000, device) : false
 }
 
 export function registerAnalysisIpc(): void {

@@ -6,7 +6,7 @@ import { checkAlarm, type Alarm } from './alarms.ts'
 import { settlePairs } from './boxAlarm.ts'
 import { checkDrawing } from './drawings.ts'
 import { lineMoved } from './lineAlarm.ts'
-import { isObj, TIMEFRAMES, type Timeframe } from './types.ts'
+import { isObj, plainKey, TIMEFRAMES, tooDeep, type Timeframe } from './types.ts'
 import type { ChartTab, Drawing, Folder, Indicators } from '../renderer/src/store/useStore.ts'
 import type { SavedChart } from '../renderer/src/lib/charts.ts'
 import { RANGES } from '../renderer/src/lib/ranges.ts'
@@ -78,7 +78,9 @@ export function stampChanges(prev: Units, next: Units, stamps: Stamps, now: numb
 
 const parse = <T>(s: string | undefined, fallback: T): T => {
   try {
-    return s === undefined ? fallback : JSON.parse(s)
+    const v = s === undefined ? fallback : JSON.parse(s)
+    // Saved with such a unit, the app would run out of stack at every start.
+    return tooDeep(v) ? fallback : v
   } catch {
     return fallback
   }
@@ -321,6 +323,12 @@ const inOrder = <T extends { id: string }>(items: T[], current: T[]) =>
     return (i < 0 ? Infinity : i) - (j < 0 ? Infinity : j)
   })
 
+/** The saved chart if it has every field it is listed and loaded with, else null. */
+export const checkChart = (c: unknown): SavedChart | null =>
+  isObj(c) && str(c.id) && str(c.name) && str(c.symbol) && plainKey(c.symbol) && TIMEFRAMES.includes(c.timeframe as Timeframe) && Array.isArray(c.drawings) && c.drawings.every(checkDrawing)
+    ? (c as unknown as SavedChart)
+    : null
+
 /**
  * Units back to a slice. `keep` supplies what is per device (folder collapsed, alarm checked-until) and the order of
  * drawings, charts and alarms. Units that do not parse or lack their essential fields are skipped: they come from
@@ -333,10 +341,10 @@ export function sliceOf(u: Units, keep: SyncSlice): SyncSlice {
     .flatMap((id) => {
       const f = parse<unknown>(u[`folder:${id}`], null)
       if (!isObj(f) || !str(f.name)) return []
-      const symbols = list(u[`order:${id}`]).filter((sym): sym is string => str(sym) && u[`entry:${id}:${sym}`] !== undefined)
+      const symbols = list(u[`order:${id}`]).filter((sym): sym is string => str(sym) && plainKey(sym) && u[`entry:${id}:${sym}`] !== undefined)
       return [{ id, name: f.name, symbols, collapsed: keep.folders.find((k) => k.id === id)?.collapsed ?? false }]
     })
-  const pinned = list(u['order:pins']).filter((sym): sym is string => str(sym) && u[`pin:${sym}`] !== undefined)
+  const pinned = list(u['order:pins']).filter((sym): sym is string => str(sym) && plainKey(sym) && u[`pin:${sym}`] !== undefined)
   const names: Record<string, string> = {}
   for (const k of keys) if (k.startsWith('name:')) {
     const n = parse<unknown>(u[k], null)
@@ -346,7 +354,7 @@ export function sliceOf(u: Units, keep: SyncSlice): SyncSlice {
     .filter(str)
     .flatMap((id) => {
       const t = parse<unknown>(u[`tab:${id}`], null)
-      if (!isObj(t) || !str(t.symbol) || !TIMEFRAMES.includes(t.timeframe as Timeframe)) return []
+      if (!isObj(t) || !str(t.symbol) || !plainKey(t.symbol) || !TIMEFRAMES.includes(t.timeframe as Timeframe)) return []
       // A range preset this version does not know (a newer one from the other device) becomes no preset.
       const range = RANGES.find((r) => r.id === t.range)?.id ?? null
       return [{ ...(t as unknown as Omit<ChartTab, 'id'>), range, id }]
@@ -361,10 +369,9 @@ export function sliceOf(u: Units, keep: SyncSlice): SyncSlice {
   for (const key of Object.keys(drawings)) drawings[key] = inOrder(drawings[key], keep.drawings[key] ?? [])
   const charts = inOrder(
     keys.filter((k) => k.startsWith('chart:')).flatMap((k) => {
-      const c = parse<unknown>(u[k], null)
-      return isObj(c) && str(c.id) && str(c.name) && str(c.symbol) && TIMEFRAMES.includes(c.timeframe as Timeframe) && Array.isArray(c.drawings) && c.drawings.every(checkDrawing)
-        ? [c as unknown as SavedChart]
-        : []
+      const c = checkChart(parse<unknown>(u[k], null))
+      // The id inside becomes the unit's key again: one that does not fit it made every phone refuse the PC's answer.
+      return c && k === `chart:${c.id}` ? [c] : []
     }),
     keep.charts
   )
@@ -373,7 +380,7 @@ export function sliceOf(u: Units, keep: SyncSlice): SyncSlice {
   const alarms = settlePairs(inOrder(
     keys.filter((k) => k.startsWith('alarm:')).flatMap((k) => {
       const a = checkAlarm(parse<unknown>(u[k], null))
-      if (!a) return []
+      if (!a || k !== `alarm:${a.id}`) return []
       // The check point stays per device, but never before the (re)arm time: an alarm armed again on the other
       // device must not count the bar that fired it last time.
       const kept = keep.alarms.find((x) => x.id === a.id)?.checkedUntil
@@ -448,6 +455,8 @@ export const MAX_TABS = 3
 const UNIT_KEY =
   /^(indicators|order:folders|order:tabs|(folder|order|name|tab|chart|alarm|pin):[^:\s]{1,200}|entry:[^:\s]{1,200}:[^:\s]{1,40}|drawing:[^:\s]{1,200}:[^:\s]{1,40}:[^:\s]{1,200})$/
 const MAX_UNITS = 100_000
+/** One sync request: sealed and in Base64 it must stay below the PC's MAX_BODY (main/link.ts, 8 MB). */
+const MAX_SYNC_BYTES = 6_000_000
 const MAX_VALUE = 300_000
 
 /**
@@ -490,14 +499,19 @@ export interface SyncRequest {
   imported?: true
 }
 /** Phone: the request for one sync; `st` freshly stamped. */
-export const syncRequest = (units: Units, st: SyncState, pcId: string, now: number): SyncRequest => ({
-  format: SYNC_FORMAT,
-  units,
-  stamps: st.stamps,
-  phoneNow: now,
-  baseId: st.bases[pcId]?.[0]?.id ?? null,
-  ...(st.bases[pcId]?.[0]?.imported && { imported: true as const })
-})
+export function syncRequest(units: Units, st: SyncState, pcId: string, now: number): SyncRequest {
+  const req: SyncRequest = {
+    format: SYNC_FORMAT,
+    units,
+    stamps: st.stamps,
+    phoneNow: now,
+    baseId: st.bases[pcId]?.[0]?.id ?? null,
+    ...(st.bases[pcId]?.[0]?.imported && { imported: true as const })
+  }
+  // The PC hangs up on a bigger one, which would look like "PC off" and also hold back the phone's own analyses.
+  if (new TextEncoder().encode(JSON.stringify(req)).length > MAX_SYNC_BYTES) throw new Error('sync-too-big')
+  return req
+}
 export interface SyncReply {
   /** SYNC_FORMAT of the PC. */
   format: number

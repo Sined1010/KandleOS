@@ -3,7 +3,7 @@
 import type { Alarm } from '../../../shared/alarms.ts'
 import { t } from '../../../shared/i18n.ts'
 import { decimal } from './format.ts'
-import { LINE_HORIZON, lineGeom, lineKnots, lineParts, linePrice, shapeKey, type Knot } from '../../../shared/lineAlarm.ts'
+import { LINE_HORIZON, MAX_LINE_ALARMS, lineGeom, lineKnots, lineParts, linePrice, shapeKey, type Knot } from '../../../shared/lineAlarm.ts'
 import type { Timeframe } from '../../../shared/types.ts'
 import type { Drawing } from '../store/useStore.ts'
 
@@ -18,7 +18,6 @@ const DAY = 86_400
 // line must keep its table. A share's table walks the trading calendar back to the line's points, which is too slow
 // for every frame or quote. The oldest entries go first once there are many.
 const tables = new Map<string, Knot[] | null>()
-const MAX_TABLES = 200
 
 /**
  * The table of one line of a drawing from `from` to `to`, counted in bars of `tf` where those differ in length
@@ -30,14 +29,14 @@ export function lineTable(d: Drawing, part: string, symbol: string, from: number
   if (hit !== undefined) return hit
   const g = lineGeom(d, part, symbol, tf)
   const knots = g ? lineKnots(g, symbol, from, to, tf) : null
-  if (tables.size >= MAX_TABLES) tables.delete(tables.keys().next().value!)
+  if (tables.size >= MAX_LINE_ALARMS) tables.delete(tables.keys().next().value!)
   tables.set(key, knots)
   return knots
 }
 
 /**
- * The table a check reads: from the (re)arm to the drawing's alarm end,
- * at most a year ahead (counted from the start of today, so the table stays the same all day). 'missing' when the
+ * The table a check reads: from the (re)arm, at most a year back, to the drawing's alarm end,
+ * at most a year ahead (both counted from the start of today, so the table stays the same all day). 'missing' when the
  * drawing or its line is not here (deleted, or a sync still on its way).
  */
 export function knotsFor(a: Alarm, drawings: Record<string, Drawing[]>, now: number): LineTable | 'missing' {
@@ -45,9 +44,10 @@ export function knotsFor(a: Alarm, drawings: Record<string, Drawing[]>, now: num
   if (!d || !a.line || !lineParts(d).includes(a.line.part)) return 'missing'
   // From the (re)arm on: hit() and the Android check skip bars before checkedUntil themselves, and the table (and its
   // cache) stays the same from one check to the next.
-  const from = a.createdAt
+  const today = Math.floor(now / DAY) * DAY
+  const from = Math.max(a.createdAt, today - LINE_HORIZON)
   const until = d.alarmUntil
-  const to = Math.min(until ?? Infinity, Math.floor(now / DAY) * DAY + LINE_HORIZON)
+  const to = Math.min(until ?? Infinity, today + LINE_HORIZON)
   const knots = lineTable(d, a.line.part, a.symbol, from, to, a.line.tf)
   return knots ? { knots, ...(until !== undefined && { until }) } : 'missing'
 }

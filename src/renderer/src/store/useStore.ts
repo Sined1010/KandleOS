@@ -12,7 +12,7 @@ import { drawingsKey, reloadDrawings, withoutAlarmEnds, type SavedChart } from '
 import { rangeById, type RangeId } from '../lib/ranges'
 import { moveSymbolTo, type WatchSort } from '../lib/watchlist'
 import { applyList, type ListSection } from '../../../shared/tvList'
-import { LMSTUDIO_URL, LOCAL_CONTEXT, OLLAMA_URL, type AnalystId, type ProviderId } from '../../../shared/agents'
+import { checkAgentsConfig, LMSTUDIO_URL, LOCAL_CONTEXT, OLLAMA_URL, type AnalystId, type ProviderId } from '../../../shared/agents'
 import { t, type Lang } from '../../../shared/i18n'
 import { alarmClock, checkAlarm, dropAlarmsOf, dropAlarmsOfTab, isArmed, mergeTriggered, newLineAlarm, nextRound, restartLine, seenFired, seenOnLoad, type Alarm, type NativeTrigger } from '../../../shared/alarms'
 import { endAhead, lineMoved, lineParts } from '../../../shared/lineAlarm'
@@ -973,10 +973,9 @@ export const useStore = create<State>()(
             p.tabs = [{ ...firstTab, symbol, timeframe, range }]
             p.activeTab = firstTab.id
           }
-          const old = p.drawings as Record<string, Drawing[]>
-          p.drawings = Object.fromEntries(
-            (p.tabs as ChartTab[]).flatMap((t) => Object.entries(old).map(([sym, list]) => [`${t.id}:${sym}`, list]))
-          )
+          const old = Object.entries(p.drawings as Record<string, Drawing[]>).filter(([, list]) => list.length)
+          // The tabs merge keeps, and no empty lists: a foreign file could multiply both until the memory was full.
+          p.drawings = Object.fromEntries((p.tabs as ChartTab[]).slice(0, MAX_TABS).flatMap((t) => old.map(([sym, list]) => [`${t.id}:${sym}`, list])))
         }
         // v4 offered 3, 5 or 10 backtests; those were too few to trust, so a backtest that was on becomes 30.
         if (version < 5) {
@@ -1008,7 +1007,7 @@ export const useStore = create<State>()(
           forecastView: { ...current.forecastView, ...view },
           // The backtest used to be a display switch of its own; switched off, it now means depth 0.
           forecastRun: { ...current.forecastRun, ...(backtest === false && { backtestRuns: 0 as const }), ...p.forecastRun },
-          agentsConfig: { ...current.agentsConfig, ...p.agentsConfig },
+          agentsConfig: { ...current.agentsConfig, ...checkAgentsConfig(p.agentsConfig) },
           phoneAi: checkPhoneAi(p.phoneAi),
           eventFilters: { ...current.eventFilters, ...p.eventFilters },
           // Files from before saved charts have none.

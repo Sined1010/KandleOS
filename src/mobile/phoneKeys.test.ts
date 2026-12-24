@@ -75,3 +75,12 @@ test('while an own run is under way no key is changed or deleted: it reads the k
   await keys.remove('anthropic')
   assert.equal(disk.size, 0)
 })
+
+test('a deletion the phone could not store is reported, not shown as done', async () => {
+  const keys = createPhoneKeys({
+    secureGet: async () => ({ value: null }),
+    secureSet: async () => {},
+    secureRemove: async () => ({ saved: false })
+  })
+  await assert.rejects(keys.remove('anthropic'), /gelöscht|deleted/)
+})

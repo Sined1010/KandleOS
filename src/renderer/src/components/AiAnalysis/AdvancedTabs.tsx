@@ -8,7 +8,7 @@ import { plainSentence, runsInView, takenOver } from '../../../../shared/analysi
 import { locale, msg, t } from '../../../../shared/i18n'
 import { useAiChanges } from '../../lib/aiChanges'
 import { fixed } from '../../lib/format'
-import { renderMarkdown } from '../../lib/markdown'
+import { renderReport } from '../../lib/markdown'
 import { IS_MOBILE } from '../../lib/platform'
 import Book from './Book'
 import { METHOD, OUTCOME } from './labels'
@@ -65,9 +65,9 @@ export default function AdvancedTabs({ symbol, shown, toReport, running, none, p
 
   // A live watchlist run, or one after the replay time, must not stay shown in replay.
   const a = (folderShown && runsInView([folderShown], replayTime).listed[0]) ?? shown
-  const html = useMemo(() => (a ? renderMarkdown(a.report) : ''), [a])
+  const html = useMemo(() => (a ? renderReport(a.report) : ''), [a])
   // A rating with a final report keeps its draft and counter-review apart (stage 2-5).
-  const kept = useMemo(() => (a?.draftReport !== undefined && a.counterReport !== undefined ? { draft: renderMarkdown(a.draftReport), counter: renderMarkdown(a.counterReport) } : null), [a])
+  const kept = useMemo(() => (a?.draftReport !== undefined && a.counterReport !== undefined ? { draft: renderReport(a.draftReport), counter: renderReport(a.counterReport) } : null), [a])
   const r = a?.rating
   // Only runs with the simple part (current rating version) had the lines asked for.
   const lines = !!r && a?.ratingVersion === BOOK_VERSION

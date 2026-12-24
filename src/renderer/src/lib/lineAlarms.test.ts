@@ -89,3 +89,13 @@ test('clockAt: no table, now outside or after the end → null', () => {
   assert.equal(clockAt([[100, 10], [200, 20]], 250), null)
   assert.equal(clockAt([[100, 10], [200, 20]], 150, 120), null)
 })
+
+test('knotsFor: an arm time long ago starts the table at most a year back', () => {
+  const now = 1_790_000_000
+  const share = (createdAt: number) => alarm({ symbol: 'AAPL', createdAt, line: { key: 't:AAPL', drawing: 'd', part: 'main' } })
+  const line = { id: 'd', type: 'trend', p1: { time: now - 9e6, price: 1 }, p2: { time: now - 8e6, price: 2 } } as unknown as Drawing
+  const t = knotsFor(share(-30_600_000_000), { 't:AAPL': [line] }, now)
+  assert.ok(t !== 'missing' && t.knots[0][0] >= now - 366 * 86_400 && t.knots.length < 1_100)
+  const recent = knotsFor(share(now - 86_400), { 't:AAPL': [line] }, now)
+  assert.ok(recent !== 'missing' && recent.knots[0][0] === now - 86_400)
+})

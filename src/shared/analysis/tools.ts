@@ -9,7 +9,7 @@ import { isCrypto, SYMBOL_RE } from '../types.ts'
 import { asOfDay, type Daily } from './asof.ts'
 import type { MethodId } from './coverage.ts'
 import type { Risk } from '../sec/filingText.ts'
-import { addFact, readingText, type FactSheet } from './facts.ts'
+import { addFact, cleanNews, readingText, type FactSheet } from './facts.ts'
 import { lastYear, WINDOWS, yearSeries } from './methods.ts'
 
 export const FOLLOW_UP = {
@@ -141,7 +141,8 @@ export function fillNews(s: FactSheet, news: NewsItem[], timeZone: string | unde
     return full.slice(full.indexOf('(): ') + 4) // the first one: a headline may hold its own "): "
   }
   const seen = new Set<string>()
-  const fresh = [...news]
+  const fresh = news
+    .map(cleanNews)
     .sort((x, y) => y.time - x.time)
     .filter((n) => {
       if (seen.has(n.headline)) return false

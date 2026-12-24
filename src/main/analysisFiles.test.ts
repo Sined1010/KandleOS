@@ -158,6 +158,17 @@ test('phoneRuns counts the runs of phones and their bytes: after a deletion, wit
   assert.deepEqual(await phoneRuns(root), bytes(phone.slice(1)))
 })
 
+test('a run taken from a file takes no place of the phones, but still goes behind the own ones in a full backup', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'kandleos-runs-'))
+  const [own, file] = [run('2026-01-01_1'), run('2026-01-02_2', { from: 'phone', gotAt: 5, device: 'file' })]
+  for (const r of [own, file]) await saveRunIfNew(root, r)
+  // The second time from the index.
+  for (let i = 0; i < 2; i++) {
+    assert.deepEqual(await phoneRuns(root), { n: 0, bytes: 0 })
+    assert.deepEqual((await allRuns(root)).map((r) => r.id), [own.id, file.id])
+  }
+})
+
 test('phoneRuns reads a run once, not at every transfer', async () => {
   const root = await mkdtemp(join(tmpdir(), 'kandleos-runs-'))
   const [a, own] = [run('2026-01-01_1', { from: 'phone', gotAt: 5 }), run('2026-01-02_2')]

@@ -10,6 +10,8 @@ import type { Backup } from '../shared/backup.ts'
 import { checkImported, checkSaved, UNKNOWN_RUN, type NewAnalysis } from './analysisRun.ts'
 
 const KINDS = ['live', 'test'] as const
+/** A phone sends nothing for the replay book, but may ask the PC to give up an entry in it. */
+const ALL_KINDS = [...KINDS, 'replay'] as const
 type Kind = (typeof KINDS)[number]
 const MAX_RUNS = 10
 const MAX_BOOK_BYTES = 2 * 1024 * 1024
@@ -195,7 +197,7 @@ export interface Imported {
  * the PC already (`retry`: taking the file again may bring them), `book` when one could not be read or written, and `unpurged`
  * when it took back a wish to delete what a removed phone sent. Throws only when that fails: then nothing came in.
  */
-export const importBackup = (b: Pick<Backup, 'from' | 'aiAnalyses' | 'decisions'>, io: Io<BookKind> & { /** Takes back every wish to delete what a phone sent; whether there was one. */ forgetPurges(): Promise<boolean> }, now = Date.now()): Promise<Imported> =>
+export const importBackup = (b: Pick<Backup, 'from' | 'aiAnalyses' | 'decisions'>, io: Io<BookKind> & { /** Takes back every wish to delete what a phone sent; whether there was one. */ forgetPurges(): Promise<boolean>; /** Whether this phone is not paired. */ isGone(device: string): boolean }, now = Date.now()): Promise<Imported> =>
   serial(async () => {
     // First: what a file brings back may be of a removed phone, and the next start would delete it unasked.
     const unpurged = await io.forgetPurges()
@@ -224,11 +226,15 @@ export const importBackup = (b: Pick<Backup, 'from' | 'aiAnalyses' | 'decisions'
     }
     let damaged = 0
     const missing = new Set<string>()
+    // The lists show the newest first and only so many: some from the future would hide every own one for good.
+    const soon = now + DAY_MS
+    const lastDay = asOfDay(Math.floor(soon / 1000))
     for (const v of b.aiAnalyses ?? []) {
       const a = checkImported(v)
-      if (!a) damaged += (await isThere(v, hasRun)) ? 0 : 1
-      // A file here that cannot be read now stays as it is, too.
-      else if (!(await hasRun(a).catch(() => false)) && (await saveRun(a)) === null) missing.add(a.id)
+      if (!a || a.id.slice(0, 10) > lastDay || a.createdAt > soon) damaged += (await isThere(v, hasRun)) ? 0 : 1
+      // A file here that cannot be read now stays as it is, too. What came from a phone no longer paired counts as from a
+      // file: it must not take the places of the paired ones.
+      else if (!(await hasRun(a).catch(() => false)) && (await saveRun(a.device && io.isGone(a.device) ? { ...a, device: FROM_FILE } : a)) === null) missing.add(a.id)
     }
     let entries = 0
     for (const k of ['live', 'replay', 'test'] as const) {
@@ -240,8 +246,9 @@ export const importBackup = (b: Pick<Backup, 'from' | 'aiAnalyses' | 'decisions'
         // (a cut backup), comes in without: it would be lost for good.
         const alone = new Set<string>()
         const kept = text.split('\n').filter((l) => {
-          const line = missing.size ? parseLine(l) : null
-          if (!line || !('entry' in line) || line.entry.from !== 'phone' || !missing.has(line.entry.id) || there.has(line.entry.id)) return true
+          const line = parseLine(l)
+          if (!line || !('entry' in line) || there.has(line.entry.id)) return true
+          if (line.entry.decidedAt <= soon && (line.entry.from !== 'phone' || !missing.has(line.entry.id))) return true
           alone.add(line.entry.id)
           return false
         })
@@ -363,7 +370,7 @@ async function takeBook(text: string, kind: Kind, io: Io<Kind>, now: number, ori
 interface DropIo {
   runsOf(device: string): Promise<{ files: string[]; unread: number }>
   removeRun(file: string): Promise<void>
-  book(kind: Kind): Pick<PcBook, 'read' | 'drop'>
+  book(kind: BookKind): Pick<PcBook, 'read' | 'drop'>
 }
 /** Only ever one pairing's: never what came without an id or from a file. */
 function onlyPhone(device: string): void {
@@ -383,7 +390,7 @@ export async function takenFrom(device: string, io: DropIo): Promise<Taken> {
   onlyPhone(device)
   const { files, unread } = await io.runsOf(device)
   const n = { runs: files.length, entries: 0, results: 0, unsure: unread > 0 }
-  for (const kind of KINDS) {
+  for (const kind of ALL_KINDS) {
     const b = await io.book(kind).read()
     const own = new Set(b.entries.filter((e) => e.device === device).map((e) => e.id))
     n.entries += own.size
@@ -405,7 +412,7 @@ export const dropPhone = (device: string, io: DropIo, wanted: () => Promise<bool
     const { files, unread } = await io.runsOf(device)
     const errors: unknown[] = unread ? [new Error('unread')] : []
     for (const f of files) await io.removeRun(f).catch((e) => void errors.push(e))
-    for (const kind of KINDS) await io.book(kind).drop(device).catch((e) => void errors.push(e))
+    for (const kind of ALL_KINDS) await io.book(kind).drop(device).catch((e) => void errors.push(e))
     if (errors.length) throw errors[0]
   })
 

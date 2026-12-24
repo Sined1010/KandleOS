@@ -5,6 +5,7 @@ import { ask, askAlso } from '../../../mobile/MessageBox'
 import { ipcError } from '../lib/format'
 import { amountText } from '../lib/importNotes'
 import { forgetPartner } from '../services/sync'
+import { useStore } from '../store/useStore'
 import PairWizard from './PairWizard'
 
 // The section sits inside the settings form: Enter must not save and close the settings.
@@ -52,7 +53,12 @@ export default function PhoneAccess() {
   const remove = async (d: LinkStatus['devices'][number]) => {
     // Taking a phone's access away must not wait for a book that cannot be read: then nothing is deleted.
     const taken = await window.api.link.taken(d.id).catch(() => null)
-    const question = t('„{name}“ entkoppeln? Das Handy verliert sofort den Zugang.', { name: d.name })
+    // Pairing gave the phone the stock keys; taking its access away does not take them back.
+    const hasKeys = !!useStore.getState().finnhubKey || (await window.api.alpacaHasKeys().catch(() => true))
+    const question = [
+      t('„{name}“ entkoppeln? Das Handy verliert sofort den Zugang.', { name: d.name }),
+      ...(hasKeys ? [t('Hast du es verloren, erneuere auch deine Keys bei Finnhub und Alpaca: Sie können noch auf dem Handy sein.')] : [])
+    ].join('\n\n')
     const danger = { danger: true }
     const amount = taken ? amountText(taken.runs, taken.entries, taken.results) : ''
     const { yes, also } =

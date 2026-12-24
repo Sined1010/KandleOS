@@ -27,7 +27,7 @@ import { isBusy, readForImport, readOrSetAside, writeFileAtomic } from './atomic
 import { checkName, checkRect, holdPicture, takePicture } from './chartImage'
 import { applyBackup, exportBackup, exportList, pickBackup } from './backup'
 import { forecast, loadModel, modelReady } from './forecast'
-import { createRemoteOps } from './remoteOps'
+import { createRemoteOps, stopRunsOf } from './remoteOps'
 import { quietConsole } from './quietConsole'
 import { alpacaHasKeys, setAlpacaKeys, useAlpacaKeyStore } from '../data/alpaca'
 import { alpacaKeysFromDisk, finnhubKey, saveAlpacaKeysToDisk, saveFinnhubKey } from './keys'
@@ -87,12 +87,15 @@ const windowCalls = createWindowCalls({
 ipcMain.on('link:reply', (_e, id, r) => windowCalls.reply(id, r))
 // One list for a phone: about 8 MB when sealed, as much as it may send (link.ts MAX_BODY). A usual run has under 100 KB.
 const PHONE_LIST_BYTES = 6 * 1024 * 1024
+// shortcut: with so many forecasts open, the window's included, the PC takes none from a phone any more (about 10 MB of the
+// archive's 20); mark the phone's own in the archive if someone ever gets there.
+const PHONE_OPEN_FORECASTS = 1000
 // The phone's forecasts and analyses (Abschnitt 3) are answered here in main, where model and TradingAgents run.
 const remote = createRemoteOps({
   forecast: (series, groups) => forecast(series, groups, () => {}),
   modelReady,
   loadModel,
-  archive: { add: (entry) => archive().add(entry), summary: (key) => archive().summary(key) },
+  archive: { add: (entry) => archive().add(entry, PHONE_OPEN_FORECASTS), summary: (key) => archive().summary(key) },
   agents: {
     status: agentsStatus,
     keys: keyStatus,
@@ -118,6 +121,7 @@ const remote = createRemoteOps({
     cancel: cancelAgents,
     results: listAnalyses
   },
+  paidRun: (device, symbols) => notify(t('KI-Analyse vom Handy gestartet'), `${linkStatus().devices.find((d) => d.id === device)?.name ?? 'Android'}: ${symbols.join(', ')}`),
   bafin: (isin) => bafinDeals(isin),
   analysis: {
     // The window keeps the forecast setting in its store file, like the analysis settings above.
@@ -171,7 +175,12 @@ ipcMain.handle('link:cancel-pairing', async (_e, code) => {
 })
 ipcMain.handle('link:taken', (_e, id) => (isListed(id) ? takenFromPhone(id) : { runs: 0, entries: 0, results: 0, unsure: false }))
 const isListed = (id: unknown): id is string => linkStatus().devices.some((d) => d.id === id)
-ipcMain.handle('link:remove', (_e, id, withData) => (isListed(id) ? removePhone(id, withData === true, { purges: purges(), drop: dropFromPhone, remove: removeDevice }) : linkStatus()))
+ipcMain.handle('link:remove', (_e, id, withData) => {
+  if (!isListed(id)) return linkStatus()
+  // Also when saving the removal fails: the phone is locked out all the same.
+  const remove = (d: string) => removeDevice(d).finally(() => stopRunsOf(d, { job: jobView, cancel: cancelRun }, { job: agentsJob, cancel: cancelAgents }))
+  return removePhone(id, withData === true, { purges: purges(), drop: dropFromPhone, remove })
+})
 ipcMain.handle('link:set-vpn-host', (_e, host) => setVpnHost(host))
 ipcMain.handle('link:firewall', () => hasFirewallRule())
 ipcMain.handle('link:add-firewall', () => addFirewallRule())

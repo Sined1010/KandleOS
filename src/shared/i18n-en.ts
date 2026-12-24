@@ -771,6 +771,10 @@ export const EN: Record<string, string> = {
     'Import …',
   'Importieren':
     'Import',
+  'Der Key ließ sich nicht dauerhaft löschen und ist nach einem Neustart wieder da. Ist der Speicher voll?':
+    'The key could not be deleted for good and will be back after a restart. Is the storage full?',
+  'Einträge im Entscheidungs-Buch der Datei mit einem Datum in der Zukunft, nicht übernommen: {n}':
+    'Entries in the decision book of the file dated in the future, not imported: {n}',
   '1 Analyse ließ sich nicht lesen und fehlt in der Datei.':
     '1 analysis could not be read and is missing from the file.',
   '1 TradingAgents-Bericht ließ sich nicht lesen und fehlt in der Datei.': '1 TradingAgents report could not be read and is missing from the file.',
@@ -1247,6 +1251,9 @@ export const EN: Record<string, string> = {
   'VPN-Adresse oder Hostname (optional, kommt mit in den QR-Code)': 'VPN address or host name (optional, goes into the QR code)',
   'zuletzt gesehen {when}': 'last seen {when}',
   '„{name}“ entkoppeln? Das Handy verliert sofort den Zugang.': 'Unpair “{name}”? The phone loses access at once.',
+  'Hast du es verloren, erneuere auch deine Keys bei Finnhub und Alpaca: Sie können noch auf dem Handy sein.':
+    'If you lost it, also renew your keys at Finnhub and Alpaca: they may still be on the phone.',
+  'KI-Analyse vom Handy gestartet': 'AI analysis started from the phone',
   'Auch löschen, was von diesem Handy kam: {what}. Das lässt sich nicht rückgängig machen. Gelöscht wird nur auf diesem PC; ob das Handy es noch hat, weiß der PC nicht. Was hier bleibt, lässt sich später nicht mehr auf diesem Weg löschen.':
     'Also delete what came from this phone: {what}. This cannot be undone. It is deleted on this PC only; the PC does not know whether the phone still has it. What stays here cannot be deleted this way later.',
   'mindestens {what}': 'at least {what}',

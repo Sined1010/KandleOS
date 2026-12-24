@@ -15,3 +15,7 @@ md.renderer.rules.link_open = (tokens, i, options, env, self) => {
 }
 
 export const renderMarkdown = (text: string): string => md.render(text)
+
+// The own AI reports: the model read headlines and other foreign text, so a link in a report could be anyone's.
+const plain = new MarkdownIt({ html: false, breaks: true }).disable(['image', 'link', 'autolink', 'reference'])
+export const renderReport = (text: string): string => plain.render(text)

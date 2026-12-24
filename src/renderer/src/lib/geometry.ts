@@ -47,6 +47,17 @@ export function sinePrice(l1: number, p1: number, l2: number, p2: number, l: num
   return (p1 + p2) / 2 - ((p2 - p1) / 2) * Math.cos((Math.PI * (l - l1)) / half)
 }
 
+/**
+ * The bars a sine line is drawn through, from `l1` to `end`: about 32 per half wave, at most 2000. Counted, not
+ * stepped: with huge times (foreign file or device) a step can vanish in the rounding and the line would never end.
+ */
+export function sineBars(l1: number, l2: number, end: number): number[] {
+  const half = Math.abs(l2 - l1)
+  const step = half ? Math.max(half / 32, (end - l1) / 2000) : end - l1 || 1
+  const n = Math.min(2000, Math.floor((end - l1) / step))
+  return n >= 0 ? Array.from({ length: n + 1 }, (_, i) => l1 + i * step) : []
+}
+
 /** Label of the measure tool: absolute and percentage change plus the number of bars. */
 export function measureLabel(from: number, to: number, bars: number, fmt: (p: number) => string): string {
   const diff = to - from

@@ -19,6 +19,7 @@ import {
   isTrough,
   measureLabel,
   rayEnd,
+  sineBars,
   sinePrice
 } from '../lib/geometry'
 import { anchoredVwap, anchorIndex } from '../lib/indicators'
@@ -1184,12 +1185,10 @@ export default function DrawingOverlay({ chart, series, data, timeZone, replayTi
     if (d.type === 'sine') {
       const l1 = logicalOf(pts[0].time)
       const l2 = logicalOf(pts[1].time)
-      const half = Math.abs(l2 - l1)
-      // From the first click to the right edge of the view, about 32 points per half wave and at most 2000.
+      // From the first click to the right edge of the view.
       const end = Math.max(l1, l2, chart.timeScale().getVisibleLogicalRange()?.to ?? l2)
-      const stepL = half ? Math.max(half / 32, (end - l1) / 2000) : end - l1 || 1
       const curve: string[] = []
-      for (let l = l1; l <= end; l += stepL) {
+      for (const l of sineBars(l1, l2, end)) {
         const x = xAt(l)
         const y = toY(sinePrice(l1, pts[0].price, l2, pts[1].price, l))
         if (x !== null && y !== null) curve.push(`${x},${y}`)

@@ -7,14 +7,19 @@ import type { BookKind } from './analysis/book.ts'
 import { t } from './i18n.ts'
 import { checkAnalyses } from './savedAnalysis.ts'
 import { STORE_VERSION, storeShapeOk } from './storeShape.ts'
-import { markImported, unitsOf, unitsOk, type SyncSlice, type SyncState } from './sync.ts'
+import { RANGES } from '../renderer/src/lib/ranges.ts'
+import { checkDrawing } from './drawings.ts'
+import { MAX_LINE_ALARMS } from './lineAlarm.ts'
+import { checkChart, markImported, MAX_TABS, stampChanges, unitsOf, unitsOk, type SyncSlice, type SyncState } from './sync.ts'
 import { isBackupText, MAX_LIST_BYTES } from './tvList.ts'
-import { isObj } from './types.ts'
+import { isObj, plainKey, TIMEFRAMES, tooDeep, type Timeframe } from './types.ts'
 
 export const MAX_BACKUP_BYTES = 50 * 1024 * 1024
 /** What the phone writes; it reads up to MAX_BACKUP_BYTES. */
 // shortcut: 20 MB on the phone, raise to MAX_BACKUP_BYTES once a big file went through the Capacitor bridge on a real device
 export const PHONE_BACKUP_BYTES = 20 * 1024 * 1024
+/** What the sync sends besides the saved charts; one message holds MAX_SYNC_BYTES (sync.ts). Some 10,000 watchlist entries with their names. */
+const MAX_UNIT_BYTES = 4 * 1024 * 1024
 /** Fixed cost of deriving the key: an imported file cannot pick parameters that make it hang. */
 export const KDF = { n: 2 ** 15, r: 8, p: 1 } as const
 
@@ -95,19 +100,45 @@ const SEALED_FIELDS = ['salt', 'iv', 'tag', 'data'] as const
  * Drawings and alarms count in full (the app keeps each small, at most 64 points); a drawing on a tab that does not
  * exist is hidden and could never be deleted. Charts count only with their ids, so a big chart cannot block restoring
  * a backup (it shows in the chart list and can be deleted there). The steps of migrate (useStore.ts) that make units
- * are followed: a v1 watchlist becomes folders, v3 drawings get a tab.
+ * are followed: a v1 watchlist becomes folders, v3 drawings go to every tab.
  */
 function syncable(s: Record<string, unknown>, version: number): boolean {
   const list = (k: string): unknown[] => (Array.isArray(s[k]) ? (s[k] as unknown[]) : [])
-  const drawings = isObj(s.drawings) ? (version < 4 ? Object.fromEntries(Object.entries(s.drawings).map(([key, l]) => [`t:${key}`, l])) : s.drawings) : {}
+  if (list('alarms').filter((a) => isObj(a) && a.line !== undefined).length > MAX_LINE_ALARMS) return false
+  const drawings = isObj(s.drawings) ? (version < 4 ? Object.fromEntries(Object.entries(s.drawings).flatMap(([key, l]) => [...(list('tabs').length ? list('tabs') : [0])].slice(0, MAX_TABS).map((x, i) => [`${isObj(x) && typeof x.id === 'string' ? x.id : `t${i}`}:${key}`, l]))) : s.drawings) : {}
   const folders = version < 2 && Array.isArray(s.watchlist) ? [...list('folders'), { id: 'w', symbols: s.watchlist }] : list('folders')
   const charts = list('charts').filter(isObj).map((c) => ({ id: c.id }))
   try {
     const slice = { folders, pinned: list('pinned'), names: isObj(s.names) ? s.names : {}, tabs: list('tabs'), drawings, charts, indicators: {}, alarms: list('alarms').filter(isObj) }
-    return unitsOk(unitsOf(slice as unknown as SyncSlice))
+    const u = unitsOf(slice as unknown as SyncSlice)
+    return unitsOk(u) && bytes(JSON.stringify([u, stampChanges({}, u, {}, Date.now())])) <= MAX_UNIT_BYTES
   } catch {
     return false
   }
+}
+
+/**
+ * What the window would trip over at every start goes, by the rules of the sync (sliceOf): drawings and charts without
+ * what they are drawn with, unknown candle sizes and ranges, symbols named like a built-in field. Dropped one by one, so
+ * a user's own file with one odd entry still comes in.
+ */
+function cleanContent(s: Record<string, unknown>): Record<string, unknown> {
+  const plain = (v: unknown): unknown => (Array.isArray(v) ? v.filter((x) => typeof x !== 'string' || plainKey(x)) : v)
+  const drawn = (v: unknown): unknown => (Array.isArray(v) ? v.filter(checkDrawing) : v)
+  const view = (o: Record<string, unknown>): Record<string, unknown> => ({
+    ...o,
+    ...(o.timeframe !== undefined && !TIMEFRAMES.includes(o.timeframe as Timeframe) && { timeframe: '1D' }),
+    ...(o.range !== undefined && !RANGES.some((r) => r.id === o.range) && { range: null })
+  })
+  const out = view(s)
+  if (typeof s.symbol === 'string' && !plainKey(s.symbol)) delete out.symbol
+  for (const k of ['watchlist', 'pinned']) if (k in s) out[k] = plain(s[k])
+  if (Array.isArray(s.folders)) out.folders = s.folders.map((f) => ({ ...f, symbols: plain(f.symbols) }))
+  if (Array.isArray(s.tabs)) out.tabs = s.tabs.filter((x) => plainKey(x.symbol)).map((x) => view({ ...x, timeframe: x.timeframe ?? '1D' }))
+  if (Array.isArray(s.alarms)) out.alarms = s.alarms.filter((a) => !isObj(a) || typeof a.symbol !== 'string' || plainKey(a.symbol))
+  if (isObj(s.drawings)) out.drawings = Object.fromEntries(Object.entries(s.drawings).map(([k, l]) => [k, drawn(l)]))
+  if (Array.isArray(s.charts)) out.charts = s.charts.map((c) => ({ ...c, drawings: drawn(c.drawings) })).filter(checkChart)
+  return out
 }
 
 /** What the user picked: a checked backup, or the text of a list. */
@@ -130,6 +161,7 @@ export function parseBackup(text: string): Backup {
   }
   if (!isObj(v) || v.app !== 'KandleOS' || v.format !== 1) return fail()
   const store = v.store
+  if (tooDeep(store)) return fail()
   if (isObj(store) && typeof store.version === 'number' && store.version > STORE_VERSION)
     throw new Error(t('Die Sicherung stammt von einer neueren KandleOS-Version.'))
   // A store the app would trip over at every start never gets in.
@@ -157,7 +189,7 @@ export function parseBackup(text: string): Backup {
         if (typeof rest[key] === 'string' && !LOCAL_URL.test(rest[key] as string)) delete rest[key]
       state.agentsConfig = rest
     }
-    cleanStore = { state, version: cleanStore.version }
+    cleanStore = { state: cleanContent(state), version: cleanStore.version }
   }
   const head = { app: 'KandleOS' as const, format: 1 as const, appVersion: str(v.appVersion, 40) ? v.appVersion : '', exportedAt: str(v.exportedAt, 40) ? v.exportedAt : '', store: cleanStore }
   const runs = v.aiAnalyses !== undefined && { aiAnalyses: v.aiAnalyses }

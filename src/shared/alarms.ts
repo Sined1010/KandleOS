@@ -2,7 +2,7 @@
 // in the app and in the Android background check (android/.../AlarmCheck.java), so keep both in step. Times are in
 // seconds.
 import { linePrice, type Knot } from './lineAlarm.ts'
-import { isObj, TIMEFRAMES, type Quote, type Timeframe } from './types.ts'
+import { isObj, plainKey, TIMEFRAMES, type Quote, type Timeframe } from './types.ts'
 
 export interface Alarm {
   id: string
@@ -109,7 +109,7 @@ const optTime = (v: unknown) => v === undefined || (typeof v === 'number' && Num
 
 /** The alarm if it has every field it needs (from the other device or a backup), else null. */
 export function checkAlarm(v: unknown): Alarm | null {
-  if (!isObj(v) || !str(v.id) || !str(v.symbol) || typeof v.price !== 'number' || (v.op !== 'above' && v.op !== 'below') || typeof v.createdAt !== 'number') return null
+  if (!isObj(v) || !str(v.id) || !str(v.symbol) || !plainKey(v.symbol) || typeof v.price !== 'number' || (v.op !== 'above' && v.op !== 'below') || typeof v.createdAt !== 'number') return null
   if (!optTime(v.triggeredAt) || !optTime(v.expiredAt) || !optTime(v.checkedUntil) || !optTime(v.cancelledAt)) return null
   if (v.box !== undefined && !(isObj(v.box) && typeof v.box.entry === 'number' && Number.isFinite(v.box.entry) && typeof v.box.wait === 'boolean' && optTime(v.box.entryAt) && (v.box.near === undefined || v.box.near === true)))
     return null

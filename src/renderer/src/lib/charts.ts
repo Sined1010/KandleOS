@@ -32,7 +32,7 @@ export function reloadDrawings(saved: Drawing[], current: Drawing[]): { drawings
 
 /** Whether the chart shown differs from what was saved (contents, so undoing a change makes it clean again). */
 export function isDirty(saved: SavedChart, timeframe: Timeframe, drawings: Drawing[]): boolean {
-  return saved.timeframe !== timeframe || !sameDrawings(saved.drawings, drawings)
+  return saved.timeframe !== timeframe || !sameDrawings(saved.drawings ?? [], drawings)
 }
 
 export function toolCounts(drawings: Drawing[]): Partial<Record<Drawing['type'], number>> {

@@ -132,12 +132,12 @@ export function bookOn(io: BookIo) {
         const s = parseBookSettlement(r, id)
         if (s && s.h === h) await append({ settled: id, s })
       }),
-    /** Gives up the open horizons past their expected end by hand (`now` in Unix seconds); false when there is none. */
-    giveUp: (id: string, now: number) =>
+    /** Gives up the open horizons past their expected end by hand (`now` in Unix seconds), on the PC also for the phone `device`; false when there is none. */
+    giveUp: (id: string, now: number, device?: string) =>
       serial(async () => {
         const e = entries.get(id)
         const hs = e ? horizonsOf(e).filter((h) => open(e, h) && now > expectedEnd(e, h)) : []
-        for (const h of hs) await append({ dropped: id, h, manual: true })
+        for (const h of hs) await append({ dropped: id, h, manual: true, ...(device && { device }) })
         return hs.length > 0
       }),
     /** One lesson per entry, only once its lesson result is in (see lessonHorizonBy). */

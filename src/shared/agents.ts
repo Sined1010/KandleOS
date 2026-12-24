@@ -408,7 +408,7 @@ export function structuredFromBridge(v: unknown): Structured | undefined {
 const count = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0)
 
 /** The bridge's "done" line, field by field: only strings as reports (short keys), numbers as stats. */
-export function doneFromBridge(v: unknown): {
+export function doneFromBridge(v: unknown, env: Record<string, string | undefined> = {}): {
   rating: string
   reports: Record<string, string>
   stats: { calls: number; tokensIn: number; tokensOut: number }
@@ -423,7 +423,8 @@ export function doneFromBridge(v: unknown): {
     reports: Object.fromEntries(
       Object.entries(reports)
         .filter((e): e is [string, string] => /^\w{1,40}$/.test(e[0]) && typeof e[1] === 'string')
-        .map(([k, r]) => [k, r.slice(0, 500_000)])
+        // A report may quote an error with a key in it, and reports go to the phone and into backups.
+        .map(([k, r]) => [k, hideSecrets(r, env).slice(0, 500_000)])
     ),
     stats: { calls: count(stats.calls), tokensIn: count(stats.tokensIn), tokensOut: count(stats.tokensOut) },
     structured: d.structured

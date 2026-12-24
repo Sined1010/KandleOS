@@ -74,7 +74,7 @@ async function pairedPc(over: Record<string, (args: unknown, real: () => Promise
   const pcId = `PC-${++pcs}`
   usePcStatus.setState({ state: 'online', pcId })
   const root = await mkdtemp(join(tmpdir(), 'transfer-'))
-  const books = { live: createBook(join(root, 'live')), test: createBook(join(root, 'test')) }
+  const books = { live: createBook(join(root, 'live')), test: createBook(join(root, 'test')), replay: createBook(join(root, 'replay')) }
   const clock = { now: NOW }
   const io = {
     saveRun: (a: NewAnalysis) => saveRunIfNew(root, a),
@@ -84,7 +84,7 @@ async function pairedPc(over: Record<string, (args: unknown, real: () => Promise
     runsOf: (device: string) => runsOf(root, device),
     removeRun,
     hasSource: () => true,
-    book: (kind: 'live' | 'test') => books[kind]
+    book: (kind: 'live' | 'test' | 'replay') => books[kind]
   }
   const ops: Record<string, (args: unknown) => Promise<unknown>> = {
     'analysis.import': (b) => importBatch(b, io, clock.now),

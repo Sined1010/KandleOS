@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events'
 import { registerHooks } from 'node:module'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -18,7 +19,7 @@ await writeFile(file, JSON.stringify({ pcId: 'pc', enabled: false, vpnHost: '', 
 // Here for a start with a locked keyring: it cannot be decrypted.
 const locked = join(dir, 'link-devices.bin')
 await writeFile(locked, 'x')
-const { isGone, isPaired, linkStatus, removeDevice, setVpnHost } = await import('./link.ts')
+const { isGone, isPaired, linkStatus, readBody, removeDevice, setVpnHost } = await import('./link.ts')
 const listed = () => linkStatus().devices.map((d) => d.id)
 const onDisk = async () => JSON.parse(await readFile(file, 'utf8')).devices.map((d: { id: string }) => d.id)
 
@@ -45,4 +46,20 @@ test('a phone whose removal cannot be saved is locked out, stays in the list and
   await rm(`${file}.tmp`, { recursive: true })
   await setVpnHost('')
   assert.deepEqual([listed(), await onDisk()], [[], []])
+})
+
+test('a body in thousands of tiny pieces is cut off like one too big: each piece costs memory of its own', () => {
+  const send = (n: number, piece: Buffer) => {
+    let cut = false
+    let got: number | null = null
+    const req = Object.assign(new EventEmitter(), { socket: { destroy: () => void (cut = true) } })
+    readBody(req as unknown as Parameters<typeof readBody>[0], (raw) => (got = raw.length))
+    for (let i = 0; i < n && !cut; i++) req.emit('data', piece)
+    if (!cut) req.emit('end')
+    return [cut, got]
+  }
+  assert.deepEqual(send(25_000, Buffer.from('x')), [true, null])
+  assert.deepEqual(send(9, Buffer.alloc(1024 * 1024)), [true, null])
+  // A big sync in usual network pieces.
+  assert.deepEqual(send(5_000, Buffer.alloc(1_400)), [false, 7_000_000])
 })

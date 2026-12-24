@@ -6,7 +6,7 @@ import { eventsAsOf } from '../data/analysisData.ts'
 import { answerTokens, isLocalContext, LOCAL_CONTEXT, MODEL_RE, PROVIDERS, RATINGS, runsLocally, SERVER_URL_RE, type ProviderId, type Rating } from '../shared/agents.ts'
 import type { SummaryRow } from '../shared/archive.ts'
 import { asOfDay, isGap, type Daily, type Gap } from '../shared/analysis/asof.ts'
-import { BOOK_VERSION, giveUpAt, horizonsOf, isDevice, settleBook, type BookData, type BookEntry, type BookKind } from '../shared/analysis/book.ts'
+import { BOOK_VERSION, giveUpAt, horizonsOf, isDevice, settleBook, type BookEntry, type BookKind } from '../shared/analysis/book.ts'
 import { fillBalance, fillBalanceShort } from '../shared/analysis/balance.ts'
 import { fillKeyFigures } from '../shared/analysis/keyFigures.ts'
 import { benchmarkFor, commonBenchmark, GERMAN, secEligible, type MethodId } from '../shared/analysis/coverage.ts'
@@ -39,7 +39,7 @@ import { fillScenarios, scenarioPlan } from '../shared/analysis/scenarios.ts'
 import type { EventsResult } from '../shared/events.ts'
 import { t } from '../shared/i18n.ts'
 import { fixed } from '../renderer/src/lib/format.ts'
-import { isCrypto, SYMBOL_RE } from '../shared/types.ts'
+import { isCrypto, SYMBOL_RE, tooDeep } from '../shared/types.ts'
 import type { Book } from '../shared/analysis/bookStore.ts'
 import { followUp, type FollowUpDeps, type FollowUpResult } from './followUp.ts'
 import { capOf, findPeers, tooOld } from './peerRun.ts'
@@ -254,18 +254,6 @@ const isMarks = (c: unknown) => {
   return !!m && typeof m === 'object' && Number.isFinite(m.untagged) && Number.isFinite(m.mismatched) && (m.misquoted === undefined || Number.isFinite(m.misquoted))
 }
 
-/** Runs go 5 deep (a run's followUp.calls[].ids[]); structuredClone and JSON.stringify give up at some thousand. */
-const MAX_DEPTH = 20
-/** Level by level, never by recursion: no depth can crash it. */
-function tooDeep(v: unknown): boolean {
-  let level = [v]
-  for (let d = 0; level.length; d++) {
-    if (d > MAX_DEPTH) return true
-    level = level.flatMap((x) => (x && typeof x === 'object' ? Object.values(x) : [])).filter((x) => x && typeof x === 'object')
-  }
-  return false
-}
-
 /** A run from a backup: checkSaved plus every field the panel reads unguarded (own older files may lack them). */
 export function checkImported(v: unknown): NewAnalysis | null {
   if (tooDeep(v)) return null
@@ -307,7 +295,6 @@ function ratesOf(d: Daily, asOf: number, deps: RunDeps): Promise<Rates | Gap> {
   const what = t('Zinslage')
   return cur ? deps.rates(asOf, cur).catch(() => ({ what, reason: t('Quelle hat nicht geantwortet') })) : Promise.resolve({ what, reason: t('Kein Zins in dieser Währung') })
 }
-const NO_BOOK: BookData = { entries: [], settled: [], dropped: [], lessons: {} }
 type Fetched = { notes: string[]; followUp?: FollowUpResult }
 const NOT_FETCHED: Fetched = { notes: [] }
 
@@ -569,6 +556,8 @@ export async function runAnalysis(reqArg: unknown, from: RunDeps, used: Used = {
     // A rating has its counter-review already; a thesis review is not reviewed again; a watchlist holds no thesis.
     if (!saved?.raw || saved.method === 'rating' || saved.method === 'thesis' || saved.method === 'watchlist') throw new Error(t('Diese Analyse lässt sich nicht prüfen (zu alt oder nicht gefunden)'))
     const sheet = structuredClone(saved.sheet)
+    // They stand in the instructions to the model; a sheet from a file may name anything there.
+    sheet.symbols = saved.symbols.filter((s) => sheet.symbols.includes(s))
     const messages = counterMessages(sheet, saved.raw)
     const loaded = await deps.contextLength(req.provider, req.model, req.serverUrl).catch(() => null)
     if (!fitsContext(req.provider, loaded, req.localContext ?? LOCAL_CONTEXT.standard, messages)) throw new Error(t('Diese Analyse ist zu lang für das gewählte Modell'))
@@ -686,7 +675,11 @@ export async function runAnalysis(reqArg: unknown, from: RunDeps, used: Used = {
     const fetched = await fetchMore(sheet, new Map([[symbol, first], ...(isGap(bench) ? [] : [[bench.symbol, bench] as const])]))
     const fu = fetched.followUp
     // Replay reads the live book's lessons settled before the cut-off, never its own.
-    fillLessons(sheet, visibleLessons(await (req.asOf ? deps.book('live') : book).read(symbol).catch(() => NO_BOOK), symbol, asOf))
+    try {
+      fillLessons(sheet, visibleLessons(await (req.asOf ? deps.book('live') : book).read(symbol), symbol, asOf))
+    } catch {
+      // Same: the book never costs the analysis.
+    }
     dedupeNotes(sheet)
 
     step('write')

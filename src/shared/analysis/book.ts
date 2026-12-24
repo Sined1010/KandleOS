@@ -225,6 +225,10 @@ export function bookSummary(entries: BookEntry[], settled: BookSettlement[]): Bo
 const text = (v: unknown, max: number): v is string => typeof v === 'string' && v.length <= max
 const rating = (v: unknown): v is Rating => RATINGS.includes(v as Rating)
 
+/** 2100-01-01. A fixed end, not today: with a clock set back the own entries would drop out of the book. */
+const LAST = 4_102_444_800
+const before = (v: unknown, end: number): v is number => finite(v, 0) && v <= end
+
 /** Checks an entry from the book file before it counts. */
 export function parseBookEntry(v: unknown): BookEntry | null {
   if (!v || typeof v !== 'object') return null
@@ -238,11 +242,11 @@ export function parseBookEntry(v: unknown): BookEntry | null {
     BOOKS.includes(e.book as BookKind) &&
     typeof e.symbol === 'string' &&
     SYMBOL_RE.test(e.symbol) &&
-    finite(e.asOf, 0) &&
-    finite(e.decidedAt, 0) &&
+    before(e.asOf, LAST) &&
+    before(e.decidedAt, LAST * 1000) &&
     // A replay's cut-off lies before the decision; none can lie after it (a day of slack, as for a phone's run).
     e.asOf <= e.decidedAt / 1000 + 86400 &&
-    finite(e.baseTime, 0) &&
+    before(e.baseTime, LAST) &&
     validZone(e.timeZone) &&
     rating(e.rating) &&
     (e.draft === null || rating(e.draft)) &&

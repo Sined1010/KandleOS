@@ -68,10 +68,10 @@ test('drawings, charts, alarms and an old flat watchlist must fit the phone sync
   const ok = {
     drawings: { 't:AAPL': [{ id: 'd', type: 'trend', p1: { time: 1, price: 1 }, p2: { time: 2, price: 2 } }] },
     // A big chart still comes in: it shows in the chart list and can be deleted there.
-    charts: [{ id: 'c1', name: 'x', drawings: Array(20_000).fill({ id: 'd', type: 'hline', price: 1 }) }],
+    charts: [{ id: 'c1', name: 'x', symbol: 'AAPL', timeframe: '1D', drawings: Array(20_000).fill({ id: 'd', type: 'hline', price: 1 }) }],
     alarms: [alarm('a1')]
   }
-  assert.ok(parseBackup(backup({ store: { state: ok, version: 8 } })).store)
+  assert.deepEqual(parseBackup(backup({ store: { state: ok, version: 8 } })).store!.state, ok)
   assert.ok(parseBackup(backup({ store: { state: { watchlist: ['AAPL', 'BTCUSDT'] }, version: 1 } })).store)
 })
 
@@ -302,4 +302,76 @@ test('the summary names what is in the file; an unknown origin counts as the PC'
   const s = summaryOf(parseBackup(file({ folders: [folder('F'), folder('G')] }, { from: 'x', analyses: [analysis], aiAnalyses: [{}] })))
   assert.deepEqual(s, { appVersion: '0.1.0', exportedAt: '2026-10-23T10:00:00.000Z', symbols: 1, analyses: 2, hasKeys: false, from: 'pc' })
   assert.equal(summaryOf(parseBackup(file({}, { from: 'phone' }))).from, 'phone')
+})
+
+test('what a foreign file draws with is filtered: broken drawings, unknown ranges, charts without drawings (review 24.12.)', () => {
+  const line = { id: 'ok', type: 'trend', p1: { time: 1, price: 1 }, p2: { time: 2, price: 2 } }
+  const chart = { id: 'c1', name: 'x', symbol: 'AAPL', timeframe: '1D', drawings: [line, { id: 'b', type: 'trend' }] }
+  const state = {
+    timeframe: '9y',
+    range: 'x',
+    tabs: [{ id: 't', symbol: 'AAPL', timeframe: '7x', range: 'evil', chartId: 'c2' }, { id: 'u', symbol: 'AAPL', timeframe: '1h', range: '1J' }],
+    drawings: { 't:AAPL': [{ id: 'b', type: 'trend' }, line] },
+    charts: [chart, { id: 'c2', name: 'y', symbol: 'AAPL', timeframe: '1D' }]
+  }
+  const out = parseBackup(backup({ store: { state, version: 8 } })).store!.state
+  assert.deepEqual(out.drawings, { 't:AAPL': [line] })
+  assert.deepEqual(out.charts, [{ ...chart, drawings: [line] }])
+  assert.deepEqual(out.tabs, [{ id: 't', symbol: 'AAPL', timeframe: '1D', range: null, chartId: 'c2' }, { id: 'u', symbol: 'AAPL', timeframe: '1h', range: '1J' }])
+  assert.deepEqual([out.timeframe, out.range], ['1D', null])
+})
+
+test('symbols named like a built-in object field stay out: names[symbol] would be an object and the window only an error', () => {
+  const state = {
+    symbol: '__proto__',
+    folders: [{ id: 'f', name: 'x', symbols: ['AAPL', '__proto__', 'constructor'], collapsed: false }],
+    pinned: ['toString', 'AAPL'],
+    tabs: [{ id: 't', symbol: '__proto__', timeframe: '1D' }, { id: 'u', symbol: 'AAPL', timeframe: '1D' }],
+    alarms: ['__proto__', 'AAPL'].map((symbol, i) => ({ id: `a${i}`, symbol, op: 'above', price: 1, createdAt: 1 }))
+  }
+  const out = parseBackup(backup({ store: { state, version: 8 } })).store!.state
+  assert.deepEqual((out.folders as { symbols: string[] }[])[0].symbols, ['AAPL'])
+  assert.deepEqual(out.pinned, ['AAPL'])
+  assert.deepEqual((out.tabs as { id: string }[]).map((x) => x.id), ['u'])
+  assert.equal(out.symbol, undefined)
+  assert.deepEqual((out.alarms as { id: string }[]).map((x) => x.id), ['a1'])
+})
+
+test('a store nested thousands deep is refused (reading its units ran out of stack at every start)', () => {
+  let deep: unknown = []
+  for (let i = 0; i < 2_000; i++) deep = [deep]
+  assert.throws(() => parseBackup(backup({ store: { state: { charts: [{ id: 'c', name: 'x', drawings: [], x: deep }] }, version: 8 } })))
+})
+
+test('a store too big for one sync message is refused; big charts do not count (they show and can be deleted)', () => {
+  const names = Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`S${i}`, 'x'.repeat(290_000)]))
+  assert.throws(() => parseBackup(backup({ store: { state: { names }, version: 8 } })))
+  const symbols = Array.from({ length: 5_000 }, (_, i) => `S${i}`)
+  const own = { folders: [{ id: 'f', name: 'x', symbols, collapsed: false }], names: Object.fromEntries(symbols.map((s) => [s, 'A company with a rather long name Inc.'])) }
+  assert.ok(parseBackup(backup({ store: { state: own, version: 8 } })).store)
+})
+
+test('a version 3 store counts its drawings once per tab, as they are laid out at the start', () => {
+  const text = 'x'.repeat(200)
+  const list = Array.from({ length: 8_000 }, (_, i) => ({ id: `d${i}`, type: 'text', points: [{ time: 1, price: 2 }], text }))
+  const tab = (id: string) => ({ id, symbol: 'AAPL', timeframe: '1D' })
+  const file = (tabs: object[]) => backup({ store: { state: { tabs, drawings: { AAPL: list } }, version: 3 } })
+  assert.ok(parseBackup(file([tab('a')])).store)
+  assert.throws(() => parseBackup(file([tab('a'), tab('b'), tab('c')])))
+  // With the tab's own name, which may be long.
+  assert.throws(() => parseBackup(file([tab('a'.repeat(190))])))
+})
+
+test('a tab without a candle size gets one', () => {
+  const state = { tabs: [{ id: 't', symbol: 'AAPL' }] }
+  assert.deepEqual(parseBackup(backup({ store: { state, version: 8 } })).store!.state.tabs, [{ id: 't', symbol: 'AAPL', timeframe: '1D' }])
+})
+
+test('thousands of line alarms are refused: each needs its own price table, and past what is kept every quote would build them all again', () => {
+  const file = (n: number) => {
+    const alarms = Array.from({ length: n }, (_, i) => ({ id: `a${i}`, symbol: 'AAPL', op: 'above', price: 1, createdAt: i + 1, line: { key: 't:AAPL', drawing: 'd', part: 'main' } }))
+    return backup({ store: { state: { alarms }, version: 8 } })
+  }
+  assert.ok(parseBackup(file(1_000)).store)
+  assert.throws(() => parseBackup(file(1_001)))
 })

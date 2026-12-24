@@ -4,7 +4,7 @@
 import { appendFile, mkdir, readFile, rm } from 'node:fs/promises'
 import { writeFileAtomic } from './atomicFile.ts'
 import { join } from 'node:path'
-import { addToSummary, closesAt, parseEntry, shouldArchive, summaryKey, type ArchiveEntry, type Bands, type Settlement, type SummaryRow } from '../shared/archive.ts'
+import { addToSummary, closesAt, parseEntry, roundSig, shouldArchive, summaryKey, type ArchiveEntry, type Bands, type Settlement, type SummaryRow } from '../shared/archive.ts'
 
 /** Raw lines above this are thinned out, oldest settled forecasts first; their results stay in the summary. */
 export const ARCHIVE_RAW_LIMIT = 20 * 1024 * 1024
@@ -190,11 +190,16 @@ export function createArchive(dir: string, rawLimit = ARCHIVE_RAW_LIMIT) {
   }
 
   return {
-    /** Stores a forecast unless one for the same candle (or, for automatic ones, the same span) is there. */
-    add: (v: unknown) =>
+    /**
+     * Stores a forecast unless one for the same candle (or, for automatic ones, the same span) is there. `maxOpen`: none
+     * when so many are open already, as open ones are never thinned (a phone's must not crowd out the window's).
+     */
+    add: (v: unknown, maxOpen = Infinity) =>
       serial(async () => {
-        const e = parseEntry(v)
-        if (!e || entries.has(e.id)) return false
+        const given = parseEntry(v)
+        // The window rounds already; more digits would only fill the file.
+        const e = given && { ...given, base: roundSig(given.base), steps: given.steps.map((q) => q.map((x) => roundSig(x))) }
+        if (!e || entries.has(e.id) || entries.size - closed.size >= maxOpen) return false
         // Open forecasts are never thinned; past twice the limit no new one is taken, so the file cannot grow without end.
         if (size > rawLimit * 2) return false
         const key = summaryKey(e)

@@ -8,7 +8,8 @@ import type { AlarmSource } from './alarmPlan'
 export interface KandleNativePlugin {
   secureGet(o: { name: string }): Promise<{ value: string | null }>
   secureSet(o: { name: string; value: string }): Promise<void>
-  secureRemove(o: { name: string }): Promise<void>
+  /** saved false: the phone could not write it (storage full), the entry is back after a restart. */
+  secureRemove(o: { name: string }): Promise<{ saved: boolean } | void>
   /** Android notification; the same id replaces an older one. */
   showNotification(o: { id: number; title: string; body: string }): Promise<void>
   cancelNotification(o: { id: number }): Promise<void>

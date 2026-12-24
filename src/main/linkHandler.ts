@@ -33,6 +33,8 @@ export interface LinkContext {
   forward: (op: string, args: unknown, device: string) => Promise<unknown>
   /** Called with the new counter in place (state unchanged for an uncounted op) before the op runs; link.ts saves it and lets the next request in. */
   accepted?: (state: LinkState) => Promise<void>
+  /** Asked again right before the op: the phone may have been removed while its request waited. */
+  stillPaired?: (device: string) => boolean
 }
 
 type Reply = Envelope | null
@@ -43,6 +45,15 @@ export const keysVersion = async (k: SourceKeys): Promise<string> =>
     .join('')
 
 const deviceName = (v: unknown): string => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 60) : 'Android')
+
+/**
+ * Whether the text names a phone of this PC, or a pairing while one is open, before anything parses it: a stranger's
+ * megabytes must not hold up the app. The id stands at the start or the end, whatever order the sender writes the fields in.
+ */
+export const isKnown = (raw: string, s: LinkState): boolean => {
+  const ends = raw.slice(0, 300) + raw.slice(-300)
+  return [...s.devices, ...s.removed].some((d) => ends.includes(`"${d.id}"`)) || (!!s.pairing && ends.includes('"pair"'))
+}
 
 /**
  * Takes a request's device changes onto the list as it is now: counters and "last seen" of phones still there, and
@@ -109,6 +120,7 @@ export async function handleRequest(env: unknown, state: LinkState, ctx: LinkCon
   // From here a replay of a counted message is refused (an uncounted one until the next counted message), so a long op
   // (a forecast) need not hold up other requests.
   await ctx.accepted?.(next)
+  if (ctx.stillPaired?.(device.id) === false) return { state: next, reply: await sealEnvelope(key, device.id, { ctr, op, error: 'removed' }, 'res') }
 
   // The window tells the source once it has loaded (index.ts). Until then "no source" would take the phone's away: its
   // start window opens and its stock alarms leave the background check.
