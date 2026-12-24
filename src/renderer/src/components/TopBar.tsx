@@ -381,7 +381,7 @@ export function NumberField(p: { label: string; title: string; min: number; max:
 }
 
 export const PATTERNS_INFO = msg(
-  'Zeigt bekannte Kerzenmuster (Hammer, Engulfing, Morning Star, Harami, Doji, Three White Soldiers und ihre Gegenstücke) an den letzten 3 fertigen Kerzen. Fahr über das Schild oder tippe es an, um die Erklärung zu sehen. „Im Rückblick richtig“ zählt, wie oft der Kurs bei diesem Wert 5 Kerzen nach dem Muster in die angedeutete Richtung lief (Bewegungen unter einem Viertel einer üblichen Kerzenlänge zählen nicht), „ohne Muster“ dasselbe nach jedem Rückgang oder Anstieg ohne dieses Muster. Erst der Abstand zeigt, ob das Muster etwas bringt: Kräht der Hahn, scheint in 70 % der Fälle die Sonne – im Sommer aber ohnehin an 70 % der Tage. Auch „bisher besser“ kann Zufall sein, etwa jedes 20. Muster zeigt das rein zufällig.'
+  'Zeigt bekannte Kerzenmuster (Hammer, Engulfing, Morning Star, Harami, Doji, Three White Soldiers und ihre Gegenstücke) an den letzten 3 fertigen Kerzen. Fahr über das Schild oder tippe es an, um die Erklärung zu sehen. „Im Rückblick richtig“ zählt, wie oft der Kurs bei diesem Wert 5 Kerzen nach dem Muster in die angedeutete Richtung lief (Bewegungen unter einem Viertel einer üblichen Kerzenlänge zählen nicht), „ohne Muster“ dasselbe nach jedem Rückgang oder Anstieg ohne dieses Muster. Erst der Abstand zeigt, ob das Muster etwas bringt: Ist er klein oder gibt es nur wenige Fälle, ist kein Vorteil erkennbar. Auch „bisher besser“ kann Zufall sein.'
 )
 
 function IndicatorMenu({ onClose }: { onClose: () => void }) {
