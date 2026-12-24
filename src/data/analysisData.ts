@@ -17,8 +17,12 @@ const SOURCE: Record<string, string> = { binance: 'Binance', alpaca: 'Alpaca', y
 /** Whether a value's prices can come from this source at all (a name as in Daily.source), whichever the device uses now. */
 export const canServe = (source: string | null, symbol: string): boolean => (isCrypto(symbol) ? source === 'Binance' : source !== 'Binance' && Object.values(SOURCE).some((s) => s === source))
 
-/** Daily candles of a value up to the cut-off, or why there are none. */
-export async function dailyCandles(symbol: string, asOf: number, load: Loader): Promise<Daily | Gap> {
+// Free stock data runs 15 minutes behind (Alpaca), and closing auctions take a few more: until then a day's bar still
+// moves after the close, and the book would settle on it for good.
+const CLOSE_LAG = 20 * 60
+
+/** Daily candles of a value up to the cut-off, or why there are none. `now`: the real clock, also for a past cut-off. */
+export async function dailyCandles(symbol: string, asOf: number, load: Loader, now = Date.now() / 1000): Promise<Daily | Gap> {
   try {
     if (isCrypto(symbol)) {
       const candles = finishedDaily(await load.binance(symbol, 1000), symbol, undefined, asOf)
@@ -27,7 +31,7 @@ export async function dailyCandles(symbol: string, asOf: number, load: Loader): 
     const d = await load.stock(symbol)
     return {
       symbol,
-      candles: finishedDaily(d.candles, symbol, d.timezone, asOf),
+      candles: finishedDaily(d.candles, symbol, d.timezone, Math.min(asOf, now - CLOSE_LAG)),
       currency: d.currency,
       timeZone: d.timezone,
       source: SOURCE[d.provider ?? ''] ?? d.provider ?? ''

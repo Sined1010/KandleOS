@@ -1920,6 +1920,8 @@ export const EN: Record<string, string> = {
   'Analyse abgebrochen': 'Analysis canceled',
   'Vergleichsindex': 'Benchmark index',
   'Die Werte gehören zu verschiedenen Märkten': 'The values belong to different markets',
+  'Dieser Bericht ist noch nicht gespeichert ({error}). KandleOS versucht es beim nächsten Öffnen erneut. Beendest du die App vorher, ist er weg.':
+    'This report is not saved yet ({error}). KandleOS tries again the next time you open it. If you quit the app before that, it is gone.',
   'Bericht abgeschnitten (Längengrenze des Modells)': 'Report cut off (the model\'s length limit)',
   'Markiert: {u} Zahlen ohne Kennung [?], {m} Zahlen, die nicht zum Faktenblatt passen [n≠].': 'Marked: {u} figures without an id [?], {m} figures that do not match the fact sheet [n≠].',
   '{q} Zitate, die so nicht in der Quelle stehen [z≠].': '{q} quotes that do not appear in the source as written [z≠].',
@@ -2483,6 +2485,10 @@ export const EN: Record<string, string> = {
   'Nettomarge': 'Net margin',
   'Marge des freien Cashflows': 'Free cash flow margin',
   '{label}: gilt je Stammaktie, nicht je gehandeltem Papier (ADR)': '{label}: per ordinary share, not per traded security (ADR)',
+  'Nach dem Jahresbericht gab es einen Aktiensplit; der Gewinn je Aktie des Geschäftsjahres ist noch ohne ihn.':
+    'There was a share split after the annual report; the earnings per share of the fiscal year do not reflect it yet.',
+  'Nach dem Quartalsbericht gab es einen Aktiensplit; der Gewinn je Aktie der beiden Quartale ist noch ohne ihn.':
+    'There was a share split after the quarterly report; the earnings per share of both quarters do not reflect it yet.',
   'Nach dem Bericht gab es einen Aktiensplit; die Dividende je Aktie ist noch ohne ihn.': 'There was a share split after the report; the dividend per share does not reflect it yet.',
   'Gezahlte Dividenden': 'Dividends paid',
   'Aktienbasierte Vergütung': 'Share-based compensation',

@@ -35,16 +35,21 @@ export function notify(title: unknown, body: unknown, silent?: unknown): void {
     new Notification({ title: title.slice(0, 120), body: typeof body === 'string' ? body.slice(0, 300) : '', icon, silent: silent === true }).show()
 }
 
+const running = (): boolean => agentsRunning() || analysisRunning()
+let asking = false
+
 /** Asks first while an analysis runs, since quitting stops it. */
 async function quit(): Promise<void> {
-  if (agentsRunning() || analysisRunning()) {
+  if (asking) return
+  if (running()) {
+    asking = true
     const { response } = await dialog.showMessageBox({
       type: 'question',
       buttons: [t('Beenden'), t('Abbrechen')],
       defaultId: 1,
       cancelId: 1,
       message: t('Es läuft eine Analyse. KandleOS beenden und die Analyse abbrechen?')
-    })
+    }).finally(() => (asking = false))
     if (response !== 0) return
   }
   quitting = true
@@ -82,10 +87,15 @@ export function syncTray(): void {
   tray?.setToolTip(error ? `KandleOS – ${t('Handy-Kopplung funktioniert nicht')}: ${error}` : 'KandleOS')
 }
 
-/** Closing hides (or minimizes) the window while phone access is on. */
+/** Closing hides (or minimizes) the window while phone access is on; without it, it asks first while an analysis runs. */
 export function keepRunning(w: BrowserWindow): void {
   w.on('close', (e) => {
-    if (quitting || !linkEnabled()) return
+    if (quitting) return
+    if (!linkEnabled()) {
+      if (!running()) return
+      e.preventDefault()
+      return void quit()
+    }
     e.preventDefault()
     // Hidden, Chromium would pause timers and requestAnimationFrame: sync and alarms must keep going.
     w.webContents.setBackgroundThrottling(false)

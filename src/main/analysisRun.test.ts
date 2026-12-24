@@ -23,7 +23,9 @@ import { lessonTries } from '../shared/analysis/lessons.ts'
 import { chat, chatTools } from './llm.ts'
 
 const foreign = (s: ReturnType<typeof newSheet>): string[] => (s.reading ?? []).map((r) => r.text)
-import type { Daily } from '../shared/analysis/asof.ts'
+import { asOfDay, isGap, type Daily } from '../shared/analysis/asof.ts'
+import { names } from '../shared/analysis/balance.ts'
+import { atYear, normalize } from '../shared/sec/normalize.ts'
 import { BOOK_VERSION, type BookEntry, type BookKind } from '../shared/analysis/book.ts'
 import { COMPANY_READING, counterMessages, INSIDER_READING, reviseMessages, WEIGHING, writeMessages } from '../shared/analysis/prompts.ts'
 import { counterLine } from '../shared/analysis/simple.ts'
@@ -2379,6 +2381,25 @@ test('a split between the annual and the quarterly report gives the dividend not
   // Splits not known: no note, and the rest of the report stays.
   for (const bad of [async () => ({ what: t('Splits'), reason: 'off' }), async () => { throw new Error('down') }])
     assert.ok(!(await runAnalysis(profileReq, profileDeps({ splitFactor: bad }))).sheet.notes.includes(SPLIT_NOTE))
+})
+
+test('rating: a split after the annual or the quarterly report is named beside the earnings per share, on the sheet and under the report', async () => {
+  const [YEAR, QUARTERLY] = [t('Nach dem Jahresbericht gab es einen Aktiensplit; der Gewinn je Aktie des Geschäftsjahres ist noch ohne ihn.'), t('Nach dem Quartalsbericht gab es einen Aktiensplit; der Gewinn je Aktie der beiden Quartale ist noch ohne ihn.')]
+  const at = async (split: string, over: Partial<RunDeps> = {}) => {
+    const r = await runAnalysis({ ...msftRating, symbols: ['AMZN'] }, usDeps({ company: async () => fixture('quarter/amzn'), tokenBudget: 100_000, splitFactor: async (_, day) => (day < split ? 10 : 1), ...over }))
+    assert.ok(r.sheet.facts.some((f) => f.label === `${t('Gewinn je Aktie (verwässert)')}, ${t('letztes Geschäftsjahr')}`))
+    assert.ok(r.sheet.facts.some((f) => f.label === `${names(['epsDiluted'])}, ${t('letztes Quartal')}`))
+    return [YEAR, QUARTERLY].map((n) => [r.sheet.notes.includes(n), r.report.includes(n)])
+  }
+  const c = normalize(fixture('quarter/amzn'), NOW / 1000)
+  assert.ok(!isGap(c))
+  const filed = atYear(c, 'epsDiluted', c.yearEnds.at(-1)!)!.filed
+  assert.deepEqual(await at('2000-01-01'), [[false, false], [false, false]])
+  // The day after the annual report: the quarterly one, filed later, is in the new shares already.
+  assert.deepEqual(await at(asOfDay(Date.parse(filed) / 1000 + 86400)), [[true, true], [false, false]])
+  assert.deepEqual(await at('2099-01-01'), [[true, true], [true, true]])
+  // Splits not known: no note, and the rating stays.
+  assert.deepEqual(await at('', { splitFactor: async () => { throw new Error('down') } }), [[false, false], [false, false]])
 })
 
 test('a replay profile names no split that came after the cut-off', async () => {

@@ -863,7 +863,7 @@ export async function runAnalysis(reqArg: unknown, from: RunDeps, used: Used = {
     if (!isGap(c.f)) {
       if (req.method === 'balance') fillBalance(sheet, c.f, c.cap, false, c.adr)
       else if (req.method === 'quarter') fillQuarter(sheet, c.f, c.q!, { reasons: await reasonsOf(first.symbol, c.q!, asOf, deps) })
-      else if (req.method === 'profile') fillProfile(sheet, c.f, { adr: c.adr, splitSince: await splitSince(c.f, c.adr, first, req, deps) })
+      else if (req.method === 'profile') fillProfile(sheet, c.f, { adr: c.adr, splitSince: await splitSince(filedOf(c.f, 'dividendPerShare'), c.adr, first, req, deps) })
       else if (req.method === 'peers') {
         const set = await findPeers({ symbol: first.symbol, f: c.f }, asOf, deps, { prices: true, replay: req.asOf !== undefined, manual: req.peers })
         if (isGap(set)) sheet.gaps.push(set)
@@ -923,16 +923,19 @@ async function descriptionOf(symbol: string, req: RunRequest, deps: RunDeps): Pr
   return deps.description(symbol).catch(() => ({ what, reason: t('Quelle hat nicht geantwortet') }))
 }
 
+/** The filing day of the report that holds a figure of the last fiscal year. */
+const filedOf = (f: Fundamentals, c: 'dividendPerShare' | 'epsDiluted'): string | undefined => atYear(f, c, f.yearEnds.at(-1) ?? '')?.filed
+
 /**
- * Whether a split came after the report that holds the dividend per share. The market cap's factor cannot tell: it only
- * counts from the cover of the newest (quarterly) report. Splits after the cut-off of a replay stay out.
+ * Whether a split came after the report of that day, which holds a figure per share. The market cap's factor cannot tell:
+ * it only counts from the cover of the newest (quarterly) report. Splits after the cut-off of a replay stay out.
  */
-async function splitSince(f: Fundamentals, adr: boolean, first: Daily, req: RunRequest, deps: RunDeps): Promise<boolean> {
-  const filed = atYear(f, 'dividendPerShare', f.yearEnds.at(-1) ?? '')?.filed
+async function splitSince(filed: string | undefined, adr: boolean, first: Daily, req: RunRequest, deps: RunDeps): Promise<boolean> {
   if (!filed || adr) return false
   const after = (day: string) => deps.splitFactor(first.symbol, day, first.source).catch(() => null)
   const [all, later] = await Promise.all([after(filed), req.asOf === undefined ? 1 : after(asOfDay(req.asOf, NY))])
-  return typeof all === 'number' && typeof later === 'number' && all !== later
+  // Alpaca's factor comes from prices rounded to the cent, so two days can differ by a trace without a split.
+  return typeof all === 'number' && typeof later === 'number' && Math.abs(all / later - 1) > 0.01
 }
 
 /**
@@ -1059,16 +1062,22 @@ async function addCompany(s: FactSheet, first: Daily, bench: Daily | Gap, req: R
   let financeCap: Promise<MarketCap | Gap> | undefined
   const capFor = (): Promise<MarketCap | Gap> => (isFinance(f.sic) ? (financeCap ??= capOf(first, f, c.adr, s.asOf, deps)) : Promise.resolve(c.cap))
   let figuresCap: MarketCap | Gap = c.cap
+  const quarterFiled = c.q && !isGap(c.q) && c.q.values.epsDiluted ? c.q.filed : undefined
+  const splits = { year: false, quarter: false }
   // [part, gap name, fill, load]: load fetches what fill needs, only while the sheet still has room.
   const blocks: [string, string, (x: FactSheet) => void, (() => Promise<void>)?][] = [
     ['sec-balance', t('Bilanz-Check'), (x) => { fillBalanceShort(x, f, c.cap, c.adr); addTermNotes(x) }],
     ['sec-valuation', t('Was der Kurs unterstellt'), (x) => fillImplied(x, f, c, req.asOf !== undefined, true)],
-    ['sec-figures', t('Kennzahlen'), (x) => fillKeyFigures(x, f, figuresCap, first, { adr: c.adr }), async () => void (figuresCap = await capFor())],
+    ['sec-figures', t('Kennzahlen'), (x) => fillKeyFigures(x, f, figuresCap, first, { adr: c.adr, split: splits.year }), async () => {
+      ;[figuresCap, splits.year] = await Promise.all([capFor(), splitSince(filedOf(f, 'epsDiluted'), c.adr, first, req, deps)])
+    }],
     ['sec-profile', t('Kurzporträt'), (x) => {
       fillProfile(x, f, { adr: c.adr, splitSince: false, short: true })
       fillMaster(x, c.name, c.master, s.asOf, { replay: req.asOf !== undefined, short: true })
     }],
-    ['sec-quarter', t('Quartals-Rückblick'), (x) => fillQuarter(x, f, c.q!, { short: true, reasons }), async () => void (reasons = await reasonsOf(first.symbol, c.q!, s.asOf, deps))],
+    ['sec-quarter', t('Quartals-Rückblick'), (x) => fillQuarter(x, f, c.q!, { short: true, reasons, split: splits.quarter }), async () => {
+      ;[reasons, splits.quarter] = await Promise.all([reasonsOf(first.symbol, c.q!, s.asOf, deps), splitSince(quarterFiled, c.adr, first, req, deps)])
+    }],
     ['sec-filing', t('Risiken im Jahresbericht'), (x) => fillFiling(x, risks!, { short: true, own: c.name }), async () => void (risks = await risksOf(first.symbol, s.asOf, deps))]
   ]
   const parts: string[] = []

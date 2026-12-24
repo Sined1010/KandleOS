@@ -127,6 +127,36 @@ export function startRun(reqArg: unknown, by: string): { started: number } {
   return { started: jobs.view().running!.started }
 }
 
+// Finished runs whose file could not be written (disk full, folder locked), with the reason. They are paid for: listed with
+// the saved ones, and each list tries again. shortcut: gone when the app quits, as the note on the report says.
+const unsaved = new Map<string, { a: NewAnalysis; error: string }>()
+
+/** Writes a finished run; the run as it is to be shown. */
+async function keepRun(a: NewAnalysis): Promise<NewAnalysis> {
+  const dir = runDir(analysisRoot(), a)
+  try {
+    await mkdir(dir, { recursive: true })
+    await writeFileAtomic(join(dir, `${a.id}.json`), JSON.stringify(a))
+    unsaved.delete(a.id)
+    return a
+  } catch (e) {
+    const error = (e as NodeJS.ErrnoException).code ?? (e as Error).message
+    unsaved.set(a.id, { a, error })
+    return { ...a, report: `> ${t('Dieser Bericht ist noch nicht gespeichert ({error}). KandleOS versucht es beim nächsten Öffnen erneut. Beendest du die App vorher, ist er weg.', { error })}\n\n${a.report}` }
+  }
+}
+
+/** The runs of one folder as listRuns, with those not saved yet. */
+async function runsIn(dir: string, maxBytes?: number, keep?: unknown): Promise<NewAnalysis[]> {
+  const waiting: NewAnalysis[] = []
+  for (const { a } of [...unsaved.values()]) {
+    const shown = await keepRun(a)
+    if (unsaved.has(a.id) && runDir(analysisRoot(), a) === dir) waiting.push(shown)
+  }
+  const runs = await listRuns(dir, 20, maxBytes, Array.isArray(keep) ? keep : [])
+  return waiting.length ? [...waiting.filter((a) => !runs.some((x) => x.id === a.id)), ...runs].sort((x, y) => (x.id < y.id ? 1 : -1)) : runs
+}
+
 async function run(reqArg: unknown, onStep: (s: Step) => void, by: string): Promise<NewAnalysis> {
   const req = checkRunRequest(reqArg)
   refuseStart(req)
@@ -169,11 +199,9 @@ async function run(reqArg: unknown, onStep: (s: Step) => void, by: string): Prom
       candidates: (sic, year, revenue) => candidatePool(sic, year, revenue, secOpts()),
       contextLength
     }, used)
-    const dir = runDir(analysisRoot(), a)
-    await mkdir(dir, { recursive: true })
-    await writeFileAtomic(join(dir, `${a.id}.json`), JSON.stringify(a))
+    const shown = await keepRun(a)
     jobs.end(started, { a })
-    return a
+    return shown
   } catch (e) {
     // Here, as only the text of an error reaches the window or a phone. A local model costs nothing.
     const err = runsLocally(req.provider, req.model) ? (e as Error) : withCost(e as Error, used)
@@ -194,12 +222,12 @@ async function saved(symbol: string, id: string): Promise<NewAnalysis | null> {
 
 /** Saved runs of a symbol (the first of a comparison), newest first; damaged files are left out. `maxBytes`, `keep`: as listRuns. */
 export async function list(symbol: unknown, maxBytes?: number, keep?: unknown): Promise<NewAnalysis[]> {
-  return typeof symbol === 'string' && SYMBOL_RE.test(symbol) ? listRuns(folder(symbol), 20, maxBytes, Array.isArray(keep) ? keep : []) : []
+  return typeof symbol === 'string' && SYMBOL_RE.test(symbol) ? runsIn(folder(symbol), maxBytes, keep) : []
 }
 
 /** Saved runs of one watchlist folder, newest first. */
 export async function listFolder(id: unknown, maxBytes?: number, keep?: unknown): Promise<NewAnalysis[]> {
-  return typeof id === 'string' && FOLDER_ID_RE.test(id) ? listRuns(watchDir(analysisRoot(), id), 20, maxBytes, Array.isArray(keep) ? keep : []) : []
+  return typeof id === 'string' && FOLDER_ID_RE.test(id) ? runsIn(watchDir(analysisRoot(), id), maxBytes, keep) : []
 }
 
 export async function coverage(method: unknown, symbols: unknown, asOf?: unknown) {

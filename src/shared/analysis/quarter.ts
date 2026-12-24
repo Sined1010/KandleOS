@@ -6,14 +6,15 @@ import { isFinance, type Fundamentals } from '../sec/normalize.ts'
 import type { QConcept, QValue, Quarter } from '../sec/quarter.ts'
 import { isGap, type Gap } from './asof.ts'
 import { names } from './balance.ts'
-import { addFact, readingText, type FactSheet, type Unit } from './facts.ts'
+import { addFact, limitNote, readingText, type FactSheet, type Unit } from './facts.ts'
 import { billionDigits, tellNotes } from './profile.ts'
 
 type Part = { c: QConcept; x: QValue }
 /** A figure of both quarters with the reported values it was made from; a string is the reason it cannot be had. */
 type Pair = { value: number; prior: number; parts: Part[] }
 
-export function fillQuarter(s: FactSheet, f: Fundamentals, q: Quarter | Gap, o: { short?: boolean; reasons?: string[] | Gap }): void {
+/** `split`: a share split since the quarterly report. */
+export function fillQuarter(s: FactSheet, f: Fundamentals, q: Quarter | Gap, o: { short?: boolean; reasons?: string[] | Gap; split?: boolean }): void {
   if (isGap(q)) { s.gaps.push(q); return }
   const short = !!o.short
   const finance = isFinance(f.sic)
@@ -86,6 +87,7 @@ export function fillQuarter(s: FactSheet, f: Fundamentals, q: Quarter | Gap, o: 
   }
   if (!short || finance) show(L.net, ofRevenue(['netIncome']), 'margin', short ? 1 : 2)
   show(names(['epsDiluted']), one('epsDiluted'), 'eps', 2)
+  if (o.split) limitNote(s, t('Nach dem Quartalsbericht gab es einen Aktiensplit; der Gewinn je Aktie der beiden Quartale ist noch ohne ihn.'))
   if (!short || finance) show(L.cfo, one('cfo'), 'flow', full)
   if (!finance) show(L.fcf, minus('cfo', 'capex'), 'flow', full)
 

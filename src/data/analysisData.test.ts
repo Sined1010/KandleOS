@@ -19,6 +19,21 @@ test('dailyCandles cuts to the stichtag', async () => {
   assert.equal(d.source, 'Binance')
 })
 
+test("a stock's day counts only once its last trades are in: 20 minutes after the close by the real clock, at any cut-off", async () => {
+  // New York closes at 21:00 UTC; Alpaca's free data ends 15 minutes ago, so its bar still moves after the close.
+  const close = D + 21 * 3600
+  const load = { stock: async () => ({ candles: [bar(D - 86400 + 14.5 * 3600), bar(D + 14.5 * 3600)], currency: 'USD', timezone: 'America/New_York', provider: 'alpaca' as const }), binance: async () => [] }
+  const days = async (asOf: number, now: number) => {
+    const d = await dailyCandles('AAPL', asOf, load, now)
+    assert.ok(!isGap(d))
+    return d.candles.length
+  }
+  assert.equal(await days(close + 2 * 60, close + 2 * 60), 1)
+  assert.equal(await days(close + 20 * 60, close + 20 * 60), 2)
+  // A replay that stands exactly on the close, days later: the day is final.
+  assert.equal(await days(close, close + 5 * 86400), 2)
+})
+
 test('a refused source becomes a gap', async () => {
   const load = { stock: async () => { throw new Error('Aktienkurse sind ausgeschaltet.') }, binance: async () => [] }
   const d = await dailyCandles('SAP.DE', D, load)

@@ -1,7 +1,7 @@
 // The fact sheet (Faktenblatt): every number an analysis report may use, made by code, each with an id, its source
 // and its date. The model only writes; a number in its text needs the id of a fact here (see numberCheck.ts).
 import { fixed, formatPrice } from '../../renderer/src/lib/format.ts'
-import { t } from '../i18n.ts'
+import { locale, t } from '../i18n.ts'
 import type { Gap } from './asof.ts'
 import type { MethodId } from './coverage.ts'
 import type { ProviderId } from '../agents.ts'
@@ -61,7 +61,11 @@ export const newSheet = (method: MethodId, symbols: string[], asOf: number, lang
 const DIGITS: Record<Unit, number> = { price: 2, pct: 2, ratio: 2, count: 0 }
 
 function show(value: number, unit: Unit, digits: number, currency?: string): string {
-  if (unit === 'price') return formatPrice(value) + (currency ? ' ' + currency : '')
+  if (unit === 'price') {
+    // The app's six decimals leave one figure of a tiny coin's price: close, averages and range would all read the same.
+    const tiny = value !== 0 && Math.abs(value) < 0.001
+    return (tiny ? value.toLocaleString(locale(), { maximumSignificantDigits: 4 }) : formatPrice(value)) + (currency ? ' ' + currency : '')
+  }
   if (unit === 'pct') return `${fixed(value, digits)} %`
   return fixed(value, digits)
 }

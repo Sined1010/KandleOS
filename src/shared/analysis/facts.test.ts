@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { getLang, setLang, t } from '../i18n.ts'
 import { addFact, addIfFits, contextBudget, estimateTokens, fitsContext, newSheet, readingText, shortBlock, sheetBlock, sourceList } from './facts.ts'
+import { checkNumbers } from './numberCheck.ts'
 
 const base = { source: 'Binance', date: '2026-12-10' }
 
@@ -51,6 +52,19 @@ test('German text uses a decimal comma', () => {
   } finally {
     setLang(before)
   }
+})
+
+test('a price far below a cent keeps four figures, so a report can tell close, average and range apart', () => {
+  setLang('de')
+  const s = newSheet('technical', ['PEPEUSDT'], 0, 'de')
+  const text = (value: number, currency?: string) => addFact(s, { label: 'x', value, unit: 'price', currency, ...base })?.text
+  assert.deepEqual([4.034438e-6, 3.917851e-6, 3.461092e-7].map((v) => text(v, 'USDT')), ['0,000004034 USDT', '0,000003918 USDT', '0,0000003461 USDT'])
+  assert.equal(text(-5.233884e-8), '-0,00000005234')
+  // From a tenth of a cent up, and for zero, as everywhere in the app.
+  assert.deepEqual([0.00123456, 0.5, 0].map((v) => text(v)), ['0,001235', '0,50', '0,00'])
+  assert.deepEqual([checkNumbers('Kurs 0,000004034 USDT [1].', s.facts, 'de').mismatched, checkNumbers('Kurs 0,000003918 USDT [1].', s.facts, 'de').mismatched], [0, 1])
+  setLang('en')
+  assert.equal(text(4.034438e-6, 'USDT'), '0.000004034 USDT')
 })
 
 test('a place carries how many were compared, in the sheet language', () => {

@@ -9,7 +9,8 @@ import { priceUnit, type MarketCap } from './marketCap.ts'
 import { figuresOf, METRICS } from './peers.ts'
 import { billionDigits, tellNotes } from './profile.ts'
 
-export function fillKeyFigures(s: FactSheet, f: Fundamentals, cap: MarketCap | Gap, d: Daily, o: { adr: boolean }): void {
+/** `split`: a share split since the report that holds the earnings per share. */
+export function fillKeyFigures(s: FactSheet, f: Fundamentals, cap: MarketCap | Gap, d: Daily, o: { adr: boolean; split?: boolean }): void {
   const y = f.yearEnds.at(-1)
   if (!y) { s.gaps.push({ what: t('Kennzahlen'), reason: t('Keine Jahreszahlen bei der SEC') }); return }
   const finance = isFinance(f.sic)
@@ -73,6 +74,7 @@ export function fillKeyFigures(s: FactSheet, f: Fundamentals, cap: MarketCap | G
     put(`${epsLabel}, ${last}`, eps.value, 'price', ['epsDiluted'], { currency: f.currency, named: epsLabel })
     change(epsLabel, eps.value, eps.prior, ['epsDiluted'])
     if (o.adr) s.notes.push(t('{label}: gilt je Stammaktie, nicht je gehandeltem Papier (ADR)', { label: epsLabel }))
+    if (o.split) limitNote(s, t('Nach dem Jahresbericht gab es einen Aktiensplit; der Gewinn je Aktie des Geschäftsjahres ist noch ohne ihn.'))
   }
 
   const fcfLabel = t('Freier Cashflow')
