@@ -221,12 +221,15 @@ async function yahooSearch(query: string): Promise<SearchResult[]> {
     kind: a.symbol.endsWith('=F') ? 'future' : 'index'
   }))
   let found: SearchResult[] = []
+  // 20 rather than 10: the search filter (stocks, ETFs, crypto) then still has hits of each kind.
+  const ask = async (q: string): Promise<any[]> =>
+    (await getJson(`https://query2.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(q)}&quotesCount=20&newsCount=0&listsCount=0`)).quotes ?? []
+  const typed = query.trim()
+  // BRK.B finds only its options there, BRK-B the share. SAP.D may be SAP.DE half typed, so only the exact share counts.
+  const share = /^[a-z]+\.[a-z]$/i.test(typed) ? yahooSymbol(typed.toUpperCase()) : typed
   try {
-    // 20 rather than 10: the search filter (stocks, ETFs, crypto) then still has hits of each kind.
-    const d = await getJson(
-      `https://query2.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(query.trim())}&quotesCount=20&newsCount=0&listsCount=0`
-    )
-    found = (d.quotes ?? []).flatMap((q: any): SearchResult[] => {
+    const [exact, hits] = await Promise.all([share.includes('-') && share !== typed ? ask(share).catch(() => []) : [], ask(typed)])
+    found = [...exact.filter((q) => q.symbol === share), ...hits].flatMap((q: any): SearchResult[] => {
       if (typeof q.symbol !== 'string') return []
       const crypto = q.quoteType === 'CRYPTOCURRENCY'
       // Crypto charts come from Binance, so Yahoo's BTC-USD becomes the BTCUSDT pair.

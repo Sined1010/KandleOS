@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { useAlpacaKeyStore } from './alpaca.ts'
 import { netError, setHttp, type HttpRes } from './http.ts'
 import { setLang, t } from '../shared/i18n.ts'
-import { finnhubCheck, setStockSource, splitFactorFor, splitFactorOf, splitsSince, stockCandles, stockQuotes, yahooDescription, yahooSplitFactor } from './stocks.ts'
+import { finnhubCheck, searchSymbols, setStockSource, splitFactorFor, splitFactorOf, splitsSince, stockCandles, stockQuotes, yahooDescription, yahooSplitFactor } from './stocks.ts'
 
 const KEY = 'abcdefghij1234567890'
 // Tuesday 2026-11-24 15:00 UTC = 10:00 in New York, regular session.
@@ -333,4 +333,25 @@ test('splitsSince counts days at the exchange: Tokyo opens on the split day whil
   const e = { symbol: '7203.T', provider: 'yahoo' as const, createdAt: split - 18 * 3600, timeZone: 'Asia/Tokyo' }
   assert.equal(await splitsSince(e, split + 30 * 86400), 5) // made on Sept 28, 15:00 in Tokyo
   assert.equal(await splitsSince({ ...e, createdAt: split + 3600 }, split + 30 * 86400), 1)
+})
+
+test('the search finds a US share class typed with a dot; an exchange suffix half typed keeps its own hits', async () => {
+  const share = (symbol: string) => ({ symbol, quoteType: 'EQUITY', exchDisp: 'X', longname: symbol })
+  // As Yahoo answered on 2026-12-24: BRK.B brings no share, SAP-D and MC-P others.
+  const answers: Record<string, string[]> = { 'BRK.B': ['BRKC'], 'BRK-B': ['BRK-B', 'BRKU'], 'SAP.D': ['SAP.DE'], 'MC.P': ['MC.PA'], 'MC-P': ['MCB.L'] }
+  const asked: string[] = []
+  setHttp(async (url) => {
+    const u = new URL(url)
+    if (!u.pathname.endsWith('/finance/search')) return reply(404, {})
+    asked.push(u.searchParams.get('q')!)
+    return reply(200, { quotes: (answers[asked.at(-1)!.toUpperCase()] ?? []).map(share) })
+  })
+  setStockSource('yahoo')
+  const found = async (q: string) => (await searchSymbols(q)).filter((r) => r.kind === 'stock').map((r) => r.symbol)
+  assert.deepEqual(await found('brk.b'), ['BRK-B', 'BRKC'])
+  assert.deepEqual(await found('SAP.D'), ['SAP.DE'])
+  assert.deepEqual(await found('MC.P'), ['MC.PA'])
+  asked.length = 0
+  for (const q of ['BMW.F', 'SAP.DE', 'St. Gobain']) await searchSymbols(q)
+  assert.deepEqual(asked, ['BMW.F', 'SAP.DE', 'St. Gobain'])
 })
