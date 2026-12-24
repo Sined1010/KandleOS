@@ -353,8 +353,8 @@ export default function AiAnalysisPanel({ symbol, open, setupOpen, replayTime, o
             <>
               {shown.replay && <p className="text-[11px] leading-snug text-muted">{t('Das Modell kann spätere Ereignisse kennen.')}</p>}
               <div className="rounded-xl bg-accent/10 p-3.5 ring-1 ring-accent/35">
-                <p className="text-[11px] text-accent-soft">
-                  {t('KI-Einschätzung')}
+                <p className="break-words text-[11px] text-accent-soft">
+                  {t('KI-Einschätzung von {model}', { model: modelName(shown.model) })}
                   {!IS_MOBILE && takenOver(shown)}
                   {shown.book === 'test' && <span className="ml-1.5 rounded bg-bg px-1 text-muted ring-1 ring-line">{t('Test-Lauf (eigenes Buch)')}</span>}
                 </p>

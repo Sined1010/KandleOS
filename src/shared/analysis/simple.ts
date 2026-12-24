@@ -20,16 +20,21 @@ export function headlineOf(a: Pick<NewAnalysis, 'rating' | 'ratingVersion'>): st
   if (!a.rating || a.ratingVersion !== BOOK_VERSION) return null
   const d = directionOf(a.rating.final)
   if (!d) return null
-  return d === 'up' ? t('Die Daten deuten eher auf steigende Kurse hin.') : d === 'down' ? t('Die Daten deuten eher auf fallende Kurse hin.') : t('Die Daten zeigen keine klare Richtung.')
+  return d === 'up' ? t('Die Daten deuten eher auf steigende Kurse hin.') : d === 'down' ? t('Die Daten deuten eher auf fallende Kurse hin.') : t('Keine klare Richtung: Für steigende und für fallende Kurse spricht derzeit etwa gleich viel.')
 }
 
 // halten/hold only as an imperative, so "halten sich die Waage" and "hold up" stay. sollte/should, a clause that opens
-// with "<verb>en Sie" and "steigt … aus." also drop a harmless "sollten die Zinsen steigen" or "Fallen sie weiter" (the safe side).
+// with "<verb>en Sie" and "steigt … aus." also drop a harmless "Fallen sie weiter" (the safe side).
 const ACTION_WORDS =
   /kauf|käuf|übergewicht|untergewicht|sollte|empfehl|einsteig|aussteig|\beinstieg|\bausstieg|\bsteig(?:e|en|t)?\b[^.!?,;]*\b(?:ein|aus)\s*(?:[.!?,;]|$)|mitnehmen|positionen?\s+(?:ab|auf)bauen|positionen?\b[^.!?,;]*\b(?:ab|auf)\s*(?:[.!?,;]|$)|(?:^|[.!?,;:]\s*)[a-zäöüß]+(?:e|er|el)n\s+sie\b|\bhalten sie\b|\blongs?\b|\bshorts?\b|\bbuy|\bsell|overweight|underweight|recommend|\bshould\b|accumulate|\bhold the\b/i
 // Market words that only contain an action word; removed before the check. Buying by named third parties is demand, not advice.
 const HARMLESS =
   /long-term|short-term|verkaufsdruck|kaufdruck|kaufkraft|buying pressure|selling pressure|as long as|so long as|fall(?:s|ing)? short|short of|sell-?off|ausverkauf|rückkäuf|buyback|einkaufsmanager|(?<=\b(?:konsumenten|verbraucher|kunden|haushalte)\s)kauf(?:en|t|ten)\b(?!\s+sie\b)/gi
+// "Sollten die Zinsen steigen, …" / "Should rates rise, …" is an "if": a capital at a sentence's start and a comma to come.
+const IF = /(?<=^|[.!?]\s+)(?:Sollten?|Should)(\s[^.!?]*,[^.!?]*[.!?]?)/g
+// Not an "if" but advice: a question, the reader or investors anywhere in the sentence, or what to do then.
+const ADVICE =
+  /\?|\b(?:sie|du|ihre?|deine?|eure?|man|wir|jemand|you|your|we|one|anyone|(?:ab)?warten|wait|avoid|trim|take profits)\b|anleger|aktionär|investor|inhaber|besitzer|sparer|holder|trader|meiden|aufstocken/i
 
 /** runAnalysis saves at most 440 characters; only a foreign file has more, and ACTION_WORDS grows with the square of the length. */
 const SENTENCE_MAX = 1000
@@ -37,7 +42,7 @@ const SENTENCE_MAX = 1000
 /** Plain-language reason or risk: no figures (nothing unchecked without a mark) and no action or rating words. */
 export function plainSentence(s: string | null | undefined): string | null {
   const x = s?.trim()
-  return x && x.length <= SENTENCE_MAX && !/\p{Nd}|%|prozent|percent/iu.test(x) && !ACTION_WORDS.test(x.replace(HARMLESS, ' ')) ? x : null
+  return x && x.length <= SENTENCE_MAX && !/\p{Nd}|%|prozent|percent/iu.test(x) && !ACTION_WORDS.test(x.replace(HARMLESS, ' ').replace(IF, (all, rest: string) => (ADVICE.test(rest) ? all : rest))) ? x : null
 }
 
 const shortWord = (d: Direction): string => (d === 'up' ? t('eher steigend') : d === 'down' ? t('eher fallend') : t('keine klare Richtung'))

@@ -13,8 +13,8 @@ import { FOLLOW_UP } from './tools.ts'
 const RATING_LINE = [
   'Close with exactly one rating line, without figures: "KANDLEOS-RATING: <Buy|Overweight|Hold|Underweight|Sell>; HORIZON: <SHORT|MEDIUM|LONG>", where SHORT means weeks, MEDIUM one to three months and LONG longer.',
   'The rating is the expected direction of the price itself over the horizon, not relative to the market: Buy = clearly rising, Overweight = rather rising, Hold = no clear direction, Underweight = rather falling, Sell = clearly falling.',
-  'Follow it with one line "KANDLEOS-REASON: <one sentence without figures>" and one line "KANDLEOS-RISK: <one sentence without figures>" (the biggest risk to this view), both sentences in the language of the report.',
-  'Write both sentences in everyday words without technical terms (no RSI, MACD, beta, volatility figures).',
+  'Follow it with one line "KANDLEOS-REASON: <one or two short sentences without figures>" and one line "KANDLEOS-RISK: <one short sentence without figures>" (the biggest risk to this view), both in the language of the report.',
+  'Write both for a reader who knows nothing about markets: everyday words, one thought and at most fifteen words per sentence, no technical terms (no RSI, MACD, beta, volatility, momentum, margin, valuation). With no clear direction the reason says first what speaks for rising prices, then what speaks against.',
   'Neither sentence advises to buy, sell or hold, and neither contains a rating word (Buy, Overweight, Hold, Underweight, Sell, long, short).',
   'Replace each <…> with exactly one of its words, without the brackets, and the reason and risk placeholders with your sentences; keep these English words and the keys even in a German report; write both lines as plain text, without bold or list marks.',
   'The rating is an AI assessment, not investment advice. Give no price target and no position size.'
@@ -215,6 +215,8 @@ export const methodGuide = (method: MethodId, lang: 'de' | 'en' = 'en', places =
 }
 
 const EXAMPLE = { de: 'Der RSI 14 liegt bei 63,2 [5].', en: 'RSI 14 stands at 63.2 [5].' }
+/** Gemini Neon wrote "verlor -8,07 %" about ten times in one report (24.12.); the number check takes the bare amount. */
+const FALLING = { de: '„fiel um 4,2 % [5]“, never „fiel um -4,2 % [5]“', en: '"fell by 4.2 % [5]", never "fell by -4.2 % [5]"' }
 /** The heading of the rating's weighing in its counter-review, in the report's language. */
 export const WEIGHING = { de: 'Abwägung', en: 'Weighing' }
 
@@ -301,6 +303,7 @@ const language = (sheet: FactSheet): string => (sheet.lang === 'de' ? 'German' :
 function houseRules(sheet: FactSheet): string[] {
   return [
     `Every figure you write must come from the fact sheet and be followed right away by its id in square brackets [n], for example: "${EXAMPLE[sheet.lang]}" You may round a figure, but never compute a new one (no differences, sums or ratios of your own) and never use figures from your own knowledge. Dates need no id.`,
+    `No minus sign after a word that already says the fall: ${FALLING[sheet.lang]}. Without such a word keep it.`,
     'Where data is missing ("Fehlt"/"Missing" lines), say so where it matters instead of guessing. Missing data is unknown: never read it as "none", "low" or "minimal".',
     'Quote headlines word for word in quotation marks.',
     ...(sheet.about ? [ABOUT_READING] : []),

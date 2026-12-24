@@ -3057,7 +3057,9 @@ test('a counter-review may quote the draft word for word, but nothing else that 
     ['Der Chart zeigt einen intakten langfristigen Aufwärtstrend mit steigenden Umsätzen.', 'Der Entwurf nennt ihn „einen intakten langfristigen Aufwärtstrend mit steigenden Umsätzen“, doch das ist „eine reine Erfindung des Bots“.']
   ]
   for (const [draft, counter] of cases) {
-    const r = await runAnalysis({ ...profileReq, method: 'rating' }, profileDeps({ chat: answers(`${draft}\n\n${line('Hold')}`, `${counter}\n\n${line('Hold')}`).chat }))
+    // Room for the description, whatever the length of the rules: without foreign text no quote is checked.
+    const r = await runAnalysis({ ...profileReq, method: 'rating' }, profileDeps({ tokenBudget: 100_000, chat: answers(`${draft}\n\n${line('Hold')}`, `${counter}\n\n${line('Hold')}`).chat }))
+    assert.ok(r.sheet.about)
     assert.equal((r.report.match(/[“”"] \[z≠\]/g) ?? []).length, 1, r.report)
   }
 })

@@ -22,6 +22,16 @@ test('writeMessages asks for ids and the report language', () => {
   assert.match(writeMessages({ ...s, lang: 'en' })[0].content, /English/)
 })
 
+test('every report prompt forbids a minus after a falling word, but keeps the sign without one', () => {
+  for (const [lang, right, wrong] of [['de', '„fiel um 4,2 % [5]“', '„fiel um -4,2 % [5]“'], ['en', '"fell by 4.2 % [5]"', '"fell by -4.2 % [5]"']] as const) {
+    const s = newSheet('rating', ['AAPL'], 0, lang)
+    for (const [system] of [writeMessages(s), counterMessages(s, 'Draft.'), reviseMessages(s, 'Draft.', 'Counter.'), writeMessages({ ...s, method: 'risk' })]) {
+      assert.ok(system.content.includes(`${right}, never ${wrong}`), lang)
+      assert.match(system.content, /Without such a word keep it\./)
+    }
+  }
+})
+
 test('rating rules allow the rating line, others forbid advice', () => {
   const tech = writeMessages(newSheet('technical', ['AAPL'], 0, 'en'))[0].content
   assert.match(tech, /no buy or sell recommendation/)
@@ -62,6 +72,9 @@ test('the watchlist guide forbids other weightings', () => {
 
 test('rating guide defines the steps as the price direction', () => {
   const g = methodGuide('rating')
+  assert.match(g, /KANDLEOS-REASON: <one or two short sentences without figures>/)
+  assert.match(g, /for a reader who knows nothing about markets/)
+  assert.match(g, /With no clear direction the reason says first what speaks for rising prices, then what speaks against/)
   assert.match(g, /KANDLEOS-RISK/)
   assert.match(g, /direction of the price itself/)
 })

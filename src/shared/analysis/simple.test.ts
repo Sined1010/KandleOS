@@ -30,8 +30,8 @@ test('directionOf maps the five ratings to three directions, null for anything e
 
 test('headlineOf: verbatim sentence, null without rating or version 2', () => {
   const a = (final: RatingResult['final'], v?: typeof BOOK_VERSION): Pick<NewAnalysis, 'rating' | 'ratingVersion'> => ({ rating: rr(final, null), ratingVersion: v })
-  const de = ['Die Daten deuten eher auf steigende Kurse hin.', 'Die Daten zeigen keine klare Richtung.', 'Die Daten deuten eher auf fallende Kurse hin.']
-  const en = ['The data points rather to rising prices.', 'The data shows no clear direction.', 'The data points rather to falling prices.']
+  const de = ['Die Daten deuten eher auf steigende Kurse hin.', 'Keine klare Richtung: Für steigende und für fallende Kurse spricht derzeit etwa gleich viel.', 'Die Daten deuten eher auf fallende Kurse hin.']
+  const en = ['The data points rather to rising prices.', 'No clear direction: about as much currently points to rising as to falling prices.', 'The data points rather to falling prices.']
   both((l) => {
     assert.deepEqual([a('Buy', BOOK_VERSION), a('Hold', BOOK_VERSION), a('Sell', BOOK_VERSION)].map(headlineOf), l === 'de' ? de : en)
   })
@@ -67,7 +67,14 @@ test('plainSentence also drops umlaut, plural and polite forms, keeps harmless c
 const DROP = [
   'Anleger sollten abwarten.', 'Investors should stay on the sidelines.', 'Man sollte jetzt einsteigen.', 'Jetzt aussteigen.', 'Steig jetzt ein.',
   'Gewinne mitnehmen ist ratsam.', 'Positionen abbauen.', 'Accumulate on dips.', 'Halten Sie die Aktie.', 'Hold the stock.',
-  'Ein guter Einstieg ist möglich.', 'Der Ausstieg drängt sich auf.', 'Das sollte man beachten.', 'Sollten die Zinsen steigen, leidet der Kurs.',
+  'Ein guter Einstieg ist möglich.', 'Der Ausstieg drängt sich auf.', 'Das sollte man beachten.',
+  // "Sollten" for "falls" passes (KEEP), never as advice: to the reader or investors, as a question, or with an action word behind it.
+  'Sollten Sie investiert sein, ist Vorsicht ratsam.', 'Sollte man warten, bis sich das klärt?', 'Sollten Anleger warten, bis sich das klärt?', 'Sollte dein Depot viel Technik enthalten, wächst das Risiko.',
+  'Sollte der Kurs fallen, kaufen.', 'Sollten die Zinsen steigen, sollten Anleger warten.', 'Da die Zinsen steigen, sollte der Anteil sinken.', 'Should you be invested, be careful.', 'Should the price fall, buy.', 'Should rates rise, investors should wait.',
+  // An abbreviation's dot opens no sentence; the reader may stand anywhere in it.
+  'Aktien der Apple Inc. sollten gemieden werden, weil das Risiko hoch ist.', 'Shares of Apple Inc. should be avoided, as the risk is high.',
+  'Sollten die Anleger warten, bis sich das klärt?', 'Sollten vorsichtige Anleger warten, bis sich das klärt, sinkt das Risiko.', 'Should existing holders wait, or act?',
+  'Sollte der Kurs fallen, lieber abwarten.', 'Should the price fall, take profits.',
   'Jetzt kaufen.', 'Kaufen Sie die Aktie.', 'Konsumenten kaufen weniger, jetzt kaufen.', 'Als Kunden kaufen Sie jetzt.', 'A sell-off is coming, sell now.',
   'Steigen Sie jetzt ein.', 'Steigen Sie aus.', 'Steige jetzt aus.', 'Bauen Sie Positionen ab.', 'Warten Sie ab.', 'Der Trend ist stabil, sichern Sie Gewinne ab.'
 ]
@@ -78,7 +85,11 @@ const KEEP = [
   'Konsumenten kaufen weniger.', 'Verbraucher kaufen seltener Autos.', 'Trend und Risiko halten sich die Waage.', 'Der Kurs hält sich gut.', 'Prices hold up well.',
   'Die Kaufkraft sinkt.', 'Der Kaufdruck lässt nach.', 'Der Verkaufsdruck steigt.', 'Buying pressure fades.', 'Selling pressure grows.',
   'The long-term trend is intact.', 'Short-term momentum fades.', 'Der Kurs steigt seit Wochen.', 'Der Markteinstieg eines Konkurrenten droht.',
-  'Der Kurs steigt auf ein neues Hoch.', 'Die Kurse steigen, die Umsätze auch.', 'Wenn sie die Prognose verfehlen, droht Druck.', 'Die Marktposition ist stark.', 'Das Unternehmen will Schulden abbauen.'
+  'Der Kurs steigt auf ein neues Hoch.', 'Die Kurse steigen, die Umsätze auch.', 'Wenn sie die Prognose verfehlen, droht Druck.', 'Die Marktposition ist stark.', 'Das Unternehmen will Schulden abbauen.',
+  // Word for word from Gemini Neon (AAPL, 24.12.): the panel lost its biggest risk.
+  'Sollten höhere Kosten, anhaltend hohe Zinsen oder ungünstige Gerichts- und Zollentscheidungen das Vertrauen in das Wachstum erschüttern, könnte die Aktie deutlich nachgeben.',
+  'Sollten die Zinsen steigen, leidet der Kurs.', 'Das Geschäft läuft gut. Sollte die Nachfrage sinken, könnte der Kurs fallen.', 'Should rates rise, the price could fall.',
+  'Should weaker demand hit sales, the price could fall.', 'Sollte Siemens die Prognose senken, könnte der Kurs fallen.'
 ]
 
 test('plainSentence refuses a text longer than any saved sentence, at once', () => {
