@@ -112,8 +112,8 @@ const UNSURE = msg('ob der kurzfristige Teil enthalten ist, ist unklar')
 const CUT = msg('kurzfristiger Teil abgezogen')
 // The current debt tags a total that holds the current part already contains (us-gaap LongTermDebt, IFRS Borrowings).
 const CURRENT_TAGS = new Set(['DebtCurrent', 'LongTermDebtCurrent', 'CurrentBorrowingsAndCurrentPortionOfNoncurrentBorrowings', 'ShorttermBorrowings', 'CurrentPortionOfLongtermBorrowings'])
-/** What of the short-term debt such a total holds already. */
-const held = (std: SecValue | null): number => (std && CURRENT_TAGS.has(std.tag) ? std.value : (std?.currentPart ?? 0))
+/** What of the short-term debt such a total holds already: the current part of long-term debt where it is stated. */
+const held = (std: SecValue | null): number => std?.currentPart ?? (std && CURRENT_TAGS.has(std.tag) ? std.value : 0)
 
 /** Long-term debt without its current part. The current part is taken out only where normalize found that LongTermDebt holds it. */
 function ltdNoncurrent(f: Fundamentals, r: Reader, end?: string): number {
@@ -136,7 +136,7 @@ function netDebtWith(f: Fundamentals, r: Reader, y: string): number | null {
   if (!ltd && !std) return null
   // Only where LongTermDebt or IFRS Borrowings holds the current part would a current debt tag add it a second time.
   if (ltd?.tag === 'LongTermDebt' && ltd.includesCurrent === undefined) r.subs.add(sub('longTermDebt', UNSURE))
-  // Not known, LongTermDebt most likely holds it too (307 of 330 cases measured at the SEC): of two items only the other adds.
+  // Not known, LongTermDebt most likely holds it too (307 of 330 cases measured at the SEC): only what is beside that part adds.
   const dup = ltd?.includesCurrent === true ? held(std) : ltd?.tag === 'LongTermDebt' && ltd.includesCurrent === undefined ? (std?.currentPart ?? 0) : 0
   return r.opt('longTermDebt', y) + (dup && dup === std?.value ? 0 : r.opt('shortTermDebt', y) - dup) - r.get('cash', y) - r.opt('securities', y)
 }

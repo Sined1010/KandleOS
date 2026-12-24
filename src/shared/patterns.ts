@@ -265,11 +265,11 @@ export function regularBars(c: Candle[], phase: (t: number) => string | null, ex
 }
 
 /**
- * When the bars must be read again: their count, the first bar and the closes of the last two (the running one only
- * once finished). Count and last time alone stay equal across a switch between two symbols loaded alike.
+ * When the bars must be read again: their count, the first bar and the last five finished ones (a
+ * pattern shown ends on one of the last three and spans up to three). Count and last time alone stay equal across a switch between two symbols loaded alike.
  */
 export const barsKey = (c: Candle[], lastRunning: boolean): string =>
-  `${c.length}|${c[0]?.time}|${c[0]?.close}|${c.at(-2)?.close}|${lastRunning ? '' : c.at(-1)?.close}`
+  [c.length, c[0]?.time, c[0]?.close, ...c.slice(lastRunning ? -6 : -5, lastRunning ? -1 : undefined).flatMap((b) => [b.open, b.high, b.low, b.close])].join('|')
 
 /** The current patterns as one frame: bar times it spans, high and low of the pattern bars, each pattern once (latest). */
 export function patternGroup(

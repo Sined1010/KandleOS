@@ -119,20 +119,25 @@ export function snapLast(candles: Candle[], seconds: number): Candle[] {
 
 /**
  * The newest page, fetched after a sleep or a dropped stream, put into the bars shown. From `since` (the last bar
- * before the gap) the page's bars count; live bars newer than the page stay. A bar both have keeps the page's range;
- * its price comes from the live bar only if a tick came while the page was on its way (`ticked`), otherwise the live
- * bar is still the one from before the gap. Null when the page has nothing from `since` on.
+ * before the gap) the page's bars count; live bars newer than the page stay. The last bar both have takes the range of
+ * both (Alpaca's day ends 15 minutes ago); its price comes from the live bar only if a tick came while the page was on
+ * its way (`ticked`), otherwise the live bar is still the one from before the gap. Null when the page has nothing from
+ * `since` on.
+ * `slot` names the candle a time belongs to (slotOf) where one candle can come with two stamps: Yahoo's running day.
  */
-export function fillGap(current: Candle[], fetched: Candle[], since: number, ticked = true): Candle[] | null {
-  const page = fetched.filter((c) => c.time >= since)
+export function fillGap(current: Candle[], fetched: Candle[], since: number, ticked = true, slot = (time: number): number => time): Candle[] | null {
+  // Every bar keeps its time in the chart: a forecast hangs on it.
+  const own = new Map(current.map((c) => [slot(c.time), c]))
+  const page = fetched.filter((c) => c.time >= since).map((c) => ({ ...c, time: own.get(slot(c.time))?.time ?? c.time }))
   if (!page.length) return null
   const end = page[page.length - 1]
-  const live = current.find((c) => c.time === end.time)
-  const last = live && ticked
-    ? { ...end, high: Math.max(end.high, live.high), low: Math.min(end.low, live.low), close: live.close, volume: Math.max(end.volume, live.volume) }
+  const [first, newest] = [slot(page[0].time), slot(end.time)]
+  const live = own.get(newest)
+  const last = live
+    ? { ...end, high: Math.max(end.high, live.high), low: Math.min(end.low, live.low), close: ticked ? live.close : end.close, volume: Math.max(end.volume, live.volume) }
     : end
   // Cut at the page's first bar, not at `since`: a gap longer than one page starts later, the bar before it stays.
-  return [...current.filter((c) => c.time < page[0].time), ...page.slice(0, -1), last, ...current.filter((c) => c.time > end.time)]
+  return [...current.filter((c) => slot(c.time) < first), ...page.slice(0, -1), last, ...current.filter((c) => slot(c.time) > newest)]
 }
 
 /** Alpaca's free plan completes a bar 15 minutes after its end; 5 more to be sure (seconds). */
@@ -143,7 +148,8 @@ export const openFrom = (pageEnd: number, seconds: number): number => pageEnd - 
 
 /**
  * Whether an open stock chart asks for the newest page again: 5 minutes after the last try (`askedAt`, ms), if bars
- * came since its end or its last bar was not whole yet (after the close no new bar comes to ask for the rest).
+ * came since its end or its last bar was not whole yet (after the close no new bar comes to ask for the rest). A bar of
+ * a day or longer grows that long: once an hour is enough for it.
  */
 export const pageDue = (last: number | undefined, pageEnd: number | undefined, askedAt: number, now: number, seconds: number): boolean =>
-  now - askedAt >= 300_000 && last !== undefined && pageEnd !== undefined && (last > pageEnd || askedAt / 1000 < pageEnd + seconds + LATE)
+  last !== undefined && pageEnd !== undefined && now - askedAt >= (seconds >= 86400 && last <= pageEnd ? 3_600_000 : 300_000) && (last > pageEnd || askedAt / 1000 < pageEnd + seconds + LATE)

@@ -53,3 +53,15 @@ test('a fixed alarm armed again waits for the next touch from where the price is
   await price(101)
   assert.deepEqual(told, ['above', 'below', 'above'])
 })
+
+test('armed again exactly at its price an alarm would fire at the next tick: it stays off and says why, as a new one does', () => {
+  const at = Math.floor(Date.now() / 1000)
+  setQuotes({ MSFT: { price: 100, changePct: 0, time: at } })
+  const done = { id: 'm', symbol: 'MSFT', op: 'above' as const, price: 100, createdAt: at - 60, triggeredAt: at - 5, triggeredPrice: 100 }
+  useStore.setState({ alarms: [done] })
+  assert.equal(useStore.getState().rearmAlarm('m', at), 'at-price')
+  assert.deepEqual(useStore.getState().alarms, [done])
+  setQuotes({ MSFT: { price: 101, changePct: 0, time: at + 1 } })
+  assert.equal(useStore.getState().rearmAlarm('m', at), undefined)
+  assert.deepEqual(useStore.getState().alarms.map((a) => [a.op, a.triggeredAt]), [['below', undefined]])
+})

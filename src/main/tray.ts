@@ -78,7 +78,7 @@ export function syncTray(): void {
         {
           label: t('Handy-Kopplung aus'),
           click: async () => {
-            await setLinkEnabled(false)
+            await setLinkEnabled(false).catch((e: Error) => notify('KandleOS', e.message))
             syncTray()
             showWindow()
           }

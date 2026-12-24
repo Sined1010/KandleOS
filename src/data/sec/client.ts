@@ -37,7 +37,7 @@ function throttle(o: SecOpts): Promise<void> {
   return run
 }
 
-/** Same as secJson, with the cache key chosen by the caller and `shape` applied before the answer is cached; `parse` reads the answer only, the cache always holds JSON. */
+/** A SEC answer, from the cache under `key` while it is young enough. `shape` is applied before it is cached; `parse` reads the answer only, the cache always holds JSON. */
 export async function secFetch(
   key: string,
   url: string,
@@ -62,6 +62,3 @@ export async function secFetch(
   await o.cache.write(key, JSON.stringify(out)).catch(() => {})
   return out
 }
-
-export const secJson = (url: string, maxAgeMs: number, o: SecOpts): Promise<unknown> =>
-  secFetch(url.toLowerCase().replace(/[^a-z0-9]+/g, '-'), url, maxAgeMs, o)

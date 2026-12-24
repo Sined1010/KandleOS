@@ -18,6 +18,7 @@ import {
 import { Moon, Sunrise } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { slotOf } from '../../../shared/archive'
 import { barZone, futureTimes, wall } from '../../../shared/calendar'
 import { fillGap, mergeTick, openFrom, pageDue } from '../../../shared/candles'
 import { flowAsset, flowsPerBar } from '../../../shared/chain'
@@ -33,7 +34,7 @@ import { aiRunSign, useAiRun } from '../lib/aiRun'
 import { kiButton } from '../lib/kiButton'
 import KiButton from './KiButton'
 import { setSnapChart, snapAiNote } from '../lib/chartSnap'
-import { pageUse, tickTime, wantsAlpaca } from '../lib/chartSource'
+import { joins, pageUse, tickTime, wantsAlpaca } from '../lib/chartSource'
 import {
   FORECAST_MIN_BARS,
   forecastSteps,
@@ -744,8 +745,7 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
         })
     }
     load(true)
-    // After a dropped stream or a sleep the bars in between are missing: the newest page fills them in. Not for stock
-    // bars of a day or longer: Yahoo stamps today's bar with the quote time, which would add a second bar for today.
+    // After a dropped stream or a sleep the bars in between are missing: the newest page fills them in.
     // The gap starts at the last bar seen before it (`seen`, taken while all was running), not at the last bar now: a
     // quote or stream bar after waking would already start a bar behind the gap. It holds for every try until a page
     // went in.
@@ -762,8 +762,11 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
       if (!isCrypto(symbol) && pageEnd !== undefined) seen = openFrom(pageEnd, seconds)
     }
     const lastTime = () => dataRef.current[dataRef.current.length - 1]?.time
+    // Stock bars of a day or longer: the whole page goes in, matched by candle, as Yahoo stamps the running one with the
+    // quote time, which would add a second bar for today.
+    const long = !isCrypto(symbol) && !intraday
     const refill = (): void => {
-      if (!active || !(isCrypto(symbol) || (seconds < 86400 && !months))) return
+      if (!active) return
       gapFrom ??= seen ?? lastTime()
       const since = gapFrom
       if (since === undefined) return
@@ -780,12 +783,21 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
           if (use === 'drop') return
           if (use === 'swap') return swap(page)
           const { candles } = page
+          const zone = dateZone()
+          const slot = (time: number) => (long && zone ? slotOf(time, timeframe, zone) : time)
+          // Finnhub and Yahoo date their day bars differently.
+          if (long && candles.length && (page.provider !== older.current.provider || !joins(dataRef.current, candles, slot))) return swap(page)
           recovered()
           refillWait = 5_000
           gapFrom = undefined
           paged(candles)
-          const bars = fillGap(dataRef.current, candles, since, dataRef.current[dataRef.current.length - 1] !== newest)
+          // Behind older sections not the page's first bar: one of weeks or months may begin in the middle of it.
+          const from = !long ? since : candles.length && slot(dataRef.current[0].time) < slot(candles[0].time) ? candles[0].time + 1 : 0
+          const bars = fillGap(dataRef.current, candles, from, dataRef.current[dataRef.current.length - 1] !== newest, slot)
           if (!bars) return
+          // The running bar may have kept a later time than the page gives it: it is no newer bar to ask for.
+          const end = bars[bars.length - 1].time
+          if (pageEnd !== undefined && slot(end) === slot(pageEnd)) pageEnd = end
           // The chart keeps the view itself: at the newest bar it moves with it, scrolled back it stays.
           api.candles.setData(bars.map(toBar))
           api.volume.setData(bars.map(toVol))
@@ -873,8 +885,8 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
       } else {
         askWait = 15_000
         askLater(0)
-        // A chart that kept Alpaca's candles has a gap now.
-        if (older.current.provider === 'alpaca') refill()
+        // A chart that kept Alpaca's candles has a gap now; one of days asks for all of them (wantsAlpaca).
+        if (older.current.provider === 'alpaca' && !long) refill()
       }
     })
     // A sleeping PC runs no timers: a tick far later than planned means it woke up.

@@ -7,7 +7,7 @@
 import { timeZoneForSymbol, utcOffset } from './calendar.ts'
 import { timeToLogical } from './candles.ts'
 import { openSeconds, openSessions, shareOpen } from './market.ts'
-import { TF_SECONDS, type Timeframe } from './types.ts'
+import { stable, TF_SECONDS, type Timeframe } from './types.ts'
 import { FIB_EXT_LEVELS, fibExtPrice } from '../renderer/src/lib/geometry.ts'
 import type { Drawing, Point } from '../renderer/src/store/useStore.ts'
 
@@ -151,7 +151,8 @@ export function shapeKey(d: Drawing): string {
   // A box's lines are flat: only its three prices count, so moving it in time or its right edge restarts nothing.
   if (d.type === 'long' || d.type === 'short') return JSON.stringify([d.id, d.type, d.points.slice(0, 3).map((p) => p.price)])
   const { color: _c, alarmUntil: _u, text: _t, size: _s, ...geo } = d as Drawing & { text?: string; size?: number }
-  return JSON.stringify(geo)
+  // Not JSON.stringify: a sync brings the fields in another order.
+  return stable(geo)
 }
 
 /** Whether an edit moved the drawing's lines (not just its colour, text, text size or alarm end). */

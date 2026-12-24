@@ -19,7 +19,7 @@ await writeFile(file, JSON.stringify({ pcId: 'pc', enabled: false, vpnHost: '', 
 // Here for a start with a locked keyring: it cannot be decrypted.
 const locked = join(dir, 'link-devices.bin')
 await writeFile(locked, 'x')
-const { isGone, isPaired, linkStatus, readBody, removeDevice, setVpnHost } = await import('./link.ts')
+const { isGone, isPaired, linkEnabled, linkStatus, readBody, removeDevice, setLinkEnabled, setVpnHost, startPairing } = await import('./link.ts')
 const listed = () => linkStatus().devices.map((d) => d.id)
 const onDisk = async () => JSON.parse(await readFile(file, 'utf8')).devices.map((d: { id: string }) => d.id)
 
@@ -84,4 +84,22 @@ test('a body in thousands of tiny pieces is cut off like one too big: each piece
   assert.deepEqual(send(9, Buffer.alloc(1024 * 1024)), [true, null])
   // A big sync in usual network pieces.
   assert.deepEqual(send(5_000, Buffer.alloc(1_400)), [false, 7_000_000])
+})
+
+test('phone access switched off is off even when that cannot be saved; switched on without saving it stays off', async (t) => {
+  t.mock.method(console, 'error', () => {})
+  await setLinkEnabled(true)
+  // An open server would keep the tests from ending.
+  t.after(() => setLinkEnabled(false).catch(() => {}))
+  // Whether the server runs; not at first where another KandleOS holds the port.
+  const open = () => { try { startPairing(); return true } catch (e) { return !/ist aus|is off/.test((e as Error).message) } }
+  assert.ok(open() || linkStatus().error)
+  await mkdir(`${file}.tmp`)
+  await assert.rejects(setLinkEnabled(false), /Neustart|restart/)
+  assert.deepEqual([linkEnabled(), open()], [false, false])
+  await assert.rejects(setLinkEnabled(true))
+  assert.deepEqual([linkEnabled(), open()], [false, false])
+  await rm(`${file}.tmp`, { recursive: true })
+  await setLinkEnabled(false)
+  assert.equal(JSON.parse(await readFile(file, 'utf8')).enabled, false)
 })

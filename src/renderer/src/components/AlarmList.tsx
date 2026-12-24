@@ -125,7 +125,10 @@ export default function AlarmList({
             {(a.triggeredAt || a.expiredAt || a.cancelledAt !== undefined) && !missing && (
               <button
                 // The time of the click, not of the last render: bars in between must not count.
-                onClick={() => useStore.getState().rearmAlarm(a.id, alarmClock(useQuotes.getState().quotes[a.symbol]))}
+                onClick={() => {
+                  const r = useStore.getState().rearmAlarm(a.id, alarmClock(useQuotes.getState().quotes[a.symbol]))
+                  setError(r === 'at-price' ? t('Der Kurs liegt schon dort.') : '')
+                }}
                 aria-label={t('Wieder scharf schalten')} className={icon}>
                 <RotateCcw size={18} />
               </button>

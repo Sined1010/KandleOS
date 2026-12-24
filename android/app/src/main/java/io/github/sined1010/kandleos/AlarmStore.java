@@ -40,7 +40,8 @@ public final class AlarmStore {
     }
 
     /**
-     * From the app; alarms that already fired here but were not collected yet stay out, so none fires twice. A line
+     * From the app; alarms that already fired here but were not collected yet stay out, so none fires twice, and with a
+     * box's target or stop its partner ("pair"): the trade is decided. A line
      * alarm's table ("knots", up to a year of points) goes to its own entry: record() rewrites the armed list whenever a
      * pass saw a newer bar, up to every 15 s in instant mode.
      */
@@ -52,7 +53,7 @@ public final class AlarmStore {
             SharedPreferences.Editor k = knotPrefs.edit().clear();
             for (int i = 0; i < list.length(); i++) {
                 JSONObject a = list.optJSONObject(i);
-                if (a == null || fired.contains(a.optString("id"))) continue;
+                if (a == null || fired.contains(a.optString("id")) || fired.contains(a.optString("pair"))) continue;
                 Object knots = a.remove("knots");
                 if (knots != null) k.putString(KNOTS + a.optString("id"), knots.toString());
                 keep.put(a);

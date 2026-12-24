@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mergeTick } from '../../../shared/candles.ts'
-import { pageUse, tickTime, wantsAlpaca } from './chartSource.ts'
+import { joins, pageUse, tickTime, wantsAlpaca } from './chartSource.ts'
 
 const NY = 'America/New_York'
 // New York is UTC-5 in November 2026.
@@ -36,7 +36,7 @@ test('wantsAlpaca: Yahoo candles of a value of Alpaca\'s, once Yahoo no longer s
   assert.equal(wantsAlpaca({ ...chart, shown: 'alpaca' }), false)
 })
 
-test('wantsAlpaca: day and longer charts kept through an outage have no refill and load again', () => {
+test('wantsAlpaca: day and longer charts kept through an outage load again', () => {
   const chart = { route: 'alpaca', shown: 'alpaca', standIn: false, missed: true, seconds: 86400 } as const
   assert.equal(wantsAlpaca(chart), true)
   assert.equal(wantsAlpaca({ ...chart, seconds: 300 }), false)
@@ -50,4 +50,13 @@ test('tickTime puts a closing price into the session, so no candle without volum
   assert.equal(tickTime('AAPL', NY, et(21, 12)), et(20, 15, 59, 59))
   const last = { time: et(24, 15, 59), open: 229, high: 229, low: 229, close: 229, volume: 5 }
   assert.deepEqual(mergeTick(last, 230, tickTime('AAPL', NY, et(24, 16, 0, 1)), 60, 0, NY), { ...last, high: 230, close: 230 })
+})
+
+test('joins: a page of day bars goes into the chart only from the same source at the same prices', () => {
+  const day = (d: number, close: number) => ({ time: et(d, 9, 30), open: close, high: close, low: close, close, volume: 1 })
+  const slot = (time: number) => Math.floor(time / 86400)
+  const shown = [day(16, 990), day(17, 1000), day(18, 1010)]
+  assert.equal(joins(shown, [day(17, 1000), day(18, 1012)], slot), true)
+  // A 10:1 split: the older bars of the chart would stay at ten times the price.
+  assert.equal(joins(shown, [day(17, 100), day(18, 101.2)], slot), false)
 })

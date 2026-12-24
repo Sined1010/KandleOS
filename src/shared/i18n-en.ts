@@ -1245,6 +1245,8 @@ export const EN: Record<string, string> = {
   'Beenden': 'Quit',
   'Es läuft eine Analyse. KandleOS beenden und die Analyse abbrechen?': 'An analysis is running. Quit KandleOS and cancel the analysis?',
   'Handy-Kopplung aus': 'Turn phone pairing off',
+  'Die Handy-Kopplung ist aus, das ließ sich aber nicht speichern ({error}). Nach einem Neustart von KandleOS ist sie wieder an.':
+    'Phone pairing is off, but this could not be saved ({error}). After a restart of KandleOS it is on again.',
   'KandleOS läuft im Infobereich weiter': 'KandleOS keeps running in the notification area',
   'Über das Symbol im Infobereich öffnen oder beenden.': 'Open or quit it from its icon in the notification area.',
   'Handy koppeln': 'Pair a phone',

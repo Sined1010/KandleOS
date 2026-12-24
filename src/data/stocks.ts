@@ -24,6 +24,7 @@ import { aliasName, cleanName, COINS, findAliases } from '../shared/names.ts'
 import {
   alpacaKnows,
   cryptoQuoteAsset,
+  finnhubSymbol,
   isCrypto,
   stockRoute,
   SYMBOL_RE,
@@ -257,7 +258,7 @@ async function finnhubCandles(symbol: string, tf: Timeframe, key: string, before
   const [res, days] = FINNHUB[tf]
   const [from, to] = sectionWindow(days, before, Math.floor(Date.now() / 1000))!
   const d = await getJson(
-    `https://finnhub.io/api/v1/stock/candle?symbol=${symbol}&resolution=${res}` +
+    `https://finnhub.io/api/v1/stock/candle?symbol=${finnhubSymbol(symbol)}&resolution=${res}` +
       `&from=${aligned(from, tf)}&to=${before === undefined ? to : through(before, tf)}`,
     finnhubAuth(key)
   )
@@ -331,6 +332,9 @@ async function yahooCandles(symbol: string, tf: Timeframe, extended = false, bef
         : periodIndex(live.time, 1, zone) === periodIndex(prev.time, 1, zone)
     if (samePeriod) out.pop()
   }
+  // Should the running day come twice too, at the open and as of now, they are one bar (not seen in a real answer yet).
+  if (before === undefined && live && interval === '1d' && asOfDay(live.time, timezone ?? 'UTC') === asOfDay(prev.time, timezone ?? 'UTC'))
+    out.splice(-2, 2, { ...prev, high: Math.max(prev.high, live.high), low: Math.min(prev.low, live.low), close: live.close, volume: Math.max(prev.volume, live.volume) })
   const candles = before === undefined && interval.endsWith('m') ? snapLast(out, parseInt(interval) * 60) : out
   return { candles, currency: r.meta?.currency ?? '', timezone, provider: 'yahoo' }
 }
@@ -674,8 +678,8 @@ async function securityIds(symbol: string): Promise<Pick<CompanyInfo, 'isin' | '
 
 async function finnhubInfo(symbol: string, key: string): Promise<CompanyInfo | null> {
   const [p, m] = await Promise.all([
-    getJson(`https://finnhub.io/api/v1/stock/profile2?symbol=${symbol}`, finnhubAuth(key)),
-    getJson(`https://finnhub.io/api/v1/stock/metric?symbol=${symbol}&metric=all`, finnhubAuth(key)).catch(() => null)
+    getJson(`https://finnhub.io/api/v1/stock/profile2?symbol=${finnhubSymbol(symbol)}`, finnhubAuth(key)),
+    getJson(`https://finnhub.io/api/v1/stock/metric?symbol=${finnhubSymbol(symbol)}&metric=all`, finnhubAuth(key)).catch(() => null)
   ])
   if (!str(p?.name)) return null
   const k = m?.metric ?? {}

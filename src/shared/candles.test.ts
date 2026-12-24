@@ -1,5 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { slotOf } from './archive.ts'
+import type { Candle } from './types.ts'
 import { aggregate, aggregateMonths, fillGap, logicalToTime, mergeTick, openFrom, pageDue, snapLast, timeToLogical } from './candles.ts'
 
 test('timeToLogical / logicalToTime round-trip inside, between and beyond bars', () => {
@@ -186,4 +188,34 @@ test('openFrom: the next page replaces every bar that lacked its late volume, in
       for (let bar = pageEnd - 5 * seconds; bar <= pageEnd; bar += seconds)
         if (bar + seconds > now - 15 * 60) assert.ok(bar >= openFrom(pageEnd, seconds), `${seconds} s, bar ${bar}, now ${now}`)
     }
+})
+
+test('fillGap on a day chart: one bar a day although Yahoo stamps the running bar with the quote time', () => {
+  const at = (day: number, h: number, m = 0) => Date.UTC(2026, 11, day, h, m) / 1000
+  const day = (time: number) => slotOf(time, '1D', 'America/New_York')
+  const vol = (time: number, volume: number): Candle => ({ ...bar(time), volume })
+  // Loaded on Tuesday at 15:00 in New York, asleep until Friday, whose bar a quote opened without volume.
+  const shown = [vol(at(7, 14, 30), 9), vol(at(8, 20), 5), { ...bar(at(11, 20), 12), volume: 0 }]
+  const page = [vol(at(7, 14, 30), 9), vol(at(8, 14, 30), 10), vol(at(9, 14, 30), 11), vol(at(10, 14, 30), 12), vol(at(11, 15, 10), 3)]
+  const out = fillGap(shown, page, 0, true, day)!
+  assert.deepEqual(out.map((c) => c.volume), [9, 10, 11, 12, 3])
+  // Every bar keeps its time in the chart: a forecast hangs on it, and another stamp would leave an empty place there.
+  assert.deepEqual(out.map((c) => c.time), [at(7, 14, 30), at(8, 20), at(9, 14, 30), at(10, 14, 30), at(11, 20)])
+  assert.equal(out[4].close, 12)
+  // Alpaca's day ends 15 minutes ago: the high seen live since then stays, also when no tick came meanwhile.
+  const live = [vol(at(10, 5), 9), { ...bar(at(11, 5), 104, 110, 99), volume: 2 }]
+  const late = fillGap(live, [vol(at(10, 5), 9), { ...bar(at(11, 5), 103, 105, 98), volume: 7 }], 0, false, day)!
+  assert.deepEqual(late[1], { time: at(11, 5), open: 1, high: 110, low: 98, close: 103, volume: 7 })
+  // A page that does not have today yet keeps the bar the quotes opened; days before the page stay too.
+  const early = fillGap([vol(at(4, 14, 30), 8), ...shown], page.slice(0, 4), 0, true, day)!
+  assert.deepEqual(early.map((c) => c.volume), [8, 9, 10, 11, 12, 0])
+})
+
+test('pageDue: a day chart asks within five minutes for a new day, else once an hour', () => {
+  const t0 = Date.UTC(2026, 11, 8, 14, 30) / 1000
+  const due = (last: number, asked: number, now: number) => pageDue(last, t0, (t0 + asked) * 1000, (t0 + now) * 1000, 86400)
+  assert.equal(due(t0, 0, 1800), false)
+  assert.equal(due(t0, 0, 3600), true)
+  assert.equal(due(t0 + 86400, 86000, 86400), true)
+  assert.equal(due(t0, 2 * 86400, 3 * 86400), false) // the weekend: the bar is whole
 })

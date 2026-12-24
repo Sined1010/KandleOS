@@ -6,6 +6,7 @@ import { phaseAt } from '../../../shared/market'
 import {
   alpacaKnows,
   cryptoQuoteAsset,
+  finnhubSymbol,
   isCrypto,
   stockRoute,
   TF_MONTHS,
@@ -342,6 +343,8 @@ export function watchQuotes(
     }
   }
   let fellBack = false
+  // US listings only: Finnhub answers e.g. WEED.TO with "Invalid symbol", which would mark the feed as failed.
+  const streamed = stocks.filter(alpacaKnows)
   const openFinnhub = () =>
     cleanups.push(
       socket(
@@ -361,10 +364,11 @@ export function watchQuotes(
           const latest: Record<string, { p: number; t: number }> = {}
           for (const t of msg.data) latest[t.s] = t
           const fresh: Record<string, Quote> = {}
-          for (const [s, t] of Object.entries(latest)) {
+          for (const s of streamed) {
+            const t = latest[finnhubSymbol(s)]
             const base = polled[s]
+            if (!t || !base?.prevClose) continue
             const time = t.t / 1000
-            if (!base?.prevClose) continue
             traded[s] = time
             // Trades outside the regular session update the extra pre-/after-market price, not the regular one.
             const phase = phaseAt(s, base.timezone ?? timeZoneForSymbol(s), time)
@@ -382,8 +386,7 @@ export function watchQuotes(
           if (Date.now() - lastReport > 5000) report()
         },
         (ws) => {
-          // US listings only: Finnhub answers e.g. WEED.TO with "Invalid symbol", which would mark the feed as failed.
-          stocks.filter(alpacaKnows).forEach((symbol) => ws.send(JSON.stringify({ type: 'subscribe', symbol })))
+          streamed.forEach((s) => ws.send(JSON.stringify({ type: 'subscribe', symbol: finnhubSymbol(s) })))
           wsOpen = true
           report()
         },

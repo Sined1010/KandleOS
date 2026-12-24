@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { useAlpacaKeyStore } from './alpaca.ts'
 import { netError, setHttp, type HttpRes } from './http.ts'
 import { setLang, t } from '../shared/i18n.ts'
-import { finnhubCheck, searchSymbols, setStockSource, splitFactorFor, splitFactorOf, splitsSince, stockCandles, stockQuotes, yahooDescription, yahooSplitFactor } from './stocks.ts'
+import { companyInfo, finnhubCheck, searchSymbols, setStockSource, splitFactorFor, splitFactorOf, splitsSince, stockCandles, stockQuotes, yahooDescription, yahooSplitFactor } from './stocks.ts'
 
 const KEY = 'abcdefghij1234567890'
 // Tuesday 2026-11-24 15:00 UTC = 10:00 in New York, regular session.
@@ -418,4 +418,24 @@ test('outside the pre-market Yahoo is asked as before: an explicit span would lo
     await at(utc(day, 15) * 1000, () => stockCandles('AAPL', '5m', undefined, true))
   }
   assert.ok(urls.length === 4 && urls.every((u) => u.includes('range=')))
+})
+
+test('Finnhub is asked for a US share class with a dot (BRK.B)', async () => {
+  const asked: string[] = []
+  setHttp(async (url) => (asked.push(url), url.includes('profile2') ? reply(200, { name: 'Berkshire' }) : reply(404, {})))
+  setStockSource('yahoo')
+  assert.equal((await companyInfo('BRK-B', KEY)).name, 'Berkshire')
+  await stockCandles('BRK-B', '1D', KEY).catch(() => {})
+  const at = asked.filter((u) => u.includes('finnhub.io')).map((u) => new URL(u).searchParams.get('symbol'))
+  assert.deepEqual([...new Set(at)], ['BRK.B'])
+  assert.ok(asked.some((u) => u.includes('/stock/candle')))
+})
+
+test('should Yahoo send the running day twice, at the open and as of now, it is one candle with the newer figures', async () => {
+  const [mon, open, now] = [Date.UTC(2026, 10, 23, 14, 30), Date.UTC(2026, 10, 24, 14, 30), IN_SESSION].map((ms) => ms / 1000)
+  const row = { open: [1, 2, 2], high: [1, 3, 3], low: [1, 2, 2], close: [1, 2.5, 2.6], volume: [5, 6, 7] }
+  setHttp(async () => reply(200, { chart: { result: [{ meta: { currency: 'USD', exchangeTimezoneName: 'America/New_York' }, timestamp: [mon, open, now], indicators: { quote: [row] } }] } }))
+  setStockSource('yahoo')
+  const { candles } = await at(IN_SESSION, () => stockCandles('AAPL', '1D', ''))
+  assert.deepEqual(candles.map((c) => [c.time, c.close, c.volume]), [[mon, 1, 5], [open, 2.6, 7]])
 })

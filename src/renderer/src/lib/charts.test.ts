@@ -24,6 +24,10 @@ test('isDirty compares candle size and drawing contents', () => {
   assert.equal(isDirty(c, '1W', [trend, { ...hline, price: 16 }]), true)
   // Deleted and drawn again with the same content counts as unchanged.
   assert.equal(isDirty(c, '1W', [trend, { ...hline }]), false)
+  // A sync brings the same drawings with their fields, and the list, in another order.
+  const swapped = Object.fromEntries(Object.entries(trend).reverse()) as unknown as Drawing
+  assert.equal(isDirty(c, '1W', [hline, swapped]), false)
+  assert.deepEqual(reloadDrawings(c.drawings, [hline, swapped]).replaced, [])
 })
 
 test('toolCounts counts drawings per tool', () => {

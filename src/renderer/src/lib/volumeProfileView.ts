@@ -34,7 +34,10 @@ function lowerBound(c: Candle[], t: number): number {
 }
 
 class Renderer implements IPrimitivePaneRenderer {
-  constructor(private readonly owner: VolumeProfileView) {}
+  private readonly owner: VolumeProfileView
+  constructor(owner: VolumeProfileView) {
+    this.owner = owner
+  }
 
   draw(target: Parameters<IPrimitivePaneRenderer['draw']>[0]): void {
     const { chart, series } = this.owner
@@ -114,6 +117,8 @@ export class VolumeProfileView implements ISeriesPrimitive<Time> {
     this.chart = this.series = this.request = null
   }
   setCandles(c: Candle[]): void {
+    // A tick brings only a new last bar; a page that came in (a filled gap, late volume) new ones before it.
+    if (c.some((b, i) => i < c.length - 1 && b !== this.candles[i])) this.cache.key = ''
     this.candles = c
     this.request?.()
   }

@@ -42,3 +42,36 @@ test('splits the source does not tell: the forecast waits, and is dropped after 
   assert.deepEqual(await settled(null, 2), [])
   assert.deepEqual(await settled(null, 40), ['unsettleable'])
 })
+
+/** Settles daily forecasts of these values, in this order; `dead` gives no candles. */
+async function run(symbols: [string, ('1D' | '1M')?][], dead: (symbol: string, tf: string) => boolean): Promise<{ asked: string[]; done: string[] }> {
+  const base = Math.floor(Date.now() / 1000 / DAY) * DAY - 10 * DAY
+  const times = [base + DAY]
+  const list = symbols.map(([symbol, timeframe = '1D'], i): ArchiveEntry => ({
+    id: `${symbol} ${timeframe}`, symbol, timeframe, provider: 'yahoo', extended: false, timeZone: 'UTC', createdAt: base, baseTime: base + i, base: 100, times,
+    steps: times.map(() => Array.from({ length: 21 }, (_, k) => 100 + k)), factor: null, auto: false, appVersion: '1'
+  }))
+  const asked: string[] = []
+  const done: string[] = []
+  Object.assign(globalThis, {
+    window: {
+      api: {
+        stockCandles: async (symbol: string, tf: string) => {
+          asked.push(`${symbol} ${tf}`)
+          if (dead(symbol, tf)) throw new Error('not found')
+          return { candles: times.map((time) => ({ time, open: 101, high: 101, low: 101, close: 101, volume: 1 })), currency: 'USD', provider: 'yahoo' }
+        },
+        archive: { due: async () => list, split: async () => 1, settle: async (id: string) => void done.push(id) }
+      }
+    }
+  })
+  await settleDue()
+  return { asked, done }
+}
+
+test('one value its source no longer has does not hold up the others; a source that is down is left alone after three', async () => {
+  const gone = await run([['GONE'], ['GONE'], ['AAPL'], ['MSFT']], (s) => s === 'GONE')
+  assert.deepEqual(gone, { asked: ['GONE 1D', 'AAPL 1D', 'MSFT 1D'], done: ['AAPL 1D', 'MSFT 1D'] })
+  const offline = await run([['A'], ['B'], ['C'], ['D'], ['E']], () => true)
+  assert.deepEqual(offline.asked, ['A 1D', 'B 1D', 'C 1D'])
+})

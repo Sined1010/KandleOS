@@ -9,7 +9,9 @@ export type RiskList = { items: Risk[]; chars: number; how: 'item' | 'name' }
 export type RiskDiff = { same: number; reworded: [old: string, now: string][]; added: Risk[]; dropped: string[] }
 
 const ENT: Record<string, string> = { nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", rsquo: '’', lsquo: '‘', rdquo: '”', ldquo: '“', mdash: '—', ndash: '–', bull: '•', reg: '®', trade: '™' }
-const code = (n: number) => (Number.isInteger(n) && n <= 0x10ffff ? String.fromCodePoint(n) : ' ')
+// Old reports write &#146; for ’: 128–159 mean Windows' characters, as in every browser (a space where it has none).
+const WINDOWS = '€ ‚ƒ„…†‡ˆ‰Š‹Œ Ž  ‘’“”•–—˜™š›œ žŸ'
+const code = (n: number) => (n >= 128 && n < 160 ? WINDOWS[n - 128] : Number.isInteger(n) && n <= 0x10ffff ? String.fromCodePoint(n) : ' ')
 const decode = (s: string) => s.replace(/&(#x?[0-9a-f]+|\w+);/gi, (_, e: string) =>
   e[0] === '#' ? code(/x/i.test(e[1]) ? parseInt(e.slice(2), 16) : +e.slice(1)) : (ENT[e] ?? ' '))
 const BLOCK = new Set(['div', 'p', 'td', 'tr', 'li', 'table', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'br', 'hr', 'ul', 'ol'])
@@ -157,7 +159,9 @@ const CAUSE = /\b(due to|driven by|primarily|reflect(?:s|ed|ing)|as a result of|
 const MOVE = /\b(increas|decreas|higher|lower|grew|growth|declin|improv|compared)/i
 // only figures the quarter review shows
 const METRIC = /\b(revenue|net sales|sales|gross margin|gross profit|operating (income|margin|expenses)|net income|earnings per share|diluted|cash (provided|flow)|free cash flow|capital expenditures|net interest income|noninterest revenue)\b/i
-const NOISE = /\b(effective tax rate|income tax|forward-looking|foreign currenc(y|ies) (derivative|hedg)|fair value of (the )?derivative|lawsuits?|litigation|could|may|would|might)\b|\bexpect/i
+const NOISE = /\b(effective tax rate|income tax|forward-looking|foreign currenc(y|ies) (derivative|hedg)|fair value of (the )?derivative|lawsuits?|litigation|could|would|might)\b|\bexpect/i
+// Lower case only: "the three months ended May 3".
+const MAY = /\bmay\b/
 const QUARTER = /\b(three months|quarter|q[1-4])\b/i
 
 function mdaSection(bl: Block[]): Section | null {
@@ -174,7 +178,7 @@ export function mdaReasons(html: string): string[] | null {
   if (!sec) return null
   const all = bl.slice(sec.i + 1, sec.j).filter((b) => !b.table && b.text.length > 60)
     .flatMap((b) => b.text.split(/(?<!\b(?:U\.S|U\.K|Inc|Corp|Co|Ltd|No|vs|e\.g|i\.e|approx)\.)(?<=[.!?])\s+(?=[A-Z“"])/))
-    .filter((t) => CAUSE.test(t) && MOVE.test(t) && METRIC.test(t) && !NOISE.test(t) && t.length <= 600)
+    .filter((t) => CAUSE.test(t) && MOVE.test(t) && METRIC.test(t) && !NOISE.test(t) && !MAY.test(t) && t.length <= 600)
   const unique = [...new Set(all)]
   return [...unique.filter((t) => QUARTER.test(t)), ...unique.filter((t) => !QUARTER.test(t))]
 }

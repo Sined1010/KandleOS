@@ -4,7 +4,7 @@ import { dailyCandles, eventsAsOf } from './analysisData.ts'
 import { withInsider } from '../shared/analysis/methods.ts'
 import type { EventsResult } from '../shared/events.ts'
 import { setLang } from '../shared/i18n.ts'
-import { isGap } from '../shared/analysis/asof.ts'
+import { asOfDay, isGap } from '../shared/analysis/asof.ts'
 import { riskSheet } from '../shared/analysis/methods.ts'
 import type { Candle } from '../shared/types.ts'
 
@@ -138,4 +138,12 @@ test('a missing BaFin answer is always named beside the SEC: no answer, a window
   } finally {
     setLang('en')
   }
+})
+
+test("Finnhub's day bars are plain dates at 00:00 UTC: they get the exchange's day, not the evening before", async () => {
+  const fri = Date.UTC(2026, 11, 18) / 1000
+  const load = { stock: async () => ({ candles: [bar(fri - 86400), bar(fri)], currency: 'USD', timezone: 'America/New_York', provider: 'finnhub' as const }), binance: async () => [] }
+  const d = await dailyCandles('AAPL', fri + 3 * 86400, load, fri + 3 * 86400)
+  assert.ok(!isGap(d))
+  assert.deepEqual(d.candles.map((c) => asOfDay(c.time, d.timeZone)), ['2026-12-17', '2026-12-18'])
 })

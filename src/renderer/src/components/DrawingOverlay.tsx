@@ -1157,7 +1157,7 @@ export default function DrawingOverlay({ chart, series, data, timeZone, replayTi
                 {hit() && <line {...ray} {...hit()} />}
                 {ratio > 0 && (
                   <text x={xs[1] + 4} y={through - 3} fill={color} fontSize={10}>
-                    {ratio}
+                    {decimal(String(ratio))}
                   </text>
                 )}
               </g>

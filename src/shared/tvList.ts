@@ -167,9 +167,12 @@ export function parseList(text: string, fileName: string): ParsedList {
   return out
 }
 
-/** The folder a section goes to: the same name, else one that means the same (Krypto = Crypto, as in the phone sync). */
+/** A folder's name as a list can carry it: a comma or line end would end the entry. */
+const listed = (name: string): string => name.replace(/[,\r\n]/g, ' ')
+
+/** The folder a section goes to: the same name, else one that means the same (Krypto = Crypto, as in the phone sync) or that a list writes so. */
 const target = <F extends ListFolder>(folders: F[], name: string): F | undefined =>
-  folders.find((f) => norm(f.name) === norm(name)) ?? folders.find((f) => folderName(f.name) === folderName(name))
+  folders.find((f) => norm(f.name) === norm(name)) ?? folders.find((f) => folderName(listed(f.name)) === folderName(name))
 
 /** What an import would do, per folder. */
 export function planList(folders: ListFolder[], sections: ListSection[]): PlannedFolder[] {
@@ -196,7 +199,7 @@ export function applyList<F extends ListFolder>(folders: F[], sections: ListSect
 export const listText = (folders: ListFolder[]): string =>
   folders
     .filter((f) => f.symbols.length)
-    .map((f) => [`###${f.name.replace(/[,\r\n]/g, ' ')}`, ...f.symbols.map(toTv)].join(','))
+    .map((f) => [`###${listed(f.name)}`, ...f.symbols.map(toTv)].join(','))
     .join(',')
 
 /** File name of an export; `day` as YYYY-MM-DD. */

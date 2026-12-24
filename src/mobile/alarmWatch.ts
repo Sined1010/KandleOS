@@ -70,9 +70,11 @@ function scheduleSync(): void {
     void syncNative()
   }, 300)
 }
-/** Hands over at once what is still waiting (the app goes to the background and may be swiped away). */
+/**
+ * Hands over at once (the app goes to the background and may be swiped away), also when no change waits: a key typed
+ * again, the language or a name change the list without an alarm changing.
+ */
 function flushSync(): void {
-  if (syncTimer === undefined) return
   clearTimeout(syncTimer)
   syncTimer = undefined
   void syncNative()

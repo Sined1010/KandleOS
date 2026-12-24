@@ -18,6 +18,16 @@ const onThePc = (text: string): Error => Object.assign(new Error(text), { goesOn
 /** The phone follows the run no more, but it may go on on the PC. */
 export const goesOn = (e: unknown): boolean => (e as { goesOn?: boolean } | null)?.goesOn === true
 
+/**
+ * The app has seen the end of a run on the PC: the background check (AnalysisWorker.java) need not report it any more.
+ * Behind another app nobody has seen it, so there the check goes on until this one is open again.
+ */
+export async function seenEnd(unwatch: () => Promise<unknown>): Promise<void> {
+  const off = () => unwatch().then(() => {}, () => {})
+  if (document.visibilityState !== 'hidden') return off()
+  document.addEventListener('visibilitychange', () => void off(), { once: true })
+}
+
 export interface PcRun {
   /** Never reaches another PC paired meanwhile (linkClient.ts `only`). */
   call: Call

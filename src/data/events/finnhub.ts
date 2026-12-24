@@ -2,7 +2,7 @@
 // Checked with the user's free-plan key on 2026-11-11: other exchanges answer 403, `currency` is always empty,
 // and there is no 100-row cap per call (TEAM: 842 rows for a year).
 import type { Filing, InsiderDeal, NewsItem } from '../../shared/events.ts'
-import { alpacaKnows } from '../../shared/types.ts'
+import { alpacaKnows, finnhubSymbol } from '../../shared/types.ts'
 import { DAY_RE } from '../../shared/chain.ts'
 import { http } from '../http.ts'
 
@@ -16,8 +16,7 @@ async function getJson(path: string, key: string): Promise<any> {
 }
 
 const day = (daysAgo: number): string => new Date(Date.now() - daysAgo * 864e5).toISOString().slice(0, 10)
-// Finnhub writes share classes with a dot (BRK.B), Yahoo with a dash (BRK-B).
-const sym = (symbol: string): string => encodeURIComponent(symbol.replace('-', '.'))
+const sym = (symbol: string): string => encodeURIComponent(finnhubSymbol(symbol))
 const span = (days: number): string => `&from=${day(days)}&to=${day(0)}`
 const pos = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : undefined)
 const text = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() ? v.trim() : undefined)

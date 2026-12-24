@@ -63,7 +63,7 @@ async function extract<T>(key: string, url: string, o: SecOpts, valid: (v: unkno
 /** The risk list of one annual report; null when its headings cannot be read safely. */
 async function risksOf(e: Entry, cik: string, o: SecOpts): Promise<FiledRisks | null> {
   const { accn, url } = docOf(e, cik)
-  const r = await extract(`risks-${accn}`, url, o, isExtract, (html) => {
+  const r = await extract(`risks2-${accn}`, url, o, isExtract, (html) => {
     const l = riskList(html, e.form)
     const ok = plausibleRisks(l)
     // An unusable list is never read again, so its items would only fill the cache.
@@ -137,7 +137,7 @@ export async function secReasons(symbol: string, accn: string, asOf: number, o: 
     const e = entries(recent, /^10-[QK]$/).find((x) => x.accn === accn && knownAt(x.filed, asOf))
     if (!e) return none
     const doc = docOf(e, firm.cik)
-    const r = await extract(`mda-${doc.accn}`, doc.url, o, isReasons, mdaReasons)
+    const r = await extract(`mda2-${doc.accn}`, doc.url, o, isReasons, mdaReasons)
     return r && r.length >= 3 ? r : none
   } catch {
     return gap(t('Quelle hat nicht geantwortet'))

@@ -645,3 +645,19 @@ test('netDebtOf: the current part counts once (HPE), missing debt or cash is nul
   assert.equal(only({ cash: [0, 100] }), null)
   assert.equal(only({ longTermDebt: [0, 250] }), null)
 })
+
+test('all debt: the current part of long-term debt counts once, however the firm states its short-term debt', () => {
+  const row = (val: number) => ({ units: { USD: [{ end: Y1, val, accn: 'a', form: '10-K', filed: '2025-02-10' }] } })
+  const debt = (items: Record<string, number>) => {
+    const f = normalize({ cik: '1', name: 'X', sic: 3571, facts: { 'us-gaap': Object.fromEntries(Object.entries({ Assets: 1000, CashAndCashEquivalentsAtCarryingValue: 0, LongTermDebt: 300, ...items }).map(([k, v]) => [k, row(v)])) } }, Date.parse('2025-06-01T12:00:00Z') / 1000) as Fundamentals
+    return netDebtOf(f, Y1)
+  }
+  // 300 long-term, 50 of it due soon. Undecided, LongTermDebt counts as the total (307 of 330 cases measured at the SEC).
+  assert.equal(debt({ LongTermDebtCurrent: 50 }), 300)
+  assert.equal(debt({ LongTermDebtCurrent: 50, CommercialPaper: 30 }), 330)
+  assert.equal(debt({ LongTermDebtCurrent: 50, DebtCurrent: 80 }), 330)
+  // Decided against a total: only the current part is in it, the other 30 are not.
+  assert.equal(debt({ LongTermDebtCurrent: 50, DebtCurrent: 80, DebtInstrumentCarryingAmount: 330 }), 330)
+  // Without the part nothing can be taken out.
+  assert.equal(debt({ DebtCurrent: 80 }), 380)
+})

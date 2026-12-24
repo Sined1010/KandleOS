@@ -156,9 +156,11 @@ configureLink({
 })
 ipcMain.handle('link:status', () => linkStatus())
 ipcMain.handle('link:set-enabled', async (_e, on) => {
-  const status = await setLinkEnabled(on)
-  syncTray()
-  return status
+  try {
+    return await setLinkEnabled(on)
+  } finally {
+    syncTray()
+  }
 })
 ipcMain.handle('link:start-pairing', () => startPairing())
 ipcMain.handle('link:copy-pairing', async (_e, code) => {

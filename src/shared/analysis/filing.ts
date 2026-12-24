@@ -46,14 +46,10 @@ const SUFFIX = /^(?:inc|corp|corporation|co|ltd|llc|holdings|group|plc|the|n\.?a
 // SENTENCE_END never ends after "U.S." (it keeps "U.S. District Court"); before a usual sentence start it does.
 const ABBREV_END = /(?<=\b(?:[A-Z]\.){2,})\s+(?=(?:The|This|These|Those|Such|In|For|If|As|A|An|Any|It|Its|We|Our|There|However|Additionally|Further|Although|While|Many|Some)\s)/
 
-const paragraphs = (body: string): string[][] =>
+/** The sentences of one risk text by paragraph, without page footers. */
+export const paragraphs = (body: string): string[][] =>
   body.replace(FOOTER, '').split(/\n+/).map((p) => p.replace(/\s+/g, ' ').trim()).filter(Boolean)
     .map((p) => p.split(new RegExp(`(?<=${SENTENCE_END.source})\\s+`)).flatMap((x) => x.split(ABBREV_END)).map((x) => x.trim()).filter(Boolean))
-
-/** The sentences of one risk text, without page footers. */
-export function riskSentences(body: string): string[] {
-  return paragraphs(body).flat()
-}
 
 const wordsOf = (x: string): Set<string> => new Set(x.toLowerCase().match(/[a-z]{3,}/g) ?? [])
 /** Nearly the same sentence: most words of the shorter one are in the other. */

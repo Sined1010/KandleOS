@@ -189,6 +189,11 @@ test('bars key changes with the bars, not only with their count and last time', 
   const b = a.map((x) => ({ ...x, close: x.close * 2, open: x.open * 2 }))
   assert.notEqual(barsKey(a, true), barsKey(b, true))
   assert.equal(barsKey(a, true), barsKey(a.map((x) => ({ ...x })), true))
+  // A page corrected a finished bar without moving its close (late trades): patterns end on the last three and span up to three.
+  const c = a.map((x, i) => (i === a.length - 6 ? { ...x, high: x.high + 5 } : x))
+  assert.notEqual(barsKey(a, true), barsKey(c, true))
+  // A tick of the running bar recounts nothing.
+  assert.equal(barsKey(a, true), barsKey(a.map((x, i) => (i === a.length - 1 ? { ...x, high: x.high + 5 } : x)), true))
 })
 
 test('one group for the current patterns: span, the pattern bars high and low, each pattern once', () => {

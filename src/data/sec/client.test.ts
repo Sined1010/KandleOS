@@ -1,7 +1,7 @@
 import { test, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { setHttp, fetchHttp } from '../http.ts'
-import { secFetch, secJson, secUserAgent, type SecCache, type SecOpts } from './client.ts'
+import { secFetch, secUserAgent, type SecCache, type SecOpts } from './client.ts'
 
 afterEach(() => setHttp(fetchHttp))
 
@@ -24,32 +24,31 @@ test('secUserAgent', () => {
   assert.equal(secUserAgent('1.1.0'), 'KandleOS/1.1.0')
 })
 
-test('secJson sends the User-Agent and caches; a fresh entry needs no request, an old one does', async () => {
+test('secFetch sends the User-Agent and caches; a fresh entry needs no request, an old one does', async () => {
   let agent = ''
   let n = 0
   setHttp(async (_u, init) => ((agent = init.headers?.['User-Agent'] ?? ''), n++, reply(200, { a: n })))
   const c = memCache()
   const o = opts(c)
-  assert.deepEqual(await secJson('https://data.sec.gov/x.json', 1000, o), { a: 1 })
+  assert.deepEqual(await secFetch('x', 'https://data.sec.gov/x.json', 1000, o), { a: 1 })
   assert.equal(agent, 'KandleOS/1.1.0')
-  assert.deepEqual(await secJson('https://data.sec.gov/x.json', 1000, o), { a: 1 })
+  assert.deepEqual(await secFetch('x', 'https://data.sec.gov/x.json', 1000, o), { a: 1 })
   assert.equal(n, 1)
   c.m.set([...c.m.keys()][0], { savedAt: o.clock.t - 5000, body: '{"a":0}' })
-  assert.deepEqual(await secJson('https://data.sec.gov/x.json', 1000, o), { a: 2 })
+  assert.deepEqual(await secFetch('x', 'https://data.sec.gov/x.json', 1000, o), { a: 2 })
   assert.equal(c.writes.length, 2)
-  assert.ok(c.writes.every((k) => /^[a-z0-9-]+$/.test(k)))
 })
 
-test('secJson throws on an HTTP error', async () => {
+test('secFetch throws on an HTTP error', async () => {
   setHttp(async () => reply(404, {}))
-  await assert.rejects(secJson('https://data.sec.gov/y.json', 1000, opts(memCache())), /SEC HTTP 404/)
+  await assert.rejects(secFetch('y', 'https://data.sec.gov/y.json', 1000, opts(memCache())), /SEC HTTP 404/)
 })
 
 test('25 parallel requests: at most 10 per second', async () => {
   const o = opts(memCache())
   const times: number[] = []
   setHttp(async () => (times.push(o.clock.t), reply(200, {})))
-  await Promise.all(Array.from({ length: 25 }, (_, i) => secJson(`https://data.sec.gov/p${i}.json`, 1000, o)))
+  await Promise.all(Array.from({ length: 25 }, (_, i) => secFetch(`p${i}`, `https://data.sec.gov/p${i}.json`, 1000, o)))
   assert.equal(times.length, 25)
   for (const t0 of times) assert.ok(times.filter((t) => t >= t0 && t < t0 + 1000).length <= 10)
 })

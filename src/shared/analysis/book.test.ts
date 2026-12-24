@@ -324,3 +324,12 @@ test('parseBookEntry refuses times after 2100: no date function takes them, and 
   const wrong = Date.UTC(2060, 0, 1) / 1000
   assert.ok(parseBookEntry({ ...entry(), asOf: wrong, decidedAt: wrong * 1000, baseTime: wrong }))
 })
+
+test('an entry from before Finnhub\'s days were read at the exchange still counts from the same day', () => {
+  const NY = 'America/New_York'
+  const at = (candles: Candle[]) => ({ ...daily(candles.map((c) => ({ ...c, time: c.time + 5 * 3600 })), 'Finnhub'), timeZone: NY })
+  const value = at(weekdays(30, (i) => 100 + i))
+  const old = settleBook(entry({ timeZone: NY, source: 'Finnhub', bench: null, benchSource: null }), 5, value, null, NOW) as BookSettlement
+  const now = settleBook(entry({ timeZone: NY, source: 'Finnhub', bench: null, benchSource: null, baseTime: FRI + 5 * 3600 }), 5, value, null, NOW) as BookSettlement
+  assert.deepEqual([old.entry, now.entry], [101, 101])
+})

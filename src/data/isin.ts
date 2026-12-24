@@ -166,13 +166,7 @@ export async function wikidataAdr(symbol: string): Promise<{ symbol: string; exc
   const q = `SELECT DISTINCT ?ex ?ticker WHERE { VALUES ?home { ${ex.map((e) => 'wd:' + e).join(' ')} } VALUES ?t { ${tickers} }
     ?item p:P414 ?s . ?s pq:P249 ?t ; ps:P414 ?home . FILTER NOT EXISTS { ?s pq:P582 [] }
     ?item p:P414 ?u . ?u ps:P414 ?ex ; pq:P249 ?ticker . FILTER NOT EXISTS { ?u pq:P582 [] } }`
-  const res = await http('https://query.wikidata.org/sparql?format=json&query=' + encodeURIComponent(q), {
-    headers: { 'User-Agent': 'KandleOS (https://github.com/Sined1010/kandleos)', Accept: 'application/sparql-results+json' },
-    timeoutMs: 10_000
-  })
-  if (!res.ok) throw new Error(`Wikidata HTTP ${res.status}`)
-  const rows: any[] = (await res.json())?.results?.bindings ?? []
-  return pickAdr(rows.map((r) => ({ ex: String(r?.ex?.value ?? '').split('/').pop()!, ticker: String(r?.ticker?.value ?? '') })))
+  return pickAdr((await wikidataRows(q)).map((r) => ({ ex: String(r?.ex?.value ?? '').split('/').pop()!, ticker: String(r?.ticker?.value ?? '') })))
 }
 
 /**
@@ -222,14 +216,17 @@ async function wikidataFound(ticker: string, suffix: string, ask: typeof http = 
   const q = `SELECT DISTINCT ?isin WHERE { VALUES ?ex { ${ex.map((e) => 'wd:' + e).join(' ')} }
     ?item p:P414 ?s . ?s pq:P249 ?t ; ps:P414 ?ex . VALUES ?t { ${tickerVariants(ticker, suffix).map((v) => JSON.stringify(v)).join(' ')} } . ?item wdt:P946 ?isin
     FILTER NOT EXISTS { ?s pq:P582 [] } }` // a listing with an end date is over; its ticker may belong to another company now
+  return (await wikidataRows(q, ask)).map((r) => String(r?.isin?.value ?? ''))
+}
+
+async function wikidataRows(q: string, ask: typeof http = http): Promise<any[]> {
   const res = await ask('https://query.wikidata.org/sparql?format=json&query=' + encodeURIComponent(q), {
     // Wikidata asks every client to name itself.
     headers: { 'User-Agent': 'KandleOS (https://github.com/Sined1010/kandleos)', Accept: 'application/sparql-results+json' },
     timeoutMs: 10_000
   })
   if (!res.ok) throw new Error(`Wikidata HTTP ${res.status}`)
-  const rows: any[] = (await res.json())?.results?.bindings ?? []
-  return rows.map((r) => String(r?.isin?.value ?? ''))
+  return (await res.json())?.results?.bindings ?? []
 }
 
 /**

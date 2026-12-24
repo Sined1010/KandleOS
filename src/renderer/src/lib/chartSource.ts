@@ -1,6 +1,6 @@
 // Which candles a stock chart takes when Yahoo stands in for Alpaca (data/stocks.ts): never both in one chart.
 import { openSessions, phaseAt } from '../../../shared/market.ts'
-import type { CandleProvider } from '../../../shared/types.ts'
+import type { Candle, CandleProvider } from '../../../shared/types.ts'
 
 /**
  * What to do with a page of candles that came for the chart. `stale`: the chart was swapped since it was asked for;
@@ -17,9 +17,15 @@ export function pageUse(
   return shown === 'alpaca' && page === 'yahoo' ? 'drop' : 'merge'
 }
 
+/** Whether a page of day (or longer) bars goes on from the bars shown: after a split all its prices are others. */
+export function joins(shown: Candle[], page: Candle[], slot: (time: number) => number): boolean {
+  const same = page.length ? shown.find((c) => slot(c.time) === slot(page[0].time)) : undefined
+  return !same || Math.abs(page[0].close / same.close - 1) < 0.01
+}
+
 /**
- * Whether the chart should ask for all its candles from Alpaca again: it shows Yahoo's, or it is a day or longer chart,
- * which has no refill, that missed prices during an outage (`missed`). Not while Yahoo stands in for the prices.
+ * Whether the chart should ask for all its candles from Alpaca again: it shows Yahoo's, or it is a day or longer chart
+ * that missed prices during an outage (`missed`). Not while Yahoo stands in for the prices.
  */
 export const wantsAlpaca = (o: {
   route: 'alpaca' | 'yahoo' | null

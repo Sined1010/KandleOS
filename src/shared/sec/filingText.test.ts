@@ -169,3 +169,14 @@ test('normQuote', () => {
   assert.equal(normQuote('and •loss ‚zero-day‘ “x” \uf0b7a'), normQuote("and loss 'zero-day' 'x' a"))
   assert.equal(normQuote('Wait…  and\u00adsee'), 'wait... andsee')
 })
+
+test('mda: the month May is no "may": a quarter ending in May keeps its reasons', () => {
+  const may = 'Net sales for the three months ended May 3, 2026 increased 5% compared to last year, primarily due to higher comparable sales.'
+  const r = mdaReasons(tenQ('Item 2.', [may, 'Revenue may decline compared to this year, primarily due to lower demand for our products overall.']))
+  assert.deepEqual(r, [may])
+})
+
+test('blocks: old reports write apostrophes and quotes as Windows codes (&#146;)', () => {
+  const [b] = htmlBlocks('<p>The Company&#146;s &#147;core&#148; sales &#150; and &#x92;22&#129;</p>')
+  assert.equal(b.text, 'The Company’s “core” sales – and ’22')
+})

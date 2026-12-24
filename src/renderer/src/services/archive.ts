@@ -51,9 +51,13 @@ export async function settleDue(symbol?: string): Promise<void> {
   settling = true
   try {
     const due = await window.api.archive.due(symbol)
-    const failed = new Set<CandleProvider>()
+    // What failed in this run, per source: a value it no longer has must not hold up the others.
+    const failed: Partial<Record<CandleProvider, Set<string>>> = {}
     for (const e of due) {
-      if (failed.has(e.provider)) continue
+      const bad = (failed[e.provider] ??= new Set())
+      const asked = `${e.symbol} ${e.timeframe}`
+      // shortcut: three dead values at the head of the list hold up their source until they are 30 days old; remember them across runs if that shows.
+      if (bad.size >= 3 || bad.has(asked)) continue
       // The section just before this time ends with the last target bar.
       const before = settleBefore(e, Date.now() / 1000)
       let candles
@@ -65,8 +69,8 @@ export async function settleDue(symbol?: string): Promise<void> {
           await window.api.archive.settle(e.id, 'unsettleable')
           continue
         }
-        // Offline or the source refused: leave that source alone for the rest of this run; next time tries again.
-        failed.add(e.provider)
+        // Three failures: offline, or the source refuses. It is left alone for the rest of this run; next time tries again.
+        bad.add(asked)
         await new Promise((ok) => setTimeout(ok, 500))
         continue
       }

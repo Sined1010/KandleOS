@@ -100,6 +100,8 @@ test('lineMoved: points count, colour, text, size and the alarm end do not', () 
   assert.equal(lineMoved(a, { ...a, p2: p(1, 3) } as Drawing), true)
   const txt = { id: 'x', type: 'text', points: [p(0, 1)], text: 'a' } as Drawing
   assert.equal(lineMoved(txt, { ...txt, text: 'b', size: 20 } as Drawing), false)
+  // A sync brings the same drawing with its fields in another order.
+  assert.equal(lineMoved(a, Object.fromEntries(Object.entries(a).reverse()) as unknown as Drawing), false)
 })
 
 test('endAhead: arming again drops an alarm end that has passed, keeps one still ahead', () => {

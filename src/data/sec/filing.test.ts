@@ -192,20 +192,20 @@ test('the cache holds extracts only', async () => {
   const s = setup([{ form: '10-K', filed: '2026-02-10', html: GOOD('now') }, { form: '10-K', filed: '2025-02-12', html: BAD }, { form: '10-Q', filed: '2026-11-01', html: tenQ(REASONS('q')) }])
   await s.risks()
   await s.reasons(s.recent[2].accn)
-  const kept = [...s.store].filter(([k]) => /^(risks|mda)-/.test(k))
-  assert.deepEqual(kept.map(([k]) => k).sort(), [`mda-${s.recent[2].accn}`, `risks-${s.recent[0].accn}`, `risks-${s.recent[1].accn}`])
+  const kept = [...s.store].filter(([k]) => /^(risks2|mda2)-/.test(k))
+  assert.deepEqual(kept.map(([k]) => k).sort(), [`mda2-${s.recent[2].accn}`, `risks2-${s.recent[0].accn}`, `risks2-${s.recent[1].accn}`])
   for (const [k, v] of kept) {
     assert.ok(!v.body.includes('<'), k)
     assert.ok(v.body.length < (k.startsWith('mda') ? tenQ(REASONS('q')) : BAD).length, k)
   }
   // An unusable list keeps no items.
-  assert.deepEqual(JSON.parse(s.store.get(`risks-${s.recent[1].accn}`)!.body), { ok: false, items: [] })
+  assert.deepEqual(JSON.parse(s.store.get(`risks2-${s.recent[1].accn}`)!.body), { ok: false, items: [] })
 })
 
 test('a damaged cache entry is fetched again', async () => {
   const s = setup([{ form: '10-K', filed: '2026-02-10', html: GOOD('now') }])
   const first = await s.risks()
-  const key = `risks-${s.recent[0].accn}`
+  const key = `risks2-${s.recent[0].accn}`
   const good = s.store.get(key)!.body
   const v = JSON.parse(good)
   for (const body of ['{"ok":true', 'null', '{}', JSON.stringify({ ...v, ok: 'yes' }), JSON.stringify({ ...v, items: [null] }),

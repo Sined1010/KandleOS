@@ -6,7 +6,7 @@ import type { CoverageRow } from '../shared/analysis/coverage'
 import { checkPreview } from '../shared/analysis/peerList'
 import type { SummaryRow } from '../shared/archive'
 import { setHttp } from '../data/http'
-import { goesOn, onPairedPc, trimSeries, waitForModel, waitForRun, type AgentsEnd, type AgentsJob, type Call, type PcRun } from './remote'
+import { goesOn, onPairedPc, seenEnd, trimSeries, waitForModel, waitForRun, type AgentsEnd, type AgentsJob, type Call, type PcRun } from './remote'
 import { alpacaHasKeys, setAlpacaKeys, useAlpacaKeyStore, type AlpacaKeys } from '../data/alpaca'
 import {
   companyInfo,
@@ -230,7 +230,7 @@ export async function createMobileApi(): Promise<Api> {
         return done
       } finally {
         steps.forEach((cb) => cb(null))
-        if (!run.lost()) await KandleNative.unwatchAnalysis().catch(() => {})
+        if (!run.lost()) await seenEnd(() => KandleNative.unwatchAnalysis())
       }
     }).finally(() => (analysisPc = null))
   }
@@ -367,7 +367,7 @@ export async function createMobileApi(): Promise<Api> {
             if (!done) throw new Error(t('Die Analyse ist fertig, ließ sich aber nicht laden'))
             return done
           } finally {
-            if (!run.lost()) await KandleNative.unwatchAnalysis().catch(() => {})
+            if (!run.lost()) await seenEnd(() => KandleNative.unwatchAnalysis())
           }
         })
           .catch((e) => {

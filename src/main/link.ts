@@ -221,10 +221,18 @@ function stop(): void {
 /** Called once at startup and whenever the switch changes. */
 export async function setLinkEnabled(on: unknown): Promise<LinkStatus> {
   const f = load()
+  const before = f.enabled
   f.enabled = on === true
-  await persist()
+  // Off is off at once, even when it cannot be saved.
+  if (!f.enabled) stop()
+  try {
+    await persist()
+  } catch (e) {
+    if (!f.enabled) throw new Error(t('Die Handy-Kopplung ist aus, das ließ sich aber nicht speichern ({error}). Nach einem Neustart von KandleOS ist sie wieder an.', { error: (e as NodeJS.ErrnoException).code ?? (e as Error).message }))
+    f.enabled = before
+    throw e
+  }
   if (f.enabled) await start()
-  else stop()
   return linkStatus()
 }
 

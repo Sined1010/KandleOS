@@ -2,6 +2,7 @@
 // fetchers this file calls (stocks.ts, binance.ts, events). Yahoo is only asked when the user chose it: stockCandles
 // refuses otherwise.
 import { cutEvents, daysBack, finishedDaily, type Daily, type Gap } from '../shared/analysis/asof.ts'
+import { fromWall, wall } from '../shared/calendar.ts'
 import type { EventsResult, Filing, InsiderDeal, NewsItem, SourceNote } from '../shared/events.ts'
 import { t } from '../shared/i18n.ts'
 import { cryptoQuoteAsset, isCrypto, stockRoute, type Candle, type CandleData } from '../shared/types.ts'
@@ -29,9 +30,11 @@ export async function dailyCandles(symbol: string, asOf: number, load: Loader, n
       return { symbol, candles, currency: cryptoQuoteAsset(symbol), source: 'Binance' }
     }
     const d = await load.stock(symbol)
+    // Finnhub's day is a plain date at 00:00 UTC; read in New York that would be the evening before.
+    const candles = d.provider === 'finnhub' ? d.candles.map((c) => ({ ...c, time: fromWall(wall(c.time, 'UTC').date, 0, d.timezone ?? 'UTC') })) : d.candles
     return {
       symbol,
-      candles: finishedDaily(d.candles, symbol, d.timezone, Math.min(asOf, now - CLOSE_LAG)),
+      candles: finishedDaily(candles,symbol, d.timezone, Math.min(asOf, now - CLOSE_LAG)),
       currency: d.currency,
       timeZone: d.timezone,
       source: SOURCE[d.provider ?? ''] ?? d.provider ?? ''

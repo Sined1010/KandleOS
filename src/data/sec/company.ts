@@ -44,21 +44,6 @@ async function cikOfTicker(symbol: string, o: SecOpts): Promise<string | Gap> {
   return String(num).padStart(10, '0')
 }
 
-export async function secCompany(
-  symbol: string,
-  o: SecOpts,
-  keep: (taxonomy: string, tag: string) => boolean = () => true,
-  /** Names `keep` in the cache key, so a narrower cached answer is never read for a wider filter. */
-  keepSig = ''
-): Promise<SecCompany | Gap> {
-  try {
-    const cik = await cikOfTicker(symbol, o)
-    return isGap(cik) ? cik : await secCompanyByCik(cik, o, keep, keepSig)
-  } catch {
-    return { what: t('Firmendaten'), reason: t('Quelle hat nicht geantwortet') }
-  }
-}
-
 const ANNUAL = /^(10-K|20-F|40-F)(\/A)?$/
 
 /** Annual forms of `filings.recent` (parallel arrays), junk entries skipped, newest first. */
@@ -103,25 +88,20 @@ function masterOf(sub: unknown): SecMaster | undefined {
   return { ...(industry && { industry }), ...(office && { office }), ...(size && { size }), ...(yearEndMonth && { yearEndMonth }), exchanges, formerNames }
 }
 
-/** The part of secCompany from the CIK on (10 digits). */
-export async function secCompanyByCik(
-  cik: string,
-  o: SecOpts,
-  keep: (taxonomy: string, tag: string) => boolean = () => true,
-  keepSig = ''
-): Promise<SecCompany | Gap> {
+/** The company of a CIK (10 digits), with only the figures normalize reads; the cache key names their tag list. */
+async function secCompanyByCik(cik: string, o: SecOpts): Promise<SecCompany | Gap> {
   const what = t('Firmendaten')
   try {
     const sub = await secFetch(`sub-${cik}`, `https://data.sec.gov/submissions/CIK${cik}.json`, COMPANY_MAX_AGE, o)
     // 404: the SEC has no XBRL statements for this CIK, which is not a failure of the source.
-    const facts = await secFetch(`facts-${cik}${keepSig && `-${keepSig}`}`, `https://data.sec.gov/api/xbrl/companyfacts/CIK${cik}.json`, COMPANY_MAX_AGE, o, (v) => {
+    const facts = await secFetch(`facts-${cik}-${CONCEPT_SIG}`, `https://data.sec.gov/api/xbrl/companyfacts/CIK${cik}.json`, COMPANY_MAX_AGE, o, (v) => {
       const all = isObj(v) && isObj(v.facts) ? v.facts : {}
       const kept: Record<string, Record<string, unknown>> = {}
       for (const [tx, tags] of Object.entries(all)) {
         if (!isObj(tags)) continue
         // An emptied taxonomy stays, so the cached answer still shows which taxonomies the firm has.
         const k: Record<string, unknown> = (kept[tx] = {})
-        for (const [tag, val] of Object.entries(tags)) if (keep(tx, tag)) k[tag] = val
+        for (const [tag, val] of Object.entries(tags)) if (keepConcepts(tx, tag)) k[tag] = val
       }
       return { facts: kept }
     }).catch((e) => (e instanceof Error && /^SEC HTTP 404/.test(e.message) ? null : Promise.reject(e)))
@@ -207,6 +187,6 @@ export async function companyFor(symbol: string, o: SecOpts, isinOf: IsinOf): Pr
   const found = await cikOf(symbol, o, isinOf)
   if (isGap(found)) return found
   const { cik, isin } = found
-  const c = await secCompanyByCik(cik, o, keepConcepts, CONCEPT_SIG)
+  const c = await secCompanyByCik(cik, o)
   return isGap(c) || !isin ? c : { ...c, isin, ...(isin.startsWith('US') && { receipt: true as const }) }
 }

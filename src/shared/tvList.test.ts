@@ -105,3 +105,10 @@ test('a share class typed with a dot is the same value: reading the own export a
   assert.deepEqual(planList(own, sections), [{ name: 'Depot', isNew: false, add: [], have: 2 }])
   assert.equal(applyList(own, sections, folder), own)
 })
+
+test('the own export goes back into the same folder, also one whose name has a comma (the list cannot carry it)', () => {
+  const own = [folder('Tech, KI', ['AAPL']), folder('Krypto', ['BTCUSDT'])]
+  const { sections } = parseList(listText(own), 'x.txt')
+  assert.deepEqual(planList(own, sections).map((p) => [p.name, p.isNew, p.have]), [['Tech, KI', false, 1], ['Krypto', false, 1]])
+  assert.equal(applyList(own, sections, folder).length, 2)
+})

@@ -4,7 +4,7 @@ import type { FiledRisks } from '../../data/sec/filing.ts'
 import { setLang, t } from '../i18n.ts'
 import { newSheet, sheetBlock, sourceList } from './facts.ts'
 import { COMPANY_READING, counterMessages } from './prompts.ts'
-import { CONCRETE, concreteExcerpt, concreteScore, CORE_MAX, CORE_RISKS, fillFiling, firstSentences, riskSentences } from './filing.ts'
+import { CONCRETE, concreteExcerpt, concreteScore, CORE_MAX, CORE_RISKS, fillFiling, firstSentences, paragraphs } from './filing.ts'
 
 setLang('de')
 const risk = (head: string, body = `${head} could hurt results through supply problems and costs.`) => ({ head, body })
@@ -220,9 +220,9 @@ test('concreteScore: defined terms and names count, the firm\'s own name and pla
   assert.equal(concreteScore(bank, ['JPMorgan', 'Chase']), 0)
 })
 
-test('riskSentences: page footers never reach a sentence, and "U.S. District Court" is no sentence end', () => {
+test('paragraphs: page footers never reach a sentence, and "U.S. District Court" is no sentence end', () => {
   const body = 'New tariffs were announced on imports to the U.S. from China.\nApple Inc. | 2026 Form 10-K | 6\nThe U.S. District Court ordered remedies. Results may vary.'
-  const out = riskSentences(body)
+  const out = paragraphs(body).flat()
   assert.ok(out.every((x) => !/Form 10-K/.test(x)), out.join(' | '))
   assert.ok(out.includes('The U.S. District Court ordered remedies.'), out.join(' | '))
 })
@@ -328,8 +328,8 @@ test('concreteExcerpt: a new risk that does not fit ends the excerpt, so no conc
   assert.ok(before.length >= CONCRETE.minSentences, before.join(','))
 })
 
-test('riskSentences: "U.S." ends a sentence before a usual sentence start, never before a name', () => {
-  const out = riskSentences('Partners also have facilities in the U.S. The Company relies on single-source partners. A ruling of the U.S. Supreme Court is pending.')
+test('paragraphs: "U.S." ends a sentence before a usual sentence start, never before a name', () => {
+  const out = paragraphs('Partners also have facilities in the U.S. The Company relies on single-source partners. A ruling of the U.S. Supreme Court is pending.').flat()
   assert.deepEqual(out, ['Partners also have facilities in the U.S.', 'The Company relies on single-source partners.', 'A ruling of the U.S. Supreme Court is pending.'])
 })
 

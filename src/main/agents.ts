@@ -483,8 +483,25 @@ async function runChecked(req: AgentsRequest, onEvent: (e: AgentsEvent) => void,
     ...(req.chronos && { chronos: req.chronos }),
     ...(structuredFromBridge(result.structured) && { structured: structuredFromBridge(result.structured) })
   }
-  await saveAnalysis(saved)
-  return saved
+  return keepAnalysis(saved)
+}
+
+// Finished runs whose file could not be written, as in analysis.ts: paid for, so listed with the saved ones, and each
+// list tries again. shortcut: gone when the app quits, as the note on the report says.
+const unsaved = new Map<string, SavedAnalysis>()
+
+/** Writes a finished run; the run as it is to be shown. */
+export async function keepAnalysis(a: SavedAnalysis): Promise<SavedAnalysis> {
+  try {
+    await saveAnalysis(a)
+    unsaved.delete(a.id)
+    return a
+  } catch (e) {
+    unsaved.set(a.id, a)
+    const error = (e as NodeJS.ErrnoException).code ?? (e as Error).message
+    const note = t('Dieser Bericht ist noch nicht gespeichert ({error}). KandleOS versucht es beim nächsten Öffnen erneut. Beendest du die App vorher, ist er weg.', { error })
+    return { ...a, reports: { ...a.reports, decision: `> ${note}\n\n${a.reports.decision ?? ''}` } }
+  }
 }
 
 /** Writes one analysis to results/<symbol>/<id>.json; the caller has checked symbol and id. */
@@ -500,7 +517,8 @@ export async function saveAnalysis(a: SavedAnalysis): Promise<void> {
  */
 export async function allAnalyses(): Promise<{ analyses: unknown[]; unread: number; whole: boolean }> {
   const root = join(base(), 'results')
-  const analyses: unknown[] = []
+  await Promise.all([...unsaved.values()].map(keepAnalysis))
+  const analyses: unknown[] = [...unsaved.values()]
   let unread = 0
   let whole = true
   const failed = (e: NodeJS.ErrnoException): never[] => {
@@ -537,13 +555,16 @@ export const setOtherRun = (f: () => boolean): void => void (otherRun = f)
 /** Saved analyses of a symbol, newest first. */
 export async function listAnalyses(symbol: unknown): Promise<SavedAnalysis[]> {
   if (typeof symbol !== 'string' || !SYMBOL_RE.test(symbol)) return []
+  const waiting = (await Promise.all([...unsaved.values()].map(keepAnalysis))).filter((a) => unsaved.has(a.id) && a.symbol === symbol)
   try {
     const files = (await readdir(resultsDir(symbol))).filter((f) => f.endsWith('.json')).sort().reverse().slice(0, 20)
     // A damaged file (cut off by a crash while saving) is left out instead of hiding all the others.
     const read = (f: string) => readFile(join(resultsDir(symbol), f), 'utf8').then(JSON.parse).catch(() => null)
-    return (await Promise.all(files.map(read))).filter(Boolean)
+    const saved: SavedAnalysis[] = (await Promise.all(files.map(read))).filter(Boolean)
+    // Another list may have saved one meanwhile.
+    return [...waiting.filter((a) => !saved.some((x) => x.id === a.id)), ...saved].sort((a, b) => (a.id < b.id ? 1 : -1))
   } catch {
-    return []
+    return waiting
   }
 }
 

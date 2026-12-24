@@ -4,7 +4,7 @@ import { setHttp, fetchHttp } from '../http.ts'
 import { homeIsins } from '../isin.ts'
 import { isGap } from '../../shared/analysis/asof.ts'
 import type { SecCache, SecOpts } from './client.ts'
-import { CONCEPT_SIG, cikOf, companyFor, secCompany } from './company.ts'
+import { CONCEPT_SIG, cikOf, companyFor } from './company.ts'
 
 import { setLang } from '../../shared/i18n.ts'
 setLang('de')
@@ -25,43 +25,34 @@ const server = (urls: string[], status = 200) => async (url: string) => {
   return reply(status, facts)
 }
 
-test('secCompany finds the CIK and reads name, SIC as a number and the facts', async () => {
+const usCompany = (symbol: string) => companyFor(symbol, o, async () => assert.fail('no ISIN for a US ticker'))
+
+test('companyFor finds the CIK and reads name, SIC as a number and the facts', async () => {
   written.clear()
   const urls: string[] = []
   setHttp(server(urls))
-  const c = await secCompany('msft', o)
+  const c = await usCompany('msft')
   assert.ok(!isGap(c))
   assert.deepEqual({ ...c, facts: undefined }, { cik: '0000789019', name: 'MICROSOFT CORP', sic: 7372, facts: undefined, annualFilings: [] })
   assert.ok(urls.includes('https://data.sec.gov/submissions/CIK0000789019.json'))
   assert.ok(urls.includes('https://data.sec.gov/api/xbrl/companyfacts/CIK0000789019.json'))
-  assert.deepEqual([...written.keys()].sort(), ['facts-0000789019', 'sub-0000789019', 'tickers'])
+  assert.deepEqual([...written.keys()].sort(), [`facts-0000789019-${CONCEPT_SIG}`, 'sub-0000789019', 'tickers'])
 })
 
-test('secCompany writes dots as dashes and reports an unknown symbol', async () => {
+test('companyFor writes dots as dashes and reports an unknown symbol', async () => {
   setHttp(server([]))
-  const b = await secCompany('BRK.B', o)
+  const b = await usCompany('BRK.B')
   assert.ok(!isGap(b) && b.cik === '0001067983')
-  assert.deepEqual(await secCompany('ZZZZ', o), { what: 'Firmendaten', reason: 'Keine SEC-Meldung für dieses Symbol' })
+  assert.deepEqual(await usCompany('ZZZZ'), { what: 'Firmendaten', reason: 'Keine SEC-Meldung für dieses Symbol' })
 })
 
-test('secCompany turns HTTP errors into a gap', async () => {
+test('companyFor turns HTTP errors into a gap', async () => {
   for (const status of [404, 500]) {
     setHttp(server([], status))
-    assert.deepEqual(await secCompany('MSFT', o), { what: 'Firmendaten', reason: 'Quelle hat nicht geantwortet' })
+    assert.deepEqual(await usCompany('MSFT'), { what: 'Firmendaten', reason: 'Quelle hat nicht geantwortet' })
   }
 })
 
-test('keep removes all other tags before saving', async () => {
-  written.clear()
-  setHttp(server([]))
-  const c = await secCompany('MSFT', o, (_tx, tag) => tag === 'Revenues')
-  assert.ok(!isGap(c))
-  assert.deepEqual(Object.keys((c.facts as any)['us-gaap']), ['Revenues'])
-  // A taxonomy stays as an empty marker, so normalize still tells an IFRS filer from one without figures.
-  assert.deepEqual((c.facts as any).dei, {})
-  const saved = written.get('facts-0000789019')!
-  assert.ok(saved.includes('Revenues') && !saved.includes('Assets') && !saved.includes('EntityCommon'))
-})
 
 test('companyFor keeps the concept tags of both taxonomies and dei, marks other taxonomies, and keys the cache by the tag list', async () => {
   written.clear()
@@ -71,24 +62,25 @@ test('companyFor keeps the concept tags of both taxonomies and dei, marks other 
   assert.ok(!isGap(c))
   assert.deepEqual(c.facts, { dei: { EntityCommonStockSharesOutstanding: { units: {} }, EntityPublicFloat: { units: {} } }, 'us-gaap': { Revenues: { units: {} } }, 'ifrs-full': { ProfitLoss: { units: {} } }, srt: {} })
   assert.match(CONCEPT_SIG, /^[a-z0-9]+$/)
-  assert.ok(written.has(`facts-0000789019-${CONCEPT_SIG}`))
+  const saved = written.get(`facts-0000789019-${CONCEPT_SIG}`)
+  assert.ok(saved?.includes('ProfitLoss') && !saved.includes('Goodwill'))
 })
 
 test('companyfacts 404 for a known CIK → gap "Keine Jahreszahlen bei der SEC", not "Quelle hat nicht geantwortet"', async () => {
   setHttp(async (url) => (url.includes('companyfacts') ? reply(404, {}) : server([])(url)))
-  assert.deepEqual(await secCompany('MSFT', o), { what: 'Firmendaten', reason: 'Keine Jahreszahlen bei der SEC' })
+  assert.deepEqual(await usCompany('MSFT'), { what: 'Firmendaten', reason: 'Keine Jahreszahlen bei der SEC' })
   setHttp(async (url) => (url.includes('companyfacts') ? reply(500, {}) : server([])(url)))
-  assert.deepEqual(await secCompany('MSFT', o), { what: 'Firmendaten', reason: 'Quelle hat nicht geantwortet' })
+  assert.deepEqual(await usCompany('MSFT'), { what: 'Firmendaten', reason: 'Quelle hat nicht geantwortet' })
 })
 
 test('annualFilings: only annual forms, newest first, junk skipped', async () => {
   const recent = { form: ['8-K', '10-K', '20-F/A', 7, null, '20-F', 'S-1'], filingDate: ['2026-05-01', '2024-02-01', '2025-03-03', '2025-01-01', '2025-01-02', 'kaputt', '2020-01-01'] }
   setHttp(async (url) => (url.includes('submissions') ? reply(200, { name: 'X', filings: { recent } }) : server([])(url)))
-  const c = await secCompany('MSFT', o)
+  const c = await usCompany('MSFT')
   assert.ok(!isGap(c))
   assert.deepEqual(c.annualFilings, [{ form: '20-F/A', filed: '2025-03-03' }, { form: '10-K', filed: '2024-02-01' }])
   setHttp(async (url) => (url.includes('submissions') ? reply(200, { filings: 'x' }) : server([])(url)))
-  const d = await secCompany('MSFT', o)
+  const d = await usCompany('MSFT')
   assert.ok(!isGap(d) && d.annualFilings?.length === 0)
 })
 
@@ -99,7 +91,7 @@ test('master data of the submissions', async () => {
     formerNames: [{ name: 'CHASE MANHATTAN CORP /DE/', from: '1995-01-03T00:00:00.000Z', to: '2000-12-29T00:00:00.000Z' }, { name: 'NEWER NAME', from: '2001-01-01T00:00:00.000Z', to: '2004-07-01T00:00:00.000Z' }, { name: 5, from: 'x', to: 'y' }, { name: 'NO DAYS', from: 'kaputt', to: '2000-01-01' }]
   }
   setHttp(async (url) => (url.includes('submissions') ? reply(200, jpm) : server([])(url)))
-  const c = await secCompany('MSFT', o)
+  const c = await usCompany('MSFT')
   assert.ok(!isGap(c))
   assert.deepEqual(c.master, {
     industry: 'National Commercial Banks', office: 'Finance', size: 'large', yearEndMonth: 12, exchanges: ['NYSE', 'Nasdaq'],
@@ -108,17 +100,17 @@ test('master data of the submissions', async () => {
   // OTC is where another paper of the firm trades; only a firm without a real exchange keeps it.
   for (const [exchanges, want] of [[['NYSE', 'OTC', 'OTC'], ['NYSE']], [['OTC', null], ['OTC']]] as const) {
     setHttp(async (url) => (url.includes('submissions') ? reply(200, { ...jpm, exchanges }) : server([])(url)))
-    const e = await secCompany('MSFT', o)
+    const e = await usCompany('MSFT')
     assert.ok(!isGap(e))
     assert.deepEqual(e.master?.exchanges, want)
   }
   for (const [category, size] of [['Accelerated filer', 'mid'], ['Non-accelerated filer', 'small']] as const) {
     setHttp(async (url) => (url.includes('submissions') ? reply(200, { ...jpm, category }) : server([])(url)))
-    const d = await secCompany('MSFT', o)
+    const d = await usCompany('MSFT')
     assert.ok(!isGap(d) && d.master?.size === size)
   }
   setHttp(async (url) => (url.includes('submissions') ? reply(200, { name: 'X', sicDescription: 7, ownerOrg: null, category: 'Smaller reporting company', fiscalYearEnd: '1399', exchanges: [null], formerNames: 'x' }) : server([])(url)))
-  const bad = await secCompany('MSFT', o)
+  const bad = await usCompany('MSFT')
   assert.ok(!isGap(bad))
   assert.equal(bad.master, undefined) // nothing usable: no master at all, so old readers see the old shape
 })

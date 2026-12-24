@@ -322,7 +322,8 @@ interface State extends PositionPrefs {
   removeAlarm: (id: string) => void
   /** Arms a triggered alarm again, counting only bars from now on. */
   /** `now`: seconds on the exchange's clock (alarmClock). */
-  rearmAlarm: (id: string, now: number) => void
+  /** 'at-price': the price is exactly there, so it stays off (it would fire at the next tick). */
+  rearmAlarm: (id: string, now: number) => 'at-price' | undefined
   /** Takes in what the Android background check found (shared/alarms.ts mergeTriggered). */
   applyNative: (list: NativeTrigger[]) => void
   /**
@@ -917,7 +918,8 @@ export const useStore = create<State>()(
         })),
       addAlarm: (a) => set((s) => ({ alarms: [...s.alarms, a] })),
       removeAlarm: (id) => set((s) => ({ alarms: s.alarms.filter((a) => a.id !== id) })),
-      rearmAlarm: (id, now) =>
+      rearmAlarm: (id, now) => {
+        let refused: 'at-price' | undefined
         set((s) => {
           const a = s.alarms.find((x) => x.id === id)
           // A box's target or stop comes back with its partner: the pair decides a trade together.
@@ -926,23 +928,28 @@ export const useStore = create<State>()(
             const price = useQuotes.getState().quotes[a.symbol]?.price
             return { alarms: armedBox(s.alarms, a.symbol, a.line.key, d, now, price), drawings: endsAhead(s.drawings, a.line.key, d.id, now) }
           }
+          if (!a) return s
+          const { triggeredAt: _t, triggeredPrice: _p, expiredAt: _e, cancelledAt: _x, ...armed } = a
+          // createdAt goes along with the sync (checkedUntil does not), so the other device starts there too.
+          const round = nextRound(a, now)
+          const again = { ...armed, createdAt: round, checkedUntil: round }
+          // The direction follows from where the price is now, as for a new alarm (a line has moved on since too): with
+          // the old one, an alarm whose price is still passed would fire at the next price.
+          const at = a.line ? lineNow(again, s.drawings, now) : a.price
+          const price = useQuotes.getState().quotes[a.symbol]?.price
+          if (at !== null && price === at) {
+            refused = 'at-price'
+            return s
+          }
+          const next = at === null || price === undefined ? again : restartLine(again, round, price, at)
           return {
             // A run-out line alarm armed again: its passed end goes, so it watches again (a new end can be dragged).
-            drawings: ((line) => (line ? endsAhead(s.drawings, line.key, line.drawing, now) : s.drawings))(a?.line),
-            alarms: s.alarms.map((x) => {
-              if (x.id !== id) return x
-              const { triggeredAt: _t, triggeredPrice: _p, expiredAt: _e, cancelledAt: _x, ...armed } = x
-              // createdAt goes along with the sync (checkedUntil does not), so the other device starts there too.
-              const round = nextRound(x, now)
-              const again = { ...armed, createdAt: round, checkedUntil: round }
-              // The direction follows from where the price is now, as for a new alarm (a line has moved on since too): with
-              // the old one, an alarm whose price is still passed would fire at the next price.
-              const at = x.line ? lineNow(again, s.drawings, now) : x.price
-              const price = useQuotes.getState().quotes[x.symbol]?.price
-              return at === null || price === undefined ? again : restartLine(again, round, price, at)
-            })
+            drawings: a.line ? endsAhead(s.drawings, a.line.key, a.line.drawing, now) : s.drawings,
+            alarms: s.alarms.map((x) => (x.id === id ? next : x))
           }
-        }),
+        })
+        return refused
+      },
       applyNative: (list) => set((s) => ({ alarms: settlePairs(mergeTriggered(s.alarms, list)) }))
     }),
     {

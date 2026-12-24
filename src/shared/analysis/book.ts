@@ -154,7 +154,8 @@ export function settleBook(e: BookEntry, h: H, value: Daily, bench: Daily | null
     const s = slot(t)
     return Date.UTC(Math.floor(s / 10000), (Math.floor(s / 100) % 100) - 1, s % 100) / 86_400_000
   }
-  const base = slot(e.baseTime)
+  // Entries from before dailyCandles read Finnhub's days at the exchange hold a plain date, 00:00 UTC.
+  const base = slotOf(e.baseTime, '1D', e.source === 'Finnhub' && e.baseTime % 86400 === 0 ? 'UTC' : e.timeZone)
   const i = value.candles.findIndex((c) => slot(c.time) > base)
   const first = value.candles[i]
   const last = value.candles[i + h]

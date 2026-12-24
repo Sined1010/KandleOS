@@ -2,6 +2,7 @@
 // went away with them, so undoing never turns back what changed elsewhere (the phone, an alarm that fired).
 import { isArmed, type Alarm } from '../../../shared/alarms.ts'
 import { endAhead, lineMoved, lineParts } from '../../../shared/lineAlarm.ts'
+import { stable } from '../../../shared/types.ts'
 import type { Drawing } from '../store/useStore.ts'
 
 export const UNDO_LIMIT = 50
@@ -50,21 +51,13 @@ export function pushStep(h: History | undefined, step: Step): History {
 /** Whether `step` is still the next one to undo (a delete note's "Undo" acts only on its own step). */
 export const isTop = (h: History | undefined, step: Step): boolean => h?.undo.at(-1) === step
 
-const same = (a: unknown, b: unknown): boolean => {
-  if (a === b) return true
-  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null || Array.isArray(a) !== Array.isArray(b)) return false
-  const ka = Object.keys(a).filter((k) => (a as Record<string, unknown>)[k] !== undefined)
-  const kb = Object.keys(b).filter((k) => (b as Record<string, unknown>)[k] !== undefined)
-  return ka.length === kb.length && ka.every((k) => same((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]))
-}
-
 /** Same content, key order aside; `alarmUntil` counts only `withEnd` (arming moves it without a step). */
 export function sameDrawing(a: Drawing | null, b: Drawing | null, withEnd = false): boolean {
   if (!a || !b) return a === b
-  if (withEnd) return same(a, b)
+  if (withEnd) return stable(a) === stable(b)
   const { alarmUntil: _a, ...x } = a
   const { alarmUntil: _b, ...y } = b
-  return same(x, y)
+  return stable(x) === stable(y)
 }
 
 /** Whether every drawing of the step is still as the step left it (undo: after, redo: before). */

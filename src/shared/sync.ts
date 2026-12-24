@@ -6,7 +6,7 @@ import { checkAlarm, type Alarm } from './alarms.ts'
 import { settlePairs } from './boxAlarm.ts'
 import { checkDrawing } from './drawings.ts'
 import { lineMoved } from './lineAlarm.ts'
-import { isObj, plainKey, TIMEFRAMES, tooDeep, type Timeframe } from './types.ts'
+import { isObj, plainKey, stable, TIMEFRAMES, tooDeep, type Timeframe } from './types.ts'
 import type { ChartTab, Drawing, Folder, Indicators } from '../renderer/src/store/useStore.ts'
 import type { SavedChart } from '../renderer/src/lib/charts.ts'
 import { RANGES } from '../renderer/src/lib/ranges.ts'
@@ -25,22 +25,6 @@ export interface SyncSlice {
   charts: SavedChart[]
   indicators: Indicators
   alarms: Alarm[]
-}
-
-/** JSON with object keys sorted, so equal content is an equal string. */
-export function stable(v: unknown): string {
-  if (Array.isArray(v)) return '[' + v.map(stable).join(',') + ']'
-  if (v && typeof v === 'object')
-    return (
-      '{' +
-      Object.keys(v)
-        .filter((k) => (v as Record<string, unknown>)[k] !== undefined)
-        .sort()
-        .map((k) => JSON.stringify(k) + ':' + stable((v as Record<string, unknown>)[k]))
-        .join(',') +
-      '}'
-    )
-  return JSON.stringify(v)
 }
 
 /**

@@ -261,3 +261,14 @@ test('a poll that fails after the list changed is asked again at once, and its e
   await tick(t, 200)
   assert.equal(asked.length, before)
 })
+
+test('a US share class goes to Finnhub with a dot, and its trades come back to the name in the list', async (t) => {
+  const { shown, sent, sockets, watch } = feed(t, async () => ({ quotes: { 'BRK-B': quote(480, NOW / 1000 - 60_000) } }))
+  const stop = watch(['BRK-B'], 'yahoo', () => [], 'key')
+  await tick(t, 1)
+  sockets[0].onopen!()
+  assert.deepEqual(sent, ['BRK.B'])
+  sockets[0].onmessage!({ data: JSON.stringify({ type: 'trade', data: [{ s: 'BRK.B', p: 482, t: NOW + 1_000 }] }) })
+  assert.equal(shown['BRK-B'].ext?.price, 482)
+  stop()
+})

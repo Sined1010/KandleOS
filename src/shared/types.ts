@@ -39,6 +39,22 @@ export function tooDeep(v: unknown): boolean {
   return false
 }
 
+/** JSON with object keys sorted, so equal content is an equal string. */
+export function stable(v: unknown): string {
+  if (Array.isArray(v)) return '[' + v.map(stable).join(',') + ']'
+  if (v && typeof v === 'object')
+    return (
+      '{' +
+      Object.keys(v)
+        .filter((k) => (v as Record<string, unknown>)[k] !== undefined)
+        .sort()
+        .map((k) => JSON.stringify(k) + ':' + stable((v as Record<string, unknown>)[k]))
+        .join(',') +
+      '}'
+    )
+  return JSON.stringify(v)
+}
+
 /** Button label; month candles read "1Mo", "3Mo", ... so they are not confused with the range presets (1M, 3M, 6M). */
 export const tfLabel = (tf: Timeframe): string => (TF_MONTHS[tf] ? tf + 'o' : tf)
 
@@ -105,6 +121,9 @@ export const alpacaKnows = (symbol: string): boolean => !/[\^=]/.test(symbol) &&
 
 /** Yahoo writes US share classes with a dash (BRK-B; BRK.B is not found); other suffixes are exchanges. */
 export const yahooSymbol = (symbol: string): string => (alpacaKnows(symbol) ? symbol.replace('.', '-') : symbol)
+
+/** Finnhub writes them with a dot (BRK.B). */
+export const finnhubSymbol = (symbol: string): string => (alpacaKnows(symbol) ? symbol.replace('-', '.') : symbol)
 
 /** Which source serves a stock symbol, null with stocks off. With Alpaca, the Yahoo extra takes what Alpaca lacks. */
 export function stockRoute(source: StockSource | null, yahooExtra: boolean, symbol: string): 'alpaca' | 'yahoo' | null {

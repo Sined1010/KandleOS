@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { switchPc, usePcStatus } from '../renderer/src/lib/pcStatus.ts'
 import { t } from '../shared/i18n.ts'
-import { goesOn, onPairedPc, PC_LOST, trimSeries, waitForModel, waitForRun, type Call } from './remote.ts'
+import { goesOn, onPairedPc, PC_LOST, seenEnd, trimSeries, waitForModel, waitForRun, type Call } from './remote.ts'
 
 const noSleep = async () => {}
 /** A fake PC answering each call with the next entry; an Error entry is thrown. */
@@ -316,4 +316,19 @@ test('a 1.1 PC stops whatever runs and says nothing: the end of the run tells, a
   loaded()
   assert.equal(await late.done, 'done x')
   assert.deepEqual(late.cancels, [])
+})
+
+test('a run that ends while the app is in the background stays with the background check, which reports it, until the app is open again', async () => {
+  let off = 0
+  const unwatch = async () => void off++
+  let back = () => {}
+  const doc = { visibilityState: 'hidden', addEventListener: (_: string, f: () => void) => (back = f) }
+  Object.assign(globalThis, { document: doc })
+  await seenEnd(unwatch)
+  assert.equal(off, 0)
+  back()
+  assert.equal(off, 1)
+  doc.visibilityState = 'visible'
+  await seenEnd(unwatch)
+  assert.equal(off, 2)
 })

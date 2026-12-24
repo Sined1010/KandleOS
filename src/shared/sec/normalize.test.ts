@@ -678,3 +678,18 @@ test('readFacts keeps quarterly and ten-q year facts, drops unknown and broken o
   assert.equal(got[0].unit, 'USD/shares')
   assert.deepEqual(readFacts(c, 'us-gaap', 'Missing', at('2025-06-01')), [])
 })
+
+test('short-term debt: the part that is the current part of long-term debt is known for every tag', () => {
+  const std = (...items: [string, number][]) => ok(normalize(fx({ ...base, ...Object.fromEntries(items.map(([tag, v]) => [tag, [bs('2024-12-31', v, '2025-03-01')]])) }), at('2025-06-01'))).latest.shortTermDebt
+  assert.equal(std(['LongTermDebtCurrent', 50])?.currentPart, 50)
+  assert.deepEqual([std(['DebtCurrent', 80], ['LongTermDebtCurrent', 50])?.value, std(['DebtCurrent', 80], ['LongTermDebtCurrent', 50])?.currentPart], [80, 50])
+  // One item under both tags (T-Mobile): all of it.
+  assert.equal(std(['ShortTermBorrowings', 12], ['LongTermDebtCurrent', 12])?.currentPart, 12)
+  // A later 10-Q repeats the total alone: the annual report still names the part.
+  const again = ok(normalize(fx({ ...base, DebtCurrent: [bs('2024-12-31', 80, '2025-03-01'), bs('2024-12-31', 80, '2025-05-01', '10-Q')], LongTermDebtCurrent: [bs('2024-12-31', 50, '2025-03-01')] }), at('2025-06-01'))).latest.shortTermDebt
+  assert.deepEqual([again?.value, again?.currentPart], [80, 50])
+  // Not stated, or a slip: unknown.
+  assert.equal(std(['DebtCurrent', 80])?.currentPart, undefined)
+  assert.equal(std(['DebtCurrent', 80], ['LongTermDebtCurrent', -40])?.currentPart, undefined)
+  assert.equal(std(['DebtCurrent', 80], ['LongTermDebtCurrent', 90])?.currentPart, undefined)
+})

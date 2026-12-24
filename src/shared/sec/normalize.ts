@@ -24,7 +24,7 @@ export type SecValue = {
   yoy?: number
   /** LongTermDebt only: whether the figure holds the current part, decided against a total-debt tag; absent = not decidable. */
   includesCurrent?: boolean
-  /** Short-term debt made of two items: its share that is the current part of long-term debt. */
+  /** Short-term debt: its share that is the current part of long-term debt; absent = not stated. */
   currentPart?: number
 }
 export interface Fundamentals {
@@ -158,26 +158,33 @@ export function normalize(c: SecCompany, asOf: number): Fundamentals | Gap {
     const unitOk = (u: string): boolean => (concept === 'shares' || concept === 'dilutedShares' ? u === 'shares' : concept === 'dividendPerShare' || concept === 'epsDiluted' ? u === `${unit}/shares` : unit ? u === unit : u !== 'shares')
     const fits = (f: Fact): boolean => unitOk(f.unit) && (flow ? isYear(f) : !f.start)
     const out: Cand[] = []
+    const same = (tag: string, f: Fact) => (raw.get(tag) ?? []).find((o) => o.start === f.start && o.end === f.end && o.unit === f.unit && o.accn === f.accn)
+    // A later 10-Q may repeat one part alone (General Mills): the newest report with all parts counts while the figure is the same.
+    const withAll = (tag: string, f: Fact, rest: readonly string[]) =>
+      (raw.get(tag) ?? [])
+        .filter((o) => o.start === f.start && o.end === f.end && o.unit === f.unit && o.val === f.val && rest.every((r) => same(r, o)))
+        .reduce((a, b) => (!a || b.filed > a.filed ? b : a), undefined as Fact | undefined) ?? f
     def.tags.forEach((d, order) => {
       for (const f of bestOf(d.tag)) {
         if (!fits(f)) continue
+        // Outside 0..value it is a slip, or no part of this figure.
+        const part = concept === 'shortTermDebt' ? same('LongTermDebtCurrent', withAll(d.tag, f, ['LongTermDebtCurrent']))?.val : undefined
         out.push({
-          sv: { value: f.val, ...(f.start ? { start: f.start } : {}), end: f.end, filed: f.filed, form: f.form, accn: f.accn, tag: d.tag, mark: d.kind, ...(d.meaning ? { meaning: d.meaning } : {}) },
+          sv: {
+            value: f.val, ...(f.start ? { start: f.start } : {}), end: f.end, filed: f.filed, form: f.form, accn: f.accn, tag: d.tag, mark: d.kind, ...(d.meaning ? { meaning: d.meaning } : {}),
+            ...(part !== undefined && part >= 0 && part <= f.val ? { currentPart: part } : {})
+          },
           unit: f.unit, rank: d.kind !== 'exact' ? 2 : total ? Math.min(order / 2, 1) : 0, order, parts: [{ tag: d.tag, fact: f, sign: 1 }]
         })
       }
     })
     ;(def.composed ?? []).forEach((cp, ri) => {
       const minus = cp.minus ?? []
-      const same = (tag: string, f: Fact) => (raw.get(tag) ?? []).find((o) => o.start === f.start && o.end === f.end && o.unit === f.unit && o.accn === f.accn)
       const rest = [...cp.plus.slice(1), ...minus]
       for (const newest of bestOf(cp.plus[0])) {
         if (!fits(newest)) continue
-        // A later 10-Q may repeat this part alone (General Mills): the newest report with all parts counts while the figure is the same.
         // Short-term debt only: elsewhere an older report may hold a slipped tag (Nike's equity of 2016).
-        const f0 = (concept !== 'shortTermDebt' ? [] : (raw.get(cp.plus[0]) ?? []))
-          .filter((o) => o.start === newest.start && o.end === newest.end && o.unit === newest.unit && o.val === newest.val && rest.every((tag) => same(tag, o)))
-          .reduce((a, b) => (!a || b.filed > a.filed ? b : a), undefined as Fact | undefined) ?? newest
+        const f0 = concept === 'shortTermDebt' ? withAll(cp.plus[0], newest, rest) : newest
         // The borrowings hold the commercial paper, so where they are stated only they count.
         // shortcut: ConEd states 0 borrowings beside its paper, which then is missing; add a rule when more firms do.
         if (cp.plus[0] === 'CommercialPaper' && same('ShortTermBorrowings', f0)) continue

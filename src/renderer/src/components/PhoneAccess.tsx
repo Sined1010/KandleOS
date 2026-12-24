@@ -36,6 +36,8 @@ export default function PhoneAccess() {
       if (s) setStatus(s)
     } catch (e) {
       setError(ipcError(e))
+      // Switched off, it is off even when saving that failed.
+      void window.api.link.status().then(setStatus)
     }
   }
 

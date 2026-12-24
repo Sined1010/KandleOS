@@ -1,4 +1,4 @@
-import type { Timeframe } from '../../../shared/types'
+import { stable, type Timeframe } from '../../../shared/types.ts'
 import { norm } from '../../../shared/sync.ts'
 import type { ChartTab, Drawing, Indicators } from '../store/useStore'
 
@@ -18,7 +18,9 @@ export const drawingsKey = (s: { activeTab: string; symbol: string }): string =>
 
 /** Saved charts carry no alarms, so no alarm ends either (shared/lineAlarm.ts). */
 export const withoutAlarmEnds = (drawings: Drawing[]): Drawing[] => drawings.map(({ alarmUntil: _, ...d }) => d as Drawing)
-const sameDrawings = (a: Drawing[], b: Drawing[]) => JSON.stringify(withoutAlarmEnds(a)) === JSON.stringify(withoutAlarmEnds(b))
+// By id and with sorted fields: a sync brings the same drawings in another order.
+const content = (list: Drawing[]) => stable(withoutAlarmEnds(list).sort((a, b) => (a.id < b.id ? -1 : 1)))
+const sameDrawings = (a: Drawing[], b: Drawing[]) => content(a) === content(b)
 
 /**
  * A saved chart loaded over drawings shown now: one that did not change since saving stays as it is, with its alarm
