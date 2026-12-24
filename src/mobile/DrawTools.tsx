@@ -1,4 +1,4 @@
-import { ChevronUp, LayoutGrid, Magnet, Redo2, Trash2, Undo2 } from 'lucide-react'
+import { ChevronUp, Magnet, Redo2, Trash2, Undo2 } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { CLICKS } from '../shared/drawings'
 import { msg, t } from '../shared/i18n'
@@ -8,6 +8,7 @@ import { groupOf, GROUPS, PHONE_BAR, shownTool, TOOL_SECTIONS, type GroupId } fr
 import { drawingsKey, useStore, type Tool } from '../renderer/src/store/useStore'
 import { ask } from './MessageBox'
 import Sheet from './Sheet'
+import { useChartTap } from './useChartTap'
 import { useLongPress } from './useLongPress'
 
 /** Names short enough for six tools side by side on a 360 px phone. */
@@ -62,6 +63,7 @@ export default function DrawTools() {
     window.addEventListener('pointerdown', onDown, true)
     return () => window.removeEventListener('pointerdown', onDown, true)
   }, [open])
+  useChartTap(() => setPos('low'))
   // Only while one of its tools is chosen: a finished drawing or a tool switched off closes the row too.
   const group = GROUPS.find((g) => g.id === open && g.id === groupOf(tool))
 
@@ -124,8 +126,7 @@ export default function DrawTools() {
                   onHold={() => show(t('Alle Werkzeuge'))}
                   className="mr-auto flex h-11 min-w-11 items-center justify-center gap-0.5 text-slate-300"
                 >
-                  <LayoutGrid size={17} />
-                  <ChevronUp size={14} className={pos === 'full' ? 'rotate-180' : ''} />
+                  <ChevronUp size={24} className={pos === 'full' ? 'rotate-180' : ''} />
                 </BarButton>
                 <BarButton label={t('Rückgängig')} disabled={!canUndo} onTap={() => stepBack()} onHold={() => show(t('Rückgängig'))} className={icon}>
                   <Undo2 size={18} />

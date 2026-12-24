@@ -42,6 +42,17 @@ test('a finger tap followed by a pointerless click (accessibility) fires once', 
   assert.deepEqual(log, ['tap'])
 })
 
+test('a finger tap whose click never came does not cost the next keyboard or TalkBack click', () => {
+  const { log, press, later } = setup()
+  press.down(0, 0)
+  press.up()
+  later() // the wait for the click runs out
+  press.click(1) // a very late click of the finger is still no second tap
+  assert.deepEqual(log, ['tap'])
+  press.click(0)
+  assert.deepEqual(log, ['tap', 'tap'])
+})
+
 test('a long press fires once and swallows the click that follows', () => {
   const { log, press, later } = setup()
   press.down(0, 0)
@@ -164,4 +175,11 @@ test('keyboard and TalkBack clicks pass after a long press', () => {
   const doc = new EventTarget()
   swallowClick(doc)
   assert.equal(swallowed(doc, 0), false)
+})
+
+test('the click on the pressed button itself passes and ends the wait', () => {
+  const doc = new EventTarget()
+  swallowClick(doc, { contains: () => true })
+  assert.equal(swallowed(doc, 1), false)
+  assert.equal(swallowed(doc, 1), false)
 })

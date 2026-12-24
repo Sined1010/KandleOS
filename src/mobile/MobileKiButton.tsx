@@ -8,7 +8,7 @@ import { useLongPress } from './useLongPress'
 
 /**
  * The forecast button in the phone's header (ChartArea keeps the logic and renders this into the header).
- * Off: a tap starts the forecast, or opens the settings at the analysis while no PC is paired. Shown: a tap offers "off" and the settings. Set to the analysis: a tap opens it.
+ * Off: a tap starts the forecast; while no PC is paired the button is grey and a tap opens the settings, which offer the pairing. Shown: a tap offers "off" and the settings. Set to the analysis: a tap opens it.
  * A long press opens the settings always.
  */
 export default function MobileKiButton(p: {
@@ -46,7 +46,7 @@ export default function MobileKiButton(p: {
           // Its menu is open: an outline set apart from the button (not the white ring, which means "forecast shown"; not a
           // shadow, which shadow-glow would override); it still shows on a greyed-out button.
           p.settings ? 'outline outline-2 outline-offset-2 outline-indigo-300' : ''
-        } ${loading ? 'animate-pulse' : ''} ${tap === null && !loading ? 'opacity-40' : ''} ${p.pcOff && !shown && !analysis ? 'opacity-40 grayscale' : ''}`}
+        } ${loading ? 'animate-pulse' : ''} ${tap === null && !loading ? 'opacity-40' : ''} ${(p.pcOff && !shown && !analysis) || tap === 'menu' ? 'opacity-40 grayscale' : ''}`}
       >
         {analysis ? <BrainCircuit size={16} /> : <Sparkles size={16} className="text-amber-200" />}
         {loading ? (p.pct !== undefined && p.pct < 100 ? `${p.pct} %` : '…') : t('KI')}

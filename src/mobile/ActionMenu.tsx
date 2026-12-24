@@ -1,5 +1,5 @@
 import { Haptics, ImpactStyle } from '@capacitor/haptics'
-import { X, type LucideIcon } from 'lucide-react'
+import { Check, X, type LucideIcon } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { t } from '../shared/i18n'
 import { createBackdrop } from './pressLogic'
@@ -10,6 +10,8 @@ export interface ActionItem {
   icon?: LucideIcon
   danger?: boolean
   disabled?: boolean
+  /** One of a choice, and whether it is the chosen one. */
+  on?: boolean
   onPick(): void
   /** Starts a group: a small heading (with a line above, except for the first group). */
   section?: string
@@ -31,6 +33,14 @@ export default function ActionMenu({ title, aside, items, quiet, onClose }: { ti
   const [risen, setRisen] = useState(false)
   const drag = useRef<{ y: number; t: number; on: boolean } | null>(null)
   const [backdrop] = useState(createBackdrop)
+  const list = useRef<HTMLDivElement>(null)
+  const [scrolls, setScrolls] = useState(false) // more items than fit: a phone on its side, many folders
+  useEffect(() => {
+    const el = list.current!
+    const watch = new ResizeObserver(() => setScrolls(el.scrollHeight > el.clientHeight + 1))
+    watch.observe(el)
+    return () => watch.disconnect()
+  }, [])
   const end = () => {
     drag.current = null
     setDy(0)
@@ -79,6 +89,8 @@ export default function ActionMenu({ title, aside, items, quiet, onClose }: { ti
           <p className="min-w-0 flex-1 truncate uppercase tracking-wider">{title}</p>
           {aside && <span className="shrink-0 font-semibold">{aside}</span>}
         </div>
+        {/* The browser takes the finger in any scroll box unless told not to here: then a pull on an item moves the menu. */}
+        <div ref={list} className={`max-h-[calc(100dvh-5rem)] overflow-y-auto ${scrolls ? 'touch-pan-y' : 'touch-none'}`}>
         {items.map((item, i) => (
           <div key={`${i}:${item.label}`}>
           {item.section && (
@@ -86,18 +98,20 @@ export default function ActionMenu({ title, aside, items, quiet, onClose }: { ti
           )}
           <div className="flex items-center">
             <button
-              role="menuitem"
+              role={item.on === undefined ? 'menuitem' : 'menuitemradio'}
+              aria-checked={item.on}
               disabled={item.disabled}
               onClick={() => {
                 onClose()
                 item.onPick()
               }}
               className={`flex min-h-12 min-w-0 flex-1 items-center gap-3 px-5 text-left text-base disabled:opacity-40 ${
-                item.danger ? 'text-down' : 'text-white'
+                item.danger ? 'text-down' : item.on ? 'bg-accent/14 font-semibold text-accent-soft' : 'text-white'
               }`}
             >
               {item.icon && <item.icon size={18} aria-hidden className={`shrink-0 ${item.danger ? '' : 'text-muted'}`} />}
               <span className="truncate">{item.label}</span>
+              {item.on && <Check size={18} aria-hidden className="ml-auto shrink-0" />}
             </button>
             {item.onRemove && (
               <button
@@ -111,6 +125,7 @@ export default function ActionMenu({ title, aside, items, quiet, onClose }: { ti
           </div>
           </div>
         ))}
+        </div>
       </div>
     </div>
   )

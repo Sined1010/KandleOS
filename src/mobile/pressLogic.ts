@@ -16,6 +16,7 @@ export function createPress(o: {
   let fired = false // the long press of this touch has fired
   let tapped = false // this touch's tap fired on lifting the finger: its click, whatever its detail, is no second tap
   let touched = false // a finger or mouse went down on this element since its last click
+  let wait = 0 // the timer that stops waiting for the click of a tap
   const cancel = () => {
     if (start) o.clearTimer(start.timer)
     start = null
@@ -23,6 +24,7 @@ export function createPress(o: {
   return {
     down(x: number, y: number) {
       cancel()
+      o.clearTimer(wait)
       swallow = false
       fired = false
       tapped = false
@@ -46,6 +48,8 @@ export function createPress(o: {
       if (!start) return
       cancel()
       tapped = true
+      // Its click may never come (dropped by Android, or it hit the menu the tap opened): the next one, from the keyboard or TalkBack, is a tap of its own.
+      wait = o.setTimer(() => (tapped = touched = false), 1000)
       o.onTap?.()
     },
     // The browser sends no click after a cancelled touch (scrolling), so there is nothing to swallow.
@@ -80,9 +84,10 @@ export function createPress(o: {
 /**
  * After a long press: the browser may still send a click on lifting the finger (Android with a longer touch-and-hold
  * delay), and it would hit what the press opened under the finger, e.g. a menu item. Swallows that one click; the next
- * touch ends the wait. Clicks without a pointer (detail 0: keyboard, TalkBack) pass.
+ * touch ends the wait. Clicks without a pointer (detail 0: keyboard, TalkBack) pass, and so does the click on `own`, the
+ * pressed button: its press drops it itself, and would else wait for it and drop the next one from the keyboard.
  */
-export function swallowClick(doc: EventTarget): void {
+export function swallowClick(doc: EventTarget, own?: { contains(n: Node): boolean }): void {
   const capture = { capture: true }
   const done = () => {
     doc.removeEventListener('click', onClick, capture)
@@ -90,6 +95,7 @@ export function swallowClick(doc: EventTarget): void {
   }
   const onClick = (e: Event) => {
     if ((e as MouseEvent).detail === 0) return
+    if (own?.contains(e.target as Node)) return done()
     e.stopPropagation()
     e.preventDefault()
     done()

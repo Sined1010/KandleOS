@@ -574,6 +574,16 @@ export function ForecastSettings({ symbol, onForecastOff, onClose, onOpenAnalysi
                   >
                     {t('Mit dem PC koppeln')}
                   </button>
+                  <button
+                    onClick={() => {
+                      setTab('analysis')
+                      document.getElementById(`${ids}-analysis`)?.focus()
+                    }}
+                    className={aiButton(true)}
+                  >
+                    {t('Stattdessen KI-Analyse')}
+                  </button>
+                  <p className="mt-2 text-[11px] leading-snug text-muted">{t('Die KI-Analyse läuft auch ohne PC, mit eigenem API-Key.')}</p>
                 </div>
               )}
               {/* What the forecast is, before its display options. */}
@@ -590,100 +600,105 @@ export function ForecastSettings({ symbol, onForecastOff, onClose, onOpenAnalysi
                   <Info size={15} />
                 </button>
               </div>
-              <div className="mx-1 mt-1 h-px bg-line" />
-              <p className={heading}>{t('Darstellung')}</p>
-              <div className="flex gap-1 rounded-lg bg-bg p-0.5 ring-1 ring-line">
-                {style('line', msg('Linie (Median)'))}
-                {style('candles', msg('Kerzen'))}
-              </div>
-              {view.style === 'candles' && (
-                <p className="px-1 pt-1.5 text-[11px] leading-snug text-muted">
-                  {t('Je Schritt eine Kerze: Schlusskurs-Median der Prognose, dazu die prognostizierte typische Dochtlänge. Sie zeigt den wahrscheinlichsten Verlauf, keine echten Kursschwankungen.')}
-                </p>
+              {/* Nothing to set while there is no PC to forecast. */}
+              {(!noPc || offShown.current) && (
+                <>
+                  <div className="mx-1 mt-1 h-px bg-line" />
+                  <p className={heading}>{t('Darstellung')}</p>
+                  <div className="flex gap-1 rounded-lg bg-bg p-0.5 ring-1 ring-line">
+                    {style('line', msg('Linie (Median)'))}
+                    {style('candles', msg('Kerzen'))}
+                  </div>
+                  {view.style === 'candles' && (
+                    <p className="px-1 pt-1.5 text-[11px] leading-snug text-muted">
+                      {t('Je Schritt eine Kerze: Schlusskurs-Median der Prognose, dazu die prognostizierte typische Dochtlänge. Sie zeigt den wahrscheinlichsten Verlauf, keine echten Kursschwankungen.')}
+                    </p>
+                  )}
+                  <p className={heading}>{t('Unsicherheitsbereiche')}</p>
+                  {BANDS.map(([key, label, hint]) => check(key, label, hint))}
+                  <p className={heading}>{t('Zusätzlich')}</p>
+                  {check('hover', msg('Werte beim Überfahren'))}
+                  <p className={heading}>{t('Berechnung')}</p>
+                  <p className="px-1 pb-1 text-slate-200">{t('Prognose-Länge')}</p>
+                  <Segments
+                    value={run.horizon}
+                    options={[
+                      ['auto', t('Auto')],
+                      [8, '8'],
+                      [16, '16'],
+                      [32, '32']
+                    ]}
+                    onChange={(horizon) => setRun({ horizon })}
+                  />
+                  <p className="px-1 pb-1.5 pt-1 text-[11px] leading-snug text-muted">
+                    {t('Kerzen in die Zukunft; Auto: bis 64, je nach vorhandener Historie')}
+                  </p>
+                  <p className="px-1 pb-1 text-slate-200">{t('Rückblick')}</p>
+                  <Segments
+                    value={run.backtestRuns}
+                    options={[
+                      [0, t('Aus')],
+                      [10, '10'],
+                      [30, '30']
+                    ]}
+                    onChange={(backtestRuns) => setRun({ backtestRuns })}
+                  />
+                  <p className="px-1 pb-1 pt-1 text-[11px] leading-snug text-muted">
+                    {t('Treffsicherheit früherer Prognosen (die jüngste grau im Chart): mehr ist aussagekräftiger, rechnet aber länger')}
+                  </p>
+                  <label className="flex cursor-pointer items-start gap-2 rounded-md px-1 py-1 hover:bg-line">
+                    <input
+                      type="checkbox"
+                      checked={run.calibrate}
+                      onChange={(e) => setRun({ calibrate: e.target.checked })}
+                      className="mt-0.5 accent-accent"
+                    />
+                    <span>
+                      <span className="text-slate-200">{t('Bereiche anpassen')}</span>
+                      <span className="block text-[11px] leading-snug text-muted">
+                        {run.backtestRuns
+                          ? t('Bereiche so breit machen, wie sie im Rückblick hätten sein müssen; der Median bleibt gleich. Mit 30 Rückblicken am verlässlichsten.')
+                          : t('Braucht den Rückblick (10 oder 30).')}
+                      </span>
+                    </span>
+                  </label>
+                  <label className="flex cursor-pointer items-start gap-2 rounded-md px-1 py-1 hover:bg-line">
+                    <input
+                      type="checkbox"
+                      checked={run.autoUpdate}
+                      onChange={(e) => setRun({ autoUpdate: e.target.checked })}
+                      className="mt-0.5 accent-accent"
+                    />
+                    <span>
+                      <span className="text-slate-200">{t('Automatisch aktualisieren')}</span>
+                      <span className="block text-[11px] text-muted">{t('Neu berechnen, sobald eine neue Kerze beginnt')}</span>
+                    </span>
+                  </label>
+                  <label className="flex cursor-pointer items-start gap-2 rounded-md px-1 py-1 hover:bg-line">
+                    <input
+                      type="checkbox"
+                      checked={run.archive}
+                      onChange={(e) => setRun({ archive: e.target.checked })}
+                      className="mt-0.5 accent-accent"
+                    />
+                    <span>
+                      <span className="text-slate-200">{t('Prognosen archivieren')}</span>
+                      <span className="block text-[11px] leading-snug text-muted">
+                        {t('Speichert jede Prognose lokal und vergleicht sie später mit dem echten Kurs.')}
+                      </span>
+                    </span>
+                  </label>
+                  {/* The archive lives on the PC; clearing it stays there. */}
+                  {!IS_MOBILE && <button
+                    onClick={async () => {
+                      if (await ask(t('Alle archivierten Prognosen und die Bilanz löschen?'), t('Löschen'), { danger: true })) void window.api.archive.clear()
+                    }}
+                    className="ml-6 rounded px-1 py-0.5 text-[11px] text-muted underline-offset-2 hover:text-white hover:underline"
+                  >
+                    {t('Archiv löschen')}
+                  </button>}
+                </>
               )}
-              <p className={heading}>{t('Unsicherheitsbereiche')}</p>
-              {BANDS.map(([key, label, hint]) => check(key, label, hint))}
-              <p className={heading}>{t('Zusätzlich')}</p>
-              {check('hover', msg('Werte beim Überfahren'))}
-              <p className={heading}>{t('Berechnung')}</p>
-              <p className="px-1 pb-1 text-slate-200">{t('Prognose-Länge')}</p>
-              <Segments
-                value={run.horizon}
-                options={[
-                  ['auto', t('Auto')],
-                  [8, '8'],
-                  [16, '16'],
-                  [32, '32']
-                ]}
-                onChange={(horizon) => setRun({ horizon })}
-              />
-              <p className="px-1 pb-1.5 pt-1 text-[11px] leading-snug text-muted">
-                {t('Kerzen in die Zukunft; Auto: bis 64, je nach vorhandener Historie')}
-              </p>
-              <p className="px-1 pb-1 text-slate-200">{t('Rückblick')}</p>
-              <Segments
-                value={run.backtestRuns}
-                options={[
-                  [0, t('Aus')],
-                  [10, '10'],
-                  [30, '30']
-                ]}
-                onChange={(backtestRuns) => setRun({ backtestRuns })}
-              />
-              <p className="px-1 pb-1 pt-1 text-[11px] leading-snug text-muted">
-                {t('Treffsicherheit früherer Prognosen (die jüngste grau im Chart): mehr ist aussagekräftiger, rechnet aber länger')}
-              </p>
-              <label className="flex cursor-pointer items-start gap-2 rounded-md px-1 py-1 hover:bg-line">
-                <input
-                  type="checkbox"
-                  checked={run.calibrate}
-                  onChange={(e) => setRun({ calibrate: e.target.checked })}
-                  className="mt-0.5 accent-accent"
-                />
-                <span>
-                  <span className="text-slate-200">{t('Bereiche anpassen')}</span>
-                  <span className="block text-[11px] leading-snug text-muted">
-                    {run.backtestRuns
-                      ? t('Bereiche so breit machen, wie sie im Rückblick hätten sein müssen; der Median bleibt gleich. Mit 30 Rückblicken am verlässlichsten.')
-                      : t('Braucht den Rückblick (10 oder 30).')}
-                  </span>
-                </span>
-              </label>
-              <label className="flex cursor-pointer items-start gap-2 rounded-md px-1 py-1 hover:bg-line">
-                <input
-                  type="checkbox"
-                  checked={run.autoUpdate}
-                  onChange={(e) => setRun({ autoUpdate: e.target.checked })}
-                  className="mt-0.5 accent-accent"
-                />
-                <span>
-                  <span className="text-slate-200">{t('Automatisch aktualisieren')}</span>
-                  <span className="block text-[11px] text-muted">{t('Neu berechnen, sobald eine neue Kerze beginnt')}</span>
-                </span>
-              </label>
-              <label className="flex cursor-pointer items-start gap-2 rounded-md px-1 py-1 hover:bg-line">
-                <input
-                  type="checkbox"
-                  checked={run.archive}
-                  onChange={(e) => setRun({ archive: e.target.checked })}
-                  className="mt-0.5 accent-accent"
-                />
-                <span>
-                  <span className="text-slate-200">{t('Prognosen archivieren')}</span>
-                  <span className="block text-[11px] leading-snug text-muted">
-                    {t('Speichert jede Prognose lokal und vergleicht sie später mit dem echten Kurs.')}
-                  </span>
-                </span>
-              </label>
-              {/* The archive lives on the PC; clearing it stays there. */}
-              {!IS_MOBILE && <button
-                onClick={async () => {
-                  if (await ask(t('Alle archivierten Prognosen und die Bilanz löschen?'), t('Löschen'), { danger: true })) void window.api.archive.clear()
-                }}
-                className="ml-6 rounded px-1 py-0.5 text-[11px] text-muted underline-offset-2 hover:text-white hover:underline"
-              >
-                {t('Archiv löschen')}
-              </button>}
             </>
           )}
         </div>

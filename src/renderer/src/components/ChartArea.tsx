@@ -66,6 +66,7 @@ import { drawingsKey, replayOf, setEntryContextSource, useQuotes, useStore } fro
 import { afterStart, aheadBefore, appendNewer, barEnd, finished, presentEdge, replayBundleMs } from '../lib/replay'
 import { gradeOf, outcomeText, type ForecastOutcome } from '../lib/replayForecast'
 import { ForecastPills, PILL_STEP } from '../lib/forecastPills'
+import { INDICATOR_COLOR as COLOR } from '../lib/indicatorColors'
 import { resultsNotice } from '../lib/patternText'
 import { live, loadReveal, straddles } from '../lib/practice'
 import { notice, PartLines, type TextPart } from '../../../mobile/Notice'
@@ -1129,36 +1130,36 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
       groups.push({ pane, label, color, series, osc })
     const { sma: s, ema: e, ema3, bb, vwap: vw, supertrend: st, rsi: r, macd: m, stoch, atr: at, adx: ad, squeeze: sqz } = indicators
     // The squeeze draws in its own effect (shaded bars, dots); the legend only names it.
-    if (sqz.on) legend(0, `Squeeze ${sqz.period} ${decimal(String(sqz.mult))} ${decimal(String(sqz.kcMult))}`, '#a5b4fc', [])
+    if (sqz.on) legend(0, `Squeeze ${sqz.period} ${decimal(String(sqz.mult))} ${decimal(String(sqz.kcMult))}`, COLOR.squeeze, [])
     // The profile spreads each bar's volume over its range (no tick data); the legend says so.
-    if (indicators.vp.on) legend(0, `Volume Profile ${indicators.vp.rows} · ${t('Schätzung aus Kerzen')}`, '#22d3ee', [])
+    if (indicators.vp.on) legend(0, `Volume Profile ${indicators.vp.rows} · ${t('Schätzung aus Kerzen')}`, COLOR.vp, [])
     // Indicators with several lines are computed once per data change, not once per line.
     const once = <T,>(f: (c: number[], d: Candle[]) => T) => {
       let seen: Candle[] | undefined
       let value: T
       return (c: number[], d: Candle[]) => (d === seen ? value : ((seen = d), (value = f(c, d))))
     }
-    if (s.on) legend(0, `SMA ${s.period}`, '#f5c542', [line('#f5c542', (c) => sma(c, s.period))])
-    if (e.on) legend(0, `EMA ${e.period}`, '#42a5f5', [line('#42a5f5', (c) => ema(c, e.period))])
+    if (s.on) legend(0, `SMA ${s.period}`, COLOR.sma, [line(COLOR.sma, (c) => sma(c, s.period))])
+    if (e.on) legend(0, `EMA ${e.period}`, COLOR.ema, [line(COLOR.ema, (c) => ema(c, e.period))])
     if (ema3.on) {
-      legend(0, `EMA ${ema3.fast} ${ema3.mid} ${ema3.slow}`, '#26c6da', [
-        line('#26c6da', (c) => ema(c, ema3.fast)),
+      legend(0, `EMA ${ema3.fast} ${ema3.mid} ${ema3.slow}`, COLOR.ema3, [
+        line(COLOR.ema3, (c) => ema(c, ema3.fast)),
         line('#ffa726', (c) => ema(c, ema3.mid)),
         line('#ec407a', (c) => ema(c, ema3.slow))
       ])
     }
     if (bb.on) {
       const calc = once((c) => bollinger(c, bb.period, bb.mult))
-      legend(0, `BB ${bb.period} ${decimal(String(bb.mult))}`, '#9c6ade', [
-        line('#9c6ade', (c, d) => calc(c, d).upper),
+      legend(0, `BB ${bb.period} ${decimal(String(bb.mult))}`, COLOR.bb, [
+        line(COLOR.bb, (c, d) => calc(c, d).upper),
         line('#9c6ade88', (c, d) => calc(c, d).mid),
-        line('#9c6ade', (c, d) => calc(c, d).lower)
+        line(COLOR.bb, (c, d) => calc(c, d).lower)
       ])
     }
     if (vw.on) {
-      const series = line('#e0e0e0', (_, d) => vwap(d))
+      const series = line(COLOR.vwap, (_, d) => vwap(d))
       series.applyOptions({ lineStyle: LineStyle.Dashed })
-      legend(0, 'VWAP', '#e0e0e0', [series])
+      legend(0, 'VWAP', COLOR.vwap, [series])
     }
     if (st.on) {
       // Line series bridge gaps, so one line is coloured per point. A segment takes the colour of its start
@@ -1175,38 +1176,37 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
         color: (_, i) =>
           i + 1 < r.rising.length && r.rising[i + 1] !== r.rising[i] ? 'transparent' : r.rising[i] ? UP : DOWN
       })
-      legend(0, `Supertrend ${st.period} ${decimal(String(st.mult))}`, UP, [series])
+      legend(0, `Supertrend ${st.period} ${decimal(String(st.mult))}`, COLOR.supertrend, [series])
     }
     let pane = 1
     if (r.on) {
-      const series = line('#b388ff', (c) => rsi(c, r.period), pane)
-      guides(series, '#b388ff', [70, 30])
-      legend(pane++, `RSI ${r.period}`, '#b388ff', [series], true)
+      const series = line(COLOR.rsi, (c) => rsi(c, r.period), pane)
+      guides(series, COLOR.rsi, [70, 30])
+      legend(pane++, `RSI ${r.period}`, COLOR.rsi, [series], true)
     }
     if (m.on) {
       const calc = once((c) => macd(c, m.fast, m.slow, m.signal))
       const hist = chart.addSeries(HistogramSeries, { priceLineVisible: false, lastValueVisible: false }, pane)
       trackTicks(hist)
       list.push({ series: hist, calc: (c, d) => calc(c, d).hist, color: (v) => (v >= 0 ? UP : DOWN) + '99' })
-      const macdLine = line('#42a5f5', (c, d) => calc(c, d).line, pane)
-      legend(pane, `MACD ${m.fast} ${m.slow} ${m.signal}`, '#42a5f5', [macdLine, line('#ff9800', (c, d) => calc(c, d).signal, pane++), hist])
+      const macdLine = line(COLOR.macd, (c, d) => calc(c, d).line, pane)
+      legend(pane, `MACD ${m.fast} ${m.slow} ${m.signal}`, COLOR.macd, [macdLine, line('#ff9800', (c, d) => calc(c, d).signal, pane++), hist])
     }
     if (stoch.on) {
       const calc = once((_, d) => stochastic(d, stoch.period, stoch.smoothK, stoch.smoothD))
-      const k = line('#42a5f5', (c, d) => calc(c, d).k, pane)
-      guides(k, '#42a5f5', [80, 20])
-      legend(pane, `${t('Stochastik')} ${stoch.period} ${stoch.smoothK} ${stoch.smoothD}`, '#42a5f5', [k, line('#ff9800', (c, d) => calc(c, d).d, pane++)], true)
+      const k = line(COLOR.stoch, (c, d) => calc(c, d).k, pane)
+      guides(k, COLOR.stoch, [80, 20])
+      legend(pane, `${t('Stochastik')} ${stoch.period} ${stoch.smoothK} ${stoch.smoothD}`, COLOR.stoch, [k, line('#ff9800', (c, d) => calc(c, d).d, pane++)], true)
     }
     if (at.on) {
-      const series = line('#b0bec5', (_, d) => atr(d, at.period), pane)
-      valueTag(series, '#b0bec5')
-      legend(pane++, `ATR ${at.period}`, '#b0bec5', [series])
+      const series = line(COLOR.atr, (_, d) => atr(d, at.period), pane)
+      valueTag(series, COLOR.atr)
+      legend(pane++, `ATR ${at.period}`, COLOR.atr, [series])
     }
     if (ad.on) {
-      // Pink, not amber: amber belongs to the AI forecast alone.
-      const series = line('#f472b6', (_, d) => adx(d, ad.period), pane)
-      guides(series, '#f472b6', [25])
-      legend(pane++, `ADX ${ad.period}`, '#f472b6', [series], true)
+      const series = line(COLOR.adx, (_, d) => adx(d, ad.period), pane)
+      guides(series, COLOR.adx, [25])
+      legend(pane++, `ADX ${ad.period}`, COLOR.adx, [series], true)
     }
     if (flowBars) {
       // Net flow per bar: grey = more coins onto exchanges, indigo = more withdrawn; unusual days full, the rest faint.
@@ -2089,10 +2089,7 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
               onToggle={() => void toggleForecast()}
               onAnalysis={openAi}
               onSettings={() => setFcMenu(true)}
-              onNoPc={() => {
-                setAiMode('analysis')
-                setFcMenu(true)
-              }}
+              onNoPc={() => setFcMenu(true)}
               settings={settingsMenu}
             />,
             kiSlot

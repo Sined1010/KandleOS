@@ -1,5 +1,5 @@
 import { Bell, Check, ChevronDown, Maximize, Minimize, MoreVertical, Pencil, SlidersHorizontal } from 'lucide-react'
-import { useState, type MouseEvent } from 'react'
+import { useState } from 'react'
 import { armedCount } from '../shared/alarms'
 import { t } from '../shared/i18n'
 import { tfLabel } from '../shared/types'
@@ -19,10 +19,13 @@ import AskDialog, { type Ask } from './AskDialog'
 import WatchStar, { removeFromWatchlist } from '../renderer/src/components/WatchStar'
 import { notice } from './Notice'
 import TabButton from './TabButton'
+import Tap from './Tap'
 import TimeframeGrid from './TimeframeGrid'
+import { swallowClick } from './pressLogic'
+import { useLongPress } from './useLongPress'
 
-/** Below the clicked element: where a popup under a header button starts. */
-const below = (e: MouseEvent<HTMLElement>) => e.currentTarget.getBoundingClientRect().bottom + 6
+/** Below the tapped button: where a popup under it starts. */
+const below = (button: HTMLElement) => button.getBoundingClientRect().bottom + 6
 const cell = 'relative flex h-10 min-w-0 items-center justify-center gap-1 rounded-[10px] ring-1 ring-line active:text-white'
 /** A cell's look: on (indicators on, alarms set) like the PC bar, else quiet. Never both, they would fight. */
 const look = (on: boolean) => `${cell} ${on ? ON : 'bg-bg text-muted'}`
@@ -72,6 +75,10 @@ export default function MobileHeader(p: { drawing: boolean; indicatorsOpen: bool
     })
   }
 
+  // Opens a menu or a question (as Tap's `opens`).
+  const starTap = () => (swallowClick(document), star())
+  const starPress = useLongPress(starTap, starTap)
+
   return (
     <>
       <div className="flex items-center gap-2 px-2 pt-1">
@@ -81,7 +88,7 @@ export default function MobileHeader(p: { drawing: boolean; indicatorsOpen: bool
             <span className="truncate text-[15px] font-bold text-white">{name}</span>
             <WatchStar
               on={inWatchlist}
-              onClick={star}
+              press={starPress}
               title={inWatchlist ? t('Aus Watchlist löschen') : t('Zur Watchlist hinzufügen …')}
               small
             />
@@ -90,23 +97,24 @@ export default function MobileHeader(p: { drawing: boolean; indicatorsOpen: bool
             <MarketBadge symbol={symbol} timeZone={timeZone} plain />
             {/* Only while paired: green = PC reachable, grey = PC off (tap for details in the settings). */}
             {pc !== 'none' && (
-              <button
-                onClick={p.onPc}
+              <Tap
+                opens
+                onTap={p.onPc}
                 aria-label={pc === 'online' ? t('PC erreichbar') : t('PC aus')}
                 className={`shrink-0 px-1 font-semibold ${pc === 'online' ? 'text-up' : 'text-muted'}`}
               >
                 · PC
-              </button>
+              </Tap>
             )}
             {stockError && (
-              <button onClick={() => notice(stockError)} aria-label={t('Kursfehler: {error}', { error: stockError })} className="shrink-0 px-1 font-semibold text-down">
+              <Tap opens onTap={() => notice(stockError)} aria-label={t('Kursfehler: {error}', { error: stockError })} className="shrink-0 px-1 font-semibold text-down">
                 · {t('Kursfehler')}
-              </button>
+              </Tap>
             )}
             {standIn && (
-              <button onClick={() => notice(standInText(standIn))} className="shrink-0 px-1 font-semibold text-yellow-400">
+              <Tap opens onTap={() => notice(standInText(standIn))} className="shrink-0 px-1 font-semibold text-yellow-400">
                 · {t('Ersatz: Yahoo')}
-              </button>
+              </Tap>
             )}
           </div>
         </div>
@@ -128,40 +136,42 @@ export default function MobileHeader(p: { drawing: boolean; indicatorsOpen: bool
           </div>
         )}
         {/* Events are in this menu; the yellow dot says there are unseen important events. */}
-        <button onClick={p.onMenu} aria-label={unseen > 0 ? t('Mehr – neue Events') : t('Mehr')} className="mobile-icon relative w-8">
+        <Tap opens onTap={p.onMenu} aria-label={unseen > 0 ? t('Mehr – neue Events') : t('Mehr')} className="mobile-icon relative w-8">
           <MoreVertical size={18} />
           {unseen > 0 && <span aria-hidden className="absolute right-0.5 top-1.5 h-2 w-2 rounded-full bg-amber-500" />}
-        </button>
+        </Tap>
       </div>
       <div className="grid grid-cols-6 gap-2 px-2 pb-2 pt-1.5">
-        <button onClick={(e) => setGrid(below(e))} aria-label={t('Alle Kerzengrößen')} aria-expanded={grid !== null} className="flex h-10 min-w-0 items-center justify-center gap-1 rounded-[10px] bg-brand text-sm font-semibold text-white shadow-glow active:brightness-110">
+        <Tap opens onTap={(b) => setGrid(below(b))} aria-label={t('Alle Kerzengrößen')} aria-expanded={grid !== null} className="flex h-10 min-w-0 items-center justify-center gap-1 rounded-[10px] bg-brand text-sm font-semibold text-white shadow-glow active:brightness-110">
           {tfLabel(timeframe)}
           <ChevronDown size={16} className="text-white/80" />
-        </button>
-        <button
-          onClick={p.onDraw}
+        </Tap>
+        <Tap
+          opens
+          onTap={p.onDraw}
           aria-label={p.drawing ? t('Zeichnen beenden') : t('Zeichnen')}
           aria-pressed={p.drawing}
           className={`${cell} ${p.drawing ? 'bg-brand text-white' : 'bg-bg text-muted'}`}
         >
           {p.drawing ? <Check size={18} /> : <Pencil size={18} />}
-        </button>
-        <button
-          onClick={p.onIndicators}
+        </Tap>
+        <Tap
+          opens
+          onTap={p.onIndicators}
           aria-label={indicatorCount ? `${t('Indikatoren')} (${indicatorCount})` : t('Indikatoren')}
           aria-expanded={p.indicatorsOpen}
           className={look(indicatorCount > 0)}
         >
           <SlidersHorizontal size={18} />
-        </button>
+        </Tap>
         {/* On while alarms of this symbol wait (no number: it would read as fired); the badge counts firings not yet seen. */}
-        <button onClick={p.onAlarm} aria-label={alarmLabel(armed, fired)} className={look(armed > 0)}>
+        <Tap opens onTap={p.onAlarm} aria-label={alarmLabel(armed, fired)} className={look(armed > 0)}>
           <Bell size={18} />
           <FiredBadge n={fired} />
-        </button>
-        <button onClick={p.onFull} aria-label={t('Vollbild')} className={look(false)}>
+        </Tap>
+        <Tap opens onTap={p.onFull} aria-label={t('Vollbild')} className={look(false)}>
           <Maximize size={18} />
-        </button>
+        </Tap>
         {/* ChartArea renders the forecast button in here (it owns the forecast's state). */}
         <div id="mobile-ki" className="h-10 min-w-0" />
       </div>
@@ -180,21 +190,22 @@ export function FullscreenBar({ drawing, onDraw, onExit }: { drawing: boolean; o
   return (
     <>
       <div className="fixed z-30 flex gap-1.5" style={{ top: 'calc(max(env(safe-area-inset-top), var(--safe-area-inset-top, 0px)) + 8px)', right: 'calc(var(--axis-w, 56px) + 8px)' }}>
-        <button onClick={(e) => setGrid(below(e))} aria-label={t('Alle Kerzengrößen')} className={`${small} px-2.5 text-sm font-semibold`}>
+        <Tap opens onTap={(b) => setGrid(below(b))} aria-label={t('Alle Kerzengrößen')} className={`${small} px-2.5 text-sm font-semibold`}>
           {tfLabel(timeframe)}
           <ChevronDown size={15} className="text-muted" />
-        </button>
-        <button
-          onClick={onDraw}
+        </Tap>
+        <Tap
+          opens
+          onTap={onDraw}
           aria-label={drawing ? t('Zeichnen beenden') : t('Zeichnen')}
           aria-pressed={drawing}
           className={`${small} w-9 ${drawing ? 'bg-brand text-white' : ''}`}
         >
           {drawing ? <Check size={17} /> : <Pencil size={17} />}
-        </button>
-        <button onClick={onExit} aria-label={t('Vollbild beenden')} className={`${small} w-9`}>
+        </Tap>
+        <Tap opens onTap={onExit} aria-label={t('Vollbild beenden')} className={`${small} w-9`}>
           <Minimize size={17} />
-        </button>
+        </Tap>
       </div>
       {grid !== null && <TimeframeGrid top={grid} onClose={() => setGrid(null)} />}
     </>

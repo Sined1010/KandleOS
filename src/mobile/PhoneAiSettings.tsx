@@ -1,13 +1,15 @@
-import { Check, X } from 'lucide-react'
+import { Check, ChevronDown, X } from 'lucide-react'
 import { useState } from 'react'
 import { modelName, modelsFor, providerById } from '../shared/agents'
 import { t } from '../shared/i18n'
 import { ipcError } from '../renderer/src/lib/format'
 import { PAGE } from '../renderer/src/lib/platform'
 import { useStore } from '../renderer/src/store/useStore'
+import ActionMenu from './ActionMenu'
 import { CLOUD, OWN_RUNS, useOwnRunning, type CloudProvider } from './aiRoute'
 import { ask } from './MessageBox'
 import { phoneKeys, useStoredKeys } from './phoneKeys'
+import Tap from './Tap'
 import { useBack } from './useBack'
 
 const FIELD = 'min-h-11 w-full min-w-0 rounded-lg bg-bg px-2.5 text-slate-200 outline-none ring-1 ring-line'
@@ -29,6 +31,7 @@ export default function PhoneAiSettings({ onClose }: { onClose(): void }) {
   const running = useOwnRunning((s) => s.running)
   const [key, setKey] = useState('')
   const [error, setError] = useState('')
+  const [models, setModels] = useState(false)
   useBack('phone-ai', true, onClose)
 
   const pick = (id: CloudProvider) => {
@@ -76,16 +79,13 @@ export default function PhoneAiSettings({ onClose }: { onClose(): void }) {
             </button>
           ))}
         </div>
-        <label className="mt-3 block text-xs text-muted" htmlFor="phone-ai-model">
+        <p id="phone-ai-model" className="mt-3 text-xs text-muted">
           {t('Modell')}
-        </label>
-        <select id="phone-ai-model" value={model} onChange={(e) => setPhoneAi({ provider, model: e.target.value })} className={FIELD}>
-          {[...new Set([model, ...providerById(provider).deep])].map((m) => (
-            <option key={m} value={m}>
-              {modelName(m)}
-            </option>
-          ))}
-        </select>
+        </p>
+        <Tap opens onTap={() => setModels(true)} aria-haspopup="menu" aria-expanded={models} aria-labelledby="phone-ai-model phone-ai-chosen" className={`${FIELD} flex items-center justify-between text-left`}>
+          <span id="phone-ai-chosen" className="truncate">{modelName(model)}</span>
+          <ChevronDown size={18} aria-hidden className="shrink-0 text-muted" />
+        </Tap>
         <label className="mt-3 block text-xs text-muted" htmlFor="phone-ai-key">
           {t('API-Key für {provider}', { provider: label })}
         </label>
@@ -121,6 +121,13 @@ export default function PhoneAiSettings({ onClose }: { onClose(): void }) {
           </p>
         )}
       </div>
+      {models && (
+        <ActionMenu
+          title={`${t('Modell')} · ${label}`}
+          onClose={() => setModels(false)}
+          items={[...new Set([...providerById(provider).deep, model])].map((m) => ({ label: modelName(m), on: m === model, onPick: () => setPhoneAi({ provider, model: m }) }))}
+        />
+      )}
     </div>
   )
 }

@@ -9,9 +9,9 @@ import { useBack } from './useBack'
  * `bar`: the head is made of buttons, this many px high (with the grip) while the sheet is open. A pull may start on a
  * button, the grip has less room around it, and the sheet opens only as high as its content.
  * `panel`: a sheet that comes and goes (`low` tells the caller to close it). Its list scrolls half open too, so the
- * chart stays in sight, and a tap on the head does nothing.
+ * chart stays in sight, and a tap on the head does nothing. `page`: another one starts the list at its top.
  */
-export default function Sheet({ pos, onPos, head, bar, panel, className = '', children }: { pos: SheetPos; onPos(p: SheetPos): void; head: ReactNode; bar?: number; panel?: boolean; className?: string; children: ReactNode }) {
+export default function Sheet({ pos, onPos, head, bar, panel, page, className = '', children }: { pos: SheetPos; onPos(p: SheetPos): void; head: ReactNode; bar?: number; panel?: boolean; page?: string; className?: string; children: ReactNode }) {
   const [vh, setVh] = useState(window.innerHeight)
   const [drag, setDrag] = useState<number | null>(null) // visible height while dragging
   const start = useRef({ y: 0, h: 0, t: 0, tap: false }) // tap: on the head, and the finger has stayed within 10 px
@@ -36,6 +36,9 @@ export default function Sheet({ pos, onPos, head, bar, panel, className = '', ch
     const field = document.activeElement
     if (panel && field instanceof HTMLInputElement && list.current!.contains(field)) void field.scrollIntoView({ block: 'nearest' })
   }, [vh])
+  useLayoutEffect(() => {
+    if (page) list.current!.parentElement!.scrollTop = 0
+  }, [page])
   const [listHeight, setListHeight] = useState(0)
   useLayoutEffect(() => {
     if (!bar) return

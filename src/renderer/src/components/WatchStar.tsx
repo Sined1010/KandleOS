@@ -1,4 +1,5 @@
 import { Star } from 'lucide-react'
+import type { ComponentProps } from 'react'
 import { t } from '../../../shared/i18n'
 import { ask } from '../../../mobile/MessageBox'
 import { useStore } from '../store/useStore'
@@ -8,11 +9,13 @@ import { useStore } from '../store/useStore'
  * The PC top bar shows only the star when it is short of room (TopBar.tsx useBarFit).
  * The text's max-width animates to 0 (5em is a little more than the word, so it is never cut), and the name
  * beside it follows.
+ * `press`: the phone's tap instead of onClick (useLongPress).
  */
-export default function WatchStar(p: { on: boolean; onClick(): void; title: string; small?: boolean; expanded?: boolean }) {
+export default function WatchStar(p: { on: boolean; onClick?(): void; press?: ComponentProps<'button'>; title: string; small?: boolean; expanded?: boolean }) {
   return (
     <button
       onClick={p.onClick}
+      {...p.press}
       data-hint={p.title}
       aria-label={p.title}
       aria-pressed={p.on}

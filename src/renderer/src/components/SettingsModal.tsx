@@ -47,7 +47,7 @@ function AlarmSound() {
         {t('Ton bei Kurs-Alarmen')}
       </label>
       <button type="button" onClick={playAlarmTone} className="text-accent hover:underline">
-        {t('Probe hören')}
+        {t('Test')}
       </button>
     </div>
   )
