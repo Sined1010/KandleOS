@@ -33,3 +33,10 @@ test('only Alpaca bars are looked at again: the free plan sends all exchanges 15
   assert.equal(barLag('yahoo'), 0)
   assert.equal(barLag('binance'), 0)
 })
+
+test('Yahoo writes US share classes with a dash and keeps exchange suffixes', () => {
+  const yahoo = { stockSource: 'yahoo' as const, yahooExtra: false, alpacaKeys: false }
+  assert.deepEqual(planAlarm(a('BRK.B'), yahoo), { source: 'yahoo', providerSymbol: 'BRK-B' })
+  assert.deepEqual(planAlarm(a('BMW.F'), yahoo), { source: 'yahoo', providerSymbol: 'BMW.F' })
+  assert.deepEqual(planAlarm(a('^GSPC'), yahoo), { source: 'yahoo', providerSymbol: '^GSPC' })
+})

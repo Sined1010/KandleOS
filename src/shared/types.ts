@@ -86,6 +86,9 @@ export type StockSource = 'alpaca' | 'yahoo' | 'none'
  */
 export const alpacaKnows = (symbol: string): boolean => !/[\^=]/.test(symbol) && !/\.([A-Z]{2,}|[FLTV])$/.test(symbol)
 
+/** Yahoo writes US share classes with a dash (BRK-B; BRK.B is not found); other suffixes are exchanges. */
+export const yahooSymbol = (symbol: string): string => (alpacaKnows(symbol) ? symbol.replace('.', '-') : symbol)
+
 /** Which source serves a stock symbol, null with stocks off. With Alpaca, the Yahoo extra takes what Alpaca lacks. */
 export function stockRoute(source: StockSource | null, yahooExtra: boolean, symbol: string): 'alpaca' | 'yahoo' | null {
   if (source === 'alpaca') return yahooExtra && !alpacaKnows(symbol) ? 'yahoo' : 'alpaca'
