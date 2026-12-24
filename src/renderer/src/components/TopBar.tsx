@@ -20,6 +20,7 @@ import SymbolSearch from './SymbolSearch'
 import UpdateBadge from './UpdateBadge'
 import { fitLevel } from '../lib/barFit'
 import { indicatorsOn, SETUPS, setupOn, setupPatch, setupsOf } from '../lib/setups'
+import { useEscape } from '../lib/useEscape'
 import { PATTERN_NAME } from '../../../shared/patterns'
 import { usePatternsUi } from '../store/patternsUi'
 
@@ -391,11 +392,7 @@ function IndicatorMenu({ onClose }: { onClose: () => void }) {
   const patterns = usePatternsUi((s) => s.current)
   // Setup whose explanation is open.
   const [info, setInfo] = useState<string | null>(null)
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
+  useEscape(onClose)
 
   const row = (name: keyof typeof ROWS) => {
     const cfg = indicators[name] as unknown as Record<string, number | boolean>

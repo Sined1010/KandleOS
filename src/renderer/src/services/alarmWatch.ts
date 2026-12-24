@@ -36,32 +36,38 @@ export function playAlarmTone(): void {
   new Audio(alarmTone).play().catch(() => {})
 }
 
+/** Where an alarm's price comes from, by the settings now. */
+export const alarmPlan = (a: Alarm, alpacaKeys: boolean) => {
+  const s = useStore.getState()
+  return planAlarm(a, { stockSource: s.stockSource, yahooExtra: s.yahooExtra, alpacaKeys })
+}
+/** What the watch on the PC and the one on the phone share; how to notify and what to collect is their own. */
+export const watchBase = (plan: (a: Alarm) => ReturnType<typeof planAlarm>) => ({
+  alarms: () => useStore.getState().alarms,
+  update: (fn: (alarms: Alarm[]) => Alarm[]) => useStore.setState((s) => ({ alarms: fn(s.alarms) })),
+  checkable: (a: Alarm) => !('skip' in plan(a)),
+  lag: (a: Alarm) => {
+    const p = plan(a)
+    return 'skip' in p ? 0 : barLag(p.source)
+  },
+  loadBars: (symbol: string, from: number) => fetchCandles(symbol, '5m', useStore.getState().finnhubKey, false, undefined, from, true),
+  knotsFor: (a: Alarm, now: number) => knotsFor(a, useStore.getState().drawings, now)
+})
+
 const CATCH_UP_MS = 5 * 60 * 1000
 
 /** Live prices against the armed alarms, and a catch-up over the last bars at start and every 5 minutes. */
 export function startPcAlarmWatch(): () => void {
   let alpacaKeys = false
   const ring = createAlarmSound(playAlarmTone, () => performance.now())
-  const plan = (a: Alarm) => {
-    const s = useStore.getState()
-    return planAlarm(a, { stockSource: s.stockSource, yahooExtra: s.yahooExtra, alpacaKeys })
-  }
   const watch = createAlarmWatch({
-    alarms: () => useStore.getState().alarms,
-    update: (fn) => useStore.setState((s) => ({ alarms: fn(s.alarms) })),
-    checkable: (a) => !('skip' in plan(a)),
-    lag: (a) => {
-      const p = plan(a)
-      return 'skip' in p ? 0 : barLag(p.source)
-    },
-    loadBars: (symbol, from) => fetchCandles(symbol, '5m', useStore.getState().finnhubKey, false, undefined, from, true),
+    ...watchBase((a) => alarmPlan(a, alpacaKeys)),
     // Always without the system's sound (as far as main/tray.ts can): KandleOS rings itself, and off means silent.
     notify: async (a, note) => {
       window.api.notify(alarmTitle(a), alarmBody(a, undefined, note), true)
       if (useStore.getState().alarmSound) ring()
     },
-    collect: async () => {},
-    knotsFor: (a, now) => knotsFor(a, useStore.getState().drawings, now)
+    collect: async () => {}
   })
   const off = useQuotes.subscribe((q) => {
     for (const sym of new Set(useStore.getState().alarms.filter(isArmed).map((a) => a.symbol))) {

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 // The Linux updater trusts only this key (08.12. audit): a key changed in SECURITY.md alone would stop every update.
 test('install.sh checks the release signature with the key SECURITY.md publishes, before it downloads the archive', () => {
@@ -53,5 +53,33 @@ test('install.sh run again from the installed folder keeps the app, also when th
     assert.deepEqual(readdirSync(app).sort(), files)
   } finally {
     rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('install.sh gives up the sandbox only where the system allows Electron none without the helper', { skip: process.platform === 'win32' }, () => {
+  const restricted = '/proc/sys/kernel/apparmor_restrict_unprivileged_userns'
+  // Ubuntu lets unshare through but not Electron.
+  const blocked = existsSync(restricted) && readFileSync(restricted, 'utf8').trim() !== '0'
+  for (const allowed of [true, false]) {
+    const root = mkdtempSync(join(tmpdir(), 'kandleos-'))
+    try {
+      const archive = join(root, 'archive')
+      mkdirSync(archive)
+      copyFileSync('linux/install.sh', join(archive, 'install.sh'))
+      for (const f of ['kandleos', 'chrome_crashpad_handler', 'chrome-sandbox', 'icon.svg']) writeFileSync(join(archive, f), 'x')
+      mkdirSync(join(root, 'bin'))
+      writeFileSync(join(root, 'bin/unshare'), `#!/bin/sh\nexit ${allowed ? 0 : 1}\n`, { mode: 0o755 })
+      const HOME = join(root, 'home')
+      // Start at login was switched on while there was no sandbox.
+      const login = join(HOME, '.config/autostart/kandleos.desktop')
+      mkdirSync(dirname(login), { recursive: true })
+      writeFileSync(login, 'Exec="/x/kandleos" --hidden --no-sandbox\n')
+      execFileSync('bash', [join(archive, 'install.sh')], { env: { HOME, PATH: `${join(root, 'bin')}:${process.env.PATH}` }, stdio: ['ignore', 'ignore', 'pipe'] })
+      const entry = readFileSync(join(HOME, '.local/share/applications/kandleos.desktop'), 'utf8')
+      assert.equal(/^Exec=.*--no-sandbox/m.test(entry), !allowed || blocked)
+      assert.equal(readFileSync(login, 'utf8'), `Exec="/x/kandleos" --hidden${!allowed || blocked ? ' --no-sandbox' : ''}\n`)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   }
 })

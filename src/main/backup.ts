@@ -130,7 +130,7 @@ export async function applyBackup(password: unknown, writeStore: (build: (own: s
   const failed = await takeParts([
     [t('API-Keys'), async () => keys?.finnhub && saveFinnhubKey(keys.finnhub)],
     [t('API-Keys'), async () => keys?.alpaca && saveAlpacaKeys(keys.alpaca)],
-    [t('API-Keys'), async () => keys?.agents && writeKeys({ ...readKeys(), ...keys.agents })],
+    [t('API-Keys'), async () => keys?.agents && writeKeys({ ...readKeys(true), ...keys.agents })],
     ...backup.analyses.map((a): [string, () => Promise<void>] => [t('TradingAgents-Berichte'), () => saveAnalysis(a)]),
     // A backup with an archive replaces it; one from before the archive leaves the current one alone.
     [t('Prognose-Archiv'), async () => backup.archive && archive().importData(backup.archive)],

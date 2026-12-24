@@ -1130,6 +1130,51 @@ test('a 429 on a lesson is waited out before the rating is written, also without
   assert.equal(r.bookEntry, true)
 })
 
+test('a 429 on a paid request of a rating is waited out and that request sent once more', async () => {
+  const limit = () => Object.assign(new Error('Anthropic HTTP 429: rate limited'), { cost: 'none' })
+  for (const at of [1, 2, 3]) {
+    const a = answers(DRAFT, COUNTER, undefined, FINAL)
+    let n = 0
+    let waits = 0
+    const d = deps({
+      chat: async (r) => {
+        if (++n === at) throw limit()
+        return a.chat(r)
+      },
+      waitForModel: async () => void waits++
+    })
+    const r = await runAnalysis({ ...rating, provider: 'anthropic', model: 'claude-x', followUp: false }, d)
+    assert.equal(n, 4, `request ${at}`)
+    assert.equal(r.bookEntry, true)
+    assert.doesNotMatch(r.report, /HTTP 429/)
+  }
+  // Refused again, or another error: no third try.
+  let n = 0
+  const again = deps({ chat: async () => (n++, Promise.reject(limit())) })
+  await assert.rejects(runAnalysis({ ...rating, provider: 'anthropic', model: 'claude-x', followUp: false }, again), /HTTP 429/)
+  assert.equal(n, 2)
+  // Canceled while waiting: nothing more is asked.
+  n = 0
+  let stop = false
+  const off = deps({ cancelled: () => stop, waitForModel: async () => void (stop = n > 0), chat: async () => (n++, Promise.reject(limit())) })
+  await assert.rejects(runAnalysis({ ...rating, provider: 'anthropic', model: 'claude-x', followUp: false }, off), /abgebrochen|canceled/)
+  assert.equal(n, 1)
+})
+
+test('a cancel while a lesson waits out the pause gives its try back: nothing was paid', async () => {
+  let stop = false
+  let back = 0
+  const d = deps({
+    cancelled: () => stop,
+    lessonTries: { take: async () => true, giveBack: async () => (back++, true) },
+    chat: async () => Promise.reject(Object.assign(new Error('Anthropic HTTP 429'), { cost: 'none' })),
+    waitForModel: async () => void (stop = true)
+  })
+  await d.book('live').add(due)
+  await assert.rejects(runAnalysis({ ...rating, provider: 'anthropic', model: 'claude-x', followUp: false }, d), /abgebrochen|canceled/)
+  assert.equal(back, 1)
+})
+
 test('a cancel while waiting out the pause stops the run', async () => {
   let cancel = false
   const d = deps({

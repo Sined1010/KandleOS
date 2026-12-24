@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events'
 import { registerHooks } from 'node:module'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -27,6 +27,28 @@ test('no phone counts as removed while the list cannot be read', async () => {
   assert.deepEqual([isPaired('a'), isGone('a'), isGone('x')], [false, false, false])
   await rm(locked)
   assert.deepEqual([isPaired('a'), isGone('a'), isGone('x')], [true, false, true])
+})
+
+test('keys held by another program are not "none", and nothing is saved over them', async () => {
+  const { finnhubKey, keysUnreadable, read, save, Unreadable } = await import('./keys.ts')
+  const held = join(dir, 'finnhub-key.bin')
+  assert.equal(read('finnhub-key.bin', 'finnhub-key.txt'), null)
+  // A folder where the file should be: reading fails with something other than "not found", like a locked file.
+  await mkdir(held)
+  assert.throws(() => read('finnhub-key.bin', 'finnhub-key.txt'), Unreadable)
+  assert.deepEqual([keysUnreadable(), finnhubKey()], [true, ''])
+  await assert.rejects(save('finnhub-key.bin', 'finnhub-key.txt', 'new'))
+  assert.equal((await stat(held)).isDirectory(), true)
+  await rm(held, { recursive: true })
+  // The same for the plain file (no keyring).
+  const plain = join(dir, 'finnhub-key.txt')
+  await mkdir(plain)
+  assert.equal(keysUnreadable(), true)
+  await assert.rejects(save('finnhub-key.bin', 'finnhub-key.txt', ''))
+  assert.equal((await stat(plain)).isDirectory(), true)
+  await rm(plain, { recursive: true })
+  await save('finnhub-key.bin', 'finnhub-key.txt', 'new')
+  assert.deepEqual([keysUnreadable(), finnhubKey()], [false, 'new'])
 })
 
 test('a phone whose removal cannot be saved is locked out, stays in the list and goes with the next try', async (t) => {

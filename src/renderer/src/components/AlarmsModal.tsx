@@ -1,16 +1,12 @@
 import { X } from 'lucide-react'
-import { useEffect } from 'react'
 import { t } from '../../../shared/i18n'
 import AlarmList from './AlarmList'
 import { backdropClose } from '../lib/backdrop'
+import { useEscape } from '../lib/useEscape'
 
 /** PC: price alarms in a window, opened from the watchlist's right-click menu. */
 export default function AlarmsModal({ symbol, onClose }: { symbol: string; onClose: () => void }) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
+  useEscape(onClose)
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm" {...backdropClose(onClose)}>
       <div

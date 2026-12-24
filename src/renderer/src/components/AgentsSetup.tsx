@@ -7,6 +7,7 @@ import { useLocalModels } from '../lib/localModels'
 import { useStore } from '../store/useStore'
 import { ask } from '../../../mobile/MessageBox'
 import { backdropClose } from '../lib/backdrop'
+import { useEscape } from '../lib/useEscape'
 
 type Status = Awaited<ReturnType<typeof window.api.agents.status>>
 type Setup = Parameters<Parameters<typeof window.api.agents.onSetup>[0]>[0]
@@ -121,11 +122,7 @@ export default function AgentsSetup({ agents, onClose }: { agents: boolean; onCl
     window.api.agents.keys().then(setKeys)
   }, [])
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
+  useEscape(onClose)
 
   const install = async () => {
     setSetupError('')

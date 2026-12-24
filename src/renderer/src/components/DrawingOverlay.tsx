@@ -560,8 +560,18 @@ export default function DrawingOverlay({ chart, series, data, timeZone, replayTi
       window.removeEventListener('pointercancel', onCancel)
       window.removeEventListener('pointerdown', onDown, true)
     }
-    // Handlers read the live drag via dragRef; the axis only changes on new bars, which is harmless mid-drag.
+    // Handlers read the live drag via dragRef; a new bar at the end of the axis is harmless mid-drag, older ones in front end it (below).
   }, [dragging])
+
+  // Older candles in front give every bar another number: what is being dragged would jump there, so it stays where it was.
+  const endUntilDrag = useRef<(() => void) | null>(null)
+  useEffect(() => {
+    endUntilDrag.current?.()
+    if (!dragRef.current) return
+    dragRef.current = null
+    setDrag(null)
+    setSnapMark(null)
+  }, [times[0]])
 
   // PC, tool active: a click places a point, a drag moves the chart as without a tool (the phone does that with two
   // fingers). `press`: where the mouse went down, until the drag is the chart's; `panned`: the click after it places nothing.
@@ -1472,11 +1482,13 @@ export default function DrawingOverlay({ chart, series, data, timeZone, replayTi
       window.removeEventListener('pointerup', up)
       window.removeEventListener('pointercancel', cancel)
       window.removeEventListener('pointerdown', other, true)
+      endUntilDrag.current = null
       if (keep && last !== null) setAlarmUntil(d.id, last)
       setUntilDrag(null)
     }
     const up = (ev: PointerEvent) => ev.pointerId === id && end(true)
     const cancel = () => end(false)
+    endUntilDrag.current = cancel
     // A second finger means zooming: the end stays where it was.
     const other = (ev: PointerEvent) => ev.pointerId !== id && end(false)
     window.addEventListener('pointermove', move)

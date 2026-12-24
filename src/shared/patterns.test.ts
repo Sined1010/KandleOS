@@ -365,3 +365,10 @@ test('replay: the notice (settledAt on the regular tail) and the result pills (r
   check(false)
   check(true)
 })
+
+test('a market that opens a hair off the last close still forms engulfing and three soldiers/crows', () => {
+  assert.equal(has([...down(6), bar(99, 99.5, 96.5, 97), bar(97.01, 100.5, 96.9, 100)], 'bullEngulfing'), true)
+  assert.equal(has([...up(6), bar(101, 103.5, 100.5, 103), bar(102.99, 103.1, 99.5, 100)], 'bearEngulfing'), true)
+  assert.equal(has([...down(6), bar(97, 99.2, 96.9, 99), bar(99.01, 101.2, 98.9, 101), bar(101.01, 103.2, 100.9, 103)], 'threeSoldiers'), true)
+  assert.equal(has([...up(6), bar(103, 103.1, 100.8, 101), bar(100.99, 101.1, 98.8, 99), bar(98.99, 99.1, 96.8, 97)], 'threeCrows'), true)
+})

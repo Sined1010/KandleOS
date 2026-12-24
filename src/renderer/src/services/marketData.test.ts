@@ -42,6 +42,8 @@ function feed(t: TestContext, answer: (list: string[]) => Promise<Partial<StockQ
   const errors: (string | null)[] = []
   const watch = (list: string[], source: 'alpaca' | 'yahoo', first: () => string[] = () => [], key = '') =>
     watchQuotes(list, first, key, source, false, (q) => Object.assign(shown, q), () => {}, (e) => errors.push(e), () => {}, () => {})
+  // A change of the source: nothing asked for in the test before counts.
+  watchQuotes([], () => [], '', null, false, () => {}, () => {}, () => {}, () => {}, () => {})()
   return { asked, shown, sent, sockets, errors, watch }
 }
 const quote = (price: number, time: number, ext?: number): Quote => ({ price, changePct: 0, time, prevClose: 100, ...(ext && { ext: { phase: 'post', price: ext, changePct: 0, time: NOW / 1000 + 60 } }) })
@@ -198,4 +200,64 @@ test('back in the app every group that failed is asked again, the same list only
   await tick(t, 0)
   assert.deepEqual(asked.slice(before).sort(), [['AAPL'], ['SAP.DE']])
   stop()
+})
+
+test('the first trades after the open are measured against yesterday\'s close, not the one before', async (t) => {
+  // Polled before the open: yesterday's close 110, the day before 100.
+  const { shown, sockets, watch } = feed(t, async () => ({ quotes: { NVDA: { ...quote(110, Date.parse('2026-12-22T21:00:00Z') / 1000), timezone: 'America/New_York' } } }))
+  const stop = watch(['NVDA'], 'alpaca', () => [], 'key')
+  await tick(t, 1)
+  const trade = (p: number, at: string) => sockets[0].onmessage!({ data: JSON.stringify({ type: 'trade', data: [{ s: 'NVDA', p, t: Date.parse(at) }] }) })
+  trade(111, '2026-12-23T14:30:05Z')
+  assert.deepEqual([shown.NVDA.changePct.toFixed(2), shown.NVDA.prevClose], ['0.91', 110])
+  // The same day's quote: its own previous close.
+  trade(111, '2026-12-22T20:59:00Z')
+  assert.equal(shown.NVDA.changePct.toFixed(2), '11.00')
+  stop()
+})
+
+test('up to 100 Yahoo values: a changed list asks at once only for what is new, failed or due', async (t) => {
+  let down = false
+  const { asked, watch } = feed(t, async () => (down ? OFFLINE : {}))
+  const list = many(90)
+  let stop = watch(list, 'yahoo')
+  for (let i = 0; i < 5; i++) {
+    await tick(t, 3)
+    stop()
+    stop = watch([...list, 'NEW' + i], 'yahoo')
+  }
+  await tick(t, 1)
+  assert.deepEqual(asked.map((l) => l.length), [90, 1, 1, 1, 1, 1])
+  // The rest comes when it was due, not a whole round after the last change.
+  await tick(t, 80)
+  assert.deepEqual(asked.slice(6).map((l) => l.length), [91])
+  // Left alone past its pace while the list keeps changing, or refused by the source: asked with the next change.
+  down = true
+  await tick(t, 91)
+  down = false
+  stop()
+  const before = asked.length
+  stop = watch(list, 'yahoo')
+  assert.deepEqual(asked.slice(before).map((l) => l.length), [90])
+  stop()
+})
+
+test('a poll that fails after the list changed is asked again at once, and its error shows', async (t) => {
+  let down = true
+  const { asked, errors, watch } = feed(t, async (list) => (list.length > 1 && asked.length === 1 ? (await new Promise((ok) => setTimeout(ok, 5_000)), OFFLINE) : down ? OFFLINE : {}))
+  const list = many(90)
+  let stop = watch(list, 'yahoo')
+  await tick(t, 2)
+  stop()
+  stop = watch(list.slice(1), 'yahoo')
+  await tick(t, 5)
+  // Once, not in a loop.
+  assert.deepEqual(asked.map((l) => l.length), [90, 89])
+  assert.ok(errors.at(-1))
+  down = false
+  // The list was given up: nobody is asked for.
+  stop()
+  const before = asked.length
+  await tick(t, 200)
+  assert.equal(asked.length, before)
 })

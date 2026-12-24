@@ -23,13 +23,12 @@ export function useFxFetch(symbol: string, metaCurrency: string, hasBox: boolean
   useEffect(() => {
     if (!pair) return
     const source = JSON.parse(sourceKey) as FxNeed['source']
-    let cancelled = false
     const key = pair + '|' + sourceKey
     const run = async (): Promise<void> => {
       lastTry.set(key, Date.now())
       try {
         const p = source.kind === 'binance' ? await binancePrice('EURUSDT') : (await window.api.stockQuotes([source.symbol])).quotes[source.symbol]?.price
-        if (cancelled || p == null || !Number.isFinite(p) || !(p > 0)) return
+        if (p == null || !Number.isFinite(p) || !(p > 0)) return
         const fx = { rate: toRate(p, source), source: source.kind === 'binance' ? ('Binance' as const) : ('Yahoo' as const), at: Date.now() }
         useStore.setState((s) => ({ fxRates: { ...s.fxRates, [pair]: fx } }))
       } catch {
@@ -40,9 +39,7 @@ export function useFxFetch(symbol: string, metaCurrency: string, hasBox: boolean
     const at = Math.max(useStore.getState().fxRates[pair]?.at ?? 0, lastTry.get(key) ?? 0)
     if (Date.now() - at >= 5 * 60_000) void run()
     const id = setInterval(run, 5 * 60_000)
-    return () => {
-      cancelled = true
-      clearInterval(id)
-    }
+    // An answer under way still counts: the rate belongs to the pair, whatever the chart shows by then.
+    return () => clearInterval(id)
   }, [pair, sourceKey])
 }

@@ -3,10 +3,9 @@ import { alarmClock, alarmQuote, isArmed, type Alarm } from '../shared/alarms'
 import { partnerOf } from '../shared/boxAlarm'
 import { createAlarmWatch, type AlarmNote } from '../renderer/src/lib/alarmCore'
 import { knotsFor } from '../renderer/src/lib/lineAlarms'
-import { alarmBody, alarmTitle } from '../renderer/src/services/alarmWatch'
-import { fetchCandles } from '../renderer/src/services/marketData'
+import { alarmBody, alarmPlan, alarmTitle, watchBase } from '../renderer/src/services/alarmWatch'
 import { storeStopped, useQuotes, useStore } from '../renderer/src/store/useStore'
-import { barLag, notificationId, planAlarm } from './alarmPlan'
+import { notificationId } from './alarmPlan'
 import { KandleNative, type NativeAlarm } from './native'
 
 const armed = () => useStore.getState().alarms.filter(isArmed)
@@ -23,23 +22,8 @@ async function collectNative(): Promise<void> {
 }
 
 let alpacaKeys = false
-const plan = (a: Alarm) => {
-  const s = useStore.getState()
-  return planAlarm(a, { stockSource: s.stockSource, yahooExtra: s.yahooExtra, alpacaKeys })
-}
-const watch = createAlarmWatch({
-  alarms: () => useStore.getState().alarms,
-  update: (fn) => useStore.setState((s) => ({ alarms: fn(s.alarms) })),
-  checkable: (a) => !('skip' in plan(a)),
-  lag: (a) => {
-    const p = plan(a)
-    return 'skip' in p ? 0 : barLag(p.source)
-  },
-  loadBars: (symbol, from) => fetchCandles(symbol, '5m', useStore.getState().finnhubKey, false, undefined, from, true),
-  notify: notifyAlarm,
-  collect: collectNative,
-  knotsFor: (a, now) => knotsFor(a, useStore.getState().drawings, now)
-})
+const plan = (a: Alarm) => alarmPlan(a, alpacaKeys)
+const watch = createAlarmWatch({ ...watchBase(plan), notify: notifyAlarm, collect: collectNative })
 
 /** The armed alarms go to the Android background check (AlarmWorker / AlarmService). */
 async function syncNative(): Promise<void> {

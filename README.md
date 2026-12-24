@@ -74,8 +74,8 @@ bash KandleOS-<version>-x64/install.sh
 ```
 
 The tar.gz installs to `~/.local/share/kandleos-app` and adds a launcher to the app menu and the desktop.
-For Electron's sandbox the script asks for your `sudo` password once (recommended). If you skip it, KandleOS
-runs without the sandbox and shows a warning.
+Where Electron's sandbox needs it (e.g. Ubuntu), the script asks for your `sudo` password once (recommended). If you
+skip it, KandleOS runs without the sandbox and shows a warning.
 
 To update: close KandleOS, then choose **KandleOS aktualisieren** in the app menu or run
 `bash ~/.local/share/kandleos-app/install.sh --update`. It downloads the latest tar.gz from the GitHub releases,

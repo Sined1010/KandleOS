@@ -34,7 +34,7 @@ import { alpacaKeysFromDisk, finnhubKey, saveAlpacaKeysToDisk, saveFinnhubKey } 
 import { linuxFirewall, addFirewallRule, hasFirewallRule, otherFirewalls } from './firewall'
 import { cancelPairing, configureLink, isCurrentPairing, isGone, isPaired, linkStatus, removeDevice, resumeLink, setLinkEnabled, setVpnHost, startPairing } from './link'
 import { decodePairing } from '../shared/link'
-import { askOnQuit, hiddenStart, keepRunning, notify, setAutostart, showWindow, syncTray } from './tray'
+import { askOnQuit, hiddenStart, keepRunning, notify, renewAutostart, setAutostart, showWindow, syncTray } from './tray'
 import { createWindowCalls } from './windowCalls'
 import {
   companyInfo,
@@ -483,6 +483,7 @@ else {
     void finishRemovals({ purges: purges(), drop: dropFromPhone, isPaired, isGone })
     resumeLink()
     syncTray()
+    void renewAutostart().catch((e) => console.error('autostart', e))
     app.on('activate', () => BrowserWindow.getAllWindows().length === 0 && createWindow())
   })
 }

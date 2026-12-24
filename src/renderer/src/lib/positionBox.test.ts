@@ -261,3 +261,11 @@ test('pastHit: stop on a tie, nothing without the entry, inside the entry bar or
   // Left edge before the loaded bars: the trade's start is unknown.
   assert.equal(pastHit(long, [bar(120, 99, 101), bar(140, 104, 111)]), null)
 })
+test('newBox: after a crash the ATR may exceed the price; stop and target stay above zero', () => {
+  let p = 100
+  const crash = Array.from({ length: 20 }, (_, i) => ({ time: i * 60, open: p, high: p, low: p * 0.8, close: (p *= 0.8), volume: 1 }))
+  for (const type of ['long', 'short'] as const) {
+    const d = newBox(type, 'x', { time: 0, price: p }, crash, 9000)
+    assert.ok(d.points.every((q) => q.price > 0), JSON.stringify(d.points))
+  }
+})

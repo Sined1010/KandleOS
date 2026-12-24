@@ -1,5 +1,5 @@
 import { Bookmark, ChevronDown, ChevronRight, Pencil, Trash2, X } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { locale, t } from '../../../shared/i18n'
 import { tfLabel } from '../../../shared/types'
 import { IDLE, ON } from './barLook'
@@ -9,6 +9,7 @@ import { TOOLS } from './DrawingToolbar'
 import { IS_MOBILE } from '../lib/platform'
 import { ask, tell } from '../../../mobile/MessageBox'
 import { backdropClose } from '../lib/backdrop'
+import { useEscape } from '../lib/useEscape'
 
 /** "1× Elliott impulse 0-1-2-3-4-5, 3× Trend line": the toolbar's labels without their click hints, in toolbar order. */
 export function toolSummary(drawings: Drawing[]): string {
@@ -31,12 +32,7 @@ export default function SavedCharts() {
   const dirty = !!linked && isDirty(linked, timeframe, drawings ?? [])
   const detail = [t('Chart mit Zeichnungen speichern und wieder laden'), dirty && t('Ungespeicherte Änderungen')].filter(Boolean).join('\n')
 
-  useEffect(() => {
-    if (!open) return
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false)
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [open])
+  useEscape(() => setOpen(false), open)
 
   return (
     <div className="relative">
@@ -302,11 +298,7 @@ export function SaveDialog({ onClose }: { onClose: () => void }) {
   const label = names[symbol] ?? symbol
   const [name, setName] = useState(`${label} ${tfLabel(timeframe)}`)
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
+  useEscape(onClose)
 
   const save = async () => {
     if (!name.trim()) return

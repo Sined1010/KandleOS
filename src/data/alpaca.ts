@@ -3,6 +3,7 @@ import { aggregate } from '../shared/candles.ts'
 import { firstWhole, sectionWindow } from '../shared/history.ts'
 import type { Gap } from '../shared/analysis/asof.ts'
 import { t } from '../shared/i18n.ts'
+import { wall } from '../shared/calendar.ts'
 import { phaseAt, sessionOpen } from '../shared/market.ts'
 import { cleanName } from '../shared/names.ts'
 import {
@@ -236,7 +237,7 @@ function build(halfHours: Candle[], tf: Timeframe): Candle[] {
   return tf === '1h' ? hours : aggregate(hours, TF_SECONDS[tf], (sessionOpen(ZONE) ?? 0) % TF_SECONDS[tf], ZONE)
 }
 
-const dayOf = (t: number) => new Intl.DateTimeFormat('en-CA', { timeZone: ZONE }).format(new Date(t * 1000))
+const dayOf = (t: number) => wall(t, ZONE).date
 
 /** Tickers Alpaca refused in this session (a typo, a value it never had). */
 const refused = new Set<string>()

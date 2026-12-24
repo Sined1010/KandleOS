@@ -11,6 +11,7 @@ import { RELEASES_URL } from './UpdateBadge'
 import { playAlarmTone } from '../services/alarmWatch'
 import { IS_MOBILE, PAGE } from '../lib/platform'
 import { backdropClose } from '../lib/backdrop'
+import { useEscape } from '../lib/useEscape'
 
 /** Phone: price alarms every 15 s with a permanent notification (more battery) instead of about every 15 min. */
 function InstantAlarms() {
@@ -75,11 +76,7 @@ export default function SettingsModal({ onClose, linkSection, keysFromPc = false
     el?.focus()
   }, [focus])
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
+  useEscape(onClose)
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault()

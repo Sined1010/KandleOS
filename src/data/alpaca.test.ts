@@ -155,3 +155,20 @@ test('any other refusal stays an error and is asked once', async () => {
     assert.equal(asked, 1)
   }
 })
+
+test('2000 quotes during the session take no noticeable time: the exchange day is not worked out anew for each', async () => {
+  const day = (d: string, c: number) => ({ t: `2026-12-${d}T05:00:00Z`, o: c, h: c, l: c, c, v: 1 })
+  const list = Array.from({ length: 2000 }, (_, i) => 'A' + [i % 26, (i / 26) % 26, (i / 676) % 26].map((n) => String.fromCharCode(65 + Math.floor(n))).join(''))
+  const body = Object.fromEntries(list.map((s) => [s, { latestTrade: { p: 110, t: '2026-12-22T17:00:00Z' }, dailyBar: day('22', 109), prevDailyBar: day('21', 100) }]))
+  setHttp(async () => reply(body))
+  await alpacaQuotes(list.slice(0, 1))
+  let made = 0
+  const real = Intl.DateTimeFormat
+  Intl.DateTimeFormat = new Proxy(real, { construct: (T, a) => (made++, new T(...(a as []))) })
+  try {
+    assert.equal((await alpacaQuotes(list))[list[5]].changePct.toFixed(2), '10.00')
+  } finally {
+    Intl.DateTimeFormat = real
+  }
+  assert.ok(made < 10, `${made} formatters`)
+})

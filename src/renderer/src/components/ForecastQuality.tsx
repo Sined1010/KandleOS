@@ -5,6 +5,7 @@ import type { BacktestResult } from '../../../shared/forecast'
 import { locale, msg, t } from '../../../shared/i18n'
 import { tfLabel, type Timeframe } from '../../../shared/types'
 import { IS_MOBILE, PANEL_CLOSE, SIDE_PANEL } from '../lib/platform'
+import { useEscape } from '../lib/useEscape'
 import { useStore } from '../store/useStore'
 import type { ForecastResult } from './ForecastInfo'
 
@@ -174,12 +175,7 @@ export default function ForecastQuality({ open, symbol, timeframe, result, onClo
   const [tab, setTab] = useState<'check' | 'archive'>('check')
   const steps = result?.steps.length ?? 0
   const row = useSummary(symbol, timeframe, steps, open)
-  useEffect(() => {
-    if (!open) return
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [open, onClose])
+  useEscape(onClose, open)
   const label = `${symbol} · ${tfLabel(timeframe)}`
   const tabClass = (on: boolean) => `rounded-md px-2.5 py-1 ${on ? 'bg-brand text-white shadow-glow' : 'text-muted hover:text-white'}`
   return (

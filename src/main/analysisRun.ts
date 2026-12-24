@@ -478,7 +478,18 @@ export async function runAnalysis(reqArg: unknown, from: RunDeps, used: Used = {
   }
   // The day of the run, also for a thesis review, so the saved list (sorted by name) keeps it among the newest.
   const id = `${asOfDay(Math.floor(createdAt / 1000))}_${createdAt}`
-  const ask = (messages: ChatMessage[], effort?: 'low') => deps.chat({ provider: req.provider, model: req.model, messages, maxTokens: answerTokens(req.provider, req.model), serverUrl: req.serverUrl, effort })
+  const ask = async (messages: ChatMessage[], effort?: 'low'): Promise<ChatResult> => {
+    const r = { provider: req.provider, model: req.model, messages, maxTokens: answerTokens(req.provider, req.model), serverUrl: req.serverUrl, effort }
+    try {
+      return await deps.chat(r)
+    } catch (e) {
+      // Refused for too many requests, which costs nothing: what is paid already must not be lost over a pause.
+      if (costOf(e) !== 'none' || !/ HTTP 429\b/.test((e as Error).message)) throw e
+      await deps.waitForModel(req).catch(() => {})
+      if (deps.cancelled()) throw Object.assign(new Error(t('Analyse abgebrochen')), { cost: 'none' })
+      return deps.chat(r)
+    }
+  }
   const done = (asOf: number, sheet: FactSheet, answer: ChatResult, rest: Pick<NewAnalysis, 'report' | 'check'> & Partial<NewAnalysis>): NewAnalysis => ({
     format: 1,
     id,

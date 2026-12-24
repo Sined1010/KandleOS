@@ -4,6 +4,7 @@ import { t } from '../../shared/i18n.ts'
 import { mdaReasons, plausibleRisks, riskList, type Risk } from '../../shared/sec/filingText.ts'
 import { isDay } from '../../shared/sec/form4.ts'
 import { knownAt } from '../../shared/sec/normalize.ts'
+import { isObj } from '../../shared/types.ts'
 import { secFetch, type SecOpts } from './client.ts'
 import { cikOf, type IsinOf } from './company.ts'
 import { sinceMidnight } from './insider.ts'
@@ -24,7 +25,6 @@ type Entry = { form: string; filed: string; accn: unknown; doc: unknown }
 type Extract = { ok: boolean; items: Risk[] }
 
 const ANNUAL = /^(10-K|20-F|40-F)$/
-const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 const daysBefore = (day: string, n: number): string => new Date(Date.parse(day) - n * DAY_MS).toISOString().slice(0, 10)
 
 /** Filings of the given forms in one list (parallel arrays), newest first; throws when the list or such a filing's day is unusable. */

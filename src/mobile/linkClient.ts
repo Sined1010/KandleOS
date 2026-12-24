@@ -131,13 +131,18 @@ export function createLinkClient(deps: LinkDeps) {
     throw new Offline(misses)
   }
 
+  // Raised first thing, synchronously, when the phone is unpaired or paired anew. Storage takes one job after another, so
+  // what is saved right after a look at it comes before the removal; a pairing read earlier is never written back.
+  let gen = 0
+
   // The long calls still waiting in line; each function makes one give up.
   const waiting = new Set<() => void>()
 
   /** `via`: ask only these addresses (learn); the one that answers goes in front like any other. */
   async function callNow(op: string, args?: unknown, timeoutMs?: number, only?: string | null, before?: () => void, via?: string[]): Promise<unknown> {
+    const mine = gen
     const p = await deps.load()
-    if (!p || (only !== undefined && p.pcId !== only)) throw new Error('not-paired')
+    if (gen !== mine || !p || (only !== undefined && p.pcId !== only)) throw new Error('not-paired')
     before?.()
     const ctr = nextCtr(p.lastCtr)
     // Saved before sending: the app never uses a counter twice, even if it dies mid-request (the background check may
@@ -155,13 +160,14 @@ export function createLinkClient(deps: LinkDeps) {
     })
     // Sealed with our own key, so it really is our PC saying it removed this phone.
     if (got.body.error === 'removed') {
-      await deps.onRemoved()
+      // Paired with another PC meanwhile: that pairing stays.
+      if (gen === mine) await deps.onRemoved()
       throw new Error('removed')
     }
     if (got.addr !== p.addrs[0]) {
       // Read again: while a long call ran, the phone may have been unpaired or paired with another PC.
       const now = await deps.load()
-      if (now?.deviceId === p.deviceId) await deps.save({ ...now, addrs: [got.addr, ...now.addrs.filter((a) => a !== got.addr)].slice(0, 8) })
+      if (gen === mine && now?.deviceId === p.deviceId) await deps.save({ ...now, addrs: [got.addr, ...now.addrs.filter((a) => a !== got.addr)].slice(0, 8) })
     }
     if (typeof got.body.error === 'string') throw new Error(got.body.error)
     return got.body.res
@@ -205,6 +211,7 @@ export function createLinkClient(deps: LinkDeps) {
       key: String(b.deviceKey),
       lastCtr: 0
     }
+    gen++
     await deps.save(pairing)
     return { pairing, keys: b.keys as SourceKeys }
   }
@@ -213,12 +220,16 @@ export function createLinkClient(deps: LinkDeps) {
 
   return {
     pair,
+    /** Another number: the pairing read before is gone. */
+    gen: () => gen,
+    /** Before the pairing is removed from storage. */
+    changed: () => void gen++,
 
     /**
      * A scanned or pasted code. Of the PC already paired: just its new addresses, or a new pairing if that PC removed
-     * this phone. Of another PC: only once `other` says yes. `begin` runs right before a new pairing.
+     * this phone. Of another PC: only once `other` says yes.
      */
-    async scan(code: PairingCode, name: string, o: { other(newPc: string, oldPc: string): Promise<boolean>; begin(): void }): Promise<{ keys: SourceKeys } | 'learned' | 'cancelled'> {
+    async scan(code: PairingCode, name: string, o: { other(newPc: string, oldPc: string): Promise<boolean> }): Promise<{ keys: SourceKeys } | 'learned' | 'cancelled'> {
       const p = await deps.load()
       if (p?.pcId === code.pc) {
         try {
@@ -228,7 +239,7 @@ export function createLinkClient(deps: LinkDeps) {
           if (!/removed|not-paired/.test((e as Error).message)) throw e
         }
       } else if (p && !(await o.other(code.name, p.pcName))) return 'cancelled'
-      o.begin()
+      gen++
       return { keys: (await pair(code, name)).keys }
     },
 

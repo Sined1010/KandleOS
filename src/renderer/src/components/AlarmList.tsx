@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import { alarmClock, newAlarm } from '../../../shared/alarms'
 import { locale, t } from '../../../shared/i18n'
 import { planAlarm } from '../../../mobile/alarmPlan'
-import { formatPrice } from '../lib/format'
+import { formatPrice, parsePriceNear } from '../lib/format'
 import { drawingOf, lineLabel, lineNow } from '../lib/lineAlarms'
 import { IS_MOBILE } from '../lib/platform'
 import { useQuotes, useStore } from '../store/useStore'
@@ -40,8 +40,8 @@ export default function AlarmList({
   useEffect(() => void window.api.alpacaHasKeys().then(setAlpacaKeys), [])
 
   const add = async () => {
-    const p = Number(price.replace(',', '.'))
-    if (!(p > 0) || current === undefined) return setError(t('Bitte einen Kurs eingeben (aktueller Kurs nötig).'))
+    const p = current === undefined ? null : parsePriceNear(price, current)
+    if (current === undefined || p === null || !(p > 0)) return setError(t('Bitte einen Kurs eingeben (aktueller Kurs nötig).'))
     const a = newAlarm(symbol, p, current, alarmClock(useQuotes.getState().quotes[symbol]))
     if (a === 'at-price') return setError(t('Der Kurs liegt schon dort.'))
     setError('')

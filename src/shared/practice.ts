@@ -1,7 +1,7 @@
 // Paper trading: booking lines (reset / open / exit / after / forecast) kept in a JSONL file by main, and the ledger derived from them.
 // Pure functions; the file layer does the JSON.parse and the appending.
 import { PATTERN_LEN, type PatternId } from './patterns.ts'
-import { SYMBOL_RE, TF_SECONDS, type Timeframe } from './types.ts'
+import { isObj, SYMBOL_RE, TF_SECONDS, type Timeframe } from './types.ts'
 
 export const PRACTICE_FORMAT = 1
 
@@ -39,7 +39,6 @@ export type ForecastRec = {
 export type PracticeLine = { v: 1; at: number; seen?: number } & ({ reset: ResetRec } | { open: OpenRec } | { exit: ExitRec } | { after: AfterRec } | { forecast: ForecastRec })
 
 const REASONS: readonly string[] = ['target', 'stop', 'edge', 'manual', 'replayEnd', 'delete']
-const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 const pos = (v: unknown): v is number => num(v) && v > 0
 const nonNeg = (v: unknown): v is number => num(v) && v >= 0

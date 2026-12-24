@@ -2,12 +2,15 @@
 import { registerHooks } from 'node:module'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 
-const g = globalThis as unknown as { tray: { running: boolean; linked: boolean; asked: number; quits: number; quitItem: { role: string; click: () => void }; answer: (r: { response: number }) => void } }
-g.tray = { running: false, linked: false, asked: 0, quits: 0, quitItem: { role: 'quit', click: () => void g.tray.quits++ }, answer: () => {} }
+const g = globalThis as unknown as { tray: { packaged: boolean; noSandbox: boolean; running: boolean; linked: boolean; asked: number; quits: number; quitItem: { role: string; click: () => void }; answer: (r: { response: number }) => void } }
+g.tray = { packaged: true, noSandbox: false, running: false, linked: false, asked: 0, quits: 0, quitItem: { role: 'quit', click: () => void g.tray.quits++ }, answer: () => {} }
 const STAND_INS: Record<string, string> = {
   electron: `const s = globalThis.tray
-export const app = { on: () => {}, quit: () => void s.quits++ }
+export const app = { on: () => {}, quit: () => void s.quits++, get isPackaged() { return s.packaged }, getAppPath: () => '/src/kandle os', commandLine: { hasSwitch: (n) => n === 'no-sandbox' && s.noSandbox } }
 export const BrowserWindow = { getAllWindows: () => [] }
 export const dialog = { showMessageBox: () => (s.asked++, new Promise((ok) => (s.answer = ok))) }
 export const Menu = { getApplicationMenu: () => ({ items: [{}, { submenu: { items: [{ role: 'close' }, s.quitItem] } }] }) }, Tray = class {}, Notification = class { static isSupported() { return false } }`,
@@ -21,7 +24,7 @@ registerHooks({
     return code !== undefined ? { url: `data:text/javascript,${encodeURIComponent(code)}`, shortCircuit: true } : next(/^\.\.?\//.test(name) && !/\.\w+$/.test(name) ? `${name}.ts` : name, context)
   }
 })
-const { askOnQuit, keepRunning } = await import('./tray.ts')
+const { askOnQuit, keepRunning, renewAutostart, setAutostart } = await import('./tray.ts')
 const s = g.tray
 
 /** One click on X; whether the window stayed. */
@@ -74,4 +77,56 @@ test('Ctrl+Q and "Quit" in the menu ask before they end a running analysis, also
   Object.assign(s, { running: false, linked: false })
   s.quitItem.click()
   assert.deepEqual([s.asked, s.quits], [1, 1])
+})
+
+test('start at login starts this copy again: from source with its folder, without sandbox as now, and after a move', { skip: process.platform !== 'linux' }, async () => {
+  const { HOME, APPIMAGE, APPDIR } = process.env
+  const home = mkdtempSync(join(tmpdir(), 'kandleos-'))
+  const file = join(home, '.config/autostart/kandleos.desktop')
+  const exec = () => /^Exec=(.*)$/m.exec(readFileSync(file, 'utf8'))![1]
+  const me = `"${process.execPath}"`
+  try {
+    Object.assign(process.env, { HOME: home, APPIMAGE: '/apps/KandleOS-1.AppImage', APPDIR: dirname(process.execPath) })
+    // Off: a start of the app does not switch it on.
+    await renewAutostart()
+    assert.equal(existsSync(file), false)
+    await setAutostart(true)
+    assert.equal(exec(), '"/apps/KandleOS-1.AppImage" --hidden')
+    // The next version has another file name; what the desktop wrote into the entry stays.
+    writeFileSync(file, readFileSync(file, 'utf8').replace('enabled=true', 'enabled=false'))
+    process.env.APPIMAGE = '/apps/KandleOS-2.AppImage'
+    await renewAutostart()
+    assert.equal(exec(), '"/apps/KandleOS-2.AppImage" --hidden')
+    assert.match(readFileSync(file, 'utf8'), /enabled=false/)
+    // The AppImage finds out itself at every start whether it needs the switch; written down it would stay for good.
+    s.noSandbox = true
+    await renewAutostart()
+    assert.equal(exec(), '"/apps/KandleOS-2.AppImage" --hidden')
+    s.noSandbox = false
+    // Installed, but started from the terminal of an editor that is an AppImage itself.
+    Object.assign(process.env, { APPIMAGE: '/apps/editor.AppImage', APPDIR: '/tmp/.mount_editor' })
+    await setAutostart(true)
+    assert.equal(exec(), `${me} --hidden`)
+    // From source: the installed copy keeps its entry.
+    writeFileSync(file, '[Desktop Entry]\nExec="/apps/KandleOS-2.AppImage" --hidden\n')
+    s.packaged = false
+    await renewAutostart()
+    assert.equal(exec(), '"/apps/KandleOS-2.AppImage" --hidden')
+    await setAutostart(true)
+    assert.equal(exec(), `${me} "/src/kandle os" --hidden`)
+    // An entry of before, which started Electron without the app, is put right.
+    writeFileSync(file, `[Desktop Entry]\nExec=${me} --hidden\n`)
+    s.noSandbox = true
+    await renewAutostart()
+    assert.equal(exec(), `${me} "/src/kandle os" --hidden --no-sandbox`)
+  } finally {
+    s.packaged = true
+    s.noSandbox = false
+    process.env.HOME = HOME
+    if (APPIMAGE === undefined) delete process.env.APPIMAGE
+    else process.env.APPIMAGE = APPIMAGE
+    if (APPDIR === undefined) delete process.env.APPDIR
+    else process.env.APPDIR = APPDIR
+    rmSync(home, { recursive: true, force: true })
+  }
 })

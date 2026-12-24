@@ -3,6 +3,7 @@
 import { asOfDay, type Gap } from '../analysis/asof.ts'
 import type { SecCompany } from '../../data/sec/company.ts'
 import { msg, t } from '../i18n.ts'
+import { isObj } from '../types.ts'
 import { CONCEPT_TAGS, CONCEPTS_BY, conceptTags, CONTRACT_REVENUE, DEBT_TAGS_BY, IFRS_OWN_SHARES, INTEREST_TAGS_BY, LENDER_REVENUE, MARKET_REVENUE, STOCKS, TOTAL_DEBT_TAGS_BY, type Concept, type Taxonomy } from './concepts.ts'
 
 export { CONCEPT_TAGS, type Concept, type Taxonomy }
@@ -23,6 +24,8 @@ export type SecValue = {
   yoy?: number
   /** LongTermDebt only: whether the figure holds the current part, decided against a total-debt tag; absent = not decidable. */
   includesCurrent?: boolean
+  /** Short-term debt made of two items: its share that is the current part of long-term debt. */
+  currentPart?: number
 }
 export interface Fundamentals {
   cik: string
@@ -50,7 +53,6 @@ type Cand = { sv: SecValue; unit: string; rank: number; order: number; parts: Pa
 const NY = 'America/New_York'
 const DAY = 86400000
 const TAIL = 3 * DAY // a fiscal year end may differ by a few days between tags and reports
-const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 const isDate = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v))
 const ms = (d: string): number => Date.parse(d)
 const spanDays = (a: string, b: string): number => Math.round((ms(b) - ms(a)) / DAY)
@@ -167,23 +169,37 @@ export function normalize(c: SecCompany, asOf: number): Fundamentals | Gap {
     })
     ;(def.composed ?? []).forEach((cp, ri) => {
       const minus = cp.minus ?? []
-      for (const f0 of bestOf(cp.plus[0])) {
-        if (!fits(f0)) continue
+      const same = (tag: string, f: Fact) => (raw.get(tag) ?? []).find((o) => o.start === f.start && o.end === f.end && o.unit === f.unit && o.accn === f.accn)
+      const rest = [...cp.plus.slice(1), ...minus]
+      for (const newest of bestOf(cp.plus[0])) {
+        if (!fits(newest)) continue
+        // A later 10-Q may repeat this part alone (General Mills): the newest report with all parts counts while the figure is the same.
+        // Short-term debt only: elsewhere an older report may hold a slipped tag (Nike's equity of 2016).
+        const f0 = (concept !== 'shortTermDebt' ? [] : (raw.get(cp.plus[0]) ?? []))
+          .filter((o) => o.start === newest.start && o.end === newest.end && o.unit === newest.unit && o.val === newest.val && rest.every((tag) => same(tag, o)))
+          .reduce((a, b) => (!a || b.filed > a.filed ? b : a), undefined as Fact | undefined) ?? newest
+        // The borrowings hold the commercial paper, so where they are stated only they count.
+        // shortcut: ConEd states 0 borrowings beside its paper, which then is missing; add a rule when more firms do.
+        if (cp.plus[0] === 'CommercialPaper' && same('ShortTermBorrowings', f0)) continue
         const parts: Part[] = [{ tag: cp.plus[0], fact: f0, sign: 1 }]
         for (const [tags, sign] of [[cp.plus.slice(1), 1], [minus, -1]] as const) {
           for (const tag of tags) {
             // the same filing as the first part, so a figure is never mixed with a restated one
-            const f = (raw.get(tag) ?? []).find((o) => o.start === f0.start && o.end === f0.end && o.unit === f0.unit && o.accn === f0.accn)
+            const f = same(tag, f0)
             if (f) parts.push({ tag, fact: f, sign })
           }
         }
         if (parts.length !== cp.plus.length + minus.length) continue
+        // One item under both tags (T-Mobile), or a slip below zero (Exelon 2019).
+        // shortcut: borrowings that already hold the current part under another amount count it twice; no firm measured does so without DebtCurrent, which wins.
+        if (concept === 'shortTermDebt' && (parts[0].fact.val === parts[1].fact.val || parts.some((p) => p.fact.val < 0))) continue
         const last = parts.reduce((a, b) => (b.fact.filed > a.fact.filed ? b : a))
         out.push({
           sv: {
             value: parts.reduce((s, p) => s + p.sign * p.fact.val, 0), ...(f0.start ? { start: f0.start } : {}), end: f0.end,
             filed: last.fact.filed, form: last.fact.form, accn: last.fact.accn,
-            tag: parts.map((p, i) => (p.sign < 0 ? '-' : i ? '+' : '') + p.tag).join(''), mark: 'composed', ...(cp.meaning ? { meaning: cp.meaning } : {})
+            tag: parts.map((p, i) => (p.sign < 0 ? '-' : i ? '+' : '') + p.tag).join(''), mark: 'composed', ...(cp.meaning ? { meaning: cp.meaning } : {}),
+            ...(concept === 'shortTermDebt' ? { currentPart: parts.find((p) => p.tag === 'LongTermDebtCurrent')?.fact.val } : {})
           },
           unit: f0.unit, rank: 1 + ri / 2, order: def.tags.length + ri, parts
         })
@@ -236,7 +252,7 @@ export function normalize(c: SecCompany, asOf: number): Fundamentals | Gap {
     if (tx === 'ifrs-full' && x.tag === 'Borrowings') return { ...x, includesCurrent: true }
     if (x.tag !== 'LongTermDebt') return x
     const total = TOTAL_DEBT_TAGS_BY[tx].flatMap((tag) => bestOf(tag).filter((f) => !f.start && f.unit === currency && Math.abs(ms(f.end) - ms(x.end)) <= TAIL))[0]
-    const cur = std && (std.tag === 'DebtCurrent' || std.tag === 'LongTermDebtCurrent') ? std.value : undefined
+    const cur = std && (std.tag === 'DebtCurrent' || std.tag === 'LongTermDebtCurrent') ? std.value : std?.currentPart
     if (!total || cur === undefined) return x
     const includes = Math.abs(total.val - x.value) < Math.abs(total.val - (x.value + cur))
     return { ...x, includesCurrent: includes, meaning: includes ? x.meaning : msg('ohne kurzfristigen Teil') }

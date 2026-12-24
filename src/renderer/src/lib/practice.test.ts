@@ -37,6 +37,8 @@ test('orderPreview: units and risk the fill would take now (entry 100, stop 95, 
   assert.deepEqual(orderPreview(order(), money()()), { qty: 20, risk: 100 })
   // Same as fillTrade at the entry.
   assert.equal(run(order({ close: 99 }), [bar(H, 99, 101, 98, 100)]).trade.fill?.qty, 20)
+  // The spread makes the buy dearer: 99 units, as fillTrade takes.
+  assert.equal(orderPreview(order({ sizing: { riskPct: 50, spread: 1 } }), money()()).qty, 99)
   // Capped by the free money: the risk is what 10 units lose at the stop, not 2 % of the balance.
   assert.deepEqual(orderPreview(order({ sizing: { riskPct: 2 } }), money({ free: 1000 })()), { qty: 10, risk: 50 })
 })
@@ -48,10 +50,8 @@ test('placeOrder starts a waiting order at the front', () => {
   assert.equal(t.lastClose, 97)
   assert.equal(t.until, 5 * H)
   assert.equal(t.sold, 0)
-  assert.deepEqual(t.near, { stop: true })
   const u = order({ stop: 98, close: 103 })
   assert.equal(u.until, undefined)
-  assert.equal(u.near, undefined)
 })
 
 test('immediate: the close within a tenth of the stop distance', () => {
@@ -90,6 +90,29 @@ test('in the entry bar only the stop counts', () => {
   const near = run(order({ stop: 98, close: 97 }), [bar(H, 97.5, 101, 97, 99)])
   assert.equal(near.trade.state, 'open')
   assert.equal(near.lines.length, 1)
+})
+
+test('in the entry bar a stop crossed on the way to the entry does not count, whatever the price was when it was drawn', () => {
+  // Drawn at 107 above the stop 105; the price then falls to 100, and the next bar rises through stop and entry.
+  const up = run(order({ entry: 110, target: 125, stop: 105, close: 107 }), [bar(H, 107, 108, 99, 100), bar(2 * H, 100, 113, 99, 112)])
+  assert.equal(up.trade.fill?.price, 110)
+  assert.equal(up.trade.state, 'open')
+  // The bar itself jumps below the stop first.
+  assert.equal(run(order({ entry: 110, target: 125, stop: 105, close: 107 }), [bar(H, 100, 113, 99, 112)]).trade.state, 'open')
+  // Closed beyond the stop again after the entry: that way it was reached for certain, at its own price.
+  const back = run(order({ entry: 110, target: 125, stop: 105, close: 107 }), [bar(H, 100, 113, 99, 100), bar(2 * H, 106, 126, 105, 125)])
+  assert.equal(back.trade.outcome, 'stop')
+  assert.ok('exit' in back.lines[1] && back.lines[1].exit.price === 105)
+  const backShort = run(order({ type: 'short', entry: 90, target: 75, stop: 95, close: 93 }), [bar(H, 100, 101, 87, 100)])
+  assert.ok('exit' in backShort.lines[1] && backShort.lines[1].exit.price === 95)
+  const short = run(order({ type: 'short', entry: 90, target: 75, stop: 95, close: 93 }), [bar(H, 93, 101, 92, 100), bar(2 * H, 100, 101, 87, 88)])
+  assert.equal(short.trade.state, 'open')
+})
+
+test('filled at the open by a gap, the stop counts in that bar: it comes after the fill', () => {
+  const { trade, lines } = run(order({ entry: 110, target: 125, stop: 105, close: 100 }), [bar(H, 111, 112, 104, 106)])
+  assert.equal(trade.outcome, 'stop')
+  assert.ok('exit' in lines[1] && lines[1].exit.price === 105)
 })
 
 test('stop and target in one bar: the stop wins', () => {
@@ -156,6 +179,15 @@ test('zero quantity cancels the order without a line', () => {
   assert.equal(trade.state, 'cancelled')
   assert.equal(trade.zero, true)
   assert.deepEqual(lines, [])
+})
+
+test('no leverage: the stake at the price really paid stays within the free money (gap, spread)', () => {
+  const tight = { entry: 110, target: 125, stop: 109.5, close: 109 }
+  for (const [o, b] of [[tight, bar(H, 121, 122, 120, 121)], [{ ...tight, sizing: { spread: 0.2 } }, bar(H, 109, 111, 109.8, 111)]] as const) {
+    const { trade } = run(order(o), [b])
+    assert.equal(trade.state, 'open')
+    assert.ok(stake(trade) <= 10000, String(stake(trade)))
+  }
 })
 
 test('cap limits the stake to the free money', () => {

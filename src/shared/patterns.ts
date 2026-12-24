@@ -85,7 +85,9 @@ const red = (b: Candle) => b.close < b.open
 const real = (...bs: Candle[]) => bs.every((b) => range(b) > 0)
 /** Body of b inside the body of a. */
 const inside = (b: Candle, a: Candle) => Math.max(b.open, b.close) <= Math.max(a.open, a.close) && Math.min(b.open, b.close) >= Math.min(a.open, a.close)
-const opensIn = (b: Candle, a: Candle) => b.open >= Math.min(a.open, a.close) && b.open <= Math.max(a.open, a.close)
+/** 24/7 markets open a hair off the last close: a tenth of the body before still counts as opening at it. */
+const hair = (a: Candle) => 0.1 * body(a)
+const opensIn = (b: Candle, a: Candle) => b.open >= Math.min(a.open, a.close) - hair(a) && b.open <= Math.max(a.open, a.close) + hair(a)
 const strong = (b: Candle) => body(b) >= 0.5 * range(b)
 /** Open and close almost equal: no real body to engulf or to engulf with. */
 const doji = (b: Candle) => body(b) <= 0.1 * range(b)
@@ -113,11 +115,11 @@ const SHAPE: Record<PatternId, (c: Candle[], i: number) => boolean> = {
   },
   bullEngulfing: (c, i) => {
     const [a, b] = [c[i - 1], c[i]]
-    return real(a, b) && !doji(a) && !doji(b) && red(a) && green(b) && b.open <= a.close && b.close >= a.open && body(b) > body(a)
+    return real(a, b) && !doji(a) && !doji(b) && red(a) && green(b) && b.open <= a.close + hair(a) && b.close >= a.open && body(b) > body(a)
   },
   bearEngulfing: (c, i) => {
     const [a, b] = [c[i - 1], c[i]]
-    return real(a, b) && !doji(a) && !doji(b) && green(a) && red(b) && b.open >= a.close && b.close <= a.open && body(b) > body(a)
+    return real(a, b) && !doji(a) && !doji(b) && green(a) && red(b) && b.open >= a.close - hair(a) && b.close <= a.open && body(b) > body(a)
   },
   bullHarami: (c, i) => {
     const [a, b] = [c[i - 1], c[i]]
@@ -132,13 +134,13 @@ const SHAPE: Record<PatternId, (c: Candle[], i: number) => boolean> = {
   morningStar: (c, i) => {
     const [a, b, d] = [c[i - 2], c[i - 1], c[i]]
     return (
-      real(a, b, d) && red(a) && strong(a) && body(b) <= 0.3 * body(a) && Math.min(b.open, b.close) <= a.close + 0.1 * body(a) && green(d) && d.close >= (a.open + a.close) / 2
+      real(a, b, d) && red(a) && strong(a) && body(b) <= 0.3 * body(a) && Math.min(b.open, b.close) <= a.close + hair(a) && green(d) && d.close >= (a.open + a.close) / 2
     )
   },
   eveningStar: (c, i) => {
     const [a, b, d] = [c[i - 2], c[i - 1], c[i]]
     return (
-      real(a, b, d) && green(a) && strong(a) && body(b) <= 0.3 * body(a) && Math.max(b.open, b.close) >= a.close - 0.1 * body(a) && red(d) && d.close <= (a.open + a.close) / 2
+      real(a, b, d) && green(a) && strong(a) && body(b) <= 0.3 * body(a) && Math.max(b.open, b.close) >= a.close - hair(a) && red(d) && d.close <= (a.open + a.close) / 2
     )
   },
   threeSoldiers: (c, i) => {

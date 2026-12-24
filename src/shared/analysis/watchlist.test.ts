@@ -109,3 +109,16 @@ test("a value's falling return told as a gain is marked, told as a fall or with 
   assert.equal(wrong(`AAA erzielte im Jahr ${de} [${f.id}].`, 'de'), 1)
   assert.equal(wrong(`AAA verlor im Jahr ${de} [${f.id}].`, 'de'), 0)
 })
+
+test('watchlist sheet: the year return is there when the values end on different days or miss different ones', () => {
+  const year = (s: ReturnType<typeof sheetOf>) => facts(s, /^Portfolio: return 1 year/)
+  // Evening in Europe: the German day is over, the American one is not.
+  assert.equal(year(sheetOf([daily('AAA', moving(400, 5)), daily('BBB', moving(399, 8))])).length, 1)
+  // The day one year back is a holiday of one of them.
+  const holiday = daily('BBB', moving(400, 8))
+  holiday.candles.splice(34, 1)
+  const s = sheetOf([daily('AAA', moving(400, 5)), holiday])
+  assert.equal(year(s).length, 1)
+  // Each value's own figures stay those of its own year.
+  assert.equal(facts(s, /^AAA: return 1 year/)[0].value, facts(sheetOf([daily('AAA', moving(400, 5)), daily('BBB', moving(400, 8))]), /^AAA: return 1 year/)[0].value)
+})

@@ -11,7 +11,7 @@ import type { MarketCap } from './marketCap.ts'
 setLang('de')
 const Y0 = '2023-12-31'
 const Y1 = '2024-12-31'
-type Row = [number, number] | [number, number, { mark?: 'substitute' | 'composed'; meaning?: string; prior?: number; tag?: string; tag0?: string; includes?: boolean }]
+type Row = [number, number] | [number, number, { mark?: 'substitute' | 'composed'; meaning?: string; prior?: number; tag?: string; tag0?: string; includes?: boolean; part?: number }]
 // One entry per concept: [value in the earlier year, value in the later year].
 function fund(rows: Partial<Record<Concept, Row>>, sic: number | null = 3571): Fundamentals {
   const f: Fundamentals = {
@@ -21,7 +21,7 @@ function fund(rows: Partial<Record<Concept, Row>>, sic: number | null = 3571): F
   for (const [c, row] of Object.entries(rows) as [Concept, Row][]) {
     const make = (value: number, end: string, prior?: number): SecValue => ({
       value, end, filed: '2025-02-10', form: '10-K', accn: 'a', tag: (end === Y0 ? row[2]?.tag0 : undefined) ?? row[2]?.tag ?? c, mark: row[2]?.mark ?? 'exact',
-      ...(row[2]?.meaning && { meaning: row[2].meaning }), ...(row[2]?.includes !== undefined && { includesCurrent: row[2].includes }), ...(prior !== undefined && { prior }),
+      ...(row[2]?.meaning && { meaning: row[2].meaning }), ...(row[2]?.includes !== undefined && { includesCurrent: row[2].includes }), ...(row[2]?.part !== undefined && { currentPart: row[2].part }), ...(prior !== undefined && { prior }),
       ...(STOCKS.has(c) ? {} : { start: end.replace(/-12-31/, '-01-01') })
     })
     const vals = [make(row[0], Y0), make(row[1], Y1, row[2]?.prior)]
@@ -621,12 +621,26 @@ test("Z′ zones 1.23 / 2.90 and its label", () => {
   assert.ok('missing' in altman(fund(alt), adr))
 })
 
+test('long-term debt without its current part: of two short-term items only that part is taken out', () => {
+  const lt = { tag: 'LongTermDebt', includes: true }
+  const two = { tag: 'CommercialPaper+LongTermDebtCurrent', mark: 'composed', part: 50 } as const
+  const one = { tag: 'LongTermDebtCurrent' }
+  near(num(beneish(fund({ ...flat, longTermDebt: [250, 300, lt], shortTermDebt: [80, 80, two] }))), num(beneish(fund({ ...flat, longTermDebt: [250, 300, lt], shortTermDebt: [50, 50, one] }))))
+})
+
 test('netDebtOf: the current part counts once (HPE), missing debt or cash is null, never zero', () => {
   const only = (rows: Partial<Record<Concept, Row>>) => netDebtOf(fund(rows), Y1)
   const total = { tag: 'LongTermDebt', includes: true }
   const part = { tag: 'LongTermDebtCurrent' }
   assert.equal(only({ longTermDebt: [0, 300, total], shortTermDebt: [0, 50, part], cash: [0, 100] }), 200)
   assert.equal(only({ longTermDebt: [0, 250, { ...total, includes: false }], shortTermDebt: [0, 50, part], cash: [0, 100], securities: [0, 30] }), 170)
+  // Commercial paper 30 plus the current part 50: only the 50 are in the total already.
+  const two = { tag: 'CommercialPaper+LongTermDebtCurrent', mark: 'composed', part: 50 } as const
+  assert.equal(only({ longTermDebt: [0, 300, total], shortTermDebt: [0, 80, two], cash: [0, 100] }), 230)
+  assert.equal(only({ longTermDebt: [0, 250, { ...total, includes: false }], shortTermDebt: [0, 80, two], cash: [0, 100] }), 230)
+  // Not known whether the total holds the current part: it did in 307 of 330 cases measured.
+  assert.equal(only({ longTermDebt: [0, 300, { tag: 'LongTermDebt' }], shortTermDebt: [0, 80, two], cash: [0, 100] }), 230)
+  assert.equal(only({ longTermDebt: [0, 250, { tag: 'LongTermDebtNoncurrent' }], shortTermDebt: [0, 80, two], cash: [0, 100] }), 230)
   assert.equal(only({ shortTermDebt: [0, 50], cash: [0, 100] }), -50)
   assert.equal(only({ cash: [0, 100] }), null)
   assert.equal(only({ longTermDebt: [0, 250] }), null)

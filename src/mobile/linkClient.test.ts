@@ -354,8 +354,7 @@ const pcWith = (pcId: string, old: Record<string, unknown>) => async (env: Envel
 }
 const ask = (yes: boolean) => {
   const asked: string[][] = []
-  let begun = 0
-  return { asked, begun: () => begun, o: { other: async (a: string, b: string) => (asked.push([a, b]), yes), begin: () => void begun++ } }
+  return { asked, o: { other: async (a: string, b: string) => (asked.push([a, b]), yes) } }
 }
 
 test('scan: the code of the paired PC only brings its new address, the pairing stays', async () => {
@@ -365,7 +364,7 @@ test('scan: the code of the paired PC only brings its new address, the pairing s
   assert.equal(await c.scan(codeOf('pc', '10.0.0.9'), 'Pixel', a.o), 'learned')
   assert.equal(stored()!.deviceId, 'dev')
   assert.equal(stored()!.addrs[0], '10.0.0.9')
-  assert.deepEqual([a.asked, a.begun()], [[], 0])
+  assert.deepEqual([a.asked, c.gen()], [[], 0])
 })
 
 test('scan: the paired PC not answering is an error with its addresses, not a silent success', async () => {
@@ -387,12 +386,60 @@ test('scan: another PC only after a yes; a no asks nobody and changes nothing', 
   const { c, stored } = client(pc.http)
   const no = ask(false)
   assert.equal(await c.scan(codeOf('pc2', '10.0.0.9'), 'Pixel', no.o), 'cancelled')
-  assert.deepEqual([no.asked, no.begun(), pc.calls.length], [[['Laptop', 'Desktop']], 0, 0])
+  assert.deepEqual([no.asked, c.gen(), pc.calls.length], [[['Laptop', 'Desktop']], 0, 0])
   assert.deepEqual(stored(), paired)
   const yes = ask(true)
   await c.scan(codeOf('pc2', '10.0.0.9'), 'Pixel', yes.o)
-  assert.equal(yes.begun(), 1)
+  assert.ok(c.gen() > 0)
   assert.equal(stored()!.pcId, 'pc2')
+})
+
+/** Storage as on the phone: one job after another, each answer a little later. */
+function slowStore(first: Pairing | null) {
+  let v = first
+  let q: Promise<unknown> = Promise.resolve()
+  const job = <T>(fn: () => T): Promise<T> => {
+    const r = q.then(async () => {
+      const x = fn()
+      await new Promise((ok) => setTimeout(ok, 5))
+      return x
+    })
+    q = r
+    return r
+  }
+  return { now: () => v, load: () => job(() => v), save: (p: Pairing) => job(() => void (v = p)), remove: () => job(() => void (v = null)) }
+}
+
+test('unpairing while a call reads or writes its counter stays unpaired', async () => {
+  // The second address answers (asked 300 ms after the first), so the call also saves the new order.
+  await Promise.all([...Array(15), ...Array(30)].map(async (_, i) => {
+    const ms = i < 15 ? 2 * i : 260 + 2 * i
+    const s = slowStore(paired)
+    const c = createLinkClient({ http: fakePc(['10.0.0.2']).http, load: s.load, save: s.save, onRemoved: async () => {} })
+    const hello = c.call('hello').catch(() => {})
+    await new Promise((ok) => setTimeout(ok, ms))
+    c.changed()
+    await s.remove()
+    await hello
+    assert.equal(await s.load(), null, `${ms} ms`)
+  }))
+})
+
+test('a late "removed" of the old PC does not take the new pairing away', async () => {
+  const s = slowStore(paired)
+  const old = pcWith('pc', { error: 'removed' })
+  const neu = pcWith('pc2', {})
+  const http: Http = async (url, init) => {
+    if (url.includes('10.0.0.1')) await new Promise((ok) => setTimeout(ok, 80))
+    const out = await (url.includes('10.0.0.1') ? old : neu)(JSON.parse(init.body!))
+    return { status: 200, ok: true, json: async () => out, text: async () => '', setCookies: [] }
+  }
+  const c = createLinkClient({ http, load: s.load, save: s.save, onRemoved: () => s.remove() })
+  const hello = c.call('hello').catch((e) => (e as Error).message)
+  await new Promise((ok) => setTimeout(ok, 20))
+  await c.scan(codeOf('pc2', '10.0.0.9'), 'Pixel', ask(true).o)
+  assert.equal(await hello, 'removed')
+  assert.equal((await s.load())?.pcId, 'pc2')
 })
 
 test('an answer that is no JSON (empty, a web page) is something that answered, not "no connection"', async () => {

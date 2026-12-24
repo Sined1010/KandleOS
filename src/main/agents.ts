@@ -202,10 +202,12 @@ export async function removeAgents(): Promise<AgentsStatus> {
 // API keys: one encrypted file (like the Finnhub key), never handed to the window, only to the Python process.
 const KEYS = [join('agents', 'keys.bin'), join('agents', 'keys.json')] as const
 
-export function readKeys(): Record<string, string> {
+/** `toChange`: a file in use right now throws, or saving would leave only the new key. */
+export function readKeys(toChange = false): Record<string, string> {
   try {
     return JSON.parse(readSecret(...KEYS) ?? '{}')
-  } catch {
+  } catch (e) {
+    if (toChange && (e as Error).cause) throw (e as Error).cause
     return {}
   }
 }
@@ -218,7 +220,7 @@ export function keyStatus(): Record<string, boolean> {
 export async function setKey(name: unknown, value: unknown): Promise<Record<string, boolean>> {
   if (typeof name !== 'string' || !keyEnvFor(name)) throw new Error(t('Unbekannter Schlüssel'))
   if (typeof value !== 'string' || !/^[\x21-\x7e]{0,300}$/.test(value)) throw new Error(t('Ungültiger Schlüssel'))
-  const keys = readKeys()
+  const keys = readKeys(true)
   if (value) keys[name] = value
   else delete keys[name]
   await writeKeys(keys)

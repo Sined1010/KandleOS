@@ -2271,6 +2271,8 @@ export const EN: Record<string, string> = {
   'nur Wandelanleihen': 'convertible notes only',
   'nur kurzfristige Kredite': 'short-term borrowings only',
   'nur kurzfristiger Teil langer Schulden': 'current portion of long-term debt only',
+  'kurzfristige Kredite plus kurzfristiger Teil langer Schulden': 'short-term borrowings plus current portion of long-term debt',
+  'Commercial Paper plus kurzfristiger Teil langer Schulden': 'commercial paper plus current portion of long-term debt',
   'nur Commercial Paper': 'commercial paper only',
   'inkl. gebundenes Geld': 'including restricted cash',
   'inkl. langfristige Wertpapiere': 'including long-term securities',

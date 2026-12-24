@@ -13,7 +13,10 @@ const file = (name: string): string => join(app.getPath('userData'), name)
 export async function save(encrypted: string, plain: string, value: string): Promise<void> {
   // A file that cannot be decrypted now is kept aside, not overwritten or removed: it may hold keys a later start can
   // read again (an empty field in the settings may only mean the keyring is still locked).
-  if (decryptFails(encrypted)) await rename(file(encrypted), file(`${encrypted}.unreadable-${Date.now()}`)).catch(() => {})
+  const bad = unreadable(encrypted, plain)
+  // Held by another program right now: saving would lose what is in it. The user tries again.
+  if (bad?.cause) throw bad.cause
+  if (bad) await rename(file(encrypted), file(`${encrypted}.unreadable-${Date.now()}`)).catch(() => {})
   if (!value) {
     await rm(file(encrypted), { force: true })
     await rm(file(plain), { force: true })
@@ -33,25 +36,31 @@ export async function save(encrypted: string, plain: string, value: string): Pro
 /**
  * The encrypted file is there but cannot be decrypted: on Linux the keyring may still be locked right after login,
  * or the data folder came from another PC. Not the same as "no file", or the next save would wipe what is in it.
+ * With a `cause` the file could not even be read (held by a virus scanner, say).
  */
 export class Unreadable extends Error {}
 
-function decryptFails(encrypted: string): boolean {
+function unreadable(encrypted: string, plain: string): Unreadable | null {
   try {
-    read(encrypted, '')
-    return false
+    read(encrypted, plain)
+    return null
   } catch (e) {
-    return e instanceof Unreadable
+    return e as Unreadable
+  }
+}
+
+/** Null only when there is no such file. */
+function onDisk(name: string): Buffer | null {
+  try {
+    return readFileSync(file(name))
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw new Unreadable(name, { cause: e })
   }
 }
 
 export function read(encrypted: string, plain: string): string | null {
-  let data: Buffer | undefined
-  try {
-    data = readFileSync(file(encrypted))
-  } catch {
-    // no encrypted file: maybe the plain one
-  }
+  const data = onDisk(encrypted)
   if (data) {
     try {
       return safeStorage.decryptString(data)
@@ -59,16 +68,12 @@ export function read(encrypted: string, plain: string): string | null {
       throw new Unreadable(encrypted)
     }
   }
-  if (!plain) return null
-  try {
-    return readFileSync(file(plain), 'utf8')
-  } catch {
-    return null
-  }
+  return plain ? (onDisk(plain)?.toString('utf8') ?? null) : null
 }
 
-/** Keys are stored but cannot be read now (locked keyring): the getters below then say "none", which a backup must not believe. */
-export const keysUnreadable = (): boolean => ['finnhub-key.bin', 'alpaca-key.bin', join('agents', 'keys.bin')].some(decryptFails)
+/** Keys are stored but cannot be read now (locked keyring, file in use): the getters below then say "none", which a backup must not believe. */
+export const keysUnreadable = (): boolean =>
+  [['finnhub-key.bin', 'finnhub-key.txt'], ['alpaca-key.bin', 'alpaca-key.json'], [join('agents', 'keys.bin'), join('agents', 'keys.json')]].some(([e, p]) => !!unreadable(e, p))
 
 export function finnhubKey(): string {
   try {

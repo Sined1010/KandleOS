@@ -6,7 +6,7 @@ import { isGap, type Gap } from './asof.ts'
 import { addFact, limitNote, type Fact, type FactSheet, type Unit } from './facts.ts'
 import type { MarketCap } from './marketCap.ts'
 import { msg, t } from '../i18n.ts'
-import { atYear, back, isFinance, type Concept, type Fundamentals } from '../sec/normalize.ts'
+import { atYear, back, isFinance, type Concept, type Fundamentals, type SecValue } from '../sec/normalize.ts'
 
 type Why = { concept: Concept; meaning: string; /** only the tag changed between the years */ differs?: boolean }
 /** `missing` names every component that is absent (or, for Beneish, only a substitute with another meaning). */
@@ -112,7 +112,8 @@ const UNSURE = msg('ob der kurzfristige Teil enthalten ist, ist unklar')
 const CUT = msg('kurzfristiger Teil abgezogen')
 // The current debt tags a total that holds the current part already contains (us-gaap LongTermDebt, IFRS Borrowings).
 const CURRENT_TAGS = new Set(['DebtCurrent', 'LongTermDebtCurrent', 'CurrentBorrowingsAndCurrentPortionOfNoncurrentBorrowings', 'ShorttermBorrowings', 'CurrentPortionOfLongtermBorrowings'])
-const currentTag = (tag?: string): boolean => !!tag && CURRENT_TAGS.has(tag)
+/** What of the short-term debt such a total holds already. */
+const held = (std: SecValue | null): number => (std && CURRENT_TAGS.has(std.tag) ? std.value : (std?.currentPart ?? 0))
 
 /** Long-term debt without its current part. The current part is taken out only where normalize found that LongTermDebt holds it. */
 function ltdNoncurrent(f: Fundamentals, r: Reader, end?: string): number {
@@ -121,11 +122,11 @@ function ltdNoncurrent(f: Fundamentals, r: Reader, end?: string): number {
   const had = !!ltd?.meaning && r.subs.has(sub('longTermDebt', ltd.meaning))
   const v = r.get('longTermDebt', end)
   if (ltd?.tag === 'LongTermDebt' && ltd.includesCurrent === undefined) r.subs.add(sub('longTermDebt', UNSURE))
-  if (!(ltd?.includesCurrent === true && currentTag(std?.tag))) return v
+  if (!(ltd?.includesCurrent === true && held(std) > 0)) return v
   // The figure no longer holds the current part, so its note says what was done (unless another year still uses it as is).
   if (!had && ltd.meaning) r.subs.delete(sub('longTermDebt', ltd.meaning))
   r.subs.add(sub('longTermDebt', CUT))
-  return Math.max(0, v - std!.value)
+  return Math.max(0, v - held(std))
 }
 
 /** All debt minus cash and securities at a year end; null when neither debt figure is reported, NaN (noted in `r`) without cash. */
@@ -135,8 +136,9 @@ function netDebtWith(f: Fundamentals, r: Reader, y: string): number | null {
   if (!ltd && !std) return null
   // Only where LongTermDebt or IFRS Borrowings holds the current part would a current debt tag add it a second time.
   if (ltd?.tag === 'LongTermDebt' && ltd.includesCurrent === undefined) r.subs.add(sub('longTermDebt', UNSURE))
-  const dup = ltd?.includesCurrent === true && currentTag(std?.tag)
-  return r.opt('longTermDebt', y) + (dup ? 0 : r.opt('shortTermDebt', y)) - r.get('cash', y) - r.opt('securities', y)
+  // Not known, LongTermDebt most likely holds it too (307 of 330 cases measured at the SEC): of two items only the other adds.
+  const dup = ltd?.includesCurrent === true ? held(std) : ltd?.tag === 'LongTermDebt' && ltd.includesCurrent === undefined ? (std?.currentPart ?? 0) : 0
+  return r.opt('longTermDebt', y) + (dup && dup === std?.value ? 0 : r.opt('shortTermDebt', y) - dup) - r.get('cash', y) - r.opt('securities', y)
 }
 /** Net debt at a year end, or null when debt or cash is not reported: never zero for a missing figure. */
 export function netDebtOf(f: Fundamentals, y: string): number | null {

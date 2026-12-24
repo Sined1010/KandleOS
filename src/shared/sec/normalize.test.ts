@@ -599,6 +599,27 @@ test('LongTermDebt: decided per year end against a total-debt tag (ADBE-like exc
   assert.equal(none?.includesCurrent, undefined)
 })
 
+test('short-term debt in two items (Apple, Walmart): borrowings and the current part of long-term debt add up', () => {
+  const run = (...items: [string, number][]) => ok(normalize(fx({ ...base, ...Object.fromEntries(items.map(([tag, v]) => [tag, [bs('2024-12-31', v, '2025-03-01')]])) }), at('2025-06-01'))).latest
+  const std = (...items: [string, number][]) => run(...items).shortTermDebt
+  const both = std(['CommercialPaper', 8], ['LongTermDebtCurrent', 12])
+  assert.deepEqual([both?.value, both?.mark, both?.currentPart], [20, 'composed', 12])
+  // Short-term borrowings hold the commercial paper already; the total alone is taken as it is.
+  assert.equal(std(['ShortTermBorrowings', 9], ['CommercialPaper', 8], ['LongTermDebtCurrent', 12])?.value, 21)
+  assert.equal(std(['DebtCurrent', 25], ['ShortTermBorrowings', 9], ['LongTermDebtCurrent', 12])?.value, 25)
+  assert.equal(std(['LongTermDebtCurrent', 12])?.value, 12)
+  // T-Mobile states one item under both tags; Exelon's current part of 2019 is a slip below zero.
+  assert.equal(std(['ShortTermBorrowings', 12], ['LongTermDebtCurrent', 12])?.value, 12)
+  assert.equal(std(['ShortTermBorrowings', 12], ['CommercialPaper', 5], ['LongTermDebtCurrent', 12])?.value, 12)
+  assert.equal(std(['ShortTermBorrowings', 9], ['LongTermDebtCurrent', -40])?.value, 9)
+  // General Mills: a later 10-Q repeats the borrowings alone; the annual report still has both. Restated there, nothing is mixed.
+  const later = (v: number) => ok(normalize(fx({ ...base, ShortTermBorrowings: [bs('2024-12-31', 9, '2025-03-01'), bs('2024-12-31', v, '2025-05-01', '10-Q')], LongTermDebtCurrent: [bs('2024-12-31', 12, '2025-03-01')] }), at('2025-06-01'))).latest.shortTermDebt?.value
+  assert.deepEqual([later(9), later(7)], [21, 7])
+  // Whether LongTermDebt holds the current part is still found out from the part, not from the sum.
+  assert.equal(run(['CommercialPaper', 8], ['LongTermDebt', 90], ['LongTermDebtCurrent', 12], ['DebtInstrumentCarryingAmount', 91]).longTermDebt?.includesCurrent, true)
+  assert.equal(run(['CommercialPaper', 8], ['LongTermDebt', 78], ['LongTermDebtCurrent', 12], ['DebtInstrumentCarryingAmount', 91]).longTermDebt?.includesCurrent, false)
+})
+
 test('lastAnnual is the newest annual report, even when a 10-Q came later', () => {
   const row = (end: string, form: string, filed: string, accn: string) => ({ end, val: 100, accn, form, filed })
   const c: SecCompany = {

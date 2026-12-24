@@ -2,6 +2,7 @@
 import type { Gap } from '../../shared/analysis/asof.ts'
 import { t } from '../../shared/i18n.ts'
 import { isinValid, wikidataTwice } from '../isin.ts'
+import { isObj } from '../../shared/types.ts'
 import { COMPANY_MAX_AGE, secFetch, type SecOpts } from './client.ts'
 
 const LEGAL = new Set('se ag nv n v sa s a plc ltd limited inc incorporated corp corporation co company holding holdings group asa ab oyj spa kgaa as kk'.split(' '))
@@ -19,7 +20,6 @@ export const simpleName = (name: string): string =>
     .filter((w) => w && !LEGAL.has(w))
     .join(' ')
 
-const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 const gap = (reason: string): Gap => ({ what: t('Firmendaten'), reason })
 
 const query = (isin: string): string =>

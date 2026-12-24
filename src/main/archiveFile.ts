@@ -111,6 +111,13 @@ export function createArchive(dir: string, rawLimit = ARCHIVE_RAW_LIMIT) {
     return run
   }
 
+  // Held by another program it must fail: as an empty archive it would be missing in a backup, and its totals would be recomputed from nothing.
+  const readRaw = (): Promise<string> =>
+    readFile(file, 'utf8').catch((e: NodeJS.ErrnoException) => {
+      if (e.code === 'ENOENT') return ''
+      throw e
+    })
+
   function apply(line: Line): void {
     if ('entry' in line) entries.set(line.entry.id, line.entry)
     else if ('settled' in line) {
@@ -120,7 +127,7 @@ export function createArchive(dir: string, rawLimit = ARCHIVE_RAW_LIMIT) {
   }
 
   async function load(): Promise<void> {
-    const text = await readFile(file, 'utf8').catch(() => '')
+    const text = await readRaw()
     size = Buffer.byteLength(text)
     endsWithNewline = !text || text.endsWith('\n')
     for (const l of text.split('\n')) if (l.trim()) {
@@ -245,7 +252,7 @@ export function createArchive(dir: string, rawLimit = ARCHIVE_RAW_LIMIT) {
         endsWithNewline = true
       }),
     exportData: () =>
-      serial(async () => ({ archive: await readFile(file, 'utf8').catch(() => ''), summary: { ...rows } })),
+      serial(async () => ({ archive: await readRaw(), summary: { ...rows } })),
     /** Replaces the archive with one from a backup; invalid lines are dropped, an invalid summary recomputed. */
     importData: (d: { archive?: unknown; summary?: unknown }) =>
       serial(async () => {

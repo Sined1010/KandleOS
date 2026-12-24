@@ -24,8 +24,6 @@ export type PracticeTrade = {
   /** Close of the last checked bar (for gaps over the entry). */
   lastClose: number
   entry: number; target: number; stop: number; until?: number
-  /** The stop lies between the drawing price and the entry: crossed on the way to the entry, not counted in that bar. */
-  near?: { stop?: true }
   sizing: Sizing
   /** Frozen at the fill (its stop is the original one). */
   fill?: OpenRec
@@ -44,10 +42,9 @@ export const NEAR_ENTRY = 0.1
 
 export function placeOrder(box: BoxDrawing, symbol: string, tf: Timeframe, front: Front, sizing: Sizing, ctx?: EntryCtx): PracticeTrade {
   const [entry, target, stop] = box.points.map((p) => p.price)
-  const near = stop > Math.min(front.close, entry) && stop < Math.max(front.close, entry)
   return {
     id: box.id, symbol, tf, type: box.type, state: 'waiting', checkedUntil: front.time, lastClose: front.close,
-    entry, target, stop, until: box.alarmUntil, ...(near && { near: { stop: true } }), sizing, sold: 0, ...(ctx && { ctx })
+    entry, target, stop, until: box.alarmUntil, sizing, sold: 0, ...(ctx && { ctx })
   }
 }
 
@@ -80,14 +77,14 @@ export function endNotBefore(box: BoxDrawing, time: number): BoxDrawing {
 
 /**
  * Fills the order at `raw` (before the spread), sized from the balance on the planned risk (box entry to stop, so a gap
- * fill next to the stop does not blow up the size) and capped by the free money; 0 units cancel it.
+ * fill next to the stop does not blow up the size) and capped by the free money at the price really paid; 0 units cancel it.
  */
 export function fillTrade(t: PracticeTrade, raw: number, time: number, money: Money, now: number): Result {
   const { rate, factor, step, riskPct, fee, spread, currency } = t.sizing
   const price = spreadPrice(raw, t.type === 'long', spread)
   const size = positionSize({
     entry: t.entry / factor, target: t.target / factor, stop: t.stop / factor,
-    account: money.balance, riskPct, fee, rate, step, cap: money.free
+    account: money.balance, riskPct, fee, rate, step, cap: money.free, paid: price / factor
   })
   if (!(size.qty > 0)) return { trade: { ...t, state: 'cancelled', zero: true }, lines: [] }
   const fill: OpenRec = {
@@ -110,8 +107,8 @@ export function exitTrade(t: PracticeTrade, qty: number, raw: number, time: numb
   return { trade, lines: [line] }
 }
 
-/** The target or stop reached in `bar` (the stop when both), with its fill price before the spread. */
-function sideHit(t: PracticeTrade, bar: Candle, entryBar: boolean): { part: 'target' | 'stop'; raw: number } | null {
+/** The target or stop reached in `bar` (the stop when both), with its fill price before the spread. `gap`: the entry bar filled at its open. */
+function sideHit(t: PracticeTrade, bar: Candle, entryBar: boolean, gap = false): { part: 'target' | 'stop'; raw: number } | null {
   const reached = (part: 'target' | 'stop'): number | null => {
     const price = part === 'stop' ? t.stop : t.target
     const op = boxOp(t.type, part)
@@ -123,8 +120,12 @@ function sideHit(t: PracticeTrade, bar: Candle, entryBar: boolean): { part: 'tar
     // A bar opening beyond the line fills at its open.
     return (op === 'above' ? bar.open >= price : bar.open <= price) ? bar.open : price
   }
-  // In the entry bar the order inside it is unknown: only the stop counts, and not even that when it is near.
-  const stop = entryBar && t.near?.stop ? null : reached('stop')
+  // In the entry bar the order inside it is unknown: only the stop counts, and not even that when it lies between the
+  // open and the entry (crossed on the way to the entry) unless the bar closed beyond it again. Filled at the open, all
+  // of the bar comes after the entry.
+  const before = entryBar && !gap && t.stop >= Math.min(bar.open, t.entry) && t.stop <= Math.max(bar.open, t.entry)
+  const back = t.type === 'long' ? bar.close <= t.stop : bar.close >= t.stop
+  const stop = !before ? reached('stop') : back ? t.stop : null
   if (stop !== null) return { part: 'stop', raw: stop }
   const target = entryBar ? null : reached('target')
   return target !== null ? { part: 'target', raw: target } : null
@@ -146,15 +147,16 @@ export function advance(t: PracticeTrade, bars: Candle[], tf: Timeframe, zone: s
     }
     const end = barEnd(bar.time, tf, zone)
     let entryBar = false
+    let gap = false
     if (trade.state === 'waiting') {
-      const gap = (trade.lastClose - trade.entry) * (bar.open - trade.entry) < 0
+      gap = (trade.lastClose - trade.entry) * (bar.open - trade.entry) < 0
       if (gap || (bar.low <= trade.entry && trade.entry <= bar.high)) {
         book(fillTrade(trade, gap ? bar.open : trade.entry, bar.time, money(), now))
         entryBar = true
       }
     }
     if (trade.state === 'open') {
-      const hit = sideHit(trade, bar, entryBar)
+      const hit = sideHit(trade, bar, entryBar, gap)
       if (hit) book(exitTrade(trade, Infinity, hit.raw, bar.time, hit.part, now))
     }
     if (trade.until !== undefined && end >= trade.until) {
@@ -201,10 +203,10 @@ export const running = (t: PracticeTrade): boolean => t.state === 'waiting' || t
 
 /** What a waiting order would buy if it filled now (fillTrade's sizing at the entry): units, and the loss at its stop. */
 export function orderPreview(t: PracticeTrade, money: Money): { qty: number; risk: number } {
-  const { rate, factor, step, riskPct, fee } = t.sizing
+  const { rate, factor, step, riskPct, fee, spread } = t.sizing
   const size = positionSize({
     entry: t.entry / factor, target: t.target / factor, stop: t.stop / factor,
-    account: money.balance, riskPct, fee, rate, step, cap: money.free
+    account: money.balance, riskPct, fee, rate, step, cap: money.free, paid: spreadPrice(t.entry, t.type === 'long', spread) / factor
   })
   return { qty: size.qty, risk: 'atStop' in size ? size.atStop : 0 }
 }

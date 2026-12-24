@@ -22,10 +22,10 @@ export function boxNumbers(d: BoxDrawing): { targetPct: number; stopPct: number;
   return { targetPct: (targetAbs / e) * 100, stopPct: (stopAbs / e) * 100, targetAbs, stopAbs, ratio: stopAbs < 0 ? targetAbs / -stopAbs : Infinity }
 }
 
-/** A box at `entry`: stop 1 ATR(14), target 1.5 ATR away (2 % / 3 % with too few bars), alarms ending at its right edge. */
+/** A box at `entry`: stop 1 ATR(14), target 1.5 ATR away (2 % / 3 % with too few bars, or when that would reach zero), alarms ending at its right edge. */
 export function newBox(type: 'long' | 'short', id: string, entry: Point, candles: Candle[], rightTime: number): BoxDrawing {
   const a = candles.length > ATR_PERIOD ? atr(candles, ATR_PERIOD).at(-1)! : NaN
-  const [risk, reward] = Number.isFinite(a) && a > 0 ? [a, 1.5 * a] : [0.02 * entry.price, 0.03 * entry.price]
+  const [risk, reward] = a > 0 && 1.5 * a < entry.price ? [a, 1.5 * a] : [0.02 * entry.price, 0.03 * entry.price]
   const dir = type === 'long' ? 1 : -1
   const at = (price: number) => ({ time: entry.time, price })
   return {
@@ -122,6 +122,7 @@ export interface SizeInput {
   rate: number // price-currency units per 1 account unit
   step: number // 1 | 0.001 | 0.000001
   cap?: number // account currency: the most money the position may take (missing = account)
+  paid?: number // price really paid, for the cap (missing = entry)
 }
 
 export type SizeResult =
@@ -144,7 +145,7 @@ export const floorTo = (x: number, step: number): number => (step >= 1 ? Math.fl
 export function positionSize(i: SizeInput): SizeResult {
   const budget = (i.account * i.riskPct) / 100 - 2 * i.fee
   const perUnit = Math.abs(i.entry - i.stop)
-  const cap = floorTo((((i.cap ?? i.account) - 2 * i.fee) * i.rate) / i.entry, i.step)
+  const cap = floorTo((((i.cap ?? i.account) - 2 * i.fee) * i.rate) / (i.paid ?? i.entry), i.step)
   const byRisk = budget > 0 && perUnit > 0 ? floorTo((budget * i.rate) / perUnit, i.step) : 0
   const qty = Math.min(byRisk, cap)
   if (!(qty > 0)) return { qty: 0, reason: cap === 0 && byRisk > 0 ? 'account' : 'tooSmall' }

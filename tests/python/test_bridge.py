@@ -3,6 +3,8 @@
 Needs the Python environment KandleOS sets up (TradingAgents installed); run with that interpreter:
   <userData>/agents/venv/Scripts/python.exe -I -B tests/python/test_bridge.py   (-B: no __pycache__ in resources/agents)
 """
+import io
+import json
 import os
 import sys
 import types
@@ -35,6 +37,17 @@ class InstallChronos(unittest.TestCase):
     def test_fails_loudly_when_tradingagents_has_no_hook(self):
         with self.assertRaises(RuntimeError):
             bridge.install_chronos("CHRONOS BLOCK", setup_module=types.SimpleNamespace())
+
+
+class Emit(unittest.TestCase):
+    def test_half_an_emoji_from_a_model_does_not_lose_the_report(self):
+        # The pipe KandleOS reads is UTF-8, which cannot carry a lone surrogate.
+        raw = io.BytesIO()
+        with mock.patch.object(sys, "stdout", io.TextIOWrapper(raw, encoding="utf-8")) as out:
+            bridge.emit({"event": "done", "text": "Kurs \ud83d für Öl"})
+            out.flush()
+            line = raw.getvalue().decode("utf-8")
+        self.assertEqual(json.loads(line)["text"], "Kurs \ud83d für Öl")
 
 
 class CaptureStructured(unittest.TestCase):

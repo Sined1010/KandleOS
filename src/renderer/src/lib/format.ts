@@ -36,3 +36,12 @@ export function parsePlainDecimal(text: string): number | null {
   const n = Number(s.replace(',', '.'))
   return Number.isFinite(n) ? n : null
 }
+
+/** Typed price: "65.000" may mean 65000 or 65, so the reading nearer to the current price counts. Null = invalid. */
+export function parsePriceNear(text: string, current: number): number | null {
+  const plain = parsePlainDecimal(text)
+  const grouped = parseDecimal(text, true)
+  if (plain === null || grouped === null) return plain ?? grouped
+  const off = (p: number) => Math.abs(Math.log(p / current))
+  return off(grouped) < off(plain) ? grouped : plain
+}

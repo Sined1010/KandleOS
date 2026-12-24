@@ -131,6 +131,11 @@ const GAAP: Record<Concept, ConceptDef> = {
     tags: [
       ex('DebtCurrent'), sub('ShortTermBorrowings', msg('nur kurzfristige Kredite')),
       sub('LongTermDebtCurrent', msg('nur kurzfristiger Teil langer Schulden')), sub('CommercialPaper', msg('nur Commercial Paper'))
+    ],
+    // Two items on the balance sheet (11 of 64 firms measured, e.g. Apple, Walmart); the borrowings hold the commercial paper.
+    composed: [
+      { plus: ['ShortTermBorrowings', 'LongTermDebtCurrent'], meaning: msg('kurzfristige Kredite plus kurzfristiger Teil langer Schulden') },
+      { plus: ['CommercialPaper', 'LongTermDebtCurrent'], meaning: msg('Commercial Paper plus kurzfristiger Teil langer Schulden') }
     ]
   },
   equity: {

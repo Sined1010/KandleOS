@@ -20,7 +20,8 @@ _lock = threading.Lock()
 def emit(event: dict) -> None:
     # The analysts run in parallel threads; one line per event, never interleaved.
     with _lock:
-        sys.stdout.write(json.dumps(event, ensure_ascii=False) + "\n")
+        # Escaped: half an emoji in a model's text cannot be written as UTF-8 and would lose the paid report.
+        sys.stdout.write(json.dumps(event) + "\n")
         sys.stdout.flush()
 
 

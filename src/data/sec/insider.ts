@@ -5,6 +5,7 @@ import { fromWall, wall } from '../../shared/calendar.ts'
 import { t } from '../../shared/i18n.ts'
 import { isDay, parseForm4, sumForm4, type Form4, type SecInsider } from '../../shared/sec/form4.ts'
 import { knownAt } from '../../shared/sec/normalize.ts'
+import { isObj } from '../../shared/types.ts'
 import { COMPANY_MAX_AGE, secFetch, type SecOpts } from './client.ts'
 import { annualFilings, cikOf, type IsinOf } from './company.ts'
 
@@ -19,7 +20,6 @@ const OLDER_MAX = 5
 /** One entry of the firm's list; number and document are checked when it is loaded. */
 type Entry = { filed: string; accn: unknown; doc: unknown }
 
-const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 const dayBefore = (asOf: number, days: number): string => asOfDay(asOf - days * 86_400, 'America/New_York')
 // Yesterday's filings count from today on (knownAt), so a list saved before New York's midnight may lack them.
 export const sinceMidnight = (o: SecOpts): number => Math.min(COMPANY_MAX_AGE, o.now() - fromWall(wall(o.now() / 1000, 'America/New_York').date, 0, 'America/New_York') * 1000)

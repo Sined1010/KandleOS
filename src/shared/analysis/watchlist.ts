@@ -36,7 +36,11 @@ export function watchlistSheet(items: (Daily | Gap)[], bench: Daily | Gap, asOf:
 
   const series = usable.map(yearSeries)
   const bseries = isGap(bench) ? null : yearSeries(bench)
-  const p = portfolioRiskOf(series.map((x) => ({ series: x, weight: 1 / usable.length })), bseries ? { benchmark: bseries } : {})
+  // The portfolio's year ends and starts on days all values have: one a day ahead of the others would leave it short.
+  const days = usable.map((d) => d.candles.map((c) => asOfDay(c.time, d.timeZone)))
+  const sets = days.map((x) => new Set(x))
+  const shared = usable.map((d, k) => yearSeries({ ...d, candles: d.candles.filter((_, i) => sets.every((x) => x.has(days[k][i]))) }))
+  const p = portfolioRiskOf(shared.map((x) => ({ series: x, weight: 1 / usable.length })), bseries ? { benchmark: bseries } : {})
   if (isGap(bench)) s.gaps.push(bench)
   const to = 'error' in p ? today : p.risk.to
   const at = { source, date: to }

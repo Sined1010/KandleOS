@@ -1,4 +1,4 @@
-import { cryptoQuoteAsset, isCrypto, stockRoute, type StockSource } from '../../../shared/types.ts'
+import { cryptoQuoteAsset, isCrypto, isObj, stockRoute, type StockSource } from '../../../shared/types.ts'
 import type { Lang } from '../../../shared/i18n.ts'
 
 export const ACCOUNT_CURRENCIES = ['EUR', 'USD', 'CHF', 'GBP'] as const
@@ -128,7 +128,6 @@ export function fxNeed(
 export const toRate = (price: number, source: Exclude<FxSource, null>): number =>
   source.kind === 'binance' && source.invert ? 1 / price : price
 
-const isObj = (x: unknown): x is Record<string, never> => typeof x === 'object' && x !== null && !Array.isArray(x)
 
 const isPos = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x) && x > 0
 const validRate = (x: unknown): boolean => {

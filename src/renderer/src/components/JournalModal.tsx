@@ -12,6 +12,7 @@ import { tfLabel } from '../../../shared/types'
 import { backdropClose } from '../lib/backdrop'
 import { pct1 } from '../lib/replayForecast'
 import { THEME } from '../lib/theme'
+import { useEscape } from '../lib/useEscape'
 import { usePractice } from '../services/practice'
 import { useStore } from '../store/useStore'
 import { resultColor, signedMoney, signedR, STATE_LABEL } from './PracticeCard'
@@ -188,12 +189,8 @@ export default function JournalModal({ onClose }: { onClose: () => void }): Reac
   // Into the window, so keys act here and not on what opened it (the replay menu's button would stay behind it).
   const dialog = useRef<HTMLDivElement>(null)
   useEffect(() => dialog.current?.focus(), [])
-  useEffect(() => {
-    // The dialog role makes the replay's Esc wait (ChartArea), so this one closes the window.
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
+  // The dialog role makes the replay's Esc wait (ChartArea), so this one closes the window.
+  useEscape(onClose)
 
   // Ids of waiting/open replay trades as one string: unchanged while autoplay only moves the fronts, so the trades stay.
   const liveKey = useStore((s) =>

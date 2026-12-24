@@ -82,10 +82,14 @@ fi
 # The archive is built on Windows, which cannot store Unix execute permissions.
 chmod 755 "$DEST/kandleos" "$DEST/chrome_crashpad_handler" "$DEST/install.sh"
 
-# Many distros only run Electron with a root-owned setuid sandbox helper; otherwise fall back to --no-sandbox.
+# Electron builds its sandbox itself where the system lets users make namespaces (most distros). Ubuntu's AppArmor lets
+# unshare through but not Electron. There it needs a root-owned setuid helper; otherwise fall back to --no-sandbox.
+user_namespaces() {
+  [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || echo 0)" = 0 ] && unshare -Ur true 2>/dev/null
+}
 FLAG=""
 HELPER="$DEST/chrome-sandbox"
-if [ "$(stat -c '%u %a' "$HELPER")" != "0 4755" ]; then
+if [ "$(stat -c '%u %a' "$HELPER")" != "0 4755" ] && ! user_namespaces; then
   answer=n
   if [ -t 0 ] && command -v sudo >/dev/null; then
     read -rp "Electron-Sandbox einrichten (empfohlen, fragt nach dem sudo-Passwort)? [J/n] " answer || true
@@ -99,6 +103,10 @@ if [ "$(stat -c '%u %a' "$HELPER")" != "0 4755" ]; then
     echo "         hätte dann vollen Zugriff auf deine Dateien. Nachholen mit: bash $DEST/install.sh"
   fi
 fi
+
+# The start-at-login entry keeps the switch the app was started with (src/main/tray.ts).
+LOGIN="$HOME/.config/autostart/$ENTRY"
+if [ -z "$FLAG" ] && [ -f "$LOGIN" ]; then sed -i '/^Exec=/s/ --no-sandbox//' "$LOGIN"; fi
 
 mkdir -p "$APPS"
 cat >"$APPS/$ENTRY" <<EOF

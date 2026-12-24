@@ -1,7 +1,7 @@
 // Candidates for "similar companies": US filers of the same 3-digit industry with revenue and a share ticker.
 import { type Gap } from '../../shared/analysis/asof.ts'
 import { t } from '../../shared/i18n.ts'
-import { SYMBOL_RE } from '../../shared/types.ts'
+import { isObj, SYMBOL_RE } from '../../shared/types.ts'
 import { secFetch, TICKERS_MAX_AGE, type SecOpts } from './client.ts'
 import { INDUSTRIES } from './industries.ts'
 
@@ -9,7 +9,6 @@ import { INDUSTRIES } from './industries.ts'
 export type Candidate = { cik: string; symbol: string; sic: number; revenue: number; end: string }
 
 const DAY = 86_400_000
-const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 const pad = (cik: number): string => String(cik).padStart(10, '0')
 const TAGS = ['Revenues', 'RevenueFromContractWithCustomerExcludingAssessedTax']
 // Preferred, warrant, unit and right lines of a firm (ANG-PD, X-WT); BRK-B and BF-B are real share classes.

@@ -114,6 +114,19 @@ test('a summary that cannot be read (not just missing) is never overwritten with
   await assert.rejects(b.settle('e0', settlementOf(entry(0))))
 })
 
+test('an archive that cannot be read (not just missing) is an error, not an empty one: no totals over the old, no backup without it', async () => {
+  const d = await dir()
+  await mkdir(join(d, 'archive.jsonl'))
+  await assert.rejects(createArchive(d).summary())
+  await assert.rejects(createArchive(d).exportData())
+  // Held only later, while the app runs.
+  const e = await dir()
+  const a = createArchive(e)
+  assert.equal((await a.exportData()).archive, '')
+  await mkdir(join(e, 'archive.jsonl'))
+  await assert.rejects(a.exportData())
+})
+
 test('export, clear and import bring the archive back', async () => {
   const a = createArchive(await dir())
   await a.add(entry(0))

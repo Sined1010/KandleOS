@@ -4,6 +4,7 @@ import { secHome } from '../../shared/analysis/coverage.ts'
 import { t } from '../../shared/i18n.ts'
 import { conceptTags } from '../../shared/sec/concepts.ts'
 import { WikidataDown } from '../isin.ts'
+import { isObj } from '../../shared/types.ts'
 import { COMPANY_MAX_AGE, secFetch, TICKERS_MAX_AGE, type SecOpts } from './client.ts'
 import { cikForIsin } from './foreign.ts'
 
@@ -31,7 +32,6 @@ export type SecCompany = {
   isin?: string
 }
 
-const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 
 /** The CIK (10 digits) of a US ticker; throws when the source does not answer. */
 async function cikOfTicker(symbol: string, o: SecOpts): Promise<string | Gap> {

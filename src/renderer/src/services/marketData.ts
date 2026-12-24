@@ -1,5 +1,5 @@
 import { BINANCE_API, BINANCE_TF, kline } from '../../../shared/binance'
-import { timeZoneForSymbol } from '../../../shared/calendar'
+import { timeZoneForSymbol, wall } from '../../../shared/calendar'
 import { aggregateMonths } from '../../../shared/candles'
 import { t } from '../../../shared/i18n'
 import { phaseAt } from '../../../shared/market'
@@ -18,7 +18,7 @@ import {
 } from '../../../shared/types'
 import { ipcError } from '../lib/format'
 import { pollErrors } from '../lib/pollErrors'
-import { createBatch, createTurn, inTurn, pollGroups } from '../lib/pollPace'
+import { createBatch, createTurn, inTurn, pollGroups, YAHOO_MS_PER_VALUE } from '../lib/pollPace'
 import { BINANCE_WATCH, socket } from './socket'
 
 const BINANCE_WS = 'wss://stream.binance.com:9443'
@@ -161,6 +161,10 @@ let polled: Record<string, Quote> = {}
 /** Time of the latest Finnhub trade per stock: a slower poll must not put an older price over it. */
 let traded: Record<string, number> = {}
 let polledFrom = ''
+/** When each stock was last asked for (ms), a failed one not: a changed list asks Yahoo only for what is due. */
+let askedAt = new Map<string, number>()
+/** The running watch asks these again: a poll of the one before failed, and it had counted on the answer. */
+let askAgain: (list: string[]) => void = () => {}
 /** Outside the session a quote's own time is that of the regular price. */
 const shownTime = (q: Quote): number => Math.max(q.time, q.ext?.time ?? 0)
 let away = false
@@ -254,6 +258,7 @@ export function watchQuotes(
   if (from !== polledFrom) {
     polled = {}
     traded = {}
+    askedAt = new Map()
     pollInTurn = createTurn()
   }
   polledFrom = from
@@ -262,6 +267,12 @@ export function watchQuotes(
   /** Resolves to the values the source refused. */
   const poll = (list = polledStocks, group = 0): Promise<string[]> => {
     const trip = trips
+    for (const s of list) askedAt.set(s, Date.now())
+    const failed = (refused: string[]) => {
+      refused.forEach((s) => askedAt.delete(s))
+      if (!active && from === polledFrom) askAgain(refused)
+      return refused
+    }
     const reportError = (e: string | null) => {
       if (e && away) return void missed.set(list.join(), () => void poll(list, group))
       if (e && trip !== trips) return void poll(list, group)
@@ -290,12 +301,27 @@ export function watchQuotes(
           if (!(traded[s] > shownTime(q))) fresh[s] = q
         }
         onQuotes(fresh)
-        return sourceError ? list : (refused ?? [])
+        return failed(sourceError ? list : (refused ?? []))
       })
       .catch((e) => {
         if (active) reportError(ipcError(e))
-        return list
+        return failed(list)
       })
+  }
+  const again = (list: string[]) => {
+    const mine = list.filter((s) => polledStocks.includes(s))
+    if (mine.length) void poll(mine)
+  }
+  askAgain = again
+  /** How long ago a stock was asked for; Infinity: never, or the clock was set back. */
+  const age = (s: string) => {
+    const ms = Date.now() - (askedAt.get(s) ?? -Infinity)
+    return ms >= 0 ? ms : Infinity
+  }
+  // Yahoo is asked once per value (lib/pollPace.ts); Alpaca answers for all in one request.
+  const due = (list: string[]) => {
+    const pace = Math.max(15_000, yahoo.length * YAHOO_MS_PER_VALUE)
+    return list.filter((s) => stockRoute(source, yahooExtra, s) !== 'yahoo' || age(s) >= pace)
   }
   const startPolling = (list = polledStocks, ms = source === 'alpaca' ? 5_000 : 15_000) => {
     for (const g of pollGroups(list, ms, source, yahooExtra)) {
@@ -304,9 +330,15 @@ export function watchQuotes(
       // The slow group once right away: until each group has answered, the first poll's error stays (pollErrors), and
       // a minute is long for it. The fast ones answer within seconds; asking them now would ask every stock twice.
       // By the pace asked for: a Yahoo group slowed for its length would ask every value twice at the start.
-      if (ms > 15_000) poll(g.list, group)
-      const id = setInterval(() => poll(g.list, group), g.ms)
-      cleanups.push(() => clearInterval(id))
+      const now = ms > 15_000 ? due(g.list) : []
+      if (now.length) poll(now, group)
+      // Due when its oldest value is: a list that keeps changing must not put the others off.
+      const waited = Math.max(0, ...g.list.map(age).filter(Number.isFinite))
+      let id = setTimeout(function again() {
+        poll(g.list, group)
+        id = setTimeout(again, g.ms)
+      }, Math.max(0, g.ms - waited))
+      cleanups.push(() => clearTimeout(id))
     }
   }
   let fellBack = false
@@ -338,8 +370,12 @@ export function watchQuotes(
             const phase = phaseAt(s, base.timezone ?? timeZoneForSymbol(s), time)
             if (phase === 'pre' || phase === 'post')
               fresh[s] = { ...base, ext: { phase, price: t.p, changePct: (t.p / base.price - 1) * 100, time } }
-            else if (phase === 'open' || phase === null)
-              fresh[s] = { price: t.p, changePct: (t.p / base.prevClose - 1) * 100, time, prevClose: base.prevClose }
+            else if (phase === 'open' || phase === null) {
+              // Polled before this day's open, the quote still shows the last close as its price.
+              const zone = base.timezone ?? timeZoneForSymbol(s) ?? 'UTC'
+              const prevClose = wall(time, zone).date > wall(base.time, zone).date ? base.price : base.prevClose
+              fresh[s] = { price: t.p, changePct: (t.p / prevClose - 1) * 100, time, prevClose }
+            }
           }
           onQuotes(fresh)
           lastTrade = Date.now() / 1000
@@ -358,7 +394,8 @@ export function watchQuotes(
       )
     )
 
-  if (polledStocks.length) poll()
+  const now = due(polledStocks)
+  if (now.length) poll(now)
   if (turn.length) {
     const group = ++groups
     stockError.start(group)
@@ -390,6 +427,7 @@ export function watchQuotes(
 
   return () => {
     active = false
+    if (askAgain === again) askAgain = () => {}
     missed.clear()
     cleanups.forEach((c) => c())
   }

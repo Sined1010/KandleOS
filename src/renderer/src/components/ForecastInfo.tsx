@@ -14,6 +14,7 @@ import { useSummary } from './ForecastQuality'
 import AnalysisTab from './AnalysisTab'
 import { aiButton } from './AiAnalysis/AiNeeds'
 import { backdropClose } from '../lib/backdrop'
+import { useEscape } from '../lib/useEscape'
 
 export interface ForecastResult {
   /** Bar times of the forecast steps. */
@@ -374,11 +375,7 @@ const HELP: [string, [string, string][]][] = [
 /** Explains every term and setting of the forecast. Portalled: the settings popover's backdrop blur would trap a fixed overlay. */
 function ForecastHelp({ onClose }: { onClose: () => void }) {
   useBack('forecast-help', true, onClose)
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
+  useEscape(onClose)
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm" {...backdropClose(onClose)}>
       <div
