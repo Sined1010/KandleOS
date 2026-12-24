@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { addToSummary, closesAt, givenUp, parseEntry, roundSig, settleBefore, settleEntry, shouldArchive, slotOf, type ArchiveEntry, type SummaryRow } from './archive.ts'
+import { addToSummary, afterSplit, closesAt, givenUp, parseEntry, roundSig, settleBefore, settleEntry, shouldArchive, slotOf, type ArchiveEntry, type SummaryRow } from './archive.ts'
 import { QUANTILES } from './forecast.ts'
 import type { Candle } from './types.ts'
 
@@ -143,4 +143,18 @@ test('closesAt ends month-based bars at the next calendar period, not after 30-d
   assert.equal(months('1M', [Date.UTC(2026, 8, 1) / 1000, oct]), Date.UTC(2026, 10, 1) / 1000) // 1 Nov, not 31 Oct
   assert.equal(months('12M', [Date.UTC(2025, 0, 1) / 1000, Date.UTC(2026, 0, 1) / 1000]), Date.UTC(2027, 0, 1) / 1000)
   assert.equal(closesAt(entry()), MON + 9 * DAY) // daily bars: one day after the last
+})
+
+test('afterSplit: a forecast settled on prices rewritten by a split scores as without one', () => {
+  const e = entry({ base: 1000, steps: entry().times.map(() => around(1010)), factor: 1.2 })
+  const now = MON + 20 * DAY
+  const plain = settleEntry(e, e.times.map((t) => bar(t, 1012)), now)
+  assert.ok(typeof plain === 'object')
+  // 10:1, and a reverse split 1:4.
+  for (const f of [10, 0.25]) {
+    const s = settleEntry(afterSplit(e, f), e.times.map((t) => bar(t, 1012 / f)), now)
+    assert.ok(typeof s === 'object')
+    for (const k of ['err', 'naive', 'up'] as const) assert.ok(Math.abs(s[k] - plain[k]) < 1e-9, `${k} at ${f}`)
+    assert.deepEqual([s.hits, s.rose, s.dir], [plain.hits, plain.rose, plain.dir])
+  }
 })

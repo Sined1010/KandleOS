@@ -302,6 +302,7 @@ export async function createMobileApi(): Promise<Api> {
     archive: {
       add: (entry) => pc('archive.add', entry) as Promise<boolean>,
       due: async () => [],
+      split: async () => null,
       settle: async () => {},
       summary: (key) => (pc('archive.summary', key) as Promise<Record<string, SummaryRow>>).catch(() => ({})),
       clear: notHere

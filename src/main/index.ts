@@ -41,6 +41,7 @@ import {
   finnhubCheck,
   searchSymbols,
   setStockSource,
+  splitsSince,
   stockCandles,
   stockQuotes,
   symbolName,
@@ -297,6 +298,10 @@ ipcMain.handle('forecast:model-ready', () => modelReady())
 // Forecast archive (see archiveFile.ts); every input is checked there.
 ipcMain.handle('archive:add', (_e, entry) => archive().add(entry))
 ipcMain.handle('archive:due', (_e, symbol) => archive().due(typeof symbol === 'string' ? symbol : undefined))
+ipcMain.handle('archive:split', async (_e, id) => {
+  const e = (await archive().due()).find((x) => x.id === id)
+  return e ? splitsSince(e) : null
+})
 ipcMain.handle('archive:settle', (_e, id, result) => archive().settle(id, result))
 ipcMain.handle('archive:summary', (_e, key) => archive().summary(key))
 ipcMain.handle('archive:clear', () => archive().clear())

@@ -131,6 +131,13 @@ export const givenUp = (e: Pick<ArchiveEntry, 'times' | 'timeframe' | 'timeZone'
 export const settleBefore = (e: Pick<ArchiveEntry, 'times' | 'timeframe'>, now: number): number =>
   Math.min(e.times[e.times.length - 1] + 2 * TF_SECONDS[e.timeframe], Math.floor(now))
 
+/** The forecast in the prices of today: a split of `factor`:1 since it was made has rewritten all closes before it. */
+export const afterSplit = (e: ArchiveEntry, factor: number): ArchiveEntry => ({
+  ...e,
+  base: e.base / factor,
+  steps: e.steps.map((q) => q.map((v) => v / factor))
+})
+
 /** Compares an archived forecast with the real bars; 'pending' until they are all there (or given up on). */
 export function settleEntry(e: ArchiveEntry, candles: Candle[], now: number): Settlement | 'pending' | 'unsettleable' {
   if (now < closesAt(e)) return 'pending'

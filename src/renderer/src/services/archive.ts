@@ -1,6 +1,6 @@
 // Window side of the forecast archive: hands shown forecasts to main and settles finished ones with the same
 // candle loaders the chart uses (Binance here, stocks through main).
-import { givenUp, roundSig, settleBefore, settleEntry, type ArchiveEntry } from '../../../shared/archive'
+import { afterSplit, givenUp, roundSig, settleBefore, settleEntry, type ArchiveEntry } from '../../../shared/archive'
 import type { CandleProvider, Timeframe } from '../../../shared/types'
 import type { ForecastResult } from '../components/ForecastInfo'
 import { useStore } from '../store/useStore'
@@ -72,7 +72,13 @@ export async function settleDue(symbol?: string): Promise<void> {
       }
       // shortcut: a section that does not reach back to the first target bar counts as beyond the source's
       // history limit (Yahoo 1m keeps about a week); revisit if some source returns shorter sections.
-      const result = !candles.length || candles[0].time > e.times[0] ? 'unsettleable' : settleEntry(e, candles, Date.now() / 1000)
+      let result = !candles.length || candles[0].time > e.times[0] ? 'unsettleable' : settleEntry(e, candles, Date.now() / 1000)
+      if (typeof result === 'object') {
+        const factor = await window.api.archive.split(e.id)
+        // Unknown splits would score a good forecast as a huge miss for good: ask again next time.
+        if (factor === null) result = givenUp(e, Date.now() / 1000) ? 'unsettleable' : 'pending'
+        else if (factor !== 1) result = settleEntry(afterSplit(e, factor), candles, Date.now() / 1000)
+      }
       if (result !== 'pending') await window.api.archive.settle(e.id, result)
       await new Promise((ok) => setTimeout(ok, 500))
     }

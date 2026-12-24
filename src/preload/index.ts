@@ -87,6 +87,8 @@ const api = {
     add: (entry: ArchiveEntry): Promise<boolean> => ipcRenderer.invoke('archive:add', entry),
     /** Unsettled forecasts whose last bar has closed, oldest first; all symbols without an argument. */
     due: (symbol?: string): Promise<ArchiveEntry[]> => ipcRenderer.invoke('archive:due', symbol),
+    /** Splits since a due forecast was made (a factor, 1 without any); null when its source did not tell. */
+    split: (id: string): Promise<number | null> => ipcRenderer.invoke('archive:split', id),
     settle: (id: string, result: Settlement | 'unsettleable'): Promise<void> => ipcRenderer.invoke('archive:settle', id, result),
     /** Running totals; with a key (summaryKey) only that row. */
     summary: (key?: string): Promise<Record<string, SummaryRow>> => ipcRenderer.invoke('archive:summary', key),

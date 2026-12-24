@@ -12,6 +12,7 @@ import {
 } from './alpaca.ts'
 import { createStandIn, yahooDown } from './standIn.ts'
 import { asOfDay, type Gap } from '../shared/analysis/asof.ts'
+import type { ArchiveEntry } from '../shared/archive.ts'
 import { isinFromCusip, looksLikeWkn, warmXetra, xetraOfWkn, wikidataIsin, wknOf, xetraIds } from './isin.ts'
 import { matchCoins, mergeHits, withPrices } from '../shared/search.ts'
 import { periodIndex, timeZoneForSymbol } from '../shared/calendar.ts'
@@ -28,6 +29,7 @@ import {
   SYMBOL_RE,
   TF_MONTHS,
   TF_SECONDS,
+  yahooSymbol,
   type Candle,
   type CandleData,
   type CandleProvider,
@@ -67,8 +69,7 @@ const standIn = createStandIn({ allowed: () => yahooExtra, alpaca: alpacaQuotes,
 let candlesDown: { at: number; error: Error; lang: Lang } | null = null
 const CANDLES_DOWN_MS = 60_000
 
-/** Yahoo writes US share classes with a dash (BRK-B; BRK.B is not found); other suffixes are exchanges. */
-const yahooTicker = (symbol: string) => encodeURIComponent(alpacaKnows(symbol) ? symbol.replace('.', '-') : symbol)
+const yahooTicker = (symbol: string) => encodeURIComponent(yahooSymbol(symbol))
 
 const sourceOff = () =>
   new Error(t('Aktienkurse sind ausgeschaltet. In den Einstellungen eine Datenquelle für Aktien wählen.'))
@@ -324,12 +325,12 @@ async function yahooCandles(symbol: string, tf: Timeframe, extended = false, bef
   return { candles, currency: r.meta?.currency ?? '', timezone, provider: 'yahoo' }
 }
 
-/** Product of all splits strictly after `day` (YYYY-MM-DD, New York) from Yahoo's chart events. */
-export async function yahooSplitFactor(symbol: string, day: string, sleep?: (ms: number) => Promise<void>): Promise<number | Gap> {
+/** Product of all splits strictly after `day` (YYYY-MM-DD in `zone`) from Yahoo's chart events. */
+export async function yahooSplitFactor(symbol: string, day: string, sleep?: (ms: number) => Promise<void>, zone = 'America/New_York'): Promise<number | Gap> {
   const what = t('Splits')
   try {
     const d = await askAgain(() => getJson(
-      `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=1d` +
+      `https://query1.finance.yahoo.com/v8/finance/chart/${yahooTicker(symbol)}?interval=1d` +
         `&period1=${Math.floor(Date.parse(day) / 1000)}&period2=${Math.floor(Date.now() / 1000)}&events=split`
     ), sleep)
     const r = d.chart?.result?.[0]
@@ -337,7 +338,7 @@ export async function yahooSplitFactor(symbol: string, day: string, sleep?: (ms:
     let factor = 1
     for (const s of Object.values(r.events?.splits ?? {}) as any[]) {
       if (!(s?.numerator > 0) || !(s?.denominator > 0) || typeof s.date !== 'number') continue
-      if (asOfDay(s.date, 'America/New_York') > day) factor *= s.numerator / s.denominator
+      if (asOfDay(s.date, zone) > day) factor *= s.numerator / s.denominator
     }
     return Math.round(factor * 1e4) / 1e4
   } catch {
@@ -354,6 +355,22 @@ export function splitFactorFor(source: string): ((symbol: string, day: string) =
 /** RunDeps.splitFactor for PC and phone: a source that cannot tell (Finnhub) gives a gap, never a factor of 1. */
 export const splitFactorOf = (symbol: string, day: string, source: string): Promise<number | Gap> =>
   splitFactorFor(source)?.(symbol, day) ?? Promise.resolve({ what: t('Splits'), reason: t('Splits nicht bekannt') })
+
+/**
+ * Splits since a forecast was made (a factor, 1 without any), to settle it on today's prices; null when the source did not
+ * tell. Days count at the exchange: Tokyo opens while New York still has the day before.
+ */
+export async function splitsSince(e: Pick<ArchiveEntry, 'symbol' | 'provider' | 'createdAt' | 'timeZone'>, now = Date.now() / 1000): Promise<number | null> {
+  // shortcut: Finnhub's candles (paid keys only) come without splits, so one still counts as a miss there; ask Finnhub's split endpoint if that matters.
+  if (e.provider !== 'alpaca' && e.provider !== 'yahoo') return 1
+  // shortcut: a forecast made on the split day before the source rewrote its prices counts as made after it; compare the base with that day's bar if that shows up.
+  const day = asOfDay(e.createdAt, e.timeZone)
+  if (day === asOfDay(now, e.timeZone)) return 1
+  const f = await (e.provider === 'alpaca' ? alpacaSplitFactor(e.symbol, day) : yahooSplitFactor(e.symbol, day, undefined, e.timeZone))
+  if (typeof f !== 'number') return null
+  // Alpaca's factor comes from prices rounded to the cent: a trace is no split.
+  return Math.abs(f - 1) > 0.01 ? f : 1
+}
 
 /**
  * Yahoo's closing point after 16:00 (snapLast makes a bar of it) put into the session's last bar, as Alpaca has it: as a

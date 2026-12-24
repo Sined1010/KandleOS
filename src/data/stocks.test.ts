@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { useAlpacaKeyStore } from './alpaca.ts'
 import { netError, setHttp, type HttpRes } from './http.ts'
 import { setLang, t } from '../shared/i18n.ts'
-import { finnhubCheck, setStockSource, splitFactorFor, splitFactorOf, stockCandles, stockQuotes, yahooDescription, yahooSplitFactor } from './stocks.ts'
+import { finnhubCheck, setStockSource, splitFactorFor, splitFactorOf, splitsSince, stockCandles, stockQuotes, yahooDescription, yahooSplitFactor } from './stocks.ts'
 
 const KEY = 'abcdefghij1234567890'
 // Tuesday 2026-11-24 15:00 UTC = 10:00 in New York, regular session.
@@ -301,4 +301,36 @@ test('Yahoo\'s closing point after 16:00 goes into the session\'s last bar: as o
     // With after-hours shown the bars go on past the close.
     assert.equal((await stockCandles('AAPL', '5m', '', true, undefined, true)).candles.length, 3)
   })
+})
+
+test('splitsSince: the splits after the day a forecast was made; null when the source does not answer', async () => {
+  const made = Date.UTC(2024, 5, 7, 15) / 1000 // Friday before NVDA's 10:1 on Monday, June 10
+  const later = made + 30 * 86400
+  const e = { symbol: 'NVDA', provider: 'yahoo' as const, createdAt: made, timeZone: 'America/New_York' }
+  setHttp(async () => reply(200, splits([JUN10, 10, 1])))
+  assert.equal(await splitsSince(e, later), 10)
+  // Made on the day of the split: its prices were the new ones already.
+  assert.equal(await splitsSince({ ...e, createdAt: JUN10 }, later), 1)
+  setHttp(async () => reply(404, {}))
+  assert.equal(await splitsSince(e, later), null)
+  // No question to ask: coins, sources that cannot tell, and a forecast settled on the day it was made.
+  setHttp(async () => { throw new Error('no request expected') })
+  assert.equal(await splitsSince({ ...e, symbol: 'BTCUSDT', provider: 'binance' }, later), 1)
+  assert.equal(await splitsSince({ ...e, provider: 'finnhub' }, later), 1)
+  assert.equal(await splitsSince(e, made + 3 * 3600), 1)
+})
+
+test('yahooSplitFactor asks for a US share class the way Yahoo writes it', async () => {
+  const asked: string[] = []
+  setHttp(async (url) => (asked.push(url), reply(200, splits())))
+  await yahooSplitFactor('BRK.B', '2024-05-01')
+  assert.match(asked[0], /\/BRK-B\?/)
+})
+
+test('splitsSince counts days at the exchange: Tokyo opens on the split day while New York still has the day before', async () => {
+  const split = Date.UTC(2021, 8, 29) / 1000 // Toyota 5:1, Sept 29, 9:00 in Tokyo
+  setHttp(async () => reply(200, splits([split, 5, 1])))
+  const e = { symbol: '7203.T', provider: 'yahoo' as const, createdAt: split - 18 * 3600, timeZone: 'Asia/Tokyo' }
+  assert.equal(await splitsSince(e, split + 30 * 86400), 5) // made on Sept 28, 15:00 in Tokyo
+  assert.equal(await splitsSince({ ...e, createdAt: split + 3600 }, split + 30 * 86400), 1)
 })
