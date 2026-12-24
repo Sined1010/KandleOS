@@ -14,6 +14,7 @@ import SettingsModal from '../renderer/src/components/SettingsModal'
 import { openEvents } from '../renderer/src/services/events'
 import { useEventsUi } from '../renderer/src/store/eventsUi'
 import WelcomeModal from '../renderer/src/components/WelcomeModal'
+import { feedAway } from '../renderer/src/services/marketData'
 import { useQuoteFeed } from '../renderer/src/services/quoteFeed'
 import { useStore } from '../renderer/src/store/useStore'
 import ActionMenu from './ActionMenu'
@@ -59,8 +60,14 @@ export default function MobileApp() {
   const [wake, setWake] = useState(0)
   useEffect(() => {
     let away = 0
-    const pause = CapApp.addListener('pause', () => void (away = Date.now()))
-    const resume = CapApp.addListener('resume', () => away && Date.now() - away > 5 * 60_000 && setWake((n) => n + 1))
+    const pause = CapApp.addListener('pause', () => {
+      away = Date.now()
+      feedAway(true)
+    })
+    const resume = CapApp.addListener('resume', () => {
+      feedAway(false)
+      if (away && Date.now() - away > 5 * 60_000) setWake((n) => n + 1)
+    })
     return () => {
       void pause.then((l) => l.remove())
       void resume.then((l) => l.remove())

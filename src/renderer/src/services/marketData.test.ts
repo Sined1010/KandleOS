@@ -7,7 +7,7 @@ import type { Quote, StockQuotes } from '../../../shared/types.ts'
 registerHooks({
   resolve: (name, context, next) => next(/^\.\.?\//.test(name) && !/\.\w+$/.test(name) ? `${name}.ts` : name, context)
 })
-const { watchQuotes } = await import('./marketData.ts')
+const { feedAway, watchQuotes } = await import('./marketData.ts')
 
 const NOW = Date.parse('2026-12-22T22:00:00Z') // after the close in New York
 const tick = async (t: TestContext, seconds: number) => {
@@ -39,9 +39,10 @@ function feed(t: TestContext, answer: (list: string[]) => Promise<Partial<StockQ
       close() {}
     }
   })
+  const errors: (string | null)[] = []
   const watch = (list: string[], source: 'alpaca' | 'yahoo', first: () => string[] = () => [], key = '') =>
-    watchQuotes(list, first, key, source, false, (q) => Object.assign(shown, q), () => {}, () => {}, () => {}, () => {})
-  return { asked, shown, sent, sockets, watch }
+    watchQuotes(list, first, key, source, false, (q) => Object.assign(shown, q), () => {}, (e) => errors.push(e), () => {}, () => {})
+  return { asked, shown, sent, sockets, errors, watch }
 }
 const quote = (price: number, time: number, ext?: number): Quote => ({ price, changePct: 0, time, prevClose: 100, ...(ext && { ext: { phase: 'post', price: ext, changePct: 0, time: NOW / 1000 + 60 } }) })
 const many = (n: number) => Array.from({ length: n }, (_, i) => 'A' + String(i).padStart(3, '0'))
@@ -90,5 +91,111 @@ test('after the close a polled price newer than the last trade is shown', async 
   price = 210
   await tick(t, 61)
   assert.equal(shown.NVDA.ext?.price, 210)
+  stop()
+})
+
+// The phone app in the background: Android cuts the network there, or freezes the app with a request under way.
+const OFFLINE = { error: 'No internet connection' }
+
+for (const [name, size] of [['a short list', 3], ['a long list, asked in portions', 150]] as const)
+  test(`back in the app, ${name}: a poll that failed in the background is no price error, and is asked again at once`, async (t) => {
+    let offline = false
+    const { asked, shown, errors, watch } = feed(t, async (list) => (offline ? OFFLINE : { quotes: { [list[0]]: quote(asked.length, NOW / 1000) } }))
+    const stop = watch(many(size), 'yahoo')
+    await tick(t, 1)
+    feedAway(true)
+    offline = true
+    await tick(t, 80)
+    offline = false
+    const before = asked.length
+    assert.ok(before >= 3, 'it kept asking in the background')
+    feedAway(false)
+    await tick(t, 0)
+    assert.deepEqual([asked.length, shown[asked.at(-1)![0]].price], [before + 1, before + 1])
+    assert.ok(errors.every((e) => e === null))
+    stop()
+  })
+
+test('a request cut off by leaving the app that fails only after the return is asked again at once too', async (t) => {
+  const answers: ((q: Partial<StockQuotes>) => void)[] = []
+  const { asked, errors, watch } = feed(t, () => new Promise((done) => answers.push(done)))
+  const stop = watch(many(3), 'yahoo')
+  feedAway(true)
+  feedAway(false)
+  answers[0](OFFLINE)
+  await tick(t, 0)
+  assert.deepEqual([asked.length, errors], [2, []])
+  // That one ran with the app in front: its failure counts.
+  answers[1](OFFLINE)
+  await tick(t, 0)
+  assert.deepEqual([asked.length, errors], [2, [OFFLINE.error]])
+  stop()
+})
+
+test('leaving and returning without a failure asks nothing extra, and a list given up meanwhile is not asked again', async (t) => {
+  let offline = false
+  const { asked, watch } = feed(t, async () => (offline ? OFFLINE : {}))
+  const stop = watch(many(3), 'yahoo')
+  await tick(t, 1)
+  feedAway(true)
+  offline = true
+  await tick(t, 15)
+  offline = false
+  await tick(t, 15)
+  feedAway(false)
+  await tick(t, 0)
+  assert.equal(asked.length, 3)
+  feedAway(true)
+  offline = true
+  await tick(t, 15)
+  stop()
+  feedAway(false)
+  await tick(t, 0)
+  assert.equal(asked.length, 4)
+})
+
+test('a poll started in the background that fails only after the return is no price error either', async (t) => {
+  const answers: ((q: Partial<StockQuotes>) => void)[] = []
+  const { asked, errors, watch } = feed(t, () => new Promise((done) => answers.push(done)))
+  const stop = watch(many(3), 'yahoo')
+  answers[0]({})
+  feedAway(true)
+  await tick(t, 15)
+  feedAway(false)
+  answers[1](OFFLINE)
+  await tick(t, 0)
+  assert.deepEqual([asked.length, errors], [3, [null]])
+  // The list changed: nobody waits for the old one's prices.
+  feedAway(true)
+  stop()
+  feedAway(false)
+  answers[2](OFFLINE)
+  await tick(t, 0)
+  assert.equal(asked.length, 3)
+})
+
+test('back in the app every group that failed is asked again, the same list only once', async (t) => {
+  let offline = true
+  const { asked, watch } = feed(t, async () => (offline ? OFFLINE : {}))
+  feedAway(true)
+  let stop = watch(many(100), 'yahoo')
+  await tick(t, 101)
+  let before = asked.length
+  assert.equal(before, 2, 'the first poll and the one of the group')
+  feedAway(false)
+  await tick(t, 0)
+  assert.equal(asked.length, before + 1)
+  stop()
+
+  offline = false
+  stop = watch(['AAPL', 'SAP.DE'], 'yahoo', () => [], 'key')
+  await tick(t, 1)
+  feedAway(true)
+  offline = true
+  await tick(t, 61)
+  before = asked.length
+  feedAway(false)
+  await tick(t, 0)
+  assert.deepEqual(asked.slice(before).sort(), [['AAPL'], ['SAP.DE']])
   stop()
 })

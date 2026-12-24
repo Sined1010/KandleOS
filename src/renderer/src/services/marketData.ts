@@ -163,6 +163,23 @@ let traded: Record<string, number> = {}
 let polledFrom = ''
 /** Outside the session a quote's own time is that of the regular price. */
 const shownTime = (q: Quote): number => Math.max(q.time, q.ext?.time ?? 0)
+let away = false
+/** Counts leaving and returning: a poll under way meanwhile may fail only later. */
+let trips = 0
+/** Per list of values: asks again for what failed in the background. */
+const missed = new Map<string, () => void>()
+/**
+ * The phone app goes to the background (true) or comes back. Android cuts the network there or freezes the app with a
+ * request under way, so a poll that fails meanwhile says nothing about the source: it is asked again on return.
+ */
+export function feedAway(on: boolean): void {
+  away = on
+  trips++
+  if (on) return
+  const again = [...missed.values()]
+  missed.clear()
+  for (const ask of again) ask()
+}
 /** Coins per connection: they all stand in its address (500 measured, 8,000 characters). */
 const COINS_PER_SOCKET = 500
 
@@ -243,14 +260,21 @@ export function watchQuotes(
   const stockError = pollErrors()
   let groups = 0
   /** Resolves to the values the source refused. */
-  const poll = (list = polledStocks, group = 0): Promise<string[]> =>
-    window.api
+  const poll = (list = polledStocks, group = 0): Promise<string[]> => {
+    const trip = trips
+    const reportError = (e: string | null) => {
+      if (e && away) return void missed.set(list.join(), () => void poll(list, group))
+      if (e && trip !== trips) return void poll(list, group)
+      missed.delete(list.join())
+      onStockError(stockError.report(group, e))
+    }
+    return window.api
       .stockQuotes(list)
       .then(({ quotes, error: sourceError, standIn, gone, refused }) => {
         // After a change of the list only the prices still count, after one of the source nothing.
         if (from !== polledFrom) return []
         if (active) {
-          onStockError(stockError.report(group, sourceError))
+          reportError(sourceError)
           // Undefined: a group without values of Alpaca's, which knows nothing about it.
           if (standIn !== undefined) onStandIn(standIn)
         }
@@ -269,9 +293,10 @@ export function watchQuotes(
         return sourceError ? list : (refused ?? [])
       })
       .catch((e) => {
-        if (active) onStockError(stockError.report(group, ipcError(e)))
+        if (active) reportError(ipcError(e))
         return list
       })
+  }
   const startPolling = (list = polledStocks, ms = source === 'alpaca' ? 5_000 : 15_000) => {
     for (const g of pollGroups(list, ms, source, yahooExtra)) {
       const group = ++groups
@@ -365,6 +390,7 @@ export function watchQuotes(
 
   return () => {
     active = false
+    missed.clear()
     cleanups.forEach((c) => c())
   }
 }
