@@ -56,6 +56,15 @@ async function quit(): Promise<void> {
   app.quit()
 }
 
+/**
+ * Ctrl+Q and "Quit" in Electron's own menu bar ask like the X. Not in 'before-quit': a logout or shutdown (SIGTERM)
+ * comes through there too and must not wait for an answer.
+ */
+export function askOnQuit(): void {
+  const item = Menu.getApplicationMenu()?.items.flatMap((i) => i.submenu?.items ?? []).find((i) => i.role === 'quit')
+  if (item) item.click = () => void quit()
+}
+
 /** Tray icon while phone access is on (call after every switch, and when the window reports its language). */
 export function syncTray(): void {
   if (linkEnabled() && !noTray) {

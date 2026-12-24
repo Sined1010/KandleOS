@@ -34,7 +34,7 @@ import { alpacaKeysFromDisk, finnhubKey, saveAlpacaKeysToDisk, saveFinnhubKey } 
 import { linuxFirewall, addFirewallRule, hasFirewallRule, otherFirewalls } from './firewall'
 import { cancelPairing, configureLink, isCurrentPairing, isGone, isPaired, linkStatus, removeDevice, resumeLink, setLinkEnabled, setVpnHost, startPairing } from './link'
 import { decodePairing } from '../shared/link'
-import { hiddenStart, keepRunning, notify, setAutostart, showWindow, syncTray } from './tray'
+import { askOnQuit, hiddenStart, keepRunning, notify, setAutostart, showWindow, syncTray } from './tray'
 import { createWindowCalls } from './windowCalls'
 import {
   companyInfo,
@@ -464,6 +464,7 @@ else {
     // Started from source the process is electron.exe, whose icon Windows puts on the taskbar button; with an
     // own app id the button takes the window's icon. The installed KandleOS.exe carries its icon itself.
     if (process.platform === 'win32' && !app.isPackaged) app.setAppUserModelId('KandleOS.Source')
+    askOnQuit()
     createWindow()
     void finishRemovals({ purges: purges(), drop: dropFromPhone, isPaired, isGone })
     resumeLink()
