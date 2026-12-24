@@ -158,7 +158,8 @@ export function isHoliday(timeZone: string, date: string): boolean {
 /**
  * Early close on `date` (YYYY-MM-DD) as seconds after local midnight, if the exchange in `timeZone` closes
  * early that day: NYSE at 13:00 before July 4th, after Thanksgiving and on Christmas Eve; London at 12:30
- * and Euronext at 14:05 on Christmas Eve and New Year's Eve. XETRA and SIX are closed on those days anyway.
+ * and Euronext at 14:05 on Christmas Eve and New Year's Eve; XETRA and Frankfurt at 14:00 on the year's last trading day
+ * (31 Dec is a holiday there). SIX is closed on those days anyway.
  */
 export function earlyClose(timeZone: string, date: string): number | undefined {
   const market = MARKETS[timeZone]
@@ -174,6 +175,11 @@ export function earlyClose(timeZone: string, date: string): number | undefined {
       return m === 12 && (d === 24 || d === 31) ? 12.5 * 3600 : undefined
     case 'EURONEXT':
       return m === 12 && (d === 24 || d === 31) ? 14 * 3600 + 5 * 60 : undefined
+    case 'DE': {
+      let last = day(y, 12, 30)
+      while (isWeekend(last)) last = addDays(last, -1)
+      return date === iso(last) ? 14 * 3600 : undefined
+    }
     default:
       return undefined
   }

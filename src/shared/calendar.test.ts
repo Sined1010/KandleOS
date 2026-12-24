@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { easter, fromWall, futureTimes, isHoliday, nextDate, timeZoneForSymbol, wall, weekday } from './calendar.ts'
+import { earlyClose, easter, fromWall, futureTimes, isHoliday, nextDate, timeZoneForSymbol, wall, weekday } from './calendar.ts'
 import { aggregate } from './candles.ts'
 
 const utc = (m: number, d: number, h = 0, min = 0) => Date.UTC(2026, m - 1, d, h, min) / 1000
@@ -108,6 +108,12 @@ test('futureTimes knows the trading week even when a short history misses a day'
   // Alpaca 1-minute bars of 5 calendar days: Fri, Mon, Tue (no Wednesday or Thursday in it) -> next is Wednesday.
   const bars = hourly([16, 19, 20])
   assert.deepEqual(futureTimes(bars, 3600, 2, NY), [utc(10, 21, 13, 30), utc(10, 21, 14, 30)])
+})
+
+test("XETRA closes at 14:00 on the year's last trading day, a Friday when the 30th falls on a weekend", () => {
+  // 2026: Wed 30 Dec; 2028: the 30th is a Saturday; 2029: a Sunday. The day before is a full one.
+  for (const d of ['2026-12-30', '2028-12-29', '2029-12-28']) assert.equal(earlyClose(BERLIN, d), 14 * 3600, d)
+  for (const d of ['2026-12-29', '2028-12-28', '2028-12-30', '2026-12-31', '2026-11-30']) assert.equal(earlyClose(BERLIN, d), undefined, d)
 })
 
 test('futureTimes ends a half day at the early close', () => {

@@ -935,9 +935,9 @@ export const useStore = create<State>()(
               // createdAt goes along with the sync (checkedUntil does not), so the other device starts there too.
               const round = nextRound(x, now)
               const again = { ...armed, createdAt: round, checkedUntil: round }
-              if (!x.line) return again
-              // A line has moved on since: the direction follows from where the price is against the line now.
-              const at = lineNow(again, s.drawings, now)
+              // The direction follows from where the price is now, as for a new alarm (a line has moved on since too): with
+              // the old one, an alarm whose price is still passed would fire at the next price.
+              const at = x.line ? lineNow(again, s.drawings, now) : x.price
               const price = useQuotes.getState().quotes[x.symbol]?.price
               return at === null || price === undefined ? again : restartLine(again, round, price, at)
             })
