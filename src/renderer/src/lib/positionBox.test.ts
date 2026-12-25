@@ -240,7 +240,8 @@ test('boxNumbers: a stop on the profit side counts positive, reward to risk is t
 })
 
 // Box from 100 to 200 (box()): bars every 20 s, the entry bar first.
-const bar = (time: number, low: number, high: number) => ({ time, low, high })
+/** Opens and closes at `open` and `close`, by default in the middle. */
+const bar = (time: number, low: number, high: number, open = (low + high) / 2, close = open) => ({ time, low, high, open, close })
 
 test('pastHit: after the entry bar, the first side a bar reaches decides', () => {
   const long = box('long', 100, 110, 95)
@@ -261,6 +262,19 @@ test('pastHit: stop on a tie, nothing without the entry, inside the entry bar or
   // Left edge before the loaded bars: the trade's start is unknown.
   assert.equal(pastHit(long, [bar(120, 99, 101), bar(140, 104, 111)]), null)
 })
+
+test('pastHit: a stop crossed on the way to the entry does not count, as in a practice trade', () => {
+  // A breakout long: the price comes from 97.5 through the stop (98) up to the entry (100).
+  const long = box('long', 100, 104, 98)
+  assert.deepEqual(pastHit(long, [bar(100, 97.2, 101, 97.5, 100.8), bar(120, 100, 104.5)]), { side: 'target', time: 120 })
+  // Closed below the stop again: the price was there after the entry too.
+  assert.deepEqual(pastHit(long, [bar(100, 97.2, 101, 97.5, 97.8), bar(120, 97, 104.5)]), { side: 'stop', time: 100 })
+  const short = box('short', 100, 96, 102)
+  assert.deepEqual(pastHit(short, [bar(100, 99, 102.8, 102.5, 99.2), bar(120, 95.5, 100)]), { side: 'target', time: 120 })
+  // The bar opened beyond the entry, whose price the last close had not reached: bought at that open, below the stop.
+  assert.deepEqual(pastHit(box('long', 100, 110, 98), [bar(100, 102, 104), bar(120, 97, 101, 97.5, 100.8)]), { side: 'stop', time: 120 })
+})
+
 test('newBox: after a crash the ATR may exceed the price; stop and target stay above zero', () => {
   let p = 100
   const crash = Array.from({ length: 20 }, (_, i) => ({ time: i * 60, open: p, high: p, low: p * 0.8, close: (p *= 0.8), volume: 1 }))

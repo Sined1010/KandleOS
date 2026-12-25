@@ -185,6 +185,14 @@ test('reachedElsewhere: only alarms armed here that the other side reached', () 
   assert.deepEqual(reachedElsewhere(before, after).map((a) => a.id), ['a'])
 })
 
+test('reachedElsewhere: also one armed again there and reached before the next sync, but no alarm new to this device', () => {
+  const old = alarm({ id: 'a', createdAt: 100, triggeredAt: 150 })
+  assert.deepEqual(reachedElsewhere([old], [alarm({ id: 'a', createdAt: 300, triggeredAt: 400 })]).map((a) => a.id), ['a'])
+  assert.deepEqual(reachedElsewhere([old], [old]), [])
+  // The first sync with a PC brings all its old hits.
+  assert.deepEqual(reachedElsewhere([], [old]), [])
+})
+
 test('a box alarm switched off by its partner is no longer armed', () => {
   assert.equal(isArmed(alarm({ cancelledAt: 5 })), false)
 })

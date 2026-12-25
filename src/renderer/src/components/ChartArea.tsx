@@ -34,7 +34,7 @@ import { aiRunSign, useAiRun } from '../lib/aiRun'
 import { kiButton } from '../lib/kiButton'
 import KiButton from './KiButton'
 import { setSnapChart, snapAiNote } from '../lib/chartSnap'
-import { joins, pageUse, tickTime, wantsAlpaca } from '../lib/chartSource'
+import { joins, pageUse, quoteAhead, tickTime, wantsAlpaca } from '../lib/chartSource'
 import {
   FORECAST_MIN_BARS,
   forecastSteps,
@@ -793,7 +793,9 @@ export default function ChartArea({ full = false }: { full?: boolean }) {
           paged(candles)
           // Behind older sections not the page's first bar: one of weeks or months may begin in the middle of it.
           const from = !long ? since : candles.length && slot(dataRef.current[0].time) < slot(candles[0].time) ? candles[0].time + 1 : 0
-          const bars = fillGap(dataRef.current, candles, from, dataRef.current[dataRef.current.length - 1] !== newest, slot)
+          const q = useQuotes.getState().quotes[symbol]
+          const ahead = long && quoteAhead(page.provider, Math.max(q?.time ?? 0, q?.ext?.time ?? 0), Date.now() / 1000)
+          const bars = fillGap(dataRef.current, candles, from, ahead || dataRef.current[dataRef.current.length - 1] !== newest, slot)
           if (!bars) return
           // The running bar may have kept a later time than the page gives it: it is no newer bar to ask for.
           const end = bars[bars.length - 1].time

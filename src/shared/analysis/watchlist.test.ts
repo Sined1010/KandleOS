@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { t } from '../i18n.ts'
 import type { Daily, Gap } from './asof.ts'
 import { CLUSTER_AT, WATCH_LEAST, WATCH_MAX, WATCH_MIN, watchlistSheet } from './watchlist.ts'
 import { checkNumbers } from './numberCheck.ts'
@@ -35,6 +36,12 @@ test('watchlist sheet: equal weights and shares', () => {
   const returns = facts(s, /: return |: Rendite /)
   assert.ok(returns.length >= 6)
   assert.deepEqual(s.facts.filter((f) => f.needsDirection), returns)
+})
+
+test('watchlist sheet says that returns in different currencies are not converted', () => {
+  const NOTE = t('Kursveränderungen in der jeweiligen Börsenwährung, ohne Umrechnung')
+  assert.ok(sheetOf(four().map((d, i) => ({ ...d, currency: i ? 'USD' : 'TRY' }))).notes.includes(NOTE))
+  assert.ok(!sheetOf(four()).notes.includes(NOTE))
 })
 
 test('watchlist sheet: top five pairs only', () => {

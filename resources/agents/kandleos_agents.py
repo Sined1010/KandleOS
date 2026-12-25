@@ -9,6 +9,7 @@ API keys come from the environment (set by KandleOS from its encrypted key store
 Library logging goes to stderr, which KandleOS keeps for error messages.
 """
 import json
+import math
 import sys
 import threading
 import traceback
@@ -72,7 +73,11 @@ def capture_structured() -> dict:
         def render(obj: Any) -> Any:
             try:
                 data = obj.model_dump(mode="json")
-                captured[key] = {field: data.get(field) for field in fields}
+                # NaN and Infinity pass as numbers but are no JSON: the line, and with it the paid report, would be lost.
+                captured[key] = {
+                    field: None if isinstance(data.get(field), float) and not math.isfinite(data[field]) else data.get(field)
+                    for field in fields
+                }
             except Exception:  # noqa: BLE001 - the numbers are a bonus, the text must always come through
                 pass
             return original(obj)

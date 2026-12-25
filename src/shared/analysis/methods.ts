@@ -11,6 +11,7 @@ import { currentPatterns, findPatterns, PATTERN_NAME } from '../patterns.ts'
 import { isCrypto, type Candle } from '../types.ts'
 import { asOfDay, isGap, type Daily, type Gap } from './asof.ts'
 import { benchmarkFor } from './coverage.ts'
+import { priceUnit } from './marketCap.ts'
 import { addFact, cleanNews, newSheet, type FactSheet } from './facts.ts'
 // rates.ts imports this file; its functions are only called at run time, so the cycle is safe.
 import { fillMarket, fillRates, shortRate } from './rates.ts'
@@ -360,6 +361,12 @@ export const WINDOWS: [string, () => string][] = [
   ['1 year', () => t('1 Jahr')]
 ]
 
+/** Returns side by side in several currencies: said, not converted. */
+export function currencyNote(s: FactSheet, items: Daily[]): void {
+  if (new Set(items.filter((d) => d.currency).map((d) => priceUnit(d.currency).cur)).size > 1)
+    s.notes.push(t('Kursveränderungen in der jeweiligen Börsenwährung, ohne Umrechnung'))
+}
+
 export function compareSheet(items: (Daily | Gap)[], bench: Daily | Gap, asOf: number, lang: Lang): FactSheet {
   const usable = items.filter((x): x is Daily => !isGap(x))
   const s = newSheet('compare', usable.map((x) => x.symbol), asOf, lang)
@@ -414,6 +421,7 @@ export function compareSheet(items: (Daily | Gap)[], bench: Daily | Gap, asOf: n
   rank('volatility', (order) => t('Reihenfolge nach Volatilität 1 Jahr, niedrigste zuerst: {order}', { order }), true)
   if (new Set(usable.map((d) => (isCrypto(d.symbol) ? 'crypto' : (d.timeZone ?? 'UTC')))).size > 1)
     s.notes.push(t('Die Werte handeln zu verschiedenen Tageszeiten: die Korrelation der Tagesrenditen unterschätzt ihren Zusammenhang'))
+  currencyNote(s, usable)
   const corr = correlate(series, 'returns')
   if ('error' in corr) s.gaps.push({ what: t('Korrelation'), reason: reasonOf(corr.error) })
   else

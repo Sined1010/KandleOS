@@ -243,6 +243,8 @@ export function beneish(f: Fundamentals): Score {
   const lev = (e?: string): number => (g('currentLiabilities', e) + ltdNoncurrent(f, r, e)) / ta(e)
   const lvgi = lev(y) / lev(p)
   const tata = (g('netIncome', y) - g('cfo', y)) / ta(y)
+  // The index asks whether the margin got worse; with a loss in either year the quotient says the opposite.
+  if (!r.miss.size && (gm(p) <= 0 || gm(y) <= 0)) return { missing: [], reason: t('Rohmarge nicht positiv') }
   const m = -4.84 + 0.92 * dsri + 0.528 * gmi + 0.404 * aqi + 0.892 * sgi + 0.115 * depi - 0.172 * sgai + 4.679 * tata - 0.327 * lvgi
   return finish(r, m, { dsri, gmi, aqi, sgi, depi, sgai, tata, lvgi })
 }

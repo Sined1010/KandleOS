@@ -21,15 +21,19 @@ if [ "${1:-}" = "--uninstall" ]; then
   exit 0
 fi
 
+refuse_running() {
+  if pgrep -f "^$DEST/kandleos( |$)" >/dev/null; then
+    echo "Bitte KandleOS zuerst ganz beenden (auch im Infobereich) und es dann noch einmal versuchen." >&2
+    exit 1
+  fi
+}
+
 if [ "${1:-}" = "--update" ]; then
   # The menu entry runs this in a terminal window that closes at the end; --pause keeps the result readable.
   PAUSE="${2:-}"
   TMP="$(mktemp -d)"
   trap 'rm -rf "$TMP"; if [ "$PAUSE" = --pause ]; then read -rp "Enter drücken zum Schließen …" _ || true; fi' EXIT
-  if pgrep -f "^$DEST/kandleos( |$)" >/dev/null; then
-    echo "Bitte KandleOS zuerst schließen und dann noch einmal aktualisieren." >&2
-    exit 1
-  fi
+  refuse_running
   echo "Suche die neueste Version auf GitHub …"
   curl -fsSL --proto '=https' "$RELEASE/SHA256SUMS.txt" -o "$TMP/SHA256SUMS.txt"
   # Only a checksum file signed with the release key (SECURITY.md) counts; anyone able to upload to the release
@@ -74,6 +78,8 @@ fi
 
 # The same folder, not the same name: DEST may lead through a link, and rm would then delete the source.
 if ! [ "$SRC" -ef "$DEST" ]; then
+  # Replaced under it, the old app would run on, and a start would only bring its window up.
+  refuse_running
   echo "Installiere nach $DEST …"
   rm -rf "$DEST"
   mkdir -p "$DEST"

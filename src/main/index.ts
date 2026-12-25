@@ -259,7 +259,10 @@ ipcMain.handle('backup:export', async (e, opts) => {
 })
 ipcMain.handle('backup:exportList', (e, text, name) => exportList(e.sender, text, name))
 ipcMain.handle('backup:pick', (e) => pickBackup(e.sender))
-ipcMain.handle('backup:apply', async (e, password) => {
+// The import under way: quitting waits for all its parts, not only for the store.
+let importRun: Promise<unknown> = Promise.resolve()
+ipcMain.handle('backup:apply', (e, password) => (importRun = importPicked(e, password)))
+async function importPicked(e: Electron.IpcMainInvokeEvent, password: unknown): Promise<void> {
   let done: Awaited<ReturnType<typeof applyBackup>>
   try {
     done = await applyBackup(password, async (build) => {
@@ -279,7 +282,7 @@ ipcMain.handle('backup:apply', async (e, password) => {
   // The new page reads the imported store (and keys) on start; a lock its read sets stays.
   e.sender.once('did-finish-load', () => (importing = false))
   e.sender.reload()
-})
+}
 ipcMain.handle('stocks:candles', (_e, symbol, tf, key, extended, older, standIn) => stockCandles(symbol, tf, key, extended, older, standIn))
 ipcMain.handle('stocks:quotes', (_e, symbols) => stockQuotes(symbols))
 ipcMain.handle('symbols:search', (_e, query) => searchSymbols(query))
@@ -493,11 +496,11 @@ app.on('window-all-closed', () => process.platform !== 'darwin' && app.quit())
 // A running analysis must not outlive the app (on Linux nothing else ends it, and it keeps calling paid models).
 app.on('will-quit', () => cancelAgents(agentsJob().running?.started))
 
-// Finish the last store write before exiting, so a change made right before closing is not lost.
+// Finish the last store write and a running import before exiting, so a change made right before closing is not lost.
 let flushed = false
 app.on('before-quit', (e) => {
   if (flushed) return
   e.preventDefault()
   flushed = true
-  writeQueue.finally(() => app.quit())
+  void Promise.allSettled([writeQueue, importRun]).then(() => app.quit())
 })

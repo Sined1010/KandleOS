@@ -14,7 +14,8 @@ registerHooks({
     name.endsWith('.wav') ? { url: 'data:text/javascript,export default ""', shortCircuit: true } : STAND_INS[name] ? { url: `data:text/javascript,${encodeURIComponent(STAND_INS[name])}`, shortCircuit: true } : next(/^\.\.?\//.test(name) && !/\.\w+$/.test(name) ? `${name}.ts` : name, context)
 })
 let titles: string[] = []
-g.native = { takeTriggered: async () => ({ list: [] }), setAlarms: async (o: { alarms: { title: string }[] }) => (titles = o.alarms.map((a) => a.title)), cancelNotification: async () => {}, showNotification: async () => {} }
+const bar: string[] = []
+g.native = { takeTriggered: async () => ({ list: [] }), setAlarms: async (o: { alarms: { title: string }[] }) => (titles = o.alarms.map((a) => a.title)), cancelNotification: async () => void bar.push('cancel'), showNotification: async () => void bar.push('show') }
 let keys = false
 const api: Record<string, unknown> = { storeGet: () => null, keyGet: () => '', alpacaHasKeys: async () => keys, stockCandles: async () => { throw new Error('offline') } }
 g.window = { api: new Proxy(api, { get: (o, k) => o[k as string] ?? (async () => null) }), addEventListener() {} }
@@ -37,4 +38,16 @@ test('going to the background hands over what changed without an alarm changing:
   g.paused()
   await settled()
   assert.match(titles[0], /My apple/)
+})
+
+test('an alarm armed again on the PC and reached before the next sync loses its old notification, or the new one would come without a sound', (t) => {
+  const reached = { id: '0f3a9b2c-1d4e-4f5a-8b6c-7d8e9f0a1b2c', symbol: 'AAPL', op: 'above' as const, price: 300, createdAt: 1000, triggeredAt: 2000, triggeredPrice: 300 }
+  useStore.setState({ alarms: [reached] })
+  t.after(startAlarmWatch())
+  bar.length = 0
+  // The same round again (a sync that brings nothing new) leaves it.
+  useStore.setState({ alarms: [{ ...reached }] })
+  assert.deepEqual(bar, [])
+  useStore.setState({ alarms: [{ ...reached, createdAt: 3000, triggeredAt: 4000 }] })
+  assert.deepEqual(bar, ['cancel'])
 })

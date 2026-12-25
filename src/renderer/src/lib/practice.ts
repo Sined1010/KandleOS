@@ -7,7 +7,7 @@ import { msg } from '../../../shared/i18n.ts'
 import { exitMoney, ledger, type EntryCtx, type ExitReason, type Ledger, type LedgerTrade, type OpenRec, type PracticeLine } from '../../../shared/practice.ts'
 import type { Candle, Timeframe } from '../../../shared/types.ts'
 import type { PositionSetup } from './fx.ts'
-import { floorTo, positionSize, type BoxDrawing } from './positionBox.ts'
+import { floorTo, positionSize, stopOnTheWay, type BoxDrawing } from './positionBox.ts'
 import { barEnd, type ReplayTab } from './replay.ts'
 import type { Drawing } from '../store/useStore.ts'
 
@@ -120,12 +120,10 @@ function sideHit(t: PracticeTrade, bar: Candle, entryBar: boolean, gap = false):
     // A bar opening beyond the line fills at its open.
     return (op === 'above' ? bar.open >= price : bar.open <= price) ? bar.open : price
   }
-  // In the entry bar the order inside it is unknown: only the stop counts, and not even that when it lies between the
-  // open and the entry (crossed on the way to the entry) unless the bar closed beyond it again. Filled at the open, all
-  // of the bar comes after the entry.
-  const before = entryBar && !gap && t.stop >= Math.min(bar.open, t.entry) && t.stop <= Math.max(bar.open, t.entry)
-  const back = t.type === 'long' ? bar.close <= t.stop : bar.close >= t.stop
-  const stop = !before ? reached('stop') : back ? t.stop : null
+  // In the entry bar the order inside it is unknown: only the stop counts, and one on the way to the entry only if the bar
+  // closed beyond it again. Filled at the open, all of the bar comes after the entry.
+  const way = entryBar && !gap ? stopOnTheWay(t.type === 'long', bar, t.entry, t.stop) : null
+  const stop = way === null ? reached('stop') : way ? t.stop : null
   if (stop !== null) return { part: 'stop', raw: stop }
   const target = entryBar ? null : reached('target')
   return target !== null ? { part: 'target', raw: target } : null

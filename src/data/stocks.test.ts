@@ -95,6 +95,13 @@ test('splitFactorOf: a source that cannot tell is a gap, asked without a request
   assert.deepEqual(await splitFactorOf('AAPL', '2024-06-10', 'Finnhub'), { what: t('Splits'), reason: t('Splits nicht bekannt') })
 })
 
+test('splitFactorOf counts the days at the exchange: a split in Tokyo opens while New York still has the day before', async () => {
+  const tokyo = Date.UTC(2021, 8, 29) / 1000 // 7203.T, 2021-09-29 09:00 in Tokyo
+  setHttp(async () => reply(200, splits([tokyo, 5, 1])))
+  assert.equal(await splitFactorOf('7203.T', '2021-09-28', 'Yahoo', 'Asia/Tokyo'), 5)
+  assert.equal(await splitFactorOf('7203.T', '2021-09-29', 'Yahoo', 'Asia/Tokyo'), 1)
+})
+
 // 24.12.: Yahoo answered about half the requests with 502/503 for a while, and a paid report lost its whole valuation.
 test('a brief outage of Yahoo costs an analysis neither the splits nor the description', async () => {
   setStockSource('yahoo')

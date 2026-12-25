@@ -188,7 +188,8 @@ export default function PracticeCard(p: {
           </span>
         </div>
       )}
-      {fill && (
+      {/* Closed before the account was reset: its bookings no longer count, so there is no result to show. */}
+      {fill && (booked || live?.state === 'open') && (
         <div className="tabular-nums">
           {view.state === 'open' ? t('Ergebnis bisher') : t('Ergebnis')}{' '}
           <span style={{ color: resultColor(view.result) }}>

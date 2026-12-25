@@ -23,6 +23,9 @@ export function joins(shown: Candle[], page: Candle[], slot: (time: number) => n
   return !same || Math.abs(page[0].close / same.close - 1) < 0.01
 }
 
+/** Whether the last price shown is newer than a page of day (or longer) bars: Alpaca's ends 15 minutes ago (`now` and `quoted` in seconds). */
+export const quoteAhead = (page: CandleProvider | undefined, quoted: number | undefined, now: number): boolean => page === 'alpaca' && (quoted ?? 0) > now - 15 * 60
+
 /**
  * Whether the chart should ask for all its candles from Alpaca again: it shows Yahoo's, or it is a day or longer chart
  * that missed prices during an outage (`missed`). Not while Yahoo stands in for the prices.

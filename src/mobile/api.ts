@@ -123,6 +123,8 @@ const runsHere = async () => {
 }
 // Shares the id of AnalysisWorker.java: a newer "done" replaces the older one.
 const DONE_NOTIFICATION = 0x10000001
+/** Before a run: asks for the permission and takes the last run's notification off, or Android would only change its text, without a sound. */
+const readyToNotify = () => Promise.allSettled([KandleNative.requestNotify(), KandleNative.cancelNotification({ id: DONE_NOTIFICATION })])
 
 /** Saved analyses from the PC; each fetch is kept, so they can be read without the PC too. */
 async function results(symbol: string, call: Call = pc): Promise<SavedAnalysis[]> {
@@ -197,15 +199,20 @@ export async function createMobileApi(): Promise<Api> {
   const runOn = async (path: 'pc' | 'own', req: RunRequest): Promise<NewAnalysis> => {
     cancelOwn = false
     if (path === 'own') {
-      await KandleNative.requestNotify().catch(() => {})
+      await readyToNotify()
       const { runOwn } = await ownRun()
       const o = await ownOpts(() => cancelOwn)
+      // No verdict in the notification.
+      const say = async (title: string) => {
+        if (document.visibilityState === 'hidden') await KandleNative.showNotification({ id: DONE_NOTIFICATION, title, body: '' }).catch(() => {})
+      }
       try {
         const a = await runOwn(req, o)
-        // No verdict in the notification.
-        if (document.visibilityState === 'hidden')
-          await KandleNative.showNotification({ id: DONE_NOTIFICATION, title: t('Analyse {symbol} fertig', { symbol: req.symbols[0] }), body: '' }).catch(() => {})
+        await say(t('Analyse {symbol} fertig', { symbol: req.symbols[0] }))
         return a
+      } catch (e) {
+        if (!cancelOwn) await say(t('Analyse {symbol} abgebrochen', { symbol: req.symbols[0] }))
+        throw e
       } finally {
         steps.forEach((cb) => cb(null))
       }
@@ -216,7 +223,7 @@ export async function createMobileApi(): Promise<Api> {
     return onPairedPc(pc, usePcStatus, () => cancelOwn, me, async (run) => {
       analysisPc = run
       const { call, left } = run
-      await KandleNative.requestNotify().catch(() => {})
+      await readyToNotify()
       const started = await run.start('analysis.start', sent)
       await KandleNative.watchAnalysis({ symbol: req.symbols[0], started, op: 'analysis.job' }).catch(() => {})
       try {
@@ -263,7 +270,10 @@ export async function createMobileApi(): Promise<Api> {
       if (key && !FINNHUB_KEY_RE.test(key)) return
       finnhub = key
       if (key) await KandleNative.secureSet({ name: 'finnhub', value: key })
-      else await KandleNative.secureRemove({ name: 'finnhub' })
+      else {
+        const done = await KandleNative.secureRemove({ name: 'finnhub' })
+        if (done && !done.saved) throw new Error(t('Der Key ließ sich nicht dauerhaft löschen und ist nach einem Neustart wieder da. Ist der Speicher voll?'))
+      }
     },
     stockCandles: (symbol, tf, key, extended = false, older, standIn = false) => stockCandles(symbol, tf, key, extended, older, standIn),
     stockQuotes: (symbols) => stockQuotes(symbols),
@@ -347,7 +357,7 @@ export async function createMobileApi(): Promise<Api> {
         return onPairedPc(pc, usePcStatus, () => cancelRun, me, async (run) => {
           agentsPc = run
           const { call, left } = run
-          await KandleNative.requestNotify().catch(() => {})
+          await readyToNotify()
           const started = await run.start('agents.start', req)
           // Should the app be closed meanwhile, the background check reports the end (AnalysisWorker.java).
           await KandleNative.watchAnalysis({ symbol: req.symbol, started }).catch(() => {})

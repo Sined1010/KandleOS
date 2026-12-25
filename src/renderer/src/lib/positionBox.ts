@@ -60,12 +60,21 @@ export function boxState(alarms: Alarm[], d: BoxDrawing, now: number): 'running'
 }
 
 /**
+ * The bar that brought the entry, for a stop between its open and the entry: it was crossed on the way to the entry and
+ * counts only if the bar closed beyond it again. Null: the stop lies elsewhere, the bar's range decides.
+ */
+export function stopOnTheWay(long: boolean, bar: Pick<Candle, 'open' | 'close'>, entry: number, stop: number): boolean | null {
+  if (stop < Math.min(bar.open, entry) || stop > Math.max(bar.open, entry)) return null
+  return long ? bar.close <= stop : bar.close >= stop
+}
+
+/**
  * A box without alarms over the bars it spans (left edge up to its right edge): the first bar touching the entry
- * opens the trade, and the first bar reaching target or stop decides, the stop on a tie. In the entry bar only the
- * stop counts (the order inside it is unknown; as practice trades, lib/practice.ts). Null: no entry, no side reached,
+ * (or opening beyond it) opens the trade, and the first bar reaching target or stop decides, the stop on a tie. In the
+ * entry bar only the stop counts (the order inside it is unknown; as practice trades, lib/practice.ts). Null: no entry, no side reached,
  * or the box starts before the loaded bars.
  */
-export function pastHit(d: BoxDrawing, bars: { time: number; high: number; low: number }[]): { side: 'target' | 'stop'; time: number } | null {
+export function pastHit(d: BoxDrawing, bars: Omit<Candle, 'volume'>[]): { side: 'target' | 'stop'; time: number } | null {
   const [e, t, s, r] = d.points
   if (!bars.length || bars[0].time > e.time) return null
   const up = d.type === 'long'
@@ -79,10 +88,11 @@ export function pastHit(d: BoxDrawing, bars: { time: number; high: number; low: 
   let open = false
   for (let i = lo; i < bars.length && bars[i].time < r.time; i++) {
     const b = bars[i]
-    const entryBar = !open
-    open ||= b.low <= e.price && e.price <= b.high
+    const entryBar: boolean = !open
+    const gap: boolean = entryBar && i > 0 && (bars[i - 1].close - e.price) * (b.open - e.price) < 0
+    open ||= gap || (b.low <= e.price && e.price <= b.high)
     if (!open) continue
-    if (up ? b.low <= s.price : b.high >= s.price) return { side: 'stop', time: b.time }
+    if ((entryBar && !gap ? stopOnTheWay(up, b, e.price, s.price) : null) ?? (up ? b.low <= s.price : b.high >= s.price)) return { side: 'stop', time: b.time }
     if (!entryBar && (up ? b.high >= t.price : b.low <= t.price)) return { side: 'target', time: b.time }
   }
   return null

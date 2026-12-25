@@ -8,7 +8,8 @@ const queues = new Map<string, Promise<unknown>>()
 const BUSY = new Set(['EPERM', 'EACCES', 'EBUSY'])
 export const isBusy = (e: unknown): boolean => BUSY.has((e as NodeJS.ErrnoException).code ?? '')
 
-async function renameRetry(from: string, to: string): Promise<void> {
+/** Windows refuses a rename while a virus scanner holds the new file for a moment. */
+export async function renameRetry(from: string, to: string): Promise<void> {
   for (let i = 0; ; i++) {
     try {
       return await rename(from, to)

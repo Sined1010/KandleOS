@@ -149,6 +149,17 @@ test('a benchmark gives beta and correlation', () => {
   assert.ok(s.facts.some((f) => f.label.toLowerCase().includes('beta')))
 })
 
+test('compare says that returns in different currencies are not converted', () => {
+  const NOTE = t('Kursveränderungen in der jeweiligen Börsenwährung, ohne Umrechnung')
+  const notes = (...currencies: string[]) =>
+    compareSheet(currencies.map((currency, i) => ({ ...daily(`V${i}`, wave(400, i + 1)), currency })), noRate, asOf, 'en').notes
+  assert.ok(notes('USD', 'TRY').includes(NOTE))
+  assert.ok(!notes('USD', 'USD').includes(NOTE))
+  // Pence are pounds; a source that names no currency tells nothing.
+  assert.ok(!notes('GBP', 'GBp').includes(NOTE))
+  assert.ok(!notes('USD', '').includes(NOTE))
+})
+
 test('compare needs two usable values', () => {
   const s = compareSheet([daily('ETHUSDT', wave(300)), { what: 'Prices SOLUSDT', reason: 'none' }], noRate, asOf, 'en')
   assert.equal(s.facts.length, 0)

@@ -36,7 +36,7 @@ export async function capOf(first: Daily, f: Fundamentals, adr: boolean, asOf: n
   // The day of the close the cap uses, but never after the cut-off day in New York: an Asian close is dated a day ahead.
   const fxDay = last && [asOfDay(last.time, first.timeZone), asOfDay(asOf, NY)].sort()[0]
   const [factor, fx] = await Promise.all([
-    anchor ? deps.splitFactor(first.symbol, anchor, first.source).catch(() => splits) : splits,
+    anchor ? deps.splitFactor(first.symbol, anchor, first.source, first.timeZone).catch(() => splits) : splits,
     // No error text: the sheet may go to a cloud model, and an error can name a local path.
     fxDay && from !== f.currency ? deps.fx(from, f.currency, fxDay).catch((): Gap => ({ what: t('Wechselkurs'), reason: t('Quelle hat nicht geantwortet') })) : null
   ])

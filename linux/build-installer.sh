@@ -6,9 +6,10 @@ cd "$(dirname "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")")"
 
 command -v npm >/dev/null || { echo "Node.js/npm fehlt – bitte Node.js 22 oder neuer installieren." >&2; exit 1; }
 
-# node_modules from Windows/macOS carries the wrong build binaries, so reinstall.
-if [ ! -x node_modules/electron/dist/electron ]; then
-  echo "Installiere Abhängigkeiten (einmalig, dauert etwas) …"
+# node_modules from Windows/macOS carries the wrong build binaries, one from before an update other versions than
+# package.json (npm ls fails then), so reinstall.
+if [ ! -x node_modules/electron/dist/electron ] || ! npm ls --depth=0 >/dev/null 2>&1; then
+  echo "Installiere Abhängigkeiten (dauert etwas) …"
   rm -rf node_modules
   npm ci
   # npm 11+ skips install scripts by default, so fetch the Electron binary explicitly.

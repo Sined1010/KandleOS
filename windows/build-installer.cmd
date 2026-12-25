@@ -2,8 +2,10 @@
 rem Baut den Windows-Installer: release\KandleOS-Setup-<version>.exe
 cd /d "%~dp0.."
 
-if not exist node_modules (
-  echo Installiere Abhaengigkeiten - einmalig, dauert etwas ...
+rem Fehlen Pakete oder passen ihre Versionen nicht zu package.json, scheitert npm ls.
+call npm.cmd ls --depth=0 >nul 2>&1
+if errorlevel 1 (
+  echo Installiere Abhaengigkeiten - dauert etwas ...
   call npm.cmd ci || goto fail
 )
 

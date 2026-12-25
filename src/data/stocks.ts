@@ -362,13 +362,13 @@ export async function yahooSplitFactor(symbol: string, day: string, sleep?: (ms:
 }
 
 /** The split-factor fetcher for the source a price series came from (Daily.source), if it can tell. */
-export function splitFactorFor(source: string): ((symbol: string, day: string) => Promise<number | Gap>) | null {
-  return source === 'Alpaca' ? alpacaSplitFactor : source === 'Yahoo' ? yahooSplitFactor : null
+export function splitFactorFor(source: string): ((symbol: string, day: string, zone?: string) => Promise<number | Gap>) | null {
+  return source === 'Alpaca' ? alpacaSplitFactor : source === 'Yahoo' ? (symbol, day, zone) => yahooSplitFactor(symbol, day, undefined, zone) : null
 }
 
-/** RunDeps.splitFactor for PC and phone: a source that cannot tell (Finnhub) gives a gap, never a factor of 1. */
-export const splitFactorOf = (symbol: string, day: string, source: string): Promise<number | Gap> =>
-  splitFactorFor(source)?.(symbol, day) ?? Promise.resolve({ what: t('Splits'), reason: t('Splits nicht bekannt') })
+/** RunDeps.splitFactor for PC and phone: a source that cannot tell (Finnhub) gives a gap, never a factor of 1. `zone`: the exchange's, which dates its splits. */
+export const splitFactorOf = (symbol: string, day: string, source: string, zone?: string): Promise<number | Gap> =>
+  splitFactorFor(source)?.(symbol, day, zone) ?? Promise.resolve({ what: t('Splits'), reason: t('Splits nicht bekannt') })
 
 /**
  * Splits since a forecast was made (a factor, 1 without any), to settle it on today's prices; null when the source did not

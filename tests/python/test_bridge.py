@@ -76,6 +76,18 @@ class CaptureStructured(unittest.TestCase):
         self.assertEqual(captured["decision"], {"rating": "Overweight", "price_target": 123.4, "time_horizon": "3-6 months"})
         self.assertEqual(captured["trader"], {"action": "Buy", "entry_price": 100.5, "stop_loss": 90.0})
 
+    def test_a_price_that_is_no_number_does_not_lose_the_report(self):
+        import tradingagents.agents.managers.portfolio_manager as pm
+        from tradingagents.agents.schemas import PortfolioDecision
+
+        captured = bridge.capture_structured()
+        # Accepted as a float; written as NaN, the line would not be JSON for KandleOS.
+        for price in ("NaN", "Infinity"):
+            pm.render_pm_decision(PortfolioDecision(
+                rating="Buy", executive_summary="s", investment_thesis="t", price_target=price, time_horizon="1 month"
+            ))
+            self.assertEqual(captured["decision"], {"rating": "Buy", "price_target": None, "time_horizon": "1 month"})
+
 
 if __name__ == "__main__":
     unittest.main()

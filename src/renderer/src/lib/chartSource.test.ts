@@ -1,11 +1,20 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mergeTick } from '../../../shared/candles.ts'
-import { joins, pageUse, tickTime, wantsAlpaca } from './chartSource.ts'
+import { joins, pageUse, quoteAhead, tickTime, wantsAlpaca } from './chartSource.ts'
 
 const NY = 'America/New_York'
 // New York is UTC-5 in November 2026.
 const et = (day: number, h: number, m = 0, s = 0) => Date.UTC(2026, 10, day, h + 5, m, s) / 1000
+
+test('quoteAhead: Alpaca\'s day ends 15 minutes ago, so a newer quote keeps its price', () => {
+  const now = et(24, 11)
+  assert.equal(quoteAhead('alpaca', et(24, 10, 59), now), true)
+  // From before a sleep: the page is newer.
+  assert.equal(quoteAhead('alpaca', et(24, 9, 40), now), false)
+  assert.equal(quoteAhead('alpaca', undefined, now), false)
+  assert.equal(quoteAhead('yahoo', et(24, 10, 59), now), false)
+})
 
 test('pageUse never puts candles of Alpaca and Yahoo into one chart', () => {
   const now = { stale: false, whole: false }

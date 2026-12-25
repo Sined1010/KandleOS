@@ -6,7 +6,7 @@ import { riskOf } from '../compute/risk.ts'
 import { t } from '../i18n.ts'
 import { asOfDay, isGap, type Daily, type Gap } from './asof.ts'
 import { addFact, newSheet, type FactSheet } from './facts.ts'
-import { adjustNote, dedupeNotes, lastYear, notesOf, reasonOf, WINDOWS, yearSeries } from './methods.ts'
+import { adjustNote, currencyNote, dedupeNotes, lastYear, notesOf, reasonOf, WINDOWS, yearSeries } from './methods.ts'
 import { isCrypto } from '../types.ts'
 
 export const WATCH_MIN = 2
@@ -135,6 +135,7 @@ export function watchlistSheet(items: (Daily | Gap)[], bench: Daily | Gap, asOf:
   rank('volatility', (order) => t('Reihenfolge nach Volatilität 1 Jahr, niedrigste zuerst: {order}', { order }), true)
   if (new Set(usable.map((d) => (isCrypto(d.symbol) ? 'crypto' : (d.timeZone ?? 'UTC')))).size > 1)
     s.notes.push(t('Die Werte handeln zu verschiedenen Tageszeiten: die Korrelation der Tagesrenditen unterschätzt ihren Zusammenhang'))
+  currencyNote(s, usable)
   for (const d of usable) adjustNote(s, d)
   dedupeNotes(s)
   return s

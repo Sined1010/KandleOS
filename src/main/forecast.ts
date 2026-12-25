@@ -1,13 +1,14 @@
 import { app, utilityProcess, type UtilityProcess } from 'electron'
 import { createHash } from 'node:crypto'
 import { createWriteStream } from 'node:fs'
-import { mkdir, rename, rm, stat } from 'node:fs/promises'
+import { mkdir, rm, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { t } from '../shared/i18n'
 import { groupBatches } from '../shared/forecast'
 import { FORECAST_MIN_BARS } from '../shared/types'
+import { renameRetry } from './atomicFile'
 import type { ForecastAnswer, ForecastJob } from './forecastWorker'
 
 // Chronos-2 (amazon/chronos-2, Apache-2.0) as fp32 ONNX export by sktime: 2048 bars in, 64 steps x 21 quantiles out.
@@ -44,7 +45,7 @@ async function download(onProgress: (share: number) => void): Promise<void> {
     await pipeline(Readable.fromWeb(res.body as never), meter, createWriteStream(part))
     // A truncated or tampered file must never be loaded.
     if (hash.digest('hex') !== MODEL.sha256) throw new Error(t('Modell-Download beschädigt (Prüfsumme falsch)'))
-    await rename(part, modelFile())
+    await renameRetry(part, modelFile())
   } catch (e) {
     await rm(part, { force: true })
     throw e

@@ -1539,7 +1539,7 @@ test('balance: the fact sheet holds the scores or their gaps, the market cap, an
   // No index and no rate: the balance-sheet check needs neither; no follow-up for it.
   assert.deepEqual(loaded, ['MSFT'])
   assert.equal(rates, 0)
-  assert.deepEqual(split, [['MSFT', '2026-07-20', 'Alpaca']])
+  assert.deepEqual(split, [['MSFT', '2026-07-20', 'Alpaca', 'America/New_York']])
   assert.deepEqual(d.steps, ['data', 'compute', 'write', 'check'])
   assert.equal(d.tooled.length, 0)
 })
@@ -1550,7 +1550,7 @@ test('valuation: the implied growth with its rate and beta, the split factor ask
   const d = deps({ daily: async (s) => (loaded.push(s), stock(s)), splitFactor: async (...a) => (split.push(a), 1) })
   const r = await runAnalysis({ ...company, method: 'valuation' }, d)
   assert.deepEqual(loaded.sort(), ['MSFT', 'SPY'])
-  assert.deepEqual(split, [['MSFT', '2026-07-20', 'Alpaca']])
+  assert.deepEqual(split, [['MSFT', '2026-07-20', 'Alpaca', 'America/New_York']])
   const labels = r.sheet.facts.map((f) => f.label)
   assert.ok(labels.some((l) => l.startsWith(t('Vom Kurs unterstelltes Wachstum des freien Cashflows im ersten Jahr, danach über zehn Jahre auslaufend'))))
   assert.ok(labels.includes(t('Abzinsungssatz')))
@@ -2454,9 +2454,12 @@ const withQuarter = (val = 29.72e9): SecCompany => {
 test('a split between the annual and the quarterly report gives the dividend note, not a market cap with the split counted twice', async () => {
   const asked: string[] = []
   // Four for one on 2026-09-15 (a cover count more than five times off is taken for a slip): after the annual report (filed 2026-07-29), before the cover count.
-  const splitFactor = async (_: string, day: string) => (asked.push(day), day < '2026-09-15' ? 4 : 1)
+  const zones = new Set<string | undefined>()
+  const splitFactor = async (_: string, day: string, _source: string, zone?: string) => (asked.push(day), zones.add(zone), day < '2026-09-15' ? 4 : 1)
   const r = await runAnalysis(profileReq, profileDeps({ company: async () => withQuarter(), splitFactor }))
   assert.deepEqual(asked.sort(), ['2026-07-29', '2026-10-20'])
+  // Both count the days at the exchange (stocks.ts splitFactorOf).
+  assert.deepEqual([...zones], [stock('MSFT').timeZone])
   assert.ok(r.sheet.notes.includes(SPLIT_NOTE), r.sheet.notes.join('|'))
   const cap = r.sheet.facts.find((f) => f.label === CAP)
   assert.ok(cap && Math.abs(cap.value - (stock('MSFT').candles.at(-1)!.close * 29.72e9) / 1e9) < 1e-6)

@@ -45,6 +45,19 @@ const flat: Partial<Record<Concept, Row>> = {
 
 test('Beneish: all indices 1 and no accruals gives -2.48', () => near(num(beneish(fund(flat))), -2.48))
 
+test('Beneish: a gross margin at or below zero turns its index around, so a gap says so instead of a score', () => {
+  // Better (-46 % to -24 %, Rivian 2024), worse (-28 % to -57 %, Plug 2023), across zero, exactly zero.
+  for (const grossProfit of [[-460, -240], [-280, -570], [100, -50], [-50, 100], [0, 100]] as Row[]) {
+    const sc = beneish(fund({ ...flat, grossProfit }))
+    assert.ok('missing' in sc, JSON.stringify(sc))
+    assert.equal(sc.reason, 'Rohmarge nicht positiv')
+  }
+  // What else is missing is still named.
+  const { sga: _s, ...noSga } = flat
+  const sc = beneish(fund({ ...noSga, grossProfit: [-460, -240] }))
+  assert.ok('missing' in sc && sc.reason === undefined && sc.missing.includes('sga'))
+})
+
 test('Beneish DEPI: depreciation alone is exact; D&A is a substitute only with the same tag in both years', () => {
   near(num(beneish(fund({ ...flat, depreciation: [50, 50, { tag: 'Depreciation' }] }))), -2.48)
   const da = { mark: 'substitute', meaning: 'Abschreibung inkl. Amortisation', tag: 'DepreciationAndAmortization' } as const

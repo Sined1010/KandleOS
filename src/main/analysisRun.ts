@@ -109,7 +109,7 @@ export interface RunDeps {
   /** ECB reference rate: units of `to` per 1 `from` on `day` (last rate up to it). */
   fx(from: string, to: string, day: string): Promise<{ rate: number; date: string } | Gap>
   /** All splits after `day`, from the source the prices came from (Daily.source). */
-  splitFactor(symbol: string, day: string, source: string): Promise<number | Gap>
+  splitFactor(symbol: string, day: string, source: string, zone?: string): Promise<number | Gap>
   /** US firms of the same industry (three digits) with their revenue in that calendar year; `revenue`: the firm's own in USD. */
   candidates(sic: number, year: number, revenue: number): Promise<Candidate[] | Gap>
   /** The rating's limit for the search of similar companies (phone without PC). */
@@ -940,7 +940,7 @@ const filedOf = (f: Fundamentals, c: 'dividendPerShare' | 'epsDiluted'): string 
  */
 async function splitSince(filed: string | undefined, adr: boolean, first: Daily, req: RunRequest, deps: RunDeps): Promise<boolean> {
   if (!filed || adr) return false
-  const after = (day: string) => deps.splitFactor(first.symbol, day, first.source).catch(() => null)
+  const after = (day: string) => deps.splitFactor(first.symbol, day, first.source, first.timeZone).catch(() => null)
   const [all, later] = await Promise.all([after(filed), req.asOf === undefined ? 1 : after(asOfDay(req.asOf, NY))])
   // Alpaca's factor comes from prices rounded to the cent, so two days can differ by a trace without a split.
   return typeof all === 'number' && typeof later === 'number' && Math.abs(all / later - 1) > 0.01

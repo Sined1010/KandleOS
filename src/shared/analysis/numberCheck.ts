@@ -118,8 +118,6 @@ const NUMBER_WORDS: Record<string, number> = {
 }
 const LATE_PERIOD = new RegExp(String.raw`(?<![\d.,])(\d{1,3}|(?<!\p{L})(?:${Object.keys(NUMBER_WORDS).join('|')}))[\s-]*(?:${PERIOD_WORDS})\b`, 'iu')
 const periodValue = (count: string): number => NUMBER_WORDS[count.toLowerCase()] ?? Number(count)
-// The same for a whole count, up to 8 words (checked where it is used).
-const LATE_COUNT = /^([^\d[\]().,;:!?|\n]{1,80}?)(\[\d+(?:\s*[,-]\s*\d+)*\])/
 const wordCount = (s: string): number => s.trim().split(/\s+/).length
 // An indicator's period (RSI 14, MACD (12, 26, 9)): a whole number right after the name or inside its brackets.
 // Right after the name (RSI 14), or inside its brackets, also after a second word: Bollinger-Bänder (20, 2), MACD line
@@ -470,7 +468,7 @@ export function checkNumbers(
       }
     }
     // An exact count may cite its id further on, also past a date: "7 are new relative to the prior-year filing [2]".
-    const farTag = !unit && plain ? LATE_COUNT.exec(after.replace(/\d{4}-\d{2}-\d{2}\b/, 'date')) : null
+    const farTag = !unit && plain ? LATE_TAG.exec(after.replace(/\d{4}-\d{2}-\d{2}\b/, 'date')) : null
     if (farTag && wordCount(farTag[1]) <= 8 && bare(farTag[1])) {
       const cited = citedBy(farTag[2])
       if (cited.some(isCount) && cited.every(Boolean)) continue

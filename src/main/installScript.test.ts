@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
+import { once } from 'node:events'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -52,6 +53,33 @@ test('install.sh run again from the installed folder keeps the app, also when th
     run(join(app, 'install.sh'))
     assert.deepEqual(readdirSync(app).sort(), files)
   } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('install.sh does not replace an app that is running', { skip: process.platform !== 'linux' }, async () => {
+  const root = mkdtempSync(join(tmpdir(), 'kandleos-'))
+  const archive = join(root, 'archive')
+  const app = join(root, '.local/share/kandleos-app')
+  mkdirSync(archive)
+  mkdirSync(app, { recursive: true })
+  copyFileSync('linux/install.sh', join(archive, 'install.sh'))
+  for (const f of ['kandleos', 'chrome_crashpad_handler', 'chrome-sandbox', 'icon.svg']) writeFileSync(join(archive, f), 'new')
+  copyFileSync('/bin/sleep', join(app, 'kandleos'))
+  const running = spawn(join(app, 'kandleos'), ['60'])
+  try {
+    await once(running, 'spawn')
+    const install = () => spawnSync('bash', [join(archive, 'install.sh')], { env: { HOME: root, PATH: process.env.PATH }, stdio: ['ignore', 'ignore', 'pipe'], encoding: 'utf8' })
+    const refused = install()
+    assert.equal(refused.status, 1)
+    assert.match(refused.stderr, /beenden/)
+    assert.deepEqual(readdirSync(app), ['kandleos'])
+    running.kill()
+    await once(running, 'exit')
+    assert.equal(install().status, 0)
+    assert.equal(readFileSync(join(app, 'kandleos'), 'utf8'), 'new')
+  } finally {
+    running.kill()
     rmSync(root, { recursive: true, force: true })
   }
 })

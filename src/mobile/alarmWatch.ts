@@ -107,11 +107,11 @@ export function startAlarmWatch(): () => void {
     // The background check asks the source it was handed, and leaves out an alarm without one.
     const source = s.stockSource !== prev.stockSource || s.yahooExtra !== prev.yahooExtra
     if (s.alarms !== prev.alarms || s.instantAlarms !== prev.instantAlarms || lineMoved || source) scheduleSync()
-    // An alarm re-armed or deleted (here or on the PC) loses its old "reached" notification: Android would update
-    // that one without a sound at the next hit.
+    // An alarm re-armed or deleted (here or on the PC, where the new round may be reached already) loses its old
+    // "reached" notification: Android would update that one without a sound at the next hit.
     if (s.alarms !== prev.alarms)
       for (const a of prev.alarms)
-        if (a.triggeredAt !== undefined && s.alarms.find((x) => x.id === a.id)?.triggeredAt === undefined)
+        if (a.triggeredAt !== undefined && s.alarms.find((x) => x.id === a.id && x.createdAt === a.createdAt)?.triggeredAt === undefined)
           void KandleNative.cancelNotification({ id: notificationId(a.id) }).catch(() => {})
   })
   return () => {

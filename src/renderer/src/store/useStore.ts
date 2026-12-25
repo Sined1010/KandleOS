@@ -19,6 +19,7 @@ import { endAhead, lineMoved, lineParts } from '../../../shared/lineAlarm'
 import { armBox, settlePairs } from '../../../shared/boxAlarm'
 import type { BoxDrawing } from '../lib/positionBox'
 import { cleanPositionPrefs, type PositionPrefs } from '../lib/fx'
+import { ipcError } from '../lib/format'
 import { lineNow } from '../lib/lineAlarms'
 import { cleanLast, remember, type BarMode, type LastTools } from '../lib/toolGroups'
 import { pushStep, recordStep, runStep, type Dir, type History } from '../lib/undo'
@@ -636,7 +637,7 @@ export const useStore = create<State>()(
         set((s) => ({ folders: moveSymbolTo(s.folders, symbol, fromId, toId, before) })),
       setFinnhubKey: (finnhubKey) => {
         set({ finnhubKey })
-        void window.api.keySet(finnhubKey)
+        window.api.keySet(finnhubKey).catch((e) => window.api.notify(t('Speichern fehlgeschlagen'), ipcError(e)))
       },
       setIndicator: (name, patch) =>
         set((s) => ({ indicators: { ...s.indicators, [name]: { ...s.indicators[name], ...patch } } })),
