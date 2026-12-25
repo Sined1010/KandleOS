@@ -78,7 +78,7 @@ export async function settleDue(symbol?: string): Promise<void> {
       // history limit (Yahoo 1m keeps about a week); revisit if some source returns shorter sections.
       let result = !candles.length || candles[0].time > e.times[0] ? 'unsettleable' : settleEntry(e, candles, Date.now() / 1000)
       if (typeof result === 'object') {
-        const factor = await window.api.archive.split(e.id)
+        const factor = await window.api.archive.split(e.id).catch(() => null)
         // Unknown splits would score a good forecast as a huge miss for good: ask again next time.
         if (factor === null) result = givenUp(e, Date.now() / 1000) ? 'unsettleable' : 'pending'
         else if (factor !== 1) result = settleEntry(afterSplit(e, factor), candles, Date.now() / 1000)

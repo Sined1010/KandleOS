@@ -302,3 +302,31 @@ test('askAgain: a brief outage (5xx) is asked twice more, a refusal or a request
   assert.equal((await run([netError('timeout')])).asked, 1)
   for (const refusal of ['query1.finance.yahoo.com HTTP 429', 'query1.finance.yahoo.com HTTP 401', 'Symbol nicht gefunden']) assert.equal((await run([new Error(refusal)])).asked, 1, refusal)
 })
+
+test('fetchHttp stops reading an answer past its limit and hangs up; one just under it comes complete', async () => {
+  let hungUp!: () => void
+  const gone = new Promise<void>((r) => (hungUp = r))
+  const s = await serve((req, res) => {
+    // Three bytes a sign, sent in odd pieces: a sign cut in two must come out whole.
+    if (req.url === '/ok') {
+      const all = Buffer.from('€'.repeat(300))
+      res.write(all.subarray(0, 100))
+      return void res.end(all.subarray(100))
+    }
+    res.on('close', hungUp)
+    const piece = Buffer.alloc(16_384, 0x20)
+    const more = () => {
+      while (!res.destroyed && res.write(piece));
+    }
+    res.on('drain', more)
+    more()
+  })
+  try {
+    assert.equal(await (await fetchHttp(s.url + '/ok', { timeoutMs: 5000, maxBytes: 900 })).text(), '€'.repeat(300))
+    await assert.rejects(fetchHttp(s.url + '/ok', { timeoutMs: 5000, maxBytes: 899 }).then((r) => r.text()), /too large/)
+    await assert.rejects(fetchHttp(s.url, { timeoutMs: 5000, maxBytes: 100_000 }).then((r) => r.json()), /too large/)
+    await gone
+  } finally {
+    await s.close()
+  }
+})

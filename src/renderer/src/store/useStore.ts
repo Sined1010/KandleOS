@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { fileStorage } from './fileStorage'
-import { isCrypto, TF_SECONDS, type Candle, type Quote, type StockSource, type Timeframe } from '../../../shared/types'
+import { isCrypto, keySymbol, TF_SECONDS, type Candle, type Quote, type StockSource, type Timeframe } from '../../../shared/types'
 import { ledger, type EntryCtx, type PracticeLine } from '../../../shared/practice'
 import {
   atFront, closeOutLines, exitTrade, fillTrade, immediate, moneyAfterDeletes, movesFilledEntry, openEndsNotBefore, orderBlock, placeOrder, practiceMoney, reconcile, reveal,
@@ -25,9 +25,9 @@ import { cleanLast, remember, type BarMode, type LastTools } from '../lib/toolGr
 import { pushStep, recordStep, runStep, type Dir, type History } from '../lib/undo'
 import { historyKey, replayOf, shownDrawings, withShown, type ReplayTab } from '../lib/replay'
 import { addForecast, patchForecast, revealForecasts, settleAtEnd, type ForecastOutcome, type ReplayForecast } from '../lib/replayForecast'
-import { cleanIndicators, emptySync, MAX_TABS, type SyncState } from '../../../shared/sync'
+import { cleanIndicators, emptySync, freeFolderIds, MAX_TABS, type SyncState } from '../../../shared/sync'
 import { STORE_VERSION, storeShapeOk } from '../../../shared/storeShape'
-import { checkPhoneAi, PERSISTED, persistedOnly } from './persisted'
+import { checkForecastRun, checkPhoneAi, checkUpdateMemory, PERSISTED, persistedOnly } from './persisted'
 import { aiModeOf, type AiMode } from '../lib/kiButton'
 import type { CloudProvider } from '../../../mobile/aiRoute'
 import type { FeedStatus } from '../services/marketData'
@@ -631,7 +631,8 @@ export const useStore = create<State>()(
       removeFolder: (id) => set((s) => keepPins(s.pinned, s.folders.filter((f) => f.id !== id))),
       toggleFolder: (id) => set((s) => mapFolder(s, id, (f) => ({ ...f, collapsed: !f.collapsed }))),
       setAllCollapsed: (collapsed) => set((s) => ({ folders: s.folders.map((f) => ({ ...f, collapsed })) })),
-      addToFolder: (id, symbol) => set((s) => mapFolder(s, id, (f) => withSymbol({ ...f, collapsed: false }, symbol))),
+      // A symbol no sync key allows (an open chart from a foreign file) would stop the sync of every phone.
+      addToFolder: (id, symbol) => keySymbol(symbol) && set((s) => mapFolder(s, id, (f) => withSymbol({ ...f, collapsed: false }, symbol))),
       removeFromFolder: (id, symbol) => set((s) => keepPins(s.pinned, mapFolder(s, id, (f) => withoutSymbol(f, symbol)).folders)),
       moveSymbol: (symbol, fromId, toId, before) =>
         set((s) => ({ folders: moveSymbolTo(s.folders, symbol, fromId, toId, before) })),
@@ -1014,10 +1015,12 @@ export const useStore = create<State>()(
           aiMode: aiModeOf(p.aiMode),
           forecastView: { ...current.forecastView, ...view },
           // The backtest used to be a display switch of its own; switched off, it now means depth 0.
-          forecastRun: { ...current.forecastRun, ...(backtest === false && { backtestRuns: 0 as const }), ...p.forecastRun },
+          forecastRun: checkForecastRun({ ...current.forecastRun, ...(backtest === false && { backtestRuns: 0 as const }) }, p.forecastRun),
+          ...checkUpdateMemory(p.updateCheckedAt, p.updateLatest),
           agentsConfig: { ...current.agentsConfig, ...checkAgentsConfig(p.agentsConfig) },
           phoneAi: checkPhoneAi(p.phoneAi),
           eventFilters: { ...current.eventFilters, ...p.eventFilters },
+          ...(p.folders && { folders: freeFolderIds(p.folders) }),
           // Files from before saved charts have none.
           charts: p.charts ?? [],
           alarms: Array.isArray(p.alarms) ? p.alarms.flatMap((a: unknown) => checkAlarm(a) ?? []) : [],

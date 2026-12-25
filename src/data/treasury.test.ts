@@ -134,3 +134,12 @@ test('treasuryYear fetches again when the cache file has the wrong shape', async
     assert.equal(calls, 1, body)
   }
 })
+
+test('entries that never close do not hang', async () => {
+  const at = performance.now()
+  for (const s of ['<m:properties>', '<m:properties><d:NEW_DATE>2026-01-02</d:NEW_DATE>' + '<d:BC_2YEAR '.repeat(60_000) + '</m:properties>']) {
+    setHttp(async () => reply('<feed>' + s.repeat(s.length < 20 ? 70_000 : 1)))
+    await treasuryYear(2026, 'nominal', fakeCache().opts)
+  }
+  assert.ok(performance.now() - at < 5000)
+})

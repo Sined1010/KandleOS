@@ -12,6 +12,8 @@ export interface LinkDevice {
   lastCtr: number
   /** Milliseconds, PC clock. */
   lastSeen: number
+  /** When it was paired (ms, PC clock); missing for one paired before 1.2. */
+  since?: number
 }
 
 export interface LinkState {
@@ -89,7 +91,8 @@ export async function handleRequest(env: unknown, state: LinkState, ctx: LinkCon
       name: deviceName(opened.body.name),
       key: toB64url(crypto.getRandomValues(new Uint8Array(32))),
       lastCtr: 0,
-      lastSeen: ctx.now
+      lastSeen: ctx.now,
+      since: ctx.now
     }
     const reply = await sealEnvelope(key, 'pair', {
       ctr: opened.body.ctr,

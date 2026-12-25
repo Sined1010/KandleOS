@@ -4,7 +4,7 @@ import type { ChatMessage } from '../../main/llm.ts'
 import { t } from '../i18n.ts'
 import { isObj } from '../types.ts'
 import { asOfDay } from './asof.ts'
-import { BOOK_VERSION, horizonsOf, type BookData, type BookEntry, type BookSettlement, type H } from './book.ts'
+import { BOOK_VERSION, horizonsOf, isLate, type BookData, type BookEntry, type BookSettlement, type H } from './book.ts'
 import { addFact, readingText, type FactSheet } from './facts.ts'
 import { checkNumbers } from './numberCheck.ts'
 import { RATING_LABEL } from './rating.ts'
@@ -89,7 +89,7 @@ export function lessonHorizon(e: BookEntry, book: BookData): H | null {
 /** Lessons a run with cut-off `asOf` may see: decided by then, and the result finished a day before. */
 export function visibleLessons(book: BookData, symbol: string, asOf: number): { e: BookEntry; s: BookSettlement; lesson: string | null }[] {
   return book.entries
-    .filter((e) => e.symbol === symbol && e.basis.version === BOOK_VERSION && e.decidedAt <= asOf * 1000)
+    .filter((e) => e.symbol === symbol && e.basis.version === BOOK_VERSION && !isLate(e) && e.decidedAt <= asOf * 1000)
     .flatMap((e) => {
       const h = lessonHorizon(e, book)
       const s = h && book.settled.find((x) => x.id === e.id && x.h === h)

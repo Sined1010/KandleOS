@@ -6,6 +6,7 @@
 import type { Fact } from './facts.ts'
 import { normQuote } from '../sec/filingText.ts'
 import type { MethodId } from './coverage.ts'
+import { LIMITS } from './phoneRules.ts'
 
 /** Fixed figures a method's guide talks about (RSI 30/70, VaR at 95 %, the number of values compared). */
 export const ALLOWED: Record<MethodId, readonly number[]> = {
@@ -47,7 +48,8 @@ export function parseNumber(token: string, lang: 'de' | 'en'): { value: number; 
 const MONTHS_DE = 'Januar|Februar|März|April|Mai|Juni|Juli|August|September|Oktober|November|Dezember'
 const MONTHS_EN = 'January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec'
 // Text in quotation marks; only a headline of the sheet (its notes) is left unchecked, anything else could hide a figure.
-const QUOTE = /„([^“\n]*)“|"([^"\n]*)"|“([^”\n]*)”/g
+// Bounded, as every search here that runs on: without its end mark each start would read to the end of the line.
+const QUOTE = /„([^“\n]{0,1000})“|"([^"\n]{0,1000})"|“([^”\n]{0,1000})”/g
 // Text that is not checked at all.
 const skipFor = (lang: 'de' | 'en'): RegExp[] => [
   /^#+ +\d+(?:\.\d+)*[.)]?\s/gm, // numbered headings (## 2.1 Momentum)
@@ -80,7 +82,7 @@ const PERIOD = { de: new RegExp(`^\\.?[\\s-]*(${PERIOD_WORDS})\\b`, 'i'), en: ne
 // A usual period in a list that shares the period word: "12 und 26 Tage", "12, 26 und 9 Tage", "12- and 26-day".
 // It needs a conjunction, and no time phrase follows ("bei 100, 20 Tage zuvor" is a price).
 const PERIOD_LIST = new RegExp(
-  `^(?:-?\\s*,\\s*\\d+)*-?\\s*(?:und|and|oder|or)\\s*\\d+[\\s-]*(${PERIOD_WORDS})\\b(?!\\s+(?:zuvor|vorher|früher|später|danach|nach|ago|earlier|later|after|before))`,
+  `^(?:-?\\s*,\\s*\\d+){0,10}-?\\s*(?:und|and|oder|or)\\s*\\d+[\\s-]*(${PERIOD_WORDS})\\b(?!\\s+(?:zuvor|vorher|früher|später|danach|nach|ago|earlier|later|after|before))`,
   'i'
 )
 // The id a few words later in the same clause ("2,77 % darunter [3]"): no other figure, bracket, table border or clause end.
@@ -183,7 +185,7 @@ const LATER_ID = new RegExp(String.raw`(?!(?:${WORD})?${OTHER_COUNT})(?:[^\d[.�
 const MONTH_BEFORE = new RegExp(`\\b(?:${MONTHS_DE}|${MONTHS_EN})\\s$`)
 // The notes that name the compared firms (peers.ts) and the firm itself (profile.ts), and a word with the figure after it ("Phillips 66").
 const NAME_NOTES = /^(?:Vergleichsfirmen|Compared companies|Name laut SEC|Name according to the SEC|Name am Stichtag|Name on the cut-off date): /
-const NAME_FIGURE = new RegExp(String.raw`(?<![\p{L}\d])\p{L}[\p{L}\d&.'’-]*${GAP}+(\d+)${WHOLE}`, 'gu')
+const NAME_FIGURE = new RegExp(String.raw`(?<![\p{L}\d])\p{L}[\p{L}\d&.'’-]{0,60}${GAP}+(\d+)${WHOLE}`, 'gu')
 // Written units after a figure that UNIT leaves out: "Phillips 66 billion" is no name.
 const WRITTEN_UNIT = /^(?:Mrd|Mio|Milliarden?|Millionen?|(?:m|b|tr)illions?|bn|thousand|Tausend|Tsd|pct|(?:basis |percentage )?points?|(?:Basis|Prozent)?punkten?)(?!\p{L})/iu
 // Units that only matter before a late id ("8 cents per share [14]"); not for names, whose note may go on with them.
@@ -210,11 +212,14 @@ const DOWN = new RegExp(
     'fell', 'falls?', 'fallen', 'falling', 'drop\\p{L}*', '\\p{L}*down\\p{L}*', 'pullback\\p{L}*', 'pull(?:ed|s)?\\s+back', 'shed', 'lag(?:s|ged|ging)', 'gave\\s+(?:up|back)', 'in the red', 'correct(?:ed|ing|ion)', 'lower\\p{L}*', 'lost', 'loss\\p{L}*', 'los(?:e|es|ing)', 'declin\\p{L}*', 'decreas\\p{L}*',
     'below', 'minus', 'negativ\\p{L}*', 'slip\\p{L}*', 'slid\\p{L}*', 'shr[aiu]nk\\p{L}*', 'weak\\p{L}*', 'under', 'underperform\\p{L}*', 'retreat\\p{L}*',
     'slump\\p{L}*', 'sank', 'sunk', 'sinks?', 'sinking', 'plung\\p{L}*', 'tumbl\\p{L}*', 'dip(?:s|ped)?',
-    'fiel(?:en)?', 'gefallen', 'fällt', 'sanken', 'gesunken', 'sinkt', 'verl(?:or|oren|iert|ieren)', '\\p{L}*verlust\\p{L}*', '\\p{L}*rückgang\\p{L}*', 'rutsch\\p{L}*', 'verbillig\\p{L}*', 'korrigier\\p{L}*', 'gab(?:en)?(?=.*(?<!\\p{L})(?:nach|ab)(?!\\p{L}))', 'brach(?:en)?(?=.*(?<!\\p{L})ein(?!\\p{L}))', 'rückläufig\\p{L}*',
+    'fiel(?:en)?', 'gefallen', 'fällt', 'sanken', 'gesunken', 'sinkt', 'verl(?:or|oren|iert|ieren)', '\\p{L}*verlust\\p{L}*', '\\p{L}*rückgang\\p{L}*', 'rutsch\\p{L}*', 'verbillig\\p{L}*', 'korrigier\\p{L}*', 'rückläufig\\p{L}*',
     'zurück\\p{L}*', 'niedriger\\p{L}*', 'unterhalb', 'darunter', 'schwäch\\p{L}*', 'abwärts', 'nachgegeben', 'nachgab(?:en)?', 'nachg(?:ibt|eben)', 'büßt\\p{L}*', 'eingebüßt', 'abschlag\\p{L}*', 'bergab', 'eingebrochen'
   ].join('|')})(?!\p{L})`,
   'iu'
 )
+// "gab … nach", "brach … ein": from the first verb on. One pattern for both would search on from every "gab" again.
+const SPLIT_DOWN = [[/(?<!\p{L})gab(?:en)?(?!\p{L})/iu, /(?<!\p{L})(?:nach|ab)(?!\p{L})/iu], [/(?<!\p{L})brach(?:en)?(?!\p{L})/iu, /(?<!\p{L})ein(?!\p{L})/iu]]
+const saysDown = (s: string): boolean => DOWN.test(s) || SPLIT_DOWN.some(([verb, end]) => { const at = s.search(verb); return at >= 0 && end.test(s.slice(at)) })
 // A sentence's end for DOWN: not the dot of a date, an ordinal or an abbreviation (3. Dezember, 10.12., ca., vs., Co.); a year's dot ends one; a semicolon joins.
 const SENTENCE_END = /[!?\n]|(?<!(?<!\d)\d{1,2}|\b(?:ca|rd|vs|approx|bzw|etc|Co|Inc|Corp|Ltd|Nr|inkl|exkl|vgl|z\.B|u\.a))\.(?=\s+[\p{Lu}"„“*])/u
 /** A unit or currency on either side of a figure, or a multiple named before it ("$200", "5 Mrd.", "KGV über 30"). */
@@ -245,6 +250,9 @@ const readable = (report: string, lang: 'de' | 'en'): string =>
 /** Quotation for comparing: typographic apostrophes and dashes as plain ones, spaces collapsed. */
 const plainQuote = (s: string): string => s.replace(/[’‘`]/g, "'").replace(/[–—]/g, '-').replace(/\s+/g, ' ').trim()
 const words = (s: string): number => s.split(' ').length
+/** How far from a figure its sentence and a late id are read. */
+const SENTENCE_REACH = 1000
+const ID_REACH = 400
 /** A piece of a quote stands in a normalized text as whole words: "increased 8" is not in "increased 8.5%" or "increased 85%". */
 const standsIn = (text: string, piece: string): boolean =>
   new RegExp(`(?<![\\p{L}\\d])${piece.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\d]|[.,]\\d)`, 'u').test(text)
@@ -264,8 +272,12 @@ export function checkNumbers(
 ): { text: string; untagged: number; mismatched: number; misquoted: number } {
   // Rules read `seen`; the marks go into the report itself.
   const seen = readable(report, lang)
-  const skipped: [number, number][] = []
-  for (const re of skipFor(lang)) for (const m of seen.matchAll(re)) skipped.push([m.index, m.index + m[0].length])
+  // Per character, whether it is left unchecked: a long report has more marks than each figure could look through.
+  const skippedAt = new Uint8Array(seen.length)
+  const skip = (a: number, b: number): void => void skippedAt.fill(1, a, b)
+  // The notes of a run from a file may be longer than any the app writes.
+  headlines = headlines.map((h) => h.slice(0, LIMITS.note))
+  for (const re of skipFor(lang)) for (const m of seen.matchAll(re)) skip(m.index, m.index + m[0].length)
   // Quoted parts of the headline notes; a quote counts only when it is a real piece of one (3 words or 12 characters).
   const quoted = headlines.flatMap((h) => [...readable(h, lang).matchAll(QUOTE)].map((q) => plainQuote(q[1] ?? q[2] ?? q[3])))
   // Edits as [position, length to replace, new text], applied from the end.
@@ -277,7 +289,7 @@ export function checkNumbers(
     const inner = plainQuote(m[1] ?? m[2] ?? m[3])
     if (inner.length < 12 && words(inner) < 3) continue
     const end = m.index + m[0].length
-    if (quoted.some((q) => q.includes(inner))) skipped.push([m.index, end])
+    if (quoted.some((q) => q.includes(inner))) skip(m.index, end)
     else if (sources.length) {
       // Each part around an ellipsis of 2 words or more must be found; a lone figure between the dots never is.
       // The model's ids are no part of the source ("8 % [5] due to"); they stay in the text and are checked as usual.
@@ -286,7 +298,7 @@ export function checkNumbers(
       if (!parts.some((p) => words(p) >= 2)) continue
       // All parts from one and the same source: a quote never joins two texts.
       const inOne = (list: string[]) => list.some((s) => parts.every((p) => (words(p) >= 2 ? standsIn(s, p) : !/\d/.test(p))))
-      if (inOne(sources)) skipped.push([m.index, end])
+      if (inOne(sources)) skip(m.index, end)
       else if (!inOne(owned)) {
         misquoted++
         edits.push([end, 0, ' [z≠]'])
@@ -295,32 +307,32 @@ export function checkNumbers(
   }
   const nameOf = (m: RegExpExecArray) => m[0].toLowerCase().replace(/\s+/g, ' ')
   const firmNames = new Set(headlines.filter((h) => NAME_NOTES.test(h)).flatMap((h) => [...readable(h, lang).matchAll(NAME_FIGURE)].map(nameOf)))
-  for (const m of seen.matchAll(NAME_FIGURE)) {
+  for (const m of firmNames.size ? seen.matchAll(NAME_FIGURE) : []) {
     if (!firmNames.has(nameOf(m))) continue
     const end = m.index + m[0].length
-    const rest = /^[^\S\n]*(.*)/.exec(seen.slice(end))![1]
+    const rest = /^[^\S\n]*(.*)/.exec(seen.slice(end, end + ID_REACH))![1]
     // Capitals are a unit ("66 USD") unless the note's own name goes on with them ("MOTEL 6 CORP").
     const unit = UNIT.exec(rest)?.[0]
     const isFigure = WRITTEN_UNIT.test(rest) || (!!unit && !headlines.some((h) => NAME_NOTES.test(h) && h.toLowerCase().includes(`${nameOf(m)} ${unit.toLowerCase()}`)))
-    if (!isFigure) skipped.push([m.index, end])
+    if (!isFigure) skip(m.index, end)
   }
   for (const m of seen.matchAll(FORM4)) {
     const rest = seen.slice(m.index + m[0].length)
     const unit = UNIT.exec(rest)?.[0] ?? ''
     // "Form 4 $2 million": a currency, and only that, may belong to the next figure.
     const isFigure = WRITTEN_UNIT.test(rest) || (!!unit && (/%|×|x|Prozent|percent/.test(unit) || !/^\s?\d/.test(rest.slice(unit.length))))
-    if (!isFigure) skipped.push([m.index, m.index + m[0].length])
+    if (!isFigure) skip(m.index, m.index + m[0].length)
   }
-  const inSkip = (a: number, b: number) => skipped.some(([s, e]) => a < e && b > s)
+  const inSkip = (a: number, b: number) => skippedAt.subarray(a, b).includes(1)
   // The total of a score that passed: its own id (if any) belongs to the score. `m` starts at `from`, the total is its first figure.
   const skipTotal = (from: number, m: RegExpExecArray) => {
     const at = from + m[0].search(/\d/)
-    skipped.push([at, at + m[1].length])
+    skip(at, at + m[1].length)
   }
   const byId = new Map(facts.map((f) => [f.id, f]))
   const totals = [9, ...facts.filter((f) => /(prüfbare Punkte|testable points)$/.test(f.label)).map((f) => f.value)]
   const periods = new Set([2, 3, 5, 9, 10, 12, 14, 20, 26, 50, 100, 200, ...facts.flatMap((f) => f.label.split(/\D+/).filter(Boolean).map(Number))])
-  const tagged: [number, number][] = [] // the ids right after a figure, checked with it
+  const taggedAt = new Uint8Array(seen.length) // the ids right after a figure, checked with it
   let untagged = 0
   let mismatched = 0
   const citedBy = (ids: string) => [...ids.matchAll(/\[([^\]]+)\]/g)].flatMap((b) => idsOf(b[1])).map((id) => byId.get(id))
@@ -349,8 +361,9 @@ export function checkNumbers(
       const bare = total ? !SCORE_NAME.test(before) : !!ord && ord !== '.' && !gap && !MONTH_BEFORE.test(before)
       if (!ranked && !bare) continue
     } else if (!ranked || inSkip(...at.place)) continue
-    skipped.push(at.place, ...(total ? [at.total] : []))
-    tagged.push(...ids)
+    skip(...at.place)
+    if (total) skip(...at.total)
+    for (const id of ids) taggedAt.fill(1, ...id)
     const wrong = cited.findIndex((c) => !fits(c))
     if (!ids.length) {
       untagged++
@@ -367,7 +380,7 @@ export function checkNumbers(
     if (inSkip(start, end)) continue
     let token = m[0]
     // A hyphen right after a figure, an id or a unit is a dash between two figures (92,30-138,50, 3,1 %–4,2 %), not a minus.
-    if (token.startsWith('-') && /(?:[\d\]%€$£¥]|\b[A-Z]{3,5})$/.test(seen.slice(0, start))) {
+    if (token.startsWith('-') && /(?:[\d\]%€$£¥]|\b[A-Z]{3,5})$/.test(seen.slice(Math.max(0, start - 10), start))) {
       token = token.slice(1)
       start++
     }
@@ -405,12 +418,12 @@ export function checkNumbers(
       const near = (v: number | undefined) => v !== undefined && Math.abs(Math.abs(parsed.value) - Math.abs(v)) <= tol
       // A falling return without a sign reads as a gain unless its sentence says otherwise.
       // A minus set apart ("– 7,39 %") is a sign too.
-      const undirected = direction && !!fact.needsDirection && fact.value < 0 && parsed.value !== 0 && !signed && !/[-−]\s$/.test(before) &&
-        !DOWN.test(seen.slice(0, start).split(SENTENCE_END).at(-1)! + after.split(SENTENCE_END)[0])
-      return !wrongSign && !undirected && (near(fact.value) || near(shown))
+      const undirected = () => direction && !!fact.needsDirection && fact.value < 0 && parsed.value !== 0 && !signed && !/[-−]\s$/.test(before) &&
+        !saysDown(seen.slice(Math.max(0, start - SENTENCE_REACH), start).split(SENTENCE_END).at(-1)! + after.slice(0, SENTENCE_REACH).split(SENTENCE_END)[0])
+      return !wrongSign && (near(fact.value) || near(shown)) && !undirected()
     }
     if (tag) {
-      tagged.push([end + unit.length, end + unit.length + tag[0].length])
+      taggedAt.fill(1, end + unit.length, end + unit.length + tag[0].length)
       const cited = citedBy(tag[1])
       // "SMA 200 [6]": the id cites the indicator, whose label carries the period.
       const named = INDICATOR.test(before) || (!unit && AVERAGE_LIST.test(before) && cited.every(Boolean))
@@ -452,7 +465,7 @@ export function checkNumbers(
     // A written unit or a currency before it makes it no count ("8 Mio. USD [14]", "$8 per share [14]").
     const isCount = (f: Fact | undefined) => f?.unit === 'count' && f.total === undefined && f.value === parsed.value
     const bare = (between: string) => !/^[-−]/.test(token) && !before.endsWith('+') && !CURRENCY_BEFORE.test(before) && !hasUnit(between)
-    const rest = after.slice(unit.length)
+    const rest = after.slice(unit.length, unit.length + ID_REACH)
     const period = LATE_PERIOD.exec(rest.split('[')[0])
     const lateTag = LATE_TAG.exec(period ? rest.replace(LATE_PERIOD, '') : rest)
     const cited = lateTag ? citedBy(lateTag[2]) : []
@@ -468,7 +481,7 @@ export function checkNumbers(
       }
     }
     // An exact count may cite its id further on, also past a date: "7 are new relative to the prior-year filing [2]".
-    const farTag = !unit && plain ? LATE_TAG.exec(after.replace(/\d{4}-\d{2}-\d{2}\b/, 'date')) : null
+    const farTag = !unit && plain ? LATE_TAG.exec(after.slice(0, ID_REACH).replace(/\d{4}-\d{2}-\d{2}\b/, 'date')) : null
     if (farTag && wordCount(farTag[1]) <= 8 && bare(farTag[1])) {
       const cited = citedBy(farTag[2])
       if (cited.some(isCount) && cited.every(Boolean)) continue
@@ -478,11 +491,17 @@ export function checkNumbers(
   }
   // An id the sheet does not have, also without a figure ("Schlagzeilen: keine [14]" on a sheet of 13 facts).
   for (const m of seen.matchAll(/\[(\d+(?:\s*[,-]\s*\d+)*)\]/g)) {
-    if (tagged.some(([s, e]) => m.index >= s && m.index < e) || idsOf(m[1]).every((id) => byId.has(id))) continue
+    if (taggedAt[m.index] || idsOf(m[1]).every((id) => byId.has(id))) continue
     mismatched++
     edits.push([m.index + m[0].length - 1, 0, '≠'])
   }
-  let text = report
-  for (const [at, len, put] of edits.sort((a, b) => b[0] - a[0])) text = text.slice(0, at) + put + text.slice(at + len)
+  // Collected from the end and joined once.
+  const parts: string[] = []
+  let to = report.length
+  for (const [at, len, put] of edits.sort((a, b) => b[0] - a[0])) {
+    parts.push(report.slice(at + len, to), put)
+    to = at
+  }
+  const text = [report.slice(0, to), ...parts.reverse()].join('')
   return { text, untagged, mismatched, misquoted }
 }

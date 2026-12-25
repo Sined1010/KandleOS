@@ -2,7 +2,8 @@
 // say how well its forecasts did, not only what they said. Pure functions; main stores, the window settles.
 import { barZone, periodIndex, periodStart, wall } from './calendar.ts'
 import { probabilityAbove, Q, scaleBands } from './forecast.ts'
-import { SYMBOL_RE, TF_MONTHS, TF_SECONDS, TIMEFRAMES, type Candle, type CandleProvider, type Timeframe } from './types.ts'
+import { isDevice } from './analysis/book.ts'
+import { MAX_TIME, SYMBOL_RE, TF_MONTHS, TF_SECONDS, TIMEFRAMES, type Candle, type CandleProvider, type Timeframe } from './types.ts'
 
 export interface ArchiveEntry {
   id: string
@@ -27,6 +28,8 @@ export interface ArchiveEntry {
   /** Made by the automatic refresh rather than a click. */
   auto: boolean
   appVersion: string
+  /** The paired phone that made it; only the PC sets it (archiveFile.ts add). */
+  device?: string
 }
 
 export interface Bands {
@@ -223,7 +226,21 @@ export const validZone = (z: unknown): z is string => {
   }
 }
 
-/** Checks an entry from the window or a backup file before main stores it. */
+/** The longest forecast KandleOS makes: 60 months (forecastSteps), with room for long months. */
+const MAX_HORIZON = 61 * 31 * 86400
+
+/**
+ * Whether a forecast from a file or a phone can fall due: it starts by now and ends within any forecast's span (64 bars, for stocks
+ * spread over nights and weekends, plus holidays). Else it would stay open for ever.
+ */
+export const fallsDue = (e: Pick<ArchiveEntry, 'baseTime' | 'times' | 'timeframe'>, now: number): boolean =>
+  e.baseTime <= now + 86400 + TF_SECONDS[e.timeframe] &&
+  e.times[e.times.length - 1] <= e.baseTime + Math.min(65 * (TF_SECONDS[e.timeframe] < 86400 ? 6 : 1.6) * TF_SECONDS[e.timeframe], MAX_HORIZON) + 30 * 86400
+
+/**
+ * Checks an entry from the window or a backup file before main stores it. The bounds keep the settling whole: one time no
+ * date can hold, or a sum past what a number can hold, would end it for every forecast.
+ */
 export function parseEntry(v: unknown): ArchiveEntry | null {
   if (!v || typeof v !== 'object') return null
   const e = v as Record<string, unknown>
@@ -239,21 +256,20 @@ export function parseEntry(v: unknown): ArchiveEntry | null {
     typeof e.extended === 'boolean' &&
     typeof e.auto === 'boolean' &&
     validZone(e.timeZone) &&
-    finite(e.createdAt, 0) &&
-    finite(e.baseTime, 0) &&
-    finite(e.base, 0) &&
-    (e.base as number) > 0 &&
+    finite(e.createdAt, 0, MAX_TIME) &&
+    finite(e.baseTime, 0, MAX_TIME) &&
+    finite(e.base, 1e-15, 1e15) &&
     Array.isArray(times) &&
     times.length >= 1 &&
     times.length <= 64 &&
-    times.every((t, i) => finite(t, 0) && (i === 0 || t > times[i - 1])) &&
+    times.every((t, i) => finite(t, 0, MAX_TIME) && (i === 0 || t > times[i - 1])) &&
     Array.isArray(steps) &&
     steps.length === times.length &&
-    steps.every((q) => Array.isArray(q) && q.length === 21 && q.every((x) => finite(x) && x > 0)) &&
+    steps.every((q) => Array.isArray(q) && q.length === 21 && q.every((x) => finite(x, (e.base as number) / 1e6, (e.base as number) * 1000))) &&
     (e.factor === null || finite(e.factor, 0.1, 10)) &&
     typeof e.appVersion === 'string' &&
     e.appVersion.length <= 20
   if (!ok) return null
   const { id, symbol, timeframe, provider, extended, timeZone, createdAt, baseTime, base, factor, auto, appVersion } = e
-  return { id, symbol, timeframe, provider, extended, timeZone, createdAt, baseTime, base, times, steps, factor, auto, appVersion } as ArchiveEntry
+  return { id, symbol, timeframe, provider, extended, timeZone, createdAt, baseTime, base, times, steps, factor, auto, appVersion, ...(isDevice(e.device) && { device: e.device }) } as ArchiveEntry
 }

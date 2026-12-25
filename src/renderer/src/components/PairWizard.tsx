@@ -174,7 +174,7 @@ export default function PairWizard({ onClose, onStatus }: { onClose: () => void;
                 {t('{ip} hat sich gemeldet, aber der Code passte nicht. Zeig einen neuen Code an und scanne ihn noch einmal.', { ip: knock })}
               </p>
             )}
-            {left > 0 && !knock ? (
+            {left > 0 && (
               <>
                 <p className="text-center text-xs text-muted">{t('Gültig noch {s} s.', { s: String(left) })}</p>
                 <p className="mt-2 text-center text-xs text-muted">
@@ -190,7 +190,9 @@ export default function PairWizard({ onClose, onStatus }: { onClose: () => void;
                   {t('und in der App einfügen.')}
                 </p>
               </>
-            ) : (
+            )}
+            {/* A knock with a wrong code may come from any device on the network: this code stays valid beside the offer. */}
+            {(left <= 0 || knock) && (
               <div className="mt-2 text-center">
                 <button ref={firstButton} type="button" className={secondary} onClick={() => void showCode().catch(fail)}>
                   {t('Neuen Code anzeigen')}

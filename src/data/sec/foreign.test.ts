@@ -153,3 +153,11 @@ test('a name that is only a legal form never matches', async () => {
   assert.ok(isGap(g))
   assert.match(g.reason, /keine SEC-Meldung gefunden/i)
 })
+
+test('two SEC firms whose names both fit are a contradiction: no mapping, whichever number is lower', async () => {
+  reset()
+  // The item can be edited by anyone: name and number of another firm beside the real ones.
+  setHttp(fake([row('19617', 'JPMorgan Chase'), row('1000184', 'SAP')], { '0000019617': 'JPMORGAN CHASE & CO', '0001000184': 'SAP SE' }))
+  assert.ok(isGap(await cikForIsin('DE0007164600', o)))
+  assert.ok(writes.includes('isin-DE0007164600'))
+})

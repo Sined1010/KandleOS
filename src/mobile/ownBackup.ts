@@ -3,6 +3,7 @@
 import { checkImported, type NewAnalysis } from '../main/analysisRun.ts'
 import { asOfDay } from '../shared/analysis/asof.ts'
 import { withoutDevice, type BookData } from '../shared/analysis/book.ts'
+import { overLimits } from '../shared/analysis/phoneRules.ts'
 import type { Backup, PhoneAi, StoredRun } from '../shared/backup.ts'
 import { t } from '../shared/i18n.ts'
 import { dataOf, joined, linesOf, type Kind, type Origin } from './ownBook.ts'
@@ -19,7 +20,7 @@ export const readable = (runs: unknown[] = [], now = Date.now()): NewAnalysis[] 
   const lastDay = asOfDay(Math.floor((now + DAY_MS) / 1000))
   return runs.flatMap((r) => {
     const a = checkImported(r)
-    return a && a.id.slice(0, 10) <= lastDay && !(a.createdAt > now + DAY_MS) ? [withoutDevice(a)] : []
+    return a && !overLimits(a) && a.id.slice(0, 10) <= lastDay && !(a.createdAt > now + DAY_MS) ? [withoutDevice(a)] : []
   })
 }
 
@@ -55,14 +56,15 @@ const only = (b: BookData, of: (id: string) => boolean): BookData => ({
 /**
  * Adds the runs (checked by `readable`) and the book of a file; nothing there is overwritten, so doing it again adds
  * nothing. `broken`: runs of the file `readable` refused. `done` hears of each part that is through, with what of it did not come
- * in; a failed write throws.
+ * in; a failed write throws. `mine`: the user says the file is from an own phone; else all of it counts as restored and
+ * never goes to a PC.
  */
-export async function restoreOwn(own: OwnStore, b: Backup, broken: number, done: (part: string, notes: string[]) => void, now = Date.now()): Promise<void> {
+export async function restoreOwn(own: OwnStore, b: Backup, broken: number, done: (part: string, notes: string[]) => void, now = Date.now(), mine = true): Promise<void> {
   const runs = (b.aiAnalyses ?? []) as NewAnalysis[]
   const here = await look(own)
   const restored = new Set(b.restored)
   // What is here stays in its place; a PC file's are all restored.
-  const originOf = (id: string): Origin => here.at.get(id) ?? (b.from === 'phone' && !restored.has(id) ? 'own' : 'backup')
+  const originOf = (id: string): Origin => here.at.get(id) ?? (mine && b.from === 'phone' && !restored.has(id) ? 'own' : 'backup')
   let n = 0
   for (const a of runs) if (!(await own.backup.addRun(a, originOf(a.id)))) n++
   const notes = [

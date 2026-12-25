@@ -1,7 +1,7 @@
 import { afterEach, test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Candidate } from '../../data/sec/peers.ts'
-import { renderMarkdown } from '../../renderer/src/lib/markdown.ts'
+import { renderReport } from '../../renderer/src/lib/markdown.ts'
 import { setLang } from '../i18n.ts'
 import { STOCKS } from '../sec/concepts.ts'
 import type { Concept, Fundamentals, SecValue } from '../sec/normalize.ts'
@@ -323,7 +323,7 @@ test('peerTable: size in words, how the list came about and what was left out', 
     '| Oracle | ORAC | deutlich größer |', '| Xerox | XERO | sehr viel kleiner |', '| Sony | SONY | sehr viel größer |', '| Acer | ACER | von Hand gewählt |', '',
     '- gleiche SEC-Branche', '- Vergleichsliste von Hand geändert', '- Nicht verwendet: XOM (Keine Jahreszahlen bei der SEC)'
   ].join('\n'))
-  const html = renderMarkdown(text)
+  const html = renderReport(text)
   assert.equal(html.match(/<tr>/g)?.length, 7)
   assert.equal(html.match(/<li>/g)?.length, 3)
   assert.doesNotMatch(text, /7\d\d|0[.,]2/)
@@ -331,7 +331,7 @@ test('peerTable: size in words, how the list came about and what was left out', 
 
 test('peerTable defuses names', () => {
   for (const name of ['[x](javascript:alert(1)) | <img>', 'A \\| B | https://evil.example/a', 'www.evil.example \\']) {
-    const html = renderMarkdown(peerTable(set([peer(name)], { dropped: [{ symbol: '[y](https://evil.example)', reason: '<b>x</b>' }] })))
+    const html = renderReport(peerTable(set([peer(name)], { dropped: [{ symbol: '[y](https://evil.example)', reason: '<b>x</b>' }] })))
     assert.doesNotMatch(html, /href|<img|<b>/, name)
     assert.equal(html.match(/<td>/g)?.length, 3, name)
   }

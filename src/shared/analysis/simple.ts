@@ -3,7 +3,7 @@ import type { NewAnalysis } from '../../main/analysisRun.ts'
 import { fixed } from '../../renderer/src/lib/format.ts'
 import { LMSTUDIO_URL, OLLAMA_URL, providerName, runsLocally, type ProviderId, type Rating } from '../agents.ts'
 import { t } from '../i18n.ts'
-import { BOOK_VERSION, type BookData, type BookEntry, type BookSettlement } from './book.ts'
+import { BOOK_VERSION, isLate, type BookData, type BookEntry, type BookSettlement } from './book.ts'
 import type { RatingResult } from './rating.ts'
 
 export type Direction = 'up' | 'flat' | 'down'
@@ -57,9 +57,9 @@ export function counterLine(r: RatingResult, failed?: string): string {
 }
 
 /** What the direction table and the tally count. */
-export const inDirections = (e: BookEntry, s: BookSettlement): boolean => s.h === 20 && e.basis.version === BOOK_VERSION && directionOf(e.rating) !== null
+export const inDirections = (e: BookEntry, s: BookSettlement): boolean => s.h === 20 && e.basis.version === BOOK_VERSION && directionOf(e.rating) !== null && !isLate(e)
 /** What the table by rating counts (book.ts bookSummary). */
-export const inRatings = (_: BookEntry, s: BookSettlement): boolean => s.excess !== null || s.h === 20
+export const inRatings = (e: BookEntry, s: BookSettlement): boolean => (s.excess !== null || s.h === 20) && !isLate(e)
 
 /** Settled 20-day results of current-version entries, with the direction of each. */
 function settled20(book: BookData): { dir: Direction; ret: number; excess: number | null }[] {

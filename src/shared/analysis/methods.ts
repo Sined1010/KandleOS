@@ -106,9 +106,10 @@ export function adjustNote(s: FactSheet, d: Daily): void {
   if (!isCrypto(d.symbol)) s.notes.push(t('Kurse um Splits bereinigt, Dividenden nicht eingerechnet; die Quelle kann die Bereinigung rückwirkend ändern'))
 }
 
-/** For a sheet several methods fill: the ids run on, so each fill adds to the facts already there. */
-export function dedupeNotes(s: FactSheet): void {
-  s.notes = [...new Set(s.notes)]
+/** For a sheet several methods fill: the ids run on, so each fill adds to the facts already there. `replay`: the SEC's name is the one of that day, and called so by every method. */
+export function dedupeNotes(s: FactSheet, replay = false): void {
+  const sec = t('Name laut SEC: {name}', { name: '' })
+  s.notes = [...new Set(s.notes.map((n) => (replay && n.startsWith(sec) ? t('Name am Stichtag: {name}', { name: n.slice(sec.length) }) : n)))]
 }
 
 export function technicalSheet(d: Daily, asOf: number, lang: Lang): FactSheet {
@@ -314,6 +315,7 @@ export function fillRisk(s: FactSheet, d: Daily, bench: Daily | Gap, rates: Rate
     const recent = ev.deals.filter((x) => x.published > since(INSIDER_DAYS) && x.published <= day)
     const evAt = { source: recent[0]?.source ?? ev.source ?? t('Insider'), date: day }
     if (ev.insider) fillInsider(s, ev.insider, day)
+    if (ev.insider?.firm) s.notes.push(t('Name laut SEC: {name}', { name: ev.insider.firm }))
     if (!ev.missing?.includes('insider') && (!ev.insider || ev.source === 'BaFin')) {
       addFact(s, { label: t('Insider-Käufe, 90 Tage vor dem Stichtag'), value: recent.filter((x) => x.side === 'buy').length, unit: 'count', ...evAt })
       addFact(s, { label: t('Insider-Verkäufe, 90 Tage vor dem Stichtag'), value: recent.filter((x) => x.side === 'sell').length, unit: 'count', ...evAt })

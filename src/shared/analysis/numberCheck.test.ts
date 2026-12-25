@@ -94,6 +94,8 @@ test('a falling return written without a sign needs a direction word in its sent
     ['Merck: 7,39 % [130] im Minus.', 'de'],
     ['Merck is 7.39 % [130] lower over three months.', 'en'],
     ['Merck gab 7,39 % [130] nach.', 'de'],
+    [`Merck gab 7,39 % [130] ${'und wieder '.repeat(40)}nach.`, 'de'],
+    ['Der Kurs brach um 7,39 % [130] ein.', 'de'],
     // Gemini Neon, 24.12.
     ['während Merck über drei Monate um 7,39 % [130] und Pfizer um 7,39 % [130] nachgaben.', 'de'],
     ['weil Merck um 7,39 % [130] nachgibt.', 'de'],
@@ -1402,4 +1404,20 @@ test('quotes: all parts from one source; a quote of the sheet\'s own wording is 
     const m = checkNumbers(mine, [], lang, [], [], texts, false, [], own)
     assert.deepEqual([m.misquoted, m.untagged], [0, 1], m.text)
   }
+})
+
+test('no answer of full length hangs the check', () => {
+  const N = 400_000
+  const facts = [{ id: 1, label: 'Rendite', value: -5, unit: 'pct', text: '-5 %', source: 's', date: 'd', needsDirection: true }, { id: 2, label: 'Platz', value: 2, total: 9, unit: 'count', text: '2', source: 's', date: 'd' }] as unknown as Fact[]
+  const fill = (s: string) => s.repeat(Math.ceil(N / s.length)).slice(0, N)
+  const texts = {
+    quotes: '„', quotes2: '„abc def ghi“ ', straight: '"a b c ', ids: '1 [1] ', bare: '1 ', dash: '-5 % ', decimals: '5,1 % [1] ', falling: '5 % [1] ', names: 'a&', ranks: '7 von 9 ', ranks2: 'Platz 7 ', period: '5,1 % über ', periods: '20, ', gave: 'gab 5 % [1] ', broke: 'brach 5 % [1] ', brackets: '[1', digits: '1', dots: '1.', marks: '*', hash: '# ', table: '| 1 |', words: 'abc ', dates: '3 2026-01-01 '
+  }
+  const slow = Object.entries(texts).flatMap(([name, s]) => {
+    const at = performance.now()
+    checkNumbers(fill(s), facts, 'de', [5, 20], ['Name laut SEC: Phillips 66', fill(s)], ['ein Text'], true, [], [fill(s)])
+    const ms = Math.round(performance.now() - at)
+    return ms < 5000 ? [] : [`${name}: ${ms} ms`]
+  })
+  assert.deepEqual(slow, [])
 })

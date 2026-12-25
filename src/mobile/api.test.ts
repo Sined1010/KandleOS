@@ -9,7 +9,7 @@ const STAND_INS: Record<string, string> = {
   '@capacitor/core': 'export class WebPlugin {}; export const registerPlugin = () => globalThis.native, Capacitor = { isNativePlatform: () => true }, CapacitorHttp = {}',
   '@capacitor/filesystem': `const none = async () => { throw new Error('none') }
 export const Directory = {}, Encoding = {}, Filesystem = { readFile: none, stat: none, readdir: none, writeFile: async () => {}, mkdir: async () => {}, rename: async () => {}, deleteFile: async () => {} }`,
-  './MessageBox': 'export const tell = () => {}, ask = async () => false',
+  './MessageBox': 'export const tell = () => {}, askEither = async () => false',
   './ownRun': 'export const runOwn = () => globalThis.runOwn(), holdRuns = () => {}, setRunning = () => {}'
 }
 registerHooks({

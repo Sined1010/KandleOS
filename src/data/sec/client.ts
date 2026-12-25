@@ -1,5 +1,5 @@
 // SEC EDGAR fetch layer: identifying User-Agent, at most 10 requests per second, file cache with an age limit.
-import { http } from '../http.ts'
+import { http, tooBig } from '../http.ts'
 
 export const TICKERS_MAX_AGE = 7 * 86_400_000
 export const COMPANY_MAX_AGE = 86_400_000
@@ -37,6 +37,9 @@ function throttle(o: SecOpts): Promise<void> {
   return run
 }
 
+/** The largest known are a company's figures (JPMorgan and Alphabet: 8 to 10 MB). */
+const MAX_BYTES = 40 * 1024 * 1024
+
 /** A SEC answer, from the cache under `key` while it is young enough. `shape` is applied before it is cached; `parse` reads the answer only, the cache always holds JSON. */
 export async function secFetch(
   key: string,
@@ -55,9 +58,12 @@ export async function secFetch(
     }
   }
   await throttle(o)
-  const res = await http(url, { headers: { 'User-Agent': secUserAgent(o.version) }, timeoutMs: 30_000 })
+  const res = await http(url, { headers: { 'User-Agent': secUserAgent(o.version) }, timeoutMs: 30_000, maxBytes: MAX_BYTES })
   if (!res.ok) throw new Error(`SEC HTTP ${res.status}`)
-  const v = parse(await res.text())
+  const text = await res.text()
+  // The phone's transport does not count: at least nothing that long is taken apart, which would block the app.
+  if (text.length > MAX_BYTES) throw tooBig()
+  const v = parse(text)
   const out = shape ? shape(v) : v
   await o.cache.write(key, JSON.stringify(out)).catch(() => {})
   return out

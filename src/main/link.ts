@@ -7,7 +7,7 @@ import { decodePairing, encodePairing, isPrivateAddress, LINK_PORT, toB64url } f
 import { handleRequest, isKnown, mergeDevices, type LinkDevice, type LinkState, type SourceKeys } from './linkHandler'
 import { homeIfaces } from './firewall'
 import { t } from '../shared/i18n'
-import { createSlots } from './slots'
+import { createSlots, MAX_CONNECTIONS } from './slots'
 import { read, save, Unreadable } from './keys'
 
 interface LinkFile {
@@ -189,7 +189,7 @@ function start(): Promise<void> {
     onError(error)
   })
   // Strangers are dropped as they connect, so they cannot hold the few slots below until their headers time out.
-  // Half of the slots per address: one host cannot lock the phone out, and phones behind one VPN address still fit.
+  // A share per sender: one host cannot lock the phone out, and phones behind one VPN address still fit.
   const slots = createSlots(4)
   s.on('connection', (sock) => {
     const addr = sock.remoteAddress ?? ''
@@ -197,7 +197,7 @@ function start(): Promise<void> {
     sock.once('close', () => slots.give(addr))
   })
   // Up to 8 MB per request may be buffered before it is decrypted: few connections, and none that dawdles.
-  s.maxConnections = 8
+  s.maxConnections = MAX_CONNECTIONS
   s.headersTimeout = 10_000
   s.requestTimeout = 30_000
   // '::' takes IPv4 too (dual stack); the sender check above filters both.
@@ -272,8 +272,14 @@ export const isCurrentPairing = (code: unknown): code is string =>
 /** False from the moment a phone is removed, also for a request of it still running. */
 export const isPaired = (id: string): boolean => load().devices.some((d) => d.id === id)
 
-/** Not while the list cannot be read (keyring locked): then every phone would look removed. */
-export const isGone = (id: string): boolean => !isPaired(id) && !unread
+/**
+ * Not while the list cannot be read (keyring locked): then every phone would look removed. For `by` also one not heard of
+ * since `by` was paired: a phone unpaired only on its own side is still listed here beside its new pairing.
+ */
+export const isGone = (id: string, by?: string): boolean => {
+  const at = (x?: string) => load().devices.find((d) => d.id === x)
+  return !unread && (!isPaired(id) || at(id)!.lastSeen < (at(by)?.since ?? 0))
+}
 
 const KEEP_REMOVED = 20
 export async function removeDevice(id: unknown): Promise<LinkStatus> {

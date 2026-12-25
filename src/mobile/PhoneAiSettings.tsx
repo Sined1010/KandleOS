@@ -1,5 +1,5 @@
 import { Check, ChevronDown, X } from 'lucide-react'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { modelName, modelsFor, providerById } from '../shared/agents'
 import { t } from '../shared/i18n'
 import { ipcError } from '../renderer/src/lib/format'
@@ -8,6 +8,7 @@ import { useStore } from '../renderer/src/store/useStore'
 import ActionMenu from './ActionMenu'
 import { CLOUD, OWN_RUNS, useOwnRunning, type CloudProvider } from './aiRoute'
 import { ask } from './MessageBox'
+import { KandleNative } from './native'
 import { phoneKeys, useStoredKeys } from './phoneKeys'
 import Tap from './Tap'
 import { useBack } from './useBack'
@@ -30,6 +31,7 @@ export default function PhoneAiSettings({ onClose }: { onClose(): void }) {
   const stored = useStoredKeys(true)
   const running = useOwnRunning((s) => s.running)
   const [key, setKey] = useState('')
+  const pasted = useRef(false)
   const [error, setError] = useState('')
   const [models, setModels] = useState(false)
   useBack('phone-ai', true, onClose)
@@ -48,6 +50,9 @@ export default function PhoneAiSettings({ onClose }: { onClose(): void }) {
     setError('')
     try {
       await (await phoneKeys()).set(provider, value)
+      // Any app coming to the front could read the key there.
+      if (pasted.current) void KandleNative.clearClipboard().catch(() => {})
+      pasted.current = false
     } catch (e) {
       setError(ipcError(e))
     }
@@ -104,7 +109,11 @@ export default function PhoneAiSettings({ onClose }: { onClose(): void }) {
             id="phone-ai-key"
             type="password"
             value={key}
-            onChange={(e) => setKey(e.target.value)}
+            // Also a keyboard's own clipboard button, which sends no paste event.
+            onChange={(e) => {
+              if (e.target.value.length > key.length + 8) pasted.current = true
+              setKey(e.target.value)
+            }}
             placeholder={stored?.[provider] ? t('Neuen API-Key einfügen') : t('API-Key einfügen')}
             spellCheck={false}
             autoComplete="off"

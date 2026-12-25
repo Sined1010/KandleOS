@@ -52,6 +52,10 @@ function missOf(addr: string, e: Error): Miss {
 }
 
 const TIMEOUT_MS = 4000
+/** Above anything a PC sends (analyses of a symbol, the sync); whoever sits at a saved address could answer without end. */
+const MAX_REPLY = 16 * 1024 * 1024
+/** Of a hello or a pairing: a few lines, and a hello asks up to 8 addresses at the same time. */
+const MAX_SHORT = 1024 * 1024
 /** A hello asks the next address too when the one before has not answered by then. */
 const STAGGER_MS = 300
 // Connect and read time out on their own, but the read timer restarts with every byte: a host at a saved address that
@@ -94,7 +98,7 @@ export function createLinkClient(deps: LinkDeps) {
       let reply: unknown
       try {
         const res = deps
-          .http(url(addr, port), { method: 'POST', body: JSON.stringify(env), headers: { 'Content-Type': 'application/json' }, timeoutMs })
+          .http(url(addr, port), { method: 'POST', body: JSON.stringify(env), headers: { 'Content-Type': 'application/json' }, timeoutMs, redirect: 'manual', maxBytes: body.op === 'hello' || body.op === 'pair' ? MAX_SHORT : MAX_REPLY })
           .then((r) => (r.ok ? r.json().catch(() => undefined) : undefined))
         reply = await deadline(res, 2 * timeoutMs)
       } catch (e) {
@@ -227,9 +231,9 @@ export function createLinkClient(deps: LinkDeps) {
 
     /**
      * A scanned or pasted code. Of the PC already paired: just its new addresses, or a new pairing if that PC removed
-     * this phone. Of another PC: only once `other` says yes.
+     * this phone. Of another PC: only once `other` says yes; of the first one: `first` (a code can come from anywhere).
      */
-    async scan(code: PairingCode, name: string, o: { other(newPc: string, oldPc: string): Promise<boolean> }): Promise<{ keys: SourceKeys } | 'learned' | 'cancelled'> {
+    async scan(code: PairingCode, name: string, o: { other(newPc: string, oldPc: string): Promise<boolean>; first(pc: string, addrs: string[]): Promise<boolean> }): Promise<{ keys: SourceKeys } | 'learned' | 'cancelled'> {
       const p = await deps.load()
       if (p?.pcId === code.pc) {
         try {
@@ -238,7 +242,7 @@ export function createLinkClient(deps: LinkDeps) {
         } catch (e) {
           if (!/removed|not-paired/.test((e as Error).message)) throw e
         }
-      } else if (p && !(await o.other(code.name, p.pcName))) return 'cancelled'
+      } else if (!(await (p ? o.other(code.name, p.pcName) : o.first(code.name, code.addrs)))) return 'cancelled'
       gen++
       return { keys: (await pair(code, name)).keys }
     },

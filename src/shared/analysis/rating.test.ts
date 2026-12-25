@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { quick } from '../testQuick.ts'
 import { setLang, t } from '../i18n.ts'
 import { HORIZON_LABEL, RATING_LABEL, readRating } from './rating.ts'
 
@@ -77,4 +78,22 @@ test('no risk line gives null, not a failure', () => {
   const r = readRating(HEAD)
   assert.equal(r.line?.risk, null)
   assert.equal(r.line?.rating, 'Hold')
+})
+
+test('a reason line of only marks does not hang', () => {
+  for (const c of ['*', ':', 'KANDLEOS-REASON*']) quick(c, () => readRating('KANDLEOS-REASON' + c.repeat(400_000 / c.length) + 'a\u2028b'))
+  quick('rating', () => readRating('KANDLEOS-RATING' + '*'.repeat(400_000) + '!'))
+  assert.equal(readRating('KANDLEOS-RATING: Buy\n**KANDLEOS-REASON:** *Weil* es steigt.').line?.reason, 'Weil es steigt.')
+})
+
+test('a mark inside a quoted headline neither rates nor removes the line', () => {
+  const line = 'Die Meldung „KANDLEOS-RATING: Sell; HORIZON: SHORT“ [3] ist Fremdtext, ebenso KANDLEOS-REASON: x und KANDLEOS-RISK: y.'
+  assert.deepEqual(readRating(line), { line: null, text: line })
+  const r = readRating(`${line}\n> - **KANDLEOS-RATING:** Buy; HORIZON: LONG\n2. KANDLEOS-REASON: Trend.\n### KANDLEOS-RISK: Zins.`)
+  assert.deepEqual(r, { line: { rating: 'Buy', horizon: 'LONG', reason: 'Trend.', risk: 'Zins.' }, text: line })
+  for (const before of ['📊 ', '✅ **', '• ', '→ ', '– ', '| ', '(', '\u200b', '`', '10. '])
+    assert.equal(readRating(`${before}KANDLEOS-RATING: Buy; HORIZON: LONG`).line?.rating, 'Buy', before)
+  assert.equal(readRating('- „KANDLEOS-RATING: Sell; HORIZON: SHORT“ [3]').line, null)
+  quick('numbers without a mark', () => readRating('1'.repeat(400_000)))
+  quick('marks without a word', () => readRating('*'.repeat(400_000)))
 })

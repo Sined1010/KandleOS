@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { aiLage, answerTokens, modelName, PROVIDERS, agentsTicker, analysisLage, bridgeLlm, serverUrlFor, MODEL_RE, modelNames, serverRoot, SERVER_URL_RE, checkAgentsConfig, decisionOf, localContextOf, hideSecrets, doneFromBridge, keyEnvFor, parseDecision, parseStructured, stageOf, structuredFromBridge } from './agents.ts'
+import { quick } from './testQuick.ts'
+import { memoryFolder, aiLage, answerTokens, modelName, PROVIDERS, agentsTicker, analysisLage, bridgeLlm, serverUrlFor, MODEL_RE, modelNames, serverRoot, SERVER_URL_RE, checkAgentsConfig, decisionOf, localContextOf, hideSecrets, doneFromBridge, keyEnvFor, parseDecision, parseStructured, stageOf, structuredFromBridge } from './agents.ts'
 
 // Shapes as TradingAgents 0.7.1 renders them (agents/schemas.py), German body text, English labels.
 const DECISION = `**Rating**: Overweight
@@ -289,4 +290,25 @@ test('checkAgentsConfig keeps a local context length of 4 000 to 262 144 only; m
   assert.equal(localContextOf({}), 16000)
   assert.equal(localContextOf({ localContext: 3999 }), 16000)
   assert.equal(localContextOf({ localContext: 32000 }), 32000)
+})
+
+test('a report of blank lines does not hang the window; its values are read as before', () => {
+  const d = quick('blank lines', () => parseDecision('**Rating**: Buy' + '\n '.repeat(250_000), '**Action**: Buy' + '\n\n**A'.repeat(100_000)))
+  assert.deepEqual([d.rating, d.action], ['Buy', 'Buy'])
+  const r = parseDecision('**Executive Summary**: Eins.\n\nZwei **fett**: drei.\n**Kein Ende**: weiter\n  \n**Price Target**: 12,50 €\n\nFINAL TRANSACTION PROPOSAL: BUY', '')
+  assert.deepEqual([r.summary, r.priceTarget], ['Eins.\n\nZwei **fett**: drei.\n**Kein Ende**: weiter', 12.5])
+})
+
+test('modelNames keeps only names a run accepts, 500 at most', () => {
+  const data = [{ id: 'gut/modell:7b' }, { id: 'x'.repeat(1e6) }, { id: 'mit leer' }, ...Array.from({ length: 9000 }, (_, i) => ({ id: 'm' + i }))]
+  const names = modelNames('lmstudio', { data })
+  assert.deepEqual([names[0], names[1], names.length], ['gut/modell:7b', 'm0', 500])
+})
+
+test('TradingAgents memory: what only local models read stays apart from every model that runs elsewhere', () => {
+  assert.equal(memoryFolder('ollama', 'qwen3:8b', 'gemma3'), 'local')
+  assert.equal(memoryFolder('lmstudio', 'a', 'b'), 'local')
+  assert.equal(memoryFolder('ollama', 'gpt-oss:120b-cloud', 'gemma3'), 'cloud')
+  assert.equal(memoryFolder('ollama', 'gemma3', 'glm-4.6:cloud'), 'cloud')
+  assert.equal(memoryFolder('anthropic', 'x', 'y'), 'cloud')
 })

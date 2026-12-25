@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { quick } from '../testQuick.ts'
 import type { FiledRisks } from '../../data/sec/filing.ts'
 import { setLang, t } from '../i18n.ts'
 import { newSheet, sheetBlock, sourceList } from './facts.ts'
@@ -360,4 +361,11 @@ test('concreteScore: words of the firm\'s name are no names, but an authority th
   assert.equal(concreteScore('Rules such as the Bank Secrecy Act apply to us.', bac), 2)
   // Hyphenated, the firm's name is still the firm.
   assert.equal(concreteScore('Demand for Coca-Cola products may fall in some years.', ['coca', 'cola']), 0)
+})
+
+test('a risk section full of concrete sentences does not hang', () => {
+  const name = (n: number) => 'N' + [...String(n * 7919 + 100_000)].map((c) => 'abcdefghij'[Number(c)]).join('')
+  const sentence = (i: number) => `Then ${Array.from({ length: 9 }, (_, k) => name(i * 9 + k)).join(' ')} fined.`
+  const items = Array.from({ length: 40 }, (_, r) => ({ head: 'We may lose ' + r, body: Array.from({ length: 125 }, (_, i) => sentence(r * 125 + i)).join(' ') }))
+  assert.ok(quick('concrete', () => concreteExcerpt(items, { own: 'Firma AG', isNew: new Set() })))
 })

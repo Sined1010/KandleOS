@@ -10,16 +10,16 @@ import { STORE_VERSION, storeShapeOk } from './storeShape.ts'
 import { RANGES } from '../renderer/src/lib/ranges.ts'
 import { checkDrawing } from './drawings.ts'
 import { MAX_LINE_ALARMS } from './lineAlarm.ts'
-import { checkChart, markImported, MAX_TABS, stampChanges, unitsOf, unitsOk, type SyncSlice, type SyncState } from './sync.ts'
+import { checkChart, freeFolderIds, markImported, MAX_ALARMS, MAX_DRAWINGS, MAX_TABS, splitChart, storableUnits, unitsOf, type SyncSlice, type SyncState } from './sync.ts'
 import { isBackupText, MAX_LIST_BYTES } from './tvList.ts'
-import { isObj, plainKey, TIMEFRAMES, tooDeep, type Timeframe } from './types.ts'
+import { isObj, keySymbol, plainKey, TIMEFRAMES, tooDeep, type Timeframe } from './types.ts'
+import type { Drawing } from '../renderer/src/store/useStore.ts'
+import type { SavedChart } from '../renderer/src/lib/charts.ts'
 
 export const MAX_BACKUP_BYTES = 50 * 1024 * 1024
 /** What the phone writes; it reads up to MAX_BACKUP_BYTES. */
 // shortcut: 20 MB on the phone, raise to MAX_BACKUP_BYTES once a big file went through the Capacitor bridge on a real device
 export const PHONE_BACKUP_BYTES = 20 * 1024 * 1024
-/** What the sync sends besides the saved charts; one message holds MAX_SYNC_BYTES (sync.ts). Some 10,000 watchlist entries with their names. */
-const MAX_UNIT_BYTES = 4 * 1024 * 1024
 /** Fixed cost of deriving the key: an imported file cannot pick parameters that make it hang. */
 export const KDF = { n: 2 ** 15, r: 8, p: 1 } as const
 
@@ -59,6 +59,8 @@ export interface Backup {
   decisions?: Partial<Record<BookKind, string>>
   /** Phone file: ids of its runs and entries that came from a PC backup; they never go to a PC. */
   restored?: string[]
+  /** Set by parseBackup, never read from a file: drawings beyond what one chart can hold, left out. */
+  cut?: number
 }
 
 /** The phone's part of the AI analysis (mobile/ownBackup.ts). */
@@ -78,6 +80,7 @@ export interface BackupSummary {
   analyses: number
   hasKeys: boolean
   from: Device
+  cut?: number
 }
 
 /** The picked file is a text list (tvList.ts), not a backup: the window reads it and shows what it would add. */
@@ -98,20 +101,18 @@ const SEALED_FIELDS = ['salt', 'iv', 'tag', 'data'] as const
  * Watchlist and tabs the phone sync can carry. The phone refuses a whole sync answer over one unit it cannot read,
  * so a folder symbol with a space or a name key with ':' would stop every PC → phone sync (audit run-2, 08.12.).
  * Drawings and alarms count in full (the app keeps each small, at most 64 points); a drawing on a tab that does not
- * exist is hidden and could never be deleted. Charts count only with their ids, so a big chart cannot block restoring
- * a backup (it shows in the chart list and can be deleted there). The steps of migrate (useStore.ts) that make units
+ * exist is hidden and could never be deleted. Charts count only with their ids: cleanContent has split the big ones. The steps of migrate (useStore.ts) that make units
  * are followed: a v1 watchlist becomes folders, v3 drawings go to every tab.
  */
 function syncable(s: Record<string, unknown>, version: number): boolean {
   const list = (k: string): unknown[] => (Array.isArray(s[k]) ? (s[k] as unknown[]) : [])
-  if (list('alarms').filter((a) => isObj(a) && a.line !== undefined).length > MAX_LINE_ALARMS) return false
+  if (list('alarms').length > MAX_ALARMS || list('alarms').filter((a) => isObj(a) && a.line !== undefined).length > MAX_LINE_ALARMS) return false
   const drawings = isObj(s.drawings) ? (version < 4 ? Object.fromEntries(Object.entries(s.drawings).flatMap(([key, l]) => [...(list('tabs').length ? list('tabs') : [0])].slice(0, MAX_TABS).map((x, i) => [`${isObj(x) && typeof x.id === 'string' ? x.id : `t${i}`}:${key}`, l]))) : s.drawings) : {}
   const folders = version < 2 && Array.isArray(s.watchlist) ? [...list('folders'), { id: 'w', symbols: s.watchlist }] : list('folders')
   const charts = list('charts').filter(isObj).map((c) => ({ id: c.id }))
   try {
     const slice = { folders, pinned: list('pinned'), names: isObj(s.names) ? s.names : {}, tabs: list('tabs'), drawings, charts, indicators: {}, alarms: list('alarms').filter(isObj) }
-    const u = unitsOf(slice as unknown as SyncSlice)
-    return unitsOk(u) && bytes(JSON.stringify([u, stampChanges({}, u, {}, Date.now())])) <= MAX_UNIT_BYTES
+    return storableUnits(unitsOf(slice as unknown as SyncSlice))
   } catch {
     return false
   }
@@ -119,10 +120,17 @@ function syncable(s: Record<string, unknown>, version: number): boolean {
 
 /**
  * What the window would trip over at every start goes, by the rules of the sync (sliceOf): drawings and charts without
- * what they are drawn with, unknown candle sizes and ranges, symbols named like a built-in field. Dropped one by one, so
- * a user's own file with one odd entry still comes in.
+ * what they are drawn with, unknown candle sizes and ranges, symbols named like a built-in field, tabs and charts with a
+ * symbol or id no sync key allows. Dropped one by one, so a user's own file with one odd entry still comes in. A saved
+ * chart too big for one sync unit comes in as several. `cut`: drawings left out because one chart has too many.
  */
-function cleanContent(s: Record<string, unknown>): Record<string, unknown> {
+function cleanContent(s: Record<string, unknown>, version: number): { state: Record<string, unknown>; cut: number } {
+  let cut = 0
+  const few = (l: unknown): unknown => {
+    if (!Array.isArray(l) || l.length <= MAX_DRAWINGS) return l
+    cut += l.length - MAX_DRAWINGS
+    return l.slice(0, MAX_DRAWINGS)
+  }
   const plain = (v: unknown): unknown => (Array.isArray(v) ? v.filter((x) => typeof x !== 'string' || plainKey(x)) : v)
   const drawn = (v: unknown): unknown => (Array.isArray(v) ? v.filter(checkDrawing) : v)
   const view = (o: Record<string, unknown>): Record<string, unknown> => ({
@@ -131,14 +139,21 @@ function cleanContent(s: Record<string, unknown>): Record<string, unknown> {
     ...(o.range !== undefined && !RANGES.some((r) => r.id === o.range) && { range: null })
   })
   const out = view(s)
-  if (typeof s.symbol === 'string' && !plainKey(s.symbol)) delete out.symbol
+  if (typeof s.symbol === 'string' && !keySymbol(s.symbol)) delete out.symbol
   for (const k of ['watchlist', 'pinned']) if (k in s) out[k] = plain(s[k])
-  if (Array.isArray(s.folders)) out.folders = s.folders.map((f) => ({ ...f, symbols: plain(f.symbols) }))
-  if (Array.isArray(s.tabs)) out.tabs = s.tabs.filter((x) => plainKey(x.symbol)).map((x) => view({ ...x, timeframe: x.timeframe ?? '1D' }))
+  if (Array.isArray(s.folders)) out.folders = freeFolderIds(s.folders.map((f) => ({ ...f, symbols: plain(f.symbols) })))
+  if (Array.isArray(s.tabs)) out.tabs = s.tabs.filter((x) => keySymbol(x.symbol)).map((x) => view({ ...x, timeframe: x.timeframe ?? '1D' }))
   if (Array.isArray(s.alarms)) out.alarms = s.alarms.filter((a) => !isObj(a) || typeof a.symbol !== 'string' || plainKey(a.symbol))
-  if (isObj(s.drawings)) out.drawings = Object.fromEntries(Object.entries(s.drawings).map(([k, l]) => [k, drawn(l)]))
-  if (Array.isArray(s.charts)) out.charts = s.charts.map((c) => ({ ...c, drawings: drawn(c.drawings) })).filter(checkChart)
-  return out
+  // Kept under the symbol, since version 4 under tab and symbol.
+  const drawnOn = (k: string): unknown => keySymbol(version < 4 ? k : k.slice(k.indexOf(':') + 1))
+  if (isObj(s.drawings)) out.drawings = Object.fromEntries(Object.entries(s.drawings).filter(([k]) => drawnOn(k)).map(([k, l]) => [k, few(drawn(l))]))
+  if (Array.isArray(s.charts))
+    out.charts = s.charts.map((c) => ({ ...c, drawings: drawn(c.drawings) })).filter(checkChart).flatMap((c) => {
+      const parts = splitChart(c as unknown as SavedChart)
+      cut += (c.drawings as Drawing[]).length - parts.reduce((n, p) => n + p.drawings.length, 0)
+      return parts
+    })
+  return { state: out, cut }
 }
 
 /** What the user picked: a checked backup, or the text of a list. */
@@ -165,7 +180,9 @@ export function parseBackup(text: string): Backup {
   if (isObj(store) && typeof store.version === 'number' && store.version > STORE_VERSION)
     throw new Error(t('Die Sicherung stammt von einer neueren KandleOS-Version.'))
   // A store the app would trip over at every start never gets in.
-  if (store !== null && !(isObj(store) && storeShapeOk(store.state, store.version) && syncable(store.state as Record<string, unknown>, store.version as number))) return fail()
+  if (store !== null && !(isObj(store) && storeShapeOk(store.state, store.version))) return fail()
+  const content = store && cleanContent(store.state as Record<string, unknown>, store.version as number)
+  if (content && !syncable(content.state, (store as { version: number }).version)) return fail()
   if (!Array.isArray(v.analyses) || v.analyses.length > 10_000) return fail()
   if (v.aiAnalyses !== undefined && (!Array.isArray(v.aiAnalyses) || v.aiAnalyses.length > 10_000)) return fail()
   if (v.decisions !== undefined && !(isObj(v.decisions) && Object.entries(v.decisions).every(([k, x]) => (k === 'live' || k === 'replay' || k === 'test') && typeof x === 'string'))) return fail()
@@ -177,9 +194,10 @@ export function parseBackup(text: string): Backup {
   }
   // An old store (version < 3) still carried the Finnhub key; its migration would write it into the key file
   // without the password. Keys come only from the sealed part.
-  let cleanStore = store as Backup['store']
-  if (cleanStore) {
-    const { finnhubKey: _, sync: _s, ...state } = cleanStore.state
+  let cleanStore: Backup['store'] = null
+  if (content) {
+    // Fetched rates are only a cache; a foreign one would pass for fetched, and with a future time stay for good.
+    const { finnhubKey: _, sync: _s, fxRates: _f, ...state } = content.state
     // A foreign backup could send the next analysis (also one started from the phone) to its own server: only an
     // Ollama or LM Studio on this computer comes along, any other address is entered again by hand.
     const agents = state.agentsConfig
@@ -189,9 +207,9 @@ export function parseBackup(text: string): Backup {
         if (typeof rest[key] === 'string' && !LOCAL_URL.test(rest[key] as string)) delete rest[key]
       state.agentsConfig = rest
     }
-    cleanStore = { state: cleanContent(state), version: cleanStore.version }
+    cleanStore = { state, version: (store as { version: number }).version }
   }
-  const head = { app: 'KandleOS' as const, format: 1 as const, appVersion: str(v.appVersion, 40) ? v.appVersion : '', exportedAt: str(v.exportedAt, 40) ? v.exportedAt : '', store: cleanStore }
+  const head = { app: 'KandleOS' as const, format: 1 as const, appVersion: str(v.appVersion, 40) ? v.appVersion : '', exportedAt: str(v.exportedAt, 40) ? v.exportedAt : '', store: cleanStore, ...(content?.cut && { cut: content.cut }) }
   const runs = v.aiAnalyses !== undefined && { aiAnalyses: v.aiAnalyses }
   // The rest lives on the PC only: in a phone file it is foreign and would replace the archive and practice account.
   if (v.from === 'phone') {
@@ -217,7 +235,8 @@ export function summaryOf(b: Backup): BackupSummary {
     symbols: new Set(folders?.flatMap((f) => f.symbols)).size,
     analyses: b.analyses.length + (b.aiAnalyses?.length ?? 0),
     hasKeys: b.keys !== null,
-    from: b.from ?? 'pc'
+    from: b.from ?? 'pc',
+    ...(b.cut && { cut: b.cut })
   }
 }
 

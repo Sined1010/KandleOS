@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { quick } from './testQuick.ts'
 import { aliasName, cleanName, findAliases } from './names.ts'
 
 test('cleanName drops the share-class letter and the futures contract month', () => {
@@ -29,4 +30,8 @@ test('cleanName shortens legal forms and whitespace', () => {
 test('cleanName drops the USD quote from crypto names', () => {
   assert.equal(cleanName('Bitcoin USD', true), 'Bitcoin')
   assert.equal(cleanName('Bitcoin USD', false), 'Bitcoin USD')
+})
+
+test('a name of 400 000 spaces does not hang the search', () => {
+  assert.equal(quick('name', () => cleanName('Firma' + ' '.repeat(400_000) + 'xy', false)), 'Firma')
 })

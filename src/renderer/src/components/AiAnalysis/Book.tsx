@@ -112,7 +112,7 @@ export default function Book({ running, onLive }: { running: boolean; /** Each s
     return d ? (d.manual ? t('von Hand aufgegeben') : t('nicht abrechenbar')) : t('offen')
   }
   // Only on the PC: a phone does not name itself.
-  const origin = (e: BookEntry) => (IS_MOBILE || !e.from ? '' : ` · ${isLate(e) ? t('vom Handy, nachgereicht') : t('vom Handy')}`)
+  const origin = (e: BookEntry) => (IS_MOBILE || !e.from ? '' : ` · ${isLate(e) ? t('vom Handy, nachgereicht (zählt nicht mit)') : t('vom Handy')}`)
   const byPhone = (e: BookEntry) => {
     const hs = IS_MOBILE ? [] : horizonsOf(e).filter((h) => settled(e.id, h)?.by)
     return hs.length > 0 && ` · ${t('vom Handy berechnet')} (${t('{h} Tage', { h: hs.map((h) => fixed(h, 0)).join(', ') })})`

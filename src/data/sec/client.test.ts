@@ -63,3 +63,13 @@ test('a text answer is shaped and kept', async () => {
   assert.deepEqual(await get(), { a: 7 })
   assert.equal(n, 1)
 })
+
+test('an answer far above any SEC document is neither taken apart nor cached', async () => {
+  const cache = memCache()
+  let max = 0
+  const long = ' '.repeat(40 * 1024 * 1024 + 1)
+  setHttp(async (_u, init) => ((max = init.maxBytes ?? 0), { ...reply(200, null), text: async () => long }))
+  let parsed = false
+  await assert.rejects(secFetch('big', 'https://x', 1, opts(cache), undefined, () => (parsed = true)), /too large/)
+  assert.deepEqual([parsed, cache.writes, max], [false, [], 40 * 1024 * 1024])
+})

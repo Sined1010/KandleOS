@@ -37,11 +37,12 @@ export const HORIZON_LABEL: Record<Horizon, () => string> = {
 const HORIZONS: Horizon[] = ['SHORT', 'MEDIUM', 'LONG']
 // After the word only ";" or the line end may follow, so a copied template "Buy|Overweight|…" never counts.
 const RATING_RE = /KANDLEOS-RATING[\s*:`]*(\w+)[\s*.`]*(?:;|$)\s*(?:[\s*`]*HORIZON[\s*:]*(\w+)[\s*.`]*$)?/i
-const REASON_RE = /KANDLEOS-REASON[\s*:]*(.*)$/i
-const RISK_RE = /KANDLEOS-RISK[\s*:]*(.*)$/i
-// A copied placeholder "<one sentence …>" is no sentence.
-const sentence = (m: RegExpExecArray | null): string | null => {
-  const s = m?.[1].replace(/\*/g, '').trim()
+// Only at the start of a line, behind signs (list, bold, emoji) but no word and no quotation mark: a quoted headline may
+// hold a mark too.
+const MARK_RE = /^(?:[^\p{L}\p{N}„“”"«»‚‘’']|\d+[.)])*KANDLEOS-(RATING|REASON|RISK)/u
+// What follows the mark on its line. A copied placeholder "<one sentence …>" is no sentence.
+const sentence = (line: string, mark: string): string | null => {
+  const s = line.slice(line.indexOf(mark) + mark.length).replace(/^[\s*:]+/, '').replace(/\*/g, '').trim()
   return s && !s.startsWith('<') ? s : null
 }
 
@@ -51,18 +52,17 @@ export function readRating(text: string): { line: RatingLine | null; text: strin
   let found: { rating: Rating; horizon: Horizon | null } | null = null
   let reason: string | null = null
   let risk: string | null = null
+  const kept: string[] = []
   for (const l of lines) {
-    if (l.includes('KANDLEOS-RATING')) {
+    const mark = MARK_RE.exec(l)?.[1]
+    if (!mark) kept.push(l)
+    else if (mark === 'RATING') {
       const m = RATING_RE.exec(l)
       const rating = RATINGS.find((r) => r.toLowerCase() === m?.[1].toLowerCase())
       if (rating) found = { rating, horizon: HORIZONS.find((h) => h === m?.[2]?.toUpperCase()) ?? null }
-    } else if (l.includes('KANDLEOS-REASON')) {
-      reason = sentence(REASON_RE.exec(l))
-    } else if (l.includes('KANDLEOS-RISK')) {
-      risk = sentence(RISK_RE.exec(l))
-    }
+    } else if (mark === 'REASON') reason = sentence(l, 'KANDLEOS-REASON')
+    else risk = sentence(l, 'KANDLEOS-RISK')
   }
-  const kept = lines.filter((l) => !l.includes('KANDLEOS-RATING') && !l.includes('KANDLEOS-REASON') && !l.includes('KANDLEOS-RISK'))
   while (kept.length && !kept[kept.length - 1].trim()) kept.pop()
   return { line: found && { ...found, reason, risk }, text: kept.join('\n') }
 }

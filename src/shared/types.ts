@@ -27,6 +27,12 @@ export const TF_MONTHS: Partial<Record<Timeframe, number>> = { '1M': 1, '3M': 3,
  * that field instead of nothing, and showing it breaks the whole window.
  */
 export const plainKey = (s: string): boolean => !(s in {})
+// What a symbol and an id may be in a sync key (UNIT_KEY, sync.ts). Wider than SYMBOL_RE: nothing a user has may fall out.
+export const keySymbol = (s: unknown): s is string => typeof s === 'string' && /^[^:\s]{1,40}$/.test(s) && plainKey(s)
+export const keyId = (s: unknown): s is string => typeof s === 'string' && /^[^:\s]{1,200}$/.test(s)
+
+/** End of 2100 (seconds): far past any real time, well inside what a date can hold. A fixed bound, so a clock set back drops nothing. */
+export const MAX_TIME = 4_133_980_800
 
 const MAX_DEPTH = 20
 /** Whether data from outside is nested deeper than any of ours. Level by level, never by recursion: no depth can crash it. */

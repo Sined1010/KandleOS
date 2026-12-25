@@ -35,3 +35,29 @@ test('broken analysis settings fall back to the defaults, good ones stay (the ch
   for (const k of Object.keys(now.agentsConfig) as (keyof typeof own)[]) assert.notDeepEqual(own[k], now.agentsConfig[k], k)
   assert.deepEqual(load(own), own)
 })
+
+test('a stored folder named like an order list gets its own id at the start; an impossible symbol is not added', () => {
+  const now = useStore.getState()
+  const folder = (id: string) => ({ id, name: id, symbols: ['AAPL'], collapsed: false })
+  const s = merge!({ folders: [folder('folders'), folder('mine')] }, now) as typeof now
+  assert.deepEqual(s.folders.map((f) => f.name), ['folders', 'mine'])
+  assert.notEqual(s.folders[0].id, 'folders')
+  assert.equal(s.folders[1].id, 'mine')
+  const id = now.folders[0].id
+  now.addToFolder(id, 'A:B')
+  now.addToFolder(id, 'BRK.B')
+  const symbols = useStore.getState().folders[0].symbols
+  assert.deepEqual([symbols.includes('A:B'), symbols.includes('BRK.B')], [false, true])
+})
+
+test('odd forecast settings and a check time in the future fall back; own ones stay', () => {
+  const now = useStore.getState()
+  const load = (p: object) => merge!(p, now) as typeof now
+  assert.deepEqual(load({ forecastRun: { horizon: 0, backtestRuns: 1e9, calibrate: 'x' } }).forecastRun, now.forecastRun)
+  const own: typeof now.forecastRun = { horizon: 16, backtestRuns: 10, calibrate: true, autoUpdate: true, archive: false }
+  assert.deepEqual(load({ forecastRun: own }).forecastRun, own)
+  const odd = load({ updateCheckedAt: Date.now() + 9e9, updateLatest: '<b>' })
+  assert.deepEqual([odd.updateCheckedAt, odd.updateLatest], [0, null])
+  const good = load({ updateCheckedAt: 5, updateLatest: '1.2.0' })
+  assert.deepEqual([good.updateCheckedAt, good.updateLatest], [5, '1.2.0'])
+})

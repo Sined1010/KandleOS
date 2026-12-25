@@ -1,7 +1,7 @@
 // Paper trading: booking lines (reset / open / exit / after / forecast) kept in a JSONL file by main, and the ledger derived from them.
 // Pure functions; the file layer does the JSON.parse and the appending.
 import { PATTERN_LEN, type PatternId } from './patterns.ts'
-import { isObj, SYMBOL_RE, TF_SECONDS, type Timeframe } from './types.ts'
+import { isObj, MAX_TIME, SYMBOL_RE, TF_SECONDS, type Timeframe } from './types.ts'
 
 export const PRACTICE_FORMAT = 1
 
@@ -41,6 +41,8 @@ export type PracticeLine = { v: 1; at: number; seen?: number } & ({ reset: Reset
 const REASONS: readonly string[] = ['target', 'stop', 'edge', 'manual', 'replayEnd', 'delete']
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 const pos = (v: unknown): v is number => num(v) && v > 0
+// Seconds. Past what a date can hold, the journal's CSV would fail for all trades.
+const time = (v: unknown): v is number => num(v) && Math.abs(v) <= MAX_TIME
 const nonNeg = (v: unknown): v is number => num(v) && v >= 0
 const str = (v: unknown): v is string => typeof v === 'string' && v !== ''
 // Both reach the journal CSV as text: a ticker or a currency code, never a spreadsheet formula.
@@ -70,7 +72,7 @@ function parseOpen(r: unknown): OpenRec | null {
   if (!isObj(r) || !str(r.id) || !sym(r.symbol) || !cur(r.currency)) return null
   if (typeof r.tf !== 'string' || !Object.hasOwn(TF_SECONDS, r.tf)) return null
   if (r.type !== 'long' && r.type !== 'short') return null
-  if (!num(r.time) || !pos(r.price) || !pos(r.qty) || !num(r.stop) || !num(r.target)) return null
+  if (!time(r.time) || !pos(r.price) || !pos(r.qty) || !num(r.stop) || !num(r.target)) return null
   if (!nonNeg(r.fee) || !nonNeg(r.spread) || !pos(r.rate) || !pos(r.factor)) return null
   const ctx = parseCtx(r.ctx)
   return {
@@ -81,20 +83,20 @@ function parseOpen(r: unknown): OpenRec | null {
 }
 
 function parseExit(r: unknown): ExitRec | null {
-  if (!isObj(r) || !str(r.id) || !num(r.time) || !pos(r.price) || !pos(r.qty) || !nonNeg(r.fee)) return null
+  if (!isObj(r) || !str(r.id) || !time(r.time) || !pos(r.price) || !pos(r.qty) || !nonNeg(r.fee)) return null
   if (typeof r.reason !== 'string' || !REASONS.includes(r.reason)) return null
   return { id: r.id, time: r.time, price: r.price, qty: r.qty, fee: r.fee, reason: r.reason as ExitReason }
 }
 
 function parseAfter(r: unknown): AfterRec | null {
-  if (!isObj(r) || !str(r.id) || !num(r.time) || !pos(r.price)) return null
+  if (!isObj(r) || !str(r.id) || !time(r.time) || !pos(r.price)) return null
   if (r.would !== 'target' && r.would !== 'stop' && r.would !== 'edge') return null
   return { id: r.id, would: r.would, time: r.time, price: r.price }
 }
 
 function parseForecast(r: unknown): ForecastRec | null {
-  if (!isObj(r) || !str(r.id) || !str(r.symbol) || typeof r.tf !== 'string' || !Object.hasOwn(TF_SECONDS, r.tf)) return null
-  if (!nonNeg(r.round) || !num(r.baseTime) || !num(r.time) || !Number.isInteger(r.n) || (r.n as number) < 1 || (r.n as number) > 64) return null
+  if (!isObj(r) || !str(r.id) || !sym(r.symbol) || typeof r.tf !== 'string' || !Object.hasOwn(TF_SECONDS, r.tf)) return null
+  if (!nonNeg(r.round) || !time(r.baseTime) || !time(r.time) || !Number.isInteger(r.n) || (r.n as number) < 1 || (r.n as number) > 64) return null
   if (typeof r.dir !== 'boolean' || !nonNeg(r.err) || !nonNeg(r.naive) || !nonNeg(r.in80) || r.in80 > 1) return null
   if (r.up !== undefined && !(nonNeg(r.up) && r.up <= 1)) return null
   return {
@@ -105,7 +107,7 @@ function parseForecast(r: unknown): ForecastRec | null {
 
 /** Takes an already JSON-parsed value; null when it is not exactly one well-formed booking line. */
 export function parsePracticeLine(v: unknown): PracticeLine | null {
-  if (!isObj(v) || v.v !== PRACTICE_FORMAT || !num(v.at)) return null
+  if (!isObj(v) || v.v !== PRACTICE_FORMAT || !num(v.at) || !time(v.at / 1000)) return null
   const kinds = (['reset', 'open', 'exit', 'after', 'forecast'] as const).filter((k) => v[k] !== undefined)
   if (kinds.length !== 1) return null
   // A broken seen is dropped, never the line.

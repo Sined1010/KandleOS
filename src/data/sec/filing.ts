@@ -6,7 +6,7 @@ import { isDay } from '../../shared/sec/form4.ts'
 import { knownAt } from '../../shared/sec/normalize.ts'
 import { isObj } from '../../shared/types.ts'
 import { secFetch, type SecOpts } from './client.ts'
-import { cikOf, type IsinOf } from './company.ts'
+import { cikOf, mappedFirm, type IsinOf } from './company.ts'
 import { sinceMidnight } from './insider.ts'
 
 /** A filing never changes; its extract is kept a year. */
@@ -18,7 +18,7 @@ const DAY_MS = 86_400_000
 
 export type FiledRisks = { form: string; filed: string; accn: string; items: Risk[] }
 /** old is a gap when only the prior year is missing or unusable. */
-export type SecRisks = { now: FiledRisks; old: FiledRisks | Gap }
+export type SecRisks = { now: FiledRisks; old: FiledRisks | Gap; /** The SEC's name of the firm when an ISIN led to it. */ firm?: string }
 
 type Entry = { form: string; filed: string; accn: unknown; doc: unknown }
 /** ok: the full list passed plausibleRisks, which the cut items cannot show again. */
@@ -99,10 +99,10 @@ async function prior(newest: Entry, recent: unknown, files: unknown, asOf: numbe
   return inWindow(entries(await secFetch(`subpage-${page}`, `https://data.sec.gov/submissions/${page}.json`, sinceMidnight(o), o), ANNUAL))
 }
 
-async function submissions(cik: string, o: SecOpts): Promise<{ recent: unknown; files: unknown }> {
+async function submissions(cik: string, o: SecOpts): Promise<{ sub: unknown; recent: unknown; files: unknown }> {
   const sub = await secFetch(`sub-${cik}`, `https://data.sec.gov/submissions/CIK${cik}.json`, sinceMidnight(o), o)
   const { recent, files } = isObj(sub) && isObj(sub.filings) ? sub.filings : {}
-  return { recent, files }
+  return { sub, recent, files }
 }
 
 /** The risk list of the newest annual report known at the cut-off (Unix seconds) and of the year before; never a half comparison. */
@@ -112,14 +112,14 @@ export async function secRisks(symbol: string, asOf: number, o: SecOpts, isinOf:
   try {
     const firm = await cikOf(symbol, o, isinOf)
     if (isGap(firm)) return gap(firm.reason)
-    const { recent, files } = await submissions(firm.cik, o)
+    const { sub, recent, files } = await submissions(firm.cik, o)
     // shortcut: the newest report is looked for in the main list only; a replay years back of a firm that files a lot gets this gap.
     const newest = entries(recent, ANNUAL).find((e) => knownAt(e.filed, asOf))
     if (!newest) return gap(t('Kein Jahresbericht bei der SEC'))
     const now = await risksOf(newest, firm.cik, o)
     if (!now) return gap(t('Überschriften im Bericht nicht sicher erkennbar'))
     const old = await prior(newest, recent, files, asOf, o).then((e) => e && risksOf(e, firm.cik, o)).catch(() => null)
-    return { now, old: old ?? gap(t('Vergleich mit dem Vorjahr nicht möglich')) }
+    return { now, old: old ?? gap(t('Vergleich mit dem Vorjahr nicht möglich')), ...mappedFirm(firm.isin, sub, asOf) }
   } catch {
     return gap(t('Quelle hat nicht geantwortet'))
   }

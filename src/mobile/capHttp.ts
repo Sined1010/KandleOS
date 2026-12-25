@@ -1,8 +1,20 @@
 import { CapacitorHttp } from '@capacitor/core'
 import { netError, type Http } from '../data/http'
 import { cookiePairs } from './cookies'
+import { KandleNative } from './native'
 
-/** Stock requests on the phone: native HTTP, so User-Agent/Cookie headers work and CORS does not apply. */
+/** Requests to the paired PC: whoever sits at its address answers, so our own native code counts bytes and time (PcPost.java). */
+export const pcHttp: Http = async (url, init) => {
+  const { data } = await KandleNative.pcPost({ url, body: init.body ?? '', timeoutMs: init.timeoutMs, maxBytes: init.maxBytes! }).catch((e: { message?: string; code?: string }) => {
+    throw netError(e.message ?? '', e.code)
+  })
+  const text = data ?? ''
+  // Capacitor leaves a null out of the answer.
+  const ok = data != null
+  return { status: ok ? 200 : 0, ok, text: async () => text, json: async () => JSON.parse(text), setCookies: [] }
+}
+
+/** Stock requests on the phone (init.maxBytes does not apply here): native HTTP, so User-Agent/Cookie headers work and CORS does not apply. */
 export const capHttp: Http = async (url, init) => {
   // CapacitorHttp serializes objects itself by the content type. Parsed outside the try: a bad body is no network error.
   const data = init.body === undefined ? undefined : JSON.parse(init.body)

@@ -30,12 +30,20 @@ export function htmlBlocks(html: string): Block[] {
     if (text) out.push({ text, strong: Math.max(cur.b, cur.i, cur.u) / cur.n > 0.9, lead: space(cur.lead), table: cur.table > 0 })
     cur = fresh()
   }
-  const re = /<!--[\s\S]*?-->|<(\/?)([a-zA-Z][\w:-]*)([^>]*)>|([^<]+)/g
-  let m: RegExpExecArray | null
-  while ((m = re.exec(html))) {
-    if (m[4] !== undefined) {
+  // Walked with indexOf: a pattern searches to the end again for each comment or tag that never closes.
+  const find = (what: string) => {
+    let last = 0
+    return (from: number) => (last < 0 || last > from ? last : (last = html.indexOf(what, from)))
+  }
+  const commentEnd = find('-->'), tagEnd = find('>')
+  const open = new Map<string, number>()
+  for (let at = 0; at < html.length; ) {
+    if (html[at] !== '<') {
+      const lt = html.indexOf('<', at), end = lt < 0 ? html.length : lt
+      const raw = html.slice(at, end)
+      at = end
       if (hidden) continue
-      const t = decode(m[4]), n = t.replace(/\s/g, '').length, s = stack.at(-1)
+      const t = decode(raw), n = t.replace(/\s/g, '').length, s = stack.at(-1)
       cur.t += t; cur.n += n
       if (cur.open) { if (s?.b || s?.i || s?.u || !n) cur.lead += t; else cur.open = false }
       if (s?.b) cur.b += n
@@ -43,20 +51,30 @@ export function htmlBlocks(html: string): Block[] {
       if (s?.u) cur.u += n
       continue
     }
-    if (!m[2]) continue
-    const tag = m[2].toLowerCase(), close = !!m[1], attrs = m[3]
+    if (html.startsWith('<!--', at)) {
+      const end = commentEnd(at + 4)
+      at = end < 0 ? at + 1 : end + 3
+      continue
+    }
+    const gt = tagEnd(at), m = gt < 0 ? null : /^<(\/?)([a-zA-Z][\w:-]*)/.exec(html.slice(at, gt))
+    // A "<" that opens nothing drops out; what follows is text.
+    if (!m) { at++; continue }
+    const tag = m[2].toLowerCase(), close = !!m[1], attrs = html.slice(at + m[0].length, gt)
+    at = gt + 1
     if (BLOCK.has(tag)) flush()
     if (tag === 'table') { table += close ? -1 : 1; cur.table = table }
     if (VOID.has(tag) || attrs.endsWith('/')) continue
     if (close) {
+      if (!open.get(tag)) continue
       const k = stack.findLastIndex((x) => x.tag === tag)
-      if (k >= 0) { hidden -= stack.slice(k).filter((x) => x.h).length; stack.length = k }
+      for (const x of stack.splice(k)) { if (x.h) hidden--; open.set(x.tag, open.get(x.tag)! - 1) }
       continue
     }
     const p = stack.at(-1), st = /style\s*=\s*(["'])([\s\S]*?)\1/i.exec(attrs)?.[2] ?? ''
     const w = /font-weight\s*:\s*(\w+)/i.exec(st)?.[1]
     const h = /display\s*:\s*none/i.test(st) || tag === 'ix:header' || tag === 'script' || tag === 'style'
     if (h) hidden++
+    open.set(tag, (open.get(tag) ?? 0) + 1)
     stack.push({
       tag, h,
       b: tag === 'b' || tag === 'strong' || /^h\d$/.test(tag) || (w ? /bold|[6-9]00/i.test(w) : !!p?.b),
@@ -73,12 +91,13 @@ type Section = { i: number; j: number; n: number }
 // longest stretch between a start and an end heading (headings are short blocks)
 function section(bl: Block[], start: RegExp, end: RegExp): Section | null {
   let best: Section | null = null
-  bl.forEach((x, i) => {
-    if (x.text.length > 200 || !start.test(x.text)) return
-    let j = i + 1, n = 0
-    while (j < bl.length && !(bl[j].text.length < 200 && end.test(bl[j].text))) { n += bl[j].text.length; j++ }
-    if (j < bl.length && (!best || n > best.n)) best = { i, j, n }
-  })
+  // From the back: the next end heading and the text up to it stand ready for each start. The longest wins, the first of equals.
+  let j = -1, n = 0
+  for (let i = bl.length - 1; i >= 0; i--) {
+    const x = bl[i].text
+    if (j >= 0 && x.length <= 200 && start.test(x) && (!best || n >= best.n)) best = { i, j, n }
+    if (x.length < 200 && end.test(x)) { j = i; n = 0 } else n += x.length
+  }
   return best
 }
 
@@ -116,7 +135,8 @@ export function riskList(html: string, form: string): RiskList | null {
 export function plausibleRisks(r: RiskList | null): boolean {
   if (!r) return false
   const n = r.items.length, lens = r.items.map((x) => x.body.length)
-  if (n < 8) return false
+  // Real reports list up to about 120; the comparison takes each with each.
+  if (n < 8 || n > 300) return false
   const sentence = r.items.filter((x) => /[a-z]/.test(x.head) && words(x.head) >= 6).length
   const lower = r.items.filter((x) => /^[a-z]/.test(x.head)).length
   return lens.reduce((a, b) => a + b, 0) / r.chars >= 0.8 && Math.max(...lens) <= 30000 && r.chars / n <= 8000 &&
@@ -125,7 +145,7 @@ export function plausibleRisks(r: RiskList | null): boolean {
 
 const plain = (s: string) => s.toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim()
 const grams = (s: string) => { const w = plain(s).split(' '); return new Set(w.map((x, i) => x + ' ' + (w[i + 1] ?? ''))) }
-const dice = (a: string, b: string) => { const A = grams(a), B = grams(b); let n = 0; for (const x of A) if (B.has(x)) n++; return (2 * n) / (A.size + B.size) }
+const dice = (A: Set<string>, B: Set<string>) => { let n = 0; for (const x of A) if (B.has(x)) n++; return (2 * n) / (A.size + B.size) }
 // A "...risks" ending is a group title only as a short noun phrase; sentences ending so are real risks.
 // A heading that names the section itself ("ITEM 1A. RISK FACTORS", "Risk Factor Summary", an intro) is no risk either.
 const SENTENCE_WORD = /\b(we|our|may|could|can|exposes?|subjects?|presents?|is|are)\b/i
@@ -137,16 +157,20 @@ export const groupTitle = (head: string): boolean => {
 
 export function compareRisks(now: Risk[], old: Risk[]): RiskDiff {
   now = now.filter((r) => !groupTitle(r.head)); old = old.filter((r) => !groupTitle(r.head))
+  const seen = (r: Risk) => ({ head: plain(r.head), h: grams(r.head), b: grams(r.body.slice(0, 1500)) })
+  const before = old.map(seen)
   const used = new Set<number>(), rest: Risk[] = [], diff: RiskDiff = { same: 0, reworded: [], added: [], dropped: [] }
   for (const r of now) {
-    const k = old.findIndex((o, i) => !used.has(i) && plain(o.head) === plain(r.head))
+    const head = plain(r.head)
+    const k = before.findIndex((o, i) => !used.has(i) && o.head === head)
     if (k >= 0) { used.add(k); diff.same++ } else rest.push(r)
   }
   for (const r of rest) {
     let best = -1, v = 0
-    old.forEach((o, i) => {
+    const it = seen(r)
+    before.forEach((o, i) => {
       if (used.has(i)) return
-      const q = Math.max(dice(o.head, r.head), 0.95 * dice(o.body.slice(0, 1500), r.body.slice(0, 1500)))
+      const q = Math.max(dice(o.h, it.h), 0.95 * dice(o.b, it.b))
       if (q > v) { v = q; best = i }
     })
     if (v >= 0.4) { used.add(best); diff.reworded.push([old[best].head, r.head]) } else diff.added.push(r)

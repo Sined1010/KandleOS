@@ -313,3 +313,12 @@ test('journalStats money and R equal the ledger (rate, factor 100, short, partia
   assert.ok(Math.abs(l.trades[0].r - s.avgR) < 1e-12)
   assert.notEqual(s.avgR, 0)
 })
+
+test('the curve keeps one number per trade, however many currencies there are', () => {
+  const codes = Array.from({ length: 2000 }, (_, i) => String.fromCharCode(65 + (i % 26), 65 + (Math.floor(i / 26) % 26), 65 + Math.floor(i / 676)))
+  const one = trade('a', 105)
+  const many = Array.from({ length: 20_000 }, (_, i) => ({ ...one, open: { ...one.open, currency: codes[i % codes.length] }, bookedAt: i }))
+  const s = journalStats(many)
+  assert.equal(typeof s.curve.at(-1)!.sum, 'number')
+  assert.deepEqual(journalStats([trade('x', 105), trade('y', 95), trade('z', 105)]).curve.map((c) => c.sum), [5, 0, 5])
+})

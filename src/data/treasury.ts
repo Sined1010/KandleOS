@@ -6,17 +6,25 @@ import { cachedRows, fieldsOf, isCurve, isDayText, isNum, nyDay, type RateOpts }
 /** A field of one entry; null when missing, empty or not a number. 0 and negative are real values. */
 function field(block: string, name: string): number | null {
   // An empty field (self-closing null element, then whitespace) must never read as 0 %.
-  const v = new RegExp(`<d:${name}[^>]*>([^<]*)<`).exec(block)?.[1]?.trim()
+  const v = new RegExp(`<d:${name}[^>]{0,200}>([^<]{0,100})<`).exec(block)?.[1]?.trim()
   if (!v) return null
   const n = Number(v)
   return Number.isFinite(n) ? n : null
 }
 
-const blocks = (xml: string) =>
-  (xml.match(/<m:properties>[\s\S]*?<\/m:properties>/g) ?? []).flatMap((block) => {
-    const day = /<d:NEW_DATE[^>]*>(\d{4}-\d{2}-\d{2})/.exec(block)?.[1]
-    return day ? [{ day, block }] : []
-  })
+/** By indexOf, not a pattern: that searches to the end again for each entry without one. */
+function blocks(xml: string): { day: string; block: string }[] {
+  const out: { day: string; block: string }[] = []
+  for (let at = xml.indexOf('<m:properties>'); at >= 0; at = xml.indexOf('<m:properties>', at)) {
+    const end = xml.indexOf('</m:properties>', at)
+    if (end < 0) break
+    const block = xml.slice(at, end)
+    const day = /<d:NEW_DATE[^>]{0,200}>(\d{4}-\d{2}-\d{2})/.exec(block)?.[1]
+    if (day) out.push({ day, block })
+    at = end
+  }
+  return out
+}
 
 export type RealRow = { day: string; y10: number }
 const isReal = (v: unknown): v is RealRow => isDayText(fieldsOf(v).day) && isNum(fieldsOf(v).y10)

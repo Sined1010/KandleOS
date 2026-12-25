@@ -1,5 +1,6 @@
 import { registerPlugin, WebPlugin } from '@capacitor/core'
 import { Directory, Encoding, Filesystem } from '@capacitor/filesystem'
+import { fetchHttp } from '../data/http'
 import type { NativeTrigger } from '../shared/alarms'
 import type { Knot } from '../shared/lineAlarm'
 import type { AlarmSource } from './alarmPlan'
@@ -22,7 +23,9 @@ export interface KandleNativePlugin {
   /** Background check "analysis done?" for a run this phone started on the PC (AnalysisWorker.java). */
   watchAnalysis(o: { symbol: string; started: number; op?: 'agents.job' | 'analysis.job' }): Promise<void>
   unwatchAnalysis(): Promise<void>
-  /** Empties a text clipboard after pairing with a pasted code (it holds the pairing secret). */
+  /** A message to the PC, within `maxBytes` and twice `timeoutMs`, no redirect; null: not a plain 200. Fails like CapacitorHttp. */
+  pcPost(o: { url: string; body: string; timeoutMs: number; maxBytes: number }): Promise<{ data?: string | null }>
+  /** Empties a text clipboard after a pasted pairing code or AI key (both are secrets). */
   clearClipboard(): Promise<void>
   /** What the screen shows in this rectangle (CSS px) as a PNG in the app's cache, for sharing (share.ts). */
   snapshot(o: { x: number; y: number; width: number; height: number; dpr: number }): Promise<{ uri: string }>
@@ -84,6 +87,10 @@ class KandleNativeWeb extends WebPlugin implements KandleNativePlugin {
   }
   async watchAnalysis() {}
   async unwatchAnalysis() {}
+  async pcPost({ url, body, timeoutMs, maxBytes }: { url: string; body: string; timeoutMs: number; maxBytes: number }) {
+    const res = await fetchHttp(url, { method: 'POST', body, headers: { 'Content-Type': 'application/json' }, redirect: 'manual', timeoutMs, maxBytes })
+    return { data: res.ok ? await res.text() : null }
+  }
   async clearClipboard() {}
   async keepScreenOn() {}
   async saveFile({ cache, name, type }: { cache: string; name: string; type?: 'text/plain' }) {

@@ -149,11 +149,15 @@ function Bars({ title, groups }: { title: string; groups: Group[] }) {
   )
 }
 
+// A very large (imported) history would stall the window.
+const MAX_ROWS = 500
+const MAX_SYMBOLS = 1000
+
 /** Summed result over the period (fees included); in R when the trades are in several account currencies. */
 function Curve({ stats }: { stats: Stats }) {
   const codes = Object.keys(stats.money)
   const one = codes.length === 1 ? codes[0] : null
-  const vals = [0, ...stats.curve.map((c) => (one ? c.sum[one] : c.r))]
+  const vals = [0, ...stats.curve.map((c) => (one ? c.sum : c.r))]
   // No spread: one argument per trade overflows the engine's limit with a very large (imported) history.
   const lo = vals.reduce((a, b) => Math.min(a, b))
   const span = vals.reduce((a, b) => Math.max(a, b)) - lo || 1
@@ -283,7 +287,7 @@ export default function JournalModal({ onClose }: { onClose: () => void }): Reac
             className="rounded-lg bg-bg px-2 py-1 text-xs outline-none ring-1 ring-line focus:ring-accent"
           >
             <option value="">{t('Alle Werte')}</option>
-            {symbols.map((s) => (
+            {symbols.slice(0, MAX_SYMBOLS).map((s) => (
               <option key={s} value={s}>
                 {s}
               </option>
@@ -402,7 +406,7 @@ export default function JournalModal({ onClose }: { onClose: () => void }): Reac
                       </tr>
                     </thead>
                     <tbody>
-                      {shown.map((x) => {
+                      {shown.slice(0, MAX_ROWS).map((x) => {
                         const o = x.open, c = o.ctx, last = x.exits.at(-1)
                         const zone = Object.values(replay).find((r) => r.symbol === o.symbol)?.timeZone
                         return (
@@ -425,6 +429,7 @@ export default function JournalModal({ onClose }: { onClose: () => void }): Reac
                       })}
                     </tbody>
                   </table>
+                  {shown.length > MAX_ROWS && <p className="py-2 text-xs text-muted">{t('Nur die neuesten {n} Trades. Die Zahlen oben und die CSV-Datei enthalten alle.', { n: MAX_ROWS })}</p>}
                 </>
               )}
             </>

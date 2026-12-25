@@ -411,7 +411,7 @@ async function pcDisk() {
     saveRun: (a: NewAnalysis) => saveRunIfNew(join(root, 'runs'), a),
     hasRun: (a: NewAnalysis) => hasRun(join(root, 'runs'), a),
     runOf: (symbol: string, id: string) => readRun(join(root, 'runs'), { symbols: [symbol] }, id),
-    phoneRuns: () => phoneRuns(join(root, 'runs')),
+    phoneRuns: (device?: string) => phoneRuns(join(root, 'runs'), device),
     runsOf: (device: string) => runsOf(join(root, 'runs'), device),
     removeRun,
     hasSource: (_e: BookEntry) => true,
@@ -520,7 +520,7 @@ test('a phone cannot set its own origin, date of arrival or "computed by", neith
   }
 })
 
-test('an entry that arrives 6 days after its decision counts and is late; after 4 days it is not', async () => {
+test('an entry that arrives 6 days after its decision is late and does not count; after 4 days it does', async () => {
   const [e4, e6] = [entry(1), entry(2, { decidedAt: (BASE + 100) * 1000 - 2 * DAY * 1000, baseTime: BASE - 2 * DAY, asOf: BASE - 2 * DAY })]
   const { io } = fakeIo()
   await importBatch({ runs: [ratingOf(e4), ratingOf(e6)], books: { test: lineOf(e4) + lineOf(e6) } }, io, e4.decidedAt + 4 * DAY * 1000)
@@ -528,7 +528,10 @@ test('an entry that arrives 6 days after its decision counts and is late; after 
   assert.deepEqual(entries.map((e) => [e.id, isLate(e)]), [[e4.id, false], [e6.id, true]])
   await io.book('test').settle(e6.id, 20, result(e6, 20, { benchRet: 0, excess: 1 }))
   const book = await io.book('test').read()
-  assert.equal(bookSummary(book.entries, book.settled)[0].n20, 1)
+  assert.equal(bookSummary(book.entries, book.settled)[0].n20, 0)
+  await io.book('test').settle(e4.id, 20, result(e4, 20, { benchRet: 0, excess: 1 }))
+  const both = await io.book('test').read()
+  assert.equal(bookSummary(both.entries, both.settled)[0].n20, 1)
   // Coins: the last price of 2.9 days before and an arrival after 4.9 days are over 7 together.
   const coin = (barDays: number) => entry(1, { symbol: 'ETHUSDT', source: 'Binance', baseTime: entry(1).decidedAt / 1000 - barDays * DAY })
   assert.equal(isLate(fromPhone(coin(2.9), entry(1).decidedAt + 4.9 * DAY * 1000)), true)
@@ -703,7 +706,7 @@ test('every id sent is answered, runs and entries', async () => {
 test('origin survives a PC backup and restore', async () => {
   const e = entry(1)
   const pc = await pcDisk()
-  await importBatch({ runs: [ratingOf(e)], books: { test: lineOf(e) + settledLine(result(e, 20), e.id) } }, { ...pc.io, hasSource: () => false }, LATER)
+  await importBatch({ runs: [ratingOf(e)], books: { test: lineOf(e) + settledLine(result(e, 20), e.id) } }, { ...pc.io, hasSource: () => false, device: A }, LATER)
   const file = { app: 'KandleOS', format: 1, appVersion: '1.2.0', exportedAt: '', store: null, analyses: [], keys: null, aiAnalyses: [], decisions: { test: await pc.books.test.exportData() } }
   const other = await pcDisk()
   assert.deepEqual(await importBackup(parseBackup((await pcBackup(file as unknown as Backup, await pc.stored())).text), other.io, LATER + HOUR), { runs: 0, entries: 0 })
@@ -854,7 +857,9 @@ test('the PC notes which phone a run and an entry came from, whatever the phone 
   const back = await pcDisk()
   const file = { app: 'KandleOS', format: 1, appVersion: '1.2.0', exportedAt: '', store: null, analyses: [], keys: null, aiAnalyses: await pc.runs(), decisions: { test: await pc.books.test.exportData(), live: await pc.books.live.exportData() } }
   await importBackup(parseBackup(JSON.stringify(file)), back.io, NOW)
-  assert.deepEqual(await noted(back), await noted(pc))
+  // A phone's run without an id counts as from a file on another PC: nobody could take its place back.
+  const was = await noted(pc)
+  assert.deepEqual(await noted(back), { ...was, runs: was.runs.map(([id, d]) => [id, d ?? ([pc.old.id, x.id].includes(id!) ? 'file' : undefined)]) })
 })
 
 test('a PC file cannot fill the places of the phones: runs of a phone no longer paired count as from a file', async () => {
@@ -984,13 +989,13 @@ test('a deletion that failed is made up for at the next start, but never takes w
   await pc.purges.add(A)
   // Only its first write came through, as when the app ends there: nothing it wrote is lost at the start.
   let wrote = 0
-  await importBackup(parseBackup(file), { ...pc.io, saveRun: async (a) => (wrote++ ? Promise.reject(new Error('killed')) : pc.io.saveRun(a)), book: () => ({ ...pc.books.test, merge: async () => Promise.reject(new Error('killed')) }) }, NOW)
+  await importBackup(parseBackup(file), { ...pc.io, saveRun: async (a) => (wrote++ ? Promise.reject(new Error('killed')) : pc.io.saveRun(a)), book: () => ({ ...pc.books.test, merge: async () => Promise.reject(new Error('killed')) }) }, LATER)
   await rm(locked, { recursive: true })
   const some = await pc.runIds()
   await pc.start()
   assert.deepEqual(await pc.runIds(), some)
   await pc.purges.add(A)
-  assert.deepEqual(await importBackup(parseBackup(file), pc.io, NOW), { runs: 0, entries: 0, unpurged: true })
+  assert.deepEqual(await importBackup(parseBackup(file), pc.io, LATER), { runs: 0, entries: 0, unpurged: true })
   for (let n = 0; n < 2; n++) await pc.start()
   assert.deepEqual([(await pc.runIds()), Object.values(await pc.state()).map((x) => [...x].sort())], [all[0], Object.values(all[1]).map((x) => [...x].sort())])
   // Without a backup in between the next start does it.
@@ -1156,7 +1161,7 @@ test('a backup taken in while removed phones are being deleted keeps what it bri
     const all = [await pc.runIds(), Object.values(await pc.state()).map((x) => [...x].sort())]
     const file = parseBackup(pcFileOf(await pc.runs(), { test: await pc.books.test.exportData(), live: await pc.books.live.exportData() }))
     let importing: ReturnType<typeof importBackup> | null = null
-    const take = () => (importing ??= importBackup(file, pc.pcIo, NOW))
+    const take = () => (importing ??= importBackup(file, pc.pcIo, LATER))
     const { purges } = pc
     if (at === 'during a removal') {
       await removePhone(A, true, { ...pc.io, remove: async (id) => (take(), pc.io.remove(id)) })
@@ -1257,7 +1262,7 @@ test('a thesis review made on the PC stays when its phone is deleted, and is in 
 test('results and give-ups a phone brought for entries of others are noted, counted and deleted with it, and so is a lesson from them', async () => {
   const pc = await fullPc()
   const C = 'c'.repeat(36)
-  const io = { ...pc.io, hasSource: () => false, device: C }
+  const io = { ...pc.io, hasSource: () => false, device: C, isGone: (id: string, by?: string) => id === B && by === C }
   const data = (parts: string[]) => ({ methods: ['technical'] as const, parts, version: 2 as const }) as unknown as BookEntry['basis']
   // Of the phone as it was paired before, and one of the PC.
   const [x, y, z, own] = [entry(30, { basis: data(['fundamentals']) }), entry(31), entry(32), entry(33)]
@@ -1343,4 +1348,38 @@ test('a broken date of arrival or phone id leaves the run and is left out', () =
   const { gotAt: _, device: __, ...plain } = checkImported(good)!
   for (const [over, kept] of [[{ gotAt: 'x', device: id }, { device: id }], [{ gotAt: 5, device: '../x' }, { gotAt: 5 }], [{ gotAt: null, device: 7 }, {}], [{ gotAt: 5, device: 'file' }, { gotAt: 5, device: 'file' }]] as const)
     assert.deepEqual(checkImported({ ...good, ...over }), { ...plain, ...kept })
+})
+
+// ── Security audit 25.12. ──
+
+test('runs of a PC file with a hand-over time but no phone take no place of the paired ones; results from the future stay out', async () => {
+  const pc = await pcDisk()
+  const [r1, r2] = [run(idAt(1), { from: 'phone', gotAt: NOW }), run(idAt(2))]
+  const e = entry(1, { book: 'live' })
+  const at = Math.floor(NOW / 1000)
+  const line = (h: 5 | 20, exitTime: number) => settledLine({ id: e.id, h, entryTime: 1, entry: 100, exitTime, exit: 101, ret: 1, benchRet: null, excess: null }, e.id)
+  await importBackup(parseBackup(pcFileOf([r1, r2], { live: lineOf(e) + line(5, at - DAY) + line(20, at + 30 * DAY) })), pc.io, NOW)
+  assert.deepEqual((await pc.runs()).map((r) => [r.id, r.device]).sort(), [[r1.id, 'file'], [r2.id, undefined]].sort())
+  assert.deepEqual((await pc.books.live.read()).settled.map((s) => s.h), [5])
+})
+
+test('one phone fills only its own share of the places; the other still hands over', async () => {
+  const { io, saved } = fakeIo()
+  const phoneRuns = async (device?: string) => (device === A ? { n: LIMITS.onePhoneRuns, bytes: 0 } : device === B ? { n: 0, bytes: 0 } : { n: LIMITS.onePhoneRuns, bytes: 0 })
+  assert.deepEqual((await importBatch({ runs: [run(idAt(1))], books: {} }, { ...io, phoneRuns, device: A }, NOW)).runs, { [idAt(1)]: 'full' })
+  assert.deepEqual((await importBatch({ runs: [run(idAt(2))], books: {} }, { ...io, phoneRuns, device: B }, NOW)).runs, { [idAt(2)]: 'new' })
+  assert.equal(saved.size, 1)
+})
+
+test('a phone hands over results for its own entries and those of a phone no longer paired, never for another paired one', async () => {
+  const pc = await pcDisk()
+  const io = { ...pc.io, hasSource: () => false }
+  const e = entry(1)
+  await importBatch({ runs: [ratingOf(e)], books: { test: lineOf(e) } }, { ...io, device: A }, LATER)
+  const theirs = { runs: [], books: { test: settledLine(result(e, 20), e.id) + JSON.stringify({ dropped: e.id, h: 5, manual: true }) + '\n' } }
+  await importBatch(theirs, { ...io, device: B }, LATER)
+  const book = () => pc.books.test.read()
+  assert.deepEqual([(await book()).settled, (await book()).dropped], [[], []])
+  await importBatch(theirs, { ...io, device: B, isGone: (id) => id === A }, LATER)
+  assert.deepEqual([(await book()).settled.length, (await book()).dropped.length], [1, 1])
 })

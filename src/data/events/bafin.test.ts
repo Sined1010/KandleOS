@@ -37,3 +37,22 @@ test('rows of that ISIN left out (other dealings, derivatives) are counted', () 
   assert.equal(parseBafin(CSV, 'DE0007164600').hidden, 2)
   assert.equal(parseBafin(CSV).hidden, 2)
 })
+test('a separator in a filer\'s own text shifts nothing: quoted it is read, bare the row counts as unreadable', () => {
+  const row = (person: string, role = 'Vorstand', date = '26.08.2026') => `Muster SE;40001244;DE0007164600;${person};${role};Aktie;Verkauf;178,30 EUR;267.450,00 EUR;26.08.2026;${date};Tradegate;26.08.2026 15:34:16`
+  const read = (...rows: string[]) => parseBafin([HEAD, ...rows].join('\n'), 'DE0007164600')
+  assert.equal(read(row('"A;B ""C"" GmbH"')).deals[0].person, 'A;B "C" GmbH')
+  // Without quotes: moved by one, "Vorstand" would be the kind of paper and the sale would be gone without a word.
+  assert.deepEqual(read(row('A;B GmbH')), { deals: [], hidden: 1 })
+  assert.deepEqual(read(row('A GmbH;Vorstand;Aktie;Kauf;1,00 EUR;9,00 EUR;26.08.2026;26.08.2026;X;26.08.2026')), { deals: [], hidden: 1 })
+  assert.deepEqual(read(row('A', 'Vorstand', 'gestern')), { deals: [], hidden: 1 })
+  // One more separator at the end shifts nothing either. After a shift the last field is no date.
+  assert.equal(read(row('A GmbH') + ';').deals.length, 1)
+  assert.equal(read(row('"A;B GmbH"') + ';').deals[0].person, 'A;B GmbH')
+  assert.deepEqual(read(row('A;B GmbH').replace('26.08.2026 15:34:16', '')), { deals: [], hidden: 1 })
+  // A name that only begins with a quotation mark stays as it is.
+  assert.equal(read(row('"Nord" Holding GmbH')).deals[0].person, '"Nord" Holding GmbH')
+})
+test('a role named like a built-in property is no role (the phone would refuse the whole list)', () => {
+  const deal = parseBafin(CSV.replace('Muster, Anna;Vorstand', 'Muster, Anna;constructor'), 'DE0007164600').deals[0]
+  assert.ok(!('role' in deal))
+})

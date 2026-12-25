@@ -227,7 +227,7 @@ test('the PC takes what a run on the phone saves, whatever the method, and the e
   const saved: NewAnalysis[] = []
   let book = ''
   const pc = bookOn({ read: async () => book, append: async (s) => void (book += s) })
-  const io = { saveRun: async (a: NewAnalysis) => saved.push(a) > 0, hasRun: async () => false, runOf: async (_s: string, id: string) => saved.find((a) => a.id === id) ?? null, phoneRuns: async () => ({ n: 0, bytes: 0 }), hasSource: () => true, book: () => pc }
+  const io = { saveRun: async (a: NewAnalysis) => saved.push(a) > 0, hasRun: async () => false, runOf: async (_s: string, id: string) => saved.find((a) => a.id === id) ?? null, phoneRuns: async () => ({ n: 0, bytes: 0 }), hasSource: () => true, isGone: () => false, book: () => pc }
   const r = await importBatch(JSON.parse(JSON.stringify({ runs: [rating], books: { live: await o.store.book('live').ownText() } })), io, at)
   assert.deepEqual(r, { runs: { [rating.id]: 'new' }, entries: { [rating.id]: 'new' } })
   assert.equal((await pc.read()).entries[0].id, rating.id)

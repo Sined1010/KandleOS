@@ -158,3 +158,10 @@ test('afterSplit: a forecast settled on prices rewritten by a split scores as wi
     assert.deepEqual([s.hits, s.rose, s.dir], [plain.hits, plain.rose, plain.dir])
   }
 })
+
+test('a forecast that falls to a small fraction of its base over years is still loaded', () => {
+  const e = entry()
+  const low = { ...e, base: 1, steps: e.steps.map(() => Array(21).fill(0.0009)) }
+  assert.ok(parseEntry(low))
+  assert.equal(parseEntry({ ...low, steps: e.steps.map(() => Array(21).fill(0)) }), null)
+})

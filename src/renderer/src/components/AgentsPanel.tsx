@@ -8,7 +8,7 @@ import { locale, msg, t } from '../../../shared/i18n'
 import { fixed, formatPrice, ipcError } from '../lib/format'
 import { usePcStatus } from '../lib/pcStatus'
 import { IS_MOBILE, PANEL_CLOSE, SIDE_PANEL } from '../lib/platform'
-import { renderMarkdown } from '../lib/markdown'
+import { renderReport } from '../lib/markdown'
 import { useStore } from '../store/useStore'
 
 type Saved = Awaited<ReturnType<typeof window.api.agents.run>>
@@ -204,8 +204,9 @@ export default function AgentsPanel({ open, setupOpen, symbol, price, onClose, o
     if (!open || setupOpen) return
     window.api.agents.status().then(setStatus)
     window.api.agents.keys().then(setKeys)
-    // On the phone `config` itself comes from the PC with the status; asking again for it would loop.
-  }, [IS_MOBILE ? null : config, open, setupOpen, pcState])
+    // On the phone `config` itself comes from the PC with the status; asking again for it would loop. Read again after a run
+    // there: the PC refuses one when it has another AI set up by now, which must show then.
+  }, [IS_MOBILE ? !running : config, open, setupOpen, pcState])
   useEffect(() => {
     if (!open || own || pcOff) return void setForeign(null)
     let live = true
@@ -249,7 +250,7 @@ export default function AgentsPanel({ open, setupOpen, symbol, price, onClose, o
   const shown = saved.find((a) => a.id === shownId) ?? saved[0]
   // Rendered once per report: the panel re-renders with every price tick.
   const report = shown?.reports[tab] || shown?.reports.decision || ''
-  const reportHtml = useMemo(() => renderMarkdown(report), [report])
+  const reportHtml = useMemo(() => renderReport(report), [report])
   const decision = useMemo(
     () => (shown ? decisionOf(shown.reports, shown.rating, shown.structured) : null),
     [shown]

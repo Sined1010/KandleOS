@@ -30,7 +30,7 @@ import { createPhoneBackup } from './backup'
 import { pickText, saveAs } from './backupFiles'
 import { capHttp } from './capHttp'
 import { usePcStatus } from '../renderer/src/lib/pcStatus'
-import { tell } from './MessageBox'
+import { askEither, tell } from './MessageBox'
 import { appFiles } from './files'
 import { secCache } from './secCache'
 import { KandleNative } from './native'
@@ -288,6 +288,7 @@ export async function createMobileApi(): Promise<Api> {
       store: saver.text,
       own: appOwnStore,
       holdRuns: async () => (await ownRun()).holdRuns(t('Gerade wird eine Sicherung eingespielt. Starte die Analyse danach.')),
+      ownFile: () => askEither(t('Stammt diese Datei von deinem eigenen Handy? Bei „Nein“ bleiben ihre Analysen und Buch-Einträge nur auf diesem Handy und gehen nicht an den PC.'), t('Ja'), t('Nein')),
       notice: (text) => tell(text, { title: t('Nicht alles wurde übernommen') }),
       replace: saver.replace,
       pauseSync: async () => (await import('../renderer/src/services/sync')).pauseSync(),

@@ -121,9 +121,11 @@ function PairPage({ onDone }: { onDone(): void }) {
         if (closed.current) return
         agreed.current = code.pc
       }
-      await pairWith(code, (pc, old) =>
-        ask(t('Dieser Code gehört zu einem anderen PC („{pc}“). Das Handy ist danach nicht mehr mit „{old}“ gekoppelt.', { pc, old }), t('Neu koppeln'))
-      )
+      await pairWith(code, {
+        other: (pc, old) => ask(t('Dieser Code gehört zu einem anderen PC („{pc}“). Das Handy ist danach nicht mehr mit „{old}“ gekoppelt.', { pc, old }), t('Neu koppeln')),
+        first: (pc, addrs) =>
+          ask(t('Mit „{pc}“ koppeln ({addrs})? Dieser PC bekommt Watchlist, Zeichnungen, Alarme, KI-Analysen und Entscheidungs-Buch des Handys. Koppeln nur, wenn der Code von deinem eigenen PC stammt.', { pc, addrs: addrs.join(', ') }), t('Koppeln'))
+      })
       // The pasted code holds the pairing secret: it should not stay on the clipboard.
       if (pasted) void KandleNative.clearClipboard().catch(() => {})
       onDone()
@@ -284,7 +286,7 @@ export default function PcLink() {
       setLeaving(true)
       // While the PC's keys are still here: what is due in the decision book is settled once more.
       await beforePairing().catch(() => 0)
-      await unpair()
+      if (!(await unpair())) void tell(t('Das Handy ist entkoppelt, das ließ sich aber nicht dauerhaft speichern: Nach einem Neustart der App ist es wieder gekoppelt. Ist der Speicher voll? Entferne das Handy auch am PC.'))
     } finally {
       setLeaving(false)
       release()

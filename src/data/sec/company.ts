@@ -1,6 +1,7 @@
 // Ticker -> CIK -> name, SIC and the XBRL company facts, from the SEC.
-import { isGap, type Gap } from '../../shared/analysis/asof.ts'
+import { asOfDay, isGap, type Gap } from '../../shared/analysis/asof.ts'
 import { secHome } from '../../shared/analysis/coverage.ts'
+import { nameAt } from '../../shared/analysis/profile.ts'
 import { t } from '../../shared/i18n.ts'
 import { conceptTags } from '../../shared/sec/concepts.ts'
 import { WikidataDown } from '../isin.ts'
@@ -156,7 +157,7 @@ async function keptIsins(symbol: string, o: SecOpts, isinOf: IsinOf): Promise<st
 
 /**
  * The CIK of any symbol, without the company figures: a US ticker from the ticker list, a home listing (SAP.DE) via
- * its ISINs (at most 3, the first that maps to a CIK wins).
+ * its ISINs (at most 3; those that map must agree, else a wrong ISIN in Wikidata would bring in another firm).
  */
 export async function cikOf(symbol: string, o: SecOpts, isinOf: IsinOf): Promise<{ cik: string; isin?: string } | Gap> {
   let isins: string[]
@@ -173,13 +174,22 @@ export async function cikOf(symbol: string, o: SecOpts, isinOf: IsinOf): Promise
   // One text for a home listing without a match, as cikForIsin gives it (no ISIN, only invalid ones, no name match).
   const none: Gap = { what: t('Firmendaten'), reason: t('Keine SEC-Meldung gefunden') }
   let last = none
+  let found: { cik: string; isin: string } | null = null
   for (const isin of isins) {
     const cik = await cikForIsin(isin, o)
-    if (!isGap(cik)) return { cik, isin }
     // A source that did not answer outranks a later "no match": that ISIN might have matched.
-    if (cik.reason !== none.reason) last = cik
+    if (isGap(cik)) last = cik.reason !== none.reason ? cik : last
+    else if (found && found.cik !== cik) return none
+    else found ??= { cik, isin }
   }
-  return last
+  return found ?? last
+}
+
+/** The SEC's name of a firm found through an ISIN, for a note on the sheet: a wrong mapping shows only there. */
+export function mappedFirm(isin: string | undefined, sub: unknown, asOf: number): { firm?: string } {
+  const name = isin && isObj(sub) ? text(sub.name) : undefined
+  const firm = name && nameAt(name, masterOf(sub) ?? { exchanges: [], formerNames: [] }, asOfDay(asOf, 'America/New_York'))
+  return firm ? { firm } : {}
 }
 
 /** Company for any symbol (found as in cikOf) with only the figures normalize reads, cached per tag list (PC and phone). */

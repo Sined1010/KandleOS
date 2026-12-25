@@ -9,6 +9,8 @@ export interface HttpInit {
   /** 'manual': report a redirect (status 3xx) instead of following it. */
   redirect?: 'manual'
   timeoutMs: number
+  /** Most bytes of an answer that are read (64 MB by default); more ends in an error. On the phone only the PC link keeps it (mobile/capHttp.ts). */
+  maxBytes?: number
   /** GET by default; the phone link POSTs JSON. */
   method?: 'GET' | 'POST'
   body?: string
@@ -48,6 +50,26 @@ export function netError(msg: string, code?: string): Error {
   return err
 }
 
+/** The largest answer asked for is a company's SEC figures (9 MB). */
+const MAX_BYTES = 64 * 1024 * 1024
+export const tooBig = (): Error => new Error(t('Die Antwort des Servers ist zu groß und wurde abgebrochen.'))
+/** The whole body as text, read piece by piece: past `max` bytes the connection is closed. */
+export async function bodyText(res: Response, max = MAX_BYTES): Promise<string> {
+  const decoder = new TextDecoder()
+  let text = ''
+  let size = 0
+  const reader = res.body?.getReader()
+  for (let r = await reader?.read(); r && !r.done; r = await reader!.read()) {
+    size += r.value.length
+    if (size > max) {
+      void reader!.cancel().catch(() => {})
+      throw tooBig()
+    }
+    text += decoder.decode(r.value, { stream: true })
+  }
+  return text + decoder.decode()
+}
+
 export const fetchHttp: Http = async (url, init) => {
   const res = await fetch(url, {
     method: init.method ?? 'GET',
@@ -59,8 +81,8 @@ export const fetchHttp: Http = async (url, init) => {
   return {
     status: res.status,
     ok: res.ok,
-    json: () => res.json(),
-    text: () => res.text(),
+    json: async () => JSON.parse(await bodyText(res, init.maxBytes)),
+    text: () => bodyText(res, init.maxBytes),
     setCookies: res.headers.getSetCookie().map((c) => c.split(';')[0])
   }
 }

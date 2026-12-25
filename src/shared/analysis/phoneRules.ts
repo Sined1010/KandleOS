@@ -1,4 +1,5 @@
 // What the PC's import (main/phoneImport.ts) and the phone itself both hold a run, a result or an entry to.
+import type { NewAnalysis } from '../../main/analysisRun.ts'
 import { giveUpAt, pct, type BookEntry, type BookSettlement, type H } from './book.ts'
 
 /**
@@ -6,9 +7,20 @@ import { giveUpAt, pct, type BookEntry, type BookSettlement, type H } from './bo
  * and a full fact sheet), a note of 1 038 characters (ten firm names), 1 117 facts; far more than the 28 gaps and 2 calls
  * seen in tests. `note` and the numbers of notes (also that of the limits), facts and gaps keep numberCheck.ts fast: it
  * searches them all for each quote, which grows with the square of a note's length.
- * `phoneRuns` and `phoneBytes`: all runs of phones on the PC together.
+ * `phoneRuns` and `phoneBytes`: all runs of phones on the PC together; `onePhoneRuns` and `onePhoneBytes`: of each phone.
  */
-export const LIMITS = { runBytes: 1536 * 1024, note: 4000, notes: 200, facts: 2000, gaps: 500, calls: 500, phoneRuns: 2000, phoneBytes: 500 * 1024 * 1024 } as const
+export const LIMITS = { runBytes: 1536 * 1024, note: 4000, notes: 200, facts: 2000, gaps: 500, calls: 500, phoneRuns: 2000, phoneBytes: 500 * 1024 * 1024, onePhoneRuns: 1000, onePhoneBytes: 250 * 1024 * 1024 } as const
+
+const amount = (v: unknown): boolean => Number.isFinite(v) && (v as number) >= 0
+/** Why a run (checked by checkImported) is not taken over from another device or a file, or null. The estimate of cost and duration (cost.ts) reads the last two. */
+export function overLimits(a: NewAnalysis): 'size' | 'format' | null {
+  if (new TextEncoder().encode(JSON.stringify(a)).length > LIMITS.runBytes) return 'size'
+  for (const list of [a.sheet.notes, a.sheet.limits ?? []]) if (list.length > LIMITS.notes || list.some((n) => n.length > LIMITS.note)) return 'size'
+  if (a.sheet.facts.length > LIMITS.facts || a.sheet.gaps.length > LIMITS.gaps || (a.followUp?.calls?.length ?? 0) > LIMITS.calls) return 'size'
+  if ([a.rating?.reason, a.rating?.risk].some((x) => x && x.length > LIMITS.note)) return 'size'
+  if (a.durationSec !== undefined && !amount(a.durationSec)) return 'format'
+  return a.tokens !== undefined && !(amount(a.tokens?.in) && amount(a.tokens?.out)) ? 'format' : null
+}
 
 /**
  * In percent: 121, 151, 201 and 301 times the price. A reverse split of 1:100 the source did not adjust alone gives

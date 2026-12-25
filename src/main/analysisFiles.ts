@@ -62,15 +62,16 @@ export async function storedRuns(root: string): Promise<{ runs: StoredRun[]; who
 
 /**
  * Every run's file with its size when a phone sent it. The index beside the folders holds the size of every file seen
- * (0: a run of the PC itself, below 0: a phone's from a file), so each is read once: a deleted one drops out, a new one is read, without a usable index
+ * (0: a run of the PC itself, below 0: a phone's from a file; a phone's with its id behind it), so each is read once: a deleted one drops out, a new one is read, without a usable index
  * all are. A folder or file that cannot be read now (`unread`), or holds no run, counts as none and is looked at again next time.
  * `broken`: the files named as a run that gave none; `whole`: whether every folder could be read.
  */
-async function sizesIn(root: string): Promise<{ sizes: Map<string, number>; unread: number; broken: string[]; whole: boolean }> {
+async function sizesIn(root: string): Promise<{ sizes: Map<string, number>; devices: Map<string, string>; unread: number; broken: string[]; whole: boolean }> {
   const index = join(root, 'phone-runs.json')
   const old: unknown = await readFile(index, 'utf8').then(JSON.parse).catch(() => null)
   const known = new Map(isObj(old) ? Object.entries(old) : [])
   const sizes = new Map<string, number>()
+  const devices = new Map<string, string>()
   let fresh = false
   let unread = 0
   const broken: string[] = []
@@ -87,8 +88,10 @@ async function sizesIn(root: string): Promise<{ sizes: Map<string, number>; unre
     for (const f of await readdir(join(root, d.name)).catch(failed)) {
       if (!f.endsWith('.json')) continue
       const name = `${d.name}/${f}`
-      let size = known.get(name)
-      if (typeof size !== 'number') {
+      const noted = known.get(name)
+      let [size, device]: unknown[] = Array.isArray(noted) ? noted : [noted]
+      // A phone's without its id: from an index of before.
+      if (typeof size !== 'number' || (size > 0 && typeof device !== 'string')) {
         // One at a time: together they may be hundreds of MB.
         // A run is named by its id: any other file is none a phone sent, so nothing has to wait for it.
         const isRun = SOURCE_ID_RE.test(basename(f, '.json'))
@@ -105,20 +108,23 @@ async function sizesIn(root: string): Promise<{ sizes: Map<string, number>; unre
         }
         // Not `from`: a thesis review of a phone's run has it too, but is the PC's own.
         // What the user took from a file must not take the places of the paired phones.
+        device = typeof run.device === 'string' ? run.device : ''
         size = run.gotAt === undefined ? 0 : run.device === FROM_FILE ? -Buffer.byteLength(text) : Buffer.byteLength(text)
         fresh = true
       }
       sizes.set(name, size as number)
+      if ((size as number) > 0) devices.set(name, device as string)
     }
   }
   // Only a memory: without it the next count reads the files again.
-  if (fresh || sizes.size !== known.size) await writeFileAtomic(index, JSON.stringify(Object.fromEntries(sizes))).catch(() => {})
-  return { sizes, unread, broken, whole }
+  if (fresh || sizes.size !== known.size) await writeFileAtomic(index, JSON.stringify(Object.fromEntries([...sizes].map(([name, n]) => [name, n > 0 ? [n, devices.get(name)] : n])))).catch(() => {})
+  return { sizes, devices, unread, broken, whole }
 }
 
-/** How many saved runs came from a phone, and their bytes. */
-export async function phoneRuns(root: string): Promise<{ n: number; bytes: number }> {
-  const phones = [...(await sizesIn(root)).sizes.values()].filter((n) => n > 0)
+/** How many saved runs came from a phone (`device`: from this one), and their bytes. */
+export async function phoneRuns(root: string, device?: string): Promise<{ n: number; bytes: number }> {
+  const { sizes, devices } = await sizesIn(root)
+  const phones = [...sizes].filter(([name, n]) => n > 0 && (!device || devices.get(name) === device)).map(([, n]) => n)
   return { n: phones.length, bytes: phones.reduce((a, b) => a + b, 0) }
 }
 

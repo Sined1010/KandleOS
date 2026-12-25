@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readdir, readFile, rmdir, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readdir, readFile, rmdir, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { readForImport, readOrSetAside, writeFileAtomic } from './atomicFile.ts'
@@ -88,4 +88,18 @@ test('an import does not take a store held by another program for a missing one,
   assert.equal(readForImport('x.json', true, held), null)
   // Readable again meanwhile: its settings and sync memory count.
   assert.equal(readForImport('x.json', true, () => '{"state":{}}'), '{"state":{}}')
+})
+
+test('a temp file left by a crash neither stops the next save nor gives it its rights; a link there is not followed', { skip: process.platform === 'win32' }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'kandleos-atomic-'))
+  const file = join(dir, 'backup.json')
+  await writeFile(file + '.tmp', 'half', { mode: 0o666 })
+  await chmod(file + '.tmp', 0o666)
+  await writeFileAtomic(file, 'new')
+  assert.equal((await stat(file)).mode & 0o777, 0o600)
+  const other = join(dir, 'other.txt')
+  await writeFile(other, 'mine')
+  await symlink(other, file + '.tmp')
+  await writeFileAtomic(file, 'newer')
+  assert.deepEqual([await readFile(other, 'utf8'), await readFile(file, 'utf8')], ['mine', 'newer'])
 })

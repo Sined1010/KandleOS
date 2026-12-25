@@ -7,10 +7,11 @@ import { isinValid } from '../data/isin.ts'
 import { localContextOf, modelsFor, runsLocally, serverUrlFor, serverUrlOf, type ProviderId } from '../shared/agents.ts'
 import { withoutDevice } from '../shared/analysis/book.ts'
 import { t } from '../shared/i18n.ts'
+import { fallsDue } from '../shared/archive.ts'
 import { isObj, TF_SECONDS, type Timeframe } from '../shared/types.ts'
 
-// The longest forecast KandleOS makes: 60 months (forecastSteps), with room for long months.
-const MAX_HORIZON = 61 * 31 * 86400
+/** How long an answer of BaFin counts for the phones. */
+const BAFIN_AGE_MS = 10 * 60_000
 
 /** The part of the window's AgentsConfig (renderer store) a phone's run is built from. */
 interface PcAgentsConfig {
@@ -28,7 +29,7 @@ export interface RemoteDeps {
   forecast(series: unknown, groups: unknown): Promise<number[][][]>
   modelReady(): Promise<boolean>
   loadModel(onProgress: (share: number) => void): Promise<unknown>
-  archive: { add(entry: unknown): Promise<boolean>; summary(key?: string): Promise<Record<string, unknown>> }
+  archive: { add(entry: unknown, device: string): Promise<boolean>; summary(key?: string): Promise<Record<string, unknown>> }
   agents: {
     status(): unknown
     /** Names of the stored keys only, never their values. */
@@ -133,25 +134,30 @@ export function createRemoteOps(deps: RemoteDeps): (op: string, args: unknown, d
 
   // Lists may be long: read one after the other for a phone. Not `busy` at once, which older ones show as an error; the phone
   // itself waits 15 s for an answer.
-  const lines = new Map<string, Promise<unknown>>()
-  const inTurn = (fn: (args: unknown) => Promise<unknown>) => (args: unknown, device: string) => {
-    const before = lines.get(device)
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const late = new Promise<never>((_ok, fail) => before && (timer = setTimeout(() => fail(new Error('busy')), 10_000)))
-    const run = before ? Promise.race([before, late]).finally(() => clearTimeout(timer)).then(() => fn(args)) : fn(args)
-    const done = Promise.allSettled([before, run])
-    lines.set(device, done)
-    void done.then(() => lines.get(device) === done && lines.delete(device))
-    return run
+  const turns = (waitMs: number) => {
+    const lines = new Map<string, Promise<unknown>>()
+    return (fn: (args: unknown) => Promise<unknown>) => (args: unknown, device: string) => {
+      const before = lines.get(device)
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const late = new Promise<never>((_ok, fail) => before && (timer = setTimeout(() => fail(new Error('busy')), waitMs)))
+      const run = before ? Promise.race([before, late]).finally(() => clearTimeout(timer)).then(() => fn(args)) : fn(args)
+      const done = Promise.allSettled([before, run])
+      lines.set(device, done)
+      void done.then(() => lines.get(device) === done && lines.delete(device))
+      return run
+    }
   }
+  const inTurn = turns(10_000)
+  const deals = new Map<string, { at: number; res: unknown }>()
 
   const ops: Record<string, (args: unknown, device: string) => unknown> = {
-    forecast: async (args) => {
+    // The phone waits two minutes for one.
+    forecast: turns(60_000)(async (args) => {
       // Without the model a forecast would start the 480 MB download inside one request.
       if (!(await deps.modelReady())) throw new Error('no-model')
       const a = args as { series?: unknown; groups?: unknown } | null
       return deps.forecast(a?.series, a?.groups)
-    },
+    }),
     'model.ready': () => deps.modelReady(),
     'model.load': () => {
       if (loading) return null
@@ -171,17 +177,11 @@ export function createRemoteOps(deps: RemoteDeps): (op: string, args: unknown, d
       return null
     },
     'model.state': async (): Promise<ModelState> => ({ ready: await deps.modelReady(), pct, error: withoutPaths(error) }),
-    'archive.add': (entry) => {
-      // A phone's forecast must start in the past and end within a forecast's horizon. Then it falls due and is
-      // settled or given up like the window's, and can be thinned, instead of staying open for ever.
+    'archive.add': (entry, device) => {
+      // Only one that falls due: it is settled or given up like the window's, and can be thinned.
       const e = entry as { timeframe?: unknown; baseTime?: unknown; times?: unknown } | null
-      const step = TF_SECONDS[e?.timeframe as Timeframe]
-      const times = Array.isArray(e?.times) ? e.times : []
-      const last = times[times.length - 1]
-      const base = e?.baseTime
-      if (!step || typeof base !== 'number' || typeof last !== 'number') return false
-      if (base > Date.now() / 1000 + step || last > base + Math.min(65 * step, MAX_HORIZON)) return false
-      return deps.archive.add(entry)
+      if (!TF_SECONDS[e?.timeframe as Timeframe] || typeof e?.baseTime !== 'number' || !Array.isArray(e.times) || typeof e.times.at(-1) !== 'number') return false
+      return fallsDue(e as Parameters<typeof fallsDue>[0], Date.now() / 1000) && deps.archive.add(entry, device)
     },
     'archive.summary': (key) => deps.archive.summary(typeof key === 'string' ? key : undefined),
     'agents.status': () => deps.agents.status(),
@@ -196,8 +196,11 @@ export function createRemoteOps(deps: RemoteDeps): (op: string, args: unknown, d
       // the PC's own settings, as the window would run them; runAgents checks the result as usual.
       const c = deps.agents.config() as PcAgentsConfig | null
       if (!c?.provider) throw new Error(t('Die umfassende Analyse ist noch nicht eingerichtet'))
-      const r = req as { symbol?: unknown; chronos?: unknown } | null
+      const r = req as { symbol?: unknown; chronos?: unknown; provider?: unknown; deepModel?: unknown; quickModel?: unknown } | null
       const models = modelsFor(c.provider, c.models?.[c.provider])
+      // As analysis.start: what the phone showed as free must not become a paid run.
+      const other = (shown: unknown, now: string) => shown !== undefined && shown !== now
+      if (other(r?.provider, c.provider) || other(r?.deepModel, models.deep) || other(r?.quickModel, models.quick)) throw new Error(t('Am PC ist inzwischen eine andere KI eingestellt. Bitte prüfen und noch einmal starten.'))
       const started = await deps.agents.start(
         {
           symbol: r?.symbol,
@@ -216,11 +219,16 @@ export function createRemoteOps(deps: RemoteDeps): (op: string, args: unknown, d
     },
     'agents.job': (started, device) => jobFor(deps.agents.job(Number.isFinite(started) ? (started as number) : undefined), device),
     'agents.cancel': stop(deps.agents),
-    'agents.results': (symbol) => deps.agents.results(symbol),
-    'events.bafin': (isin) => {
+    'agents.results': inTurn((symbol) => deps.agents.results(symbol)),
+    'events.bafin': turns(10_000)(async (isin) => {
       if (typeof isin !== 'string' || !isin.startsWith('DE') || !isinValid(isin)) throw new Error('bad-isin')
-      return deps.bafin(isin)
-    }
+      const known = deals.get(isin)
+      if (known && Date.now() - known.at < BAFIN_AGE_MS) return known.res
+      const res = await deps.bafin(isin)
+      for (const [k, v] of deals) if (Date.now() - v.at >= BAFIN_AGE_MS) deals.delete(k)
+      deals.set(isin, { at: Date.now(), res })
+      return res
+    })
   }
 
   const an = deps.analysis

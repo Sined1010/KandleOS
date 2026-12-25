@@ -53,7 +53,11 @@ async function wikidataCandidates(isin: string, o: SecOpts): Promise<Map<string,
   return out
 }
 
-/** The SEC CIK of a company by its ISIN, only when a Wikidata name equals the SEC name; the answer is kept 30 days. */
+/**
+ * The SEC CIK of a company by its ISIN, only when a Wikidata name equals the SEC name; the answer is kept 30 days.
+ * Number and names come from the same item, which anyone can edit: two firms whose names both fit give no mapping.
+ * shortcut: one wrong firm in place of the right one still fits itself, compare with a name from another source if seen.
+ */
 export async function cikForIsin(isin: string, o: SecOpts): Promise<string | Gap> {
   const key = `isin-${isin}`
   const none = gap(t('Keine SEC-Meldung gefunden'))
@@ -82,10 +86,12 @@ export async function cikForIsin(isin: string, o: SecOpts): Promise<string | Gap
       if (sub !== null) named = true
       // Whole-name equality; a prefix match would take subsidiaries.
       const secName = isObj(sub) && typeof sub.name === 'string' ? simpleName(sub.name) : ''
-      if (secName && names.has(secName)) {
-        found = cik
+      if (!secName || !names.has(secName)) continue
+      if (found) {
+        found = null
         break
       }
+      found = cik
     }
     if (found || named) await o.cache.write(key, JSON.stringify({ cik: found })).catch(() => {})
     return found ?? none

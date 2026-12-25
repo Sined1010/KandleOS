@@ -5,10 +5,12 @@ import {
   answerSync,
   applyUnits,
   capTabs,
+  checkSyncReply,
   checkSyncRequest,
   cleanIndicators,
   emptySync,
   firstMerge,
+  freeFolderIds,
   mergeUnits,
   receiveSync,
   sliceOf,
@@ -17,8 +19,14 @@ import {
   staleSide,
   SYNC_FORMAT,
   unitsOf,
-  type SyncSlice
+  type Stamps,
+  type SyncSlice,
+  type SyncState,
+  type Units
 } from './sync.ts'
+import { parseBackup } from './backup.ts'
+import { quick } from './testQuick.ts'
+import type { Drawing } from '../renderer/src/store/useStore.ts'
 
 const indicators = { sma: { on: true, period: 20 } } as unknown as SyncSlice['indicators']
 const slice = (over: Partial<SyncSlice> = {}): SyncSlice => ({
@@ -799,4 +807,159 @@ test('a unit nested thousands deep is skipped: saved, it would end every start o
   }
   const out = sliceOf(u, s)
   assert.deepEqual([out.charts, out.drawings['t1:BTCUSDT'].map((d) => d.id)], [[], ['d1', 'd2']])
+})
+
+// ── The PC checks its own result (security audit 25.12.): one phone must not stop the sync of the others or spoil the PC's backups ──
+
+const T0 = 1e12
+const line1 = (id: string) => ({ id, type: 'hline', price: 1 }) as const
+/** One phone paired and synced once; `send` is its next request with `more` on top. */
+function paired(pc = slice()) {
+  const send = (at: SyncSlice, st: SyncState, device: string, units: Units, stamps: Stamps, now: number, baseId: string | null) =>
+    answerSync(at, st, device, checkSyncRequest(JSON.parse(JSON.stringify({ format: SYNC_FORMAT, units, stamps, phoneNow: now, baseId })))!, now, labels)
+  const first = send(pc, emptySync(), 'bad', unitsOf(pc), {}, T0, null)
+  const more = (add: Units, stamp = T0 + 1000) =>
+    send(first.slice, first.sync, 'bad', { ...first.reply.units, ...add }, { ...first.reply.stamps, ...Object.fromEntries(Object.keys(add).map((k) => [k, stamp])) }, T0 + 1000, first.reply.baseId)
+  /** An uninvolved phone, first sync. */
+  const other = (at: SyncSlice, st: SyncState) => send(at, st, 'good', unitsOf(slice()), {}, T0 + 2000, null)
+  return { more, other }
+}
+const backupLoads = (s: SyncSlice) => {
+  const { alarms, ...rest } = s
+  return !!parseBackup(JSON.stringify({ app: 'KandleOS', format: 1, appVersion: '1', exportedAt: '', store: { state: { ...rest, alarms }, version: 8 }, analyses: [], keys: null })).store
+}
+/** Refused, or a result every phone can read and the PC's own backup can hold. */
+function staysWhole(name: string, add: Units): void {
+  const { more, other } = paired()
+  let r
+  try {
+    r = more(add)
+  } catch (e) {
+    return assert.equal((e as Error).message, 'sync-result', name)
+  }
+  assert.ok(checkSyncReply(JSON.parse(JSON.stringify(r.reply))), `${name}: answer`)
+  assert.ok(checkSyncReply(JSON.parse(JSON.stringify(other(r.slice, r.sync).reply))), `${name}: other phone`)
+  assert.ok(backupLoads(r.slice), `${name}: backup`)
+}
+
+test('whatever one phone sends, the PC keeps a state that every phone and its own backup can read', () => {
+  staysWhole('nothing', {})
+  staysWhole('drawing with a colon in its id', { 'drawing:a:b:c': JSON.stringify({ id: 'a:b:c', type: 'hline', price: 1 }) })
+  staysWhole('a tab that grows when written again', { 'tab:t1': `{"symbol":"BTCUSDT","timeframe":"1h","range":null,"x":[${Array(59_000).fill('1e20').join(',')}]}` })
+  const ids = [0, 1, 2].map((i) => i + 'x'.repeat(198))
+  staysWhole('long tab ids that become chart ids', {
+    'order:tabs': JSON.stringify(['t1', ...ids]),
+    ...Object.fromEntries(ids.flatMap((id) => [[`tab:${id}`, JSON.stringify({ symbol: 'AAPL', timeframe: '1D', range: null })], [`drawing:${id}:AAPL:d`, JSON.stringify(line1('d'))]]))
+  })
+  staysWhole('an order list completed from its entries', Object.fromEntries(Array.from({ length: 20_000 }, (_, i) => [`entry:f1:S${String(i).padStart(18, '0')}`, '1'])))
+  staysWhole('more line alarms than an import takes', Object.fromEntries(Array.from({ length: 1500 }, (_, i) => [`alarm:l${i}`, JSON.stringify({ id: `l${i}`, symbol: 'BTCUSDT', op: 'above', price: 1, createdAt: T0, line: { key: 't1:BTCUSDT', drawing: 'd1', part: 'line' } })])))
+  staysWhole('thousands of drawings on one chart', Object.fromEntries(Array.from({ length: 5000 }, (_, i) => [`drawing:t1:BTCUSDT:n${i}`, JSON.stringify(line1(`n${i}`))])))
+  assert.equal(staleSide('sync-result'), null)
+})
+
+test('an honest phone with very many drawings still pairs: they come as several saved charts, none is lost', () => {
+  const points = Array.from({ length: 64 }, (_, i) => ({ time: 1_700_000_000 + i, price: 12345.678 + i }))
+  const list = Array.from({ length: 300 }, (_, i) => ({ id: `p${i}`, type: 'sine', points })) as unknown as Drawing[]
+  const phone = slice({ tabs: [{ id: 'mine', symbol: 'ETHUSDT', timeframe: '1h', range: null }], drawings: { 'mine:ETHUSDT': list }, alarms: [] })
+  const sent = unitsOf(phone)
+  const go = (pc: SyncSlice, st: SyncState) => answerSync(pc, st, 'dev', { format: SYNC_FORMAT, units: sent, stamps: {}, phoneNow: T0, baseId: null }, T0, labels)
+  const r = go(slice(), emptySync())
+  assert.ok(checkSyncReply(JSON.parse(JSON.stringify(r.reply))))
+  assert.ok(r.slice.charts.length > 1)
+  assert.deepEqual(r.slice.charts.flatMap((c) => c.drawings.map((d) => d.id)), list.map((d) => d.id))
+  // The same first sync again after a lost answer makes no second copies.
+  assert.deepEqual(go(r.slice, r.sync).slice.charts.map((c) => c.id), r.slice.charts.map((c) => c.id))
+})
+
+test('a PC that was over a limit before keeps syncing as it did', () => {
+  const pc = slice({ alarms: Array.from({ length: 1200 }, (_, i) => ({ id: `l${i}`, symbol: 'BTCUSDT', op: 'above', price: 1, createdAt: 1, line: { key: 't1:BTCUSDT', drawing: 'd1', part: 'line' } })) as unknown as SyncSlice['alarms'] })
+  const { more } = paired(pc)
+  assert.equal(more({ 'pin:BTCUSDT': '1' }).slice.pinned.length, 1)
+})
+
+test('a stamp from the phone never lies ahead of the PC clock, nor overflows', () => {
+  const r = paired().more({ 'name:BTCUSDT': '"x"' }, 1.7e308)
+  assert.ok(Object.values(r.reply.stamps).every((x) => Number.isFinite(x) && x <= T0 + 1000))
+  assert.ok(checkSyncReply(JSON.parse(JSON.stringify(r.reply))))
+})
+
+test('a folder named like an order list never takes the other folders with it', () => {
+  const bad = { id: 'folders', name: 'Foreign', symbols: ['AAPL'], collapsed: false }
+  const units = unitsOf(slice({ folders: [...slice().folders, bad] }))
+  assert.equal(checkSyncRequest({ format: SYNC_FORMAT, units, stamps: {}, phoneNow: 1, baseId: null }), null)
+  const names = (s: { folders: { name: string }[] }) => s.folders.map((f) => f.name)
+  const own = freeFolderIds([...slice().folders, bad])
+  assert.deepEqual(names({ folders: own }), ['Crypto', 'Foreign'])
+  const { more } = paired(slice({ folders: own }))
+  const again = more({})
+  assert.deepEqual(names(again.slice), ['Crypto', 'Foreign'])
+})
+
+test('two devices with many drawings on one shared chart still sync', () => {
+  const many = (from: string, n: number): Units => Object.fromEntries(Array.from({ length: n }, (_, i) => [`drawing:t1:BTCUSDT:${from}${i}`, JSON.stringify(line1(`${from}${i}`))]))
+  const pc = slice()
+  pc.drawings = { 't1:BTCUSDT': Array.from({ length: 700 }, (_, i) => line1(`p${i}`)) }
+  assert.ok(paired(pc).more(many('h', 700)).slice.drawings['t1:BTCUSDT'].length >= 1400)
+})
+
+test('a PC over one limit still refuses a result that breaks another', () => {
+  const pc = slice({ alarms: Array.from({ length: 1200 }, (_, i) => ({ id: `l${i}`, symbol: 'BTCUSDT', op: 'above', price: 1, createdAt: 1, line: { key: 't1:BTCUSDT', drawing: 'd1', part: 'line' } })) as unknown as SyncSlice['alarms'] })
+  assert.throws(() => paired(pc).more({ 'tab:t1': `{"symbol":"BTCUSDT","timeframe":"1h","range":null,"x":[${Array(59_000).fill('1e20').join(',')}]}` }), /sync-result/)
+})
+
+test('one phone cannot fill the PC so far that another phone\'s next request is too big', () => {
+  const { more, other } = paired()
+  const bytes = (u: Units) => new TextEncoder().encode(JSON.stringify(u)).length
+  const big = Object.fromEntries(Array.from({ length: 17 }, (_, i) => [`chart:c${i}`, JSON.stringify({ id: `c${i}`, name: 'x'.repeat(290_000), symbol: 'AAPL', timeframe: '1D', drawings: [], indicators: {}, savedAt: 1 })]))
+  // Many small units: their stamps weigh as much as they do.
+  const names = (n: number): Units => Object.fromEntries(Array.from({ length: n }, (_, i) => [`name:S${i}`, '"x"']))
+  let taken = 0
+  for (let n = 0; n <= 60_000; n += 4000) {
+    const add = { ...big, ...names(n) }
+    // The room the units alone had before: 6 MB.
+    if (bytes({ ...unitsOf(slice()), ...add }) > 5_990_000) break
+    let r
+    try { r = more(add) } catch { continue }
+    taken++
+    const got = other(r.slice, r.sync)
+    const phone = receiveSync(slice(), emptySync(), 'pc', unitsOf(slice()), got.reply, T0 + 3000)
+    assert.doesNotThrow(() => syncRequest(unitsOf(phone.slice), phone.sync, 'pc', T0 + 4000), `${n} names`)
+  }
+  assert.ok(taken >= 1)
+})
+
+test('a request with more tabs than any phone has is refused; very many charts are joined in a moment', () => {
+  const tab = '{"range":null,"symbol":"AAPL","timeframe":"1D"}'
+  const req = (units: Units) => checkSyncRequest({ format: SYNC_FORMAT, units, stamps: {}, phoneNow: T0, baseId: null })
+  assert.equal(req(Object.fromEntries(Array.from({ length: 5000 }, (_, i) => [`tab:x${i}`, tab]))), null)
+  assert.ok(req(unitsOf(slice())))
+  const charts = Array.from({ length: 15_000 }, (_, i) => ({ id: `c${i}`, name: `n${i}`, symbol: 'AAPL', timeframe: '1D', drawings: [], indicators: {}, savedAt: 1 })) as unknown as SyncSlice['charts']
+  quick('charts', () => assert.equal(firstMerge(slice(), slice({ charts }), 'l', ' (2)').slice.charts.length, slice().charts.length + 15_000), 2000)
+})
+
+test('a request with very many folders and entries is merged in a moment', () => {
+  const add = Object.fromEntries(Array.from({ length: 8_000 }, (_, i) => [`folder:g${i}`, '{"name":"g"}']))
+  const start = performance.now()
+  try {
+    paired().more(add)
+  } catch (e) {
+    assert.equal((e as Error).message, 'sync-result')
+  }
+  assert.ok(performance.now() - start < 1500, String(performance.now() - start))
+})
+
+test('symbols and ids no key allows are skipped, every symbol the app itself makes stays', () => {
+  const s = slice()
+  const chart = (id: string, symbol: string) => JSON.stringify({ id, name: 'n', symbol, timeframe: '1h', drawings: [line1('d')] })
+  const real = ['BTCUSDT', 'BRK.B', '^GSPC', 'GC=F', 'BTC-USD', 'SAP.DE', '005930.KS']
+  const out = sliceOf({
+    ...unitsOf(s),
+    'order:tabs': '["t1","t2"]',
+    'tab:t2': JSON.stringify({ symbol: 'A:B', timeframe: '1h', range: null }),
+    'chart:bad': chart('bad', 'A B'),
+    'chart:sp': JSON.stringify({ id: 'sp', name: 'n', symbol: 'AAPL', timeframe: '1h', drawings: [line1('a b')] }),
+    ...Object.fromEntries(real.map((x, i) => [`chart:c${i}`, chart(`c${i}`, x)]))
+  }, s)
+  assert.deepEqual(out.tabs.map((x) => x.id), ['t1'])
+  assert.deepEqual(out.charts.map((c) => c.symbol).sort(), [...real].sort())
 })

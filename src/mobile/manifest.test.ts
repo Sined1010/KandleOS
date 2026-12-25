@@ -63,3 +63,11 @@ test('own analysis on the phone: the screen stays on during a cloud call', () =>
   assert.match(plugin, /keepScreenOn/)
   assert.match(plugin, /FLAG_KEEP_SCREEN_ON/)
 })
+
+test('no other app can put itself into the app\'s task (Android 8 to 10 match by task affinity, the app id without this)', () => {
+  assert.match(read('android/app/src/main/AndroidManifest.xml'), /<application[^>]*android:taskAffinity=""/)
+})
+
+test('the clipboard is emptied for any text: a copy from a browser may be HTML only', () => {
+  assert.match(java('KandleNativePlugin'), /hasMimeType\("text\/\*"\)/)
+})

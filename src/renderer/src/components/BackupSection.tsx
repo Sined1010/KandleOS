@@ -3,7 +3,7 @@ import { MAX_BACKUP_BYTES, PHONE_BACKUP_BYTES, type BackupSummary } from '../../
 import { t } from '../../../shared/i18n'
 import { listName, listText, parseList, type ParsedList } from '../../../shared/tvList'
 import { MIN_PASSWORD } from '../../../shared/types'
-import { ipcError } from '../lib/format'
+import { fixed, ipcError } from '../lib/format'
 import { importNotes } from '../lib/importNotes'
 import { IS_MOBILE } from '../lib/platform'
 import { useStore } from '../store/useStore'
@@ -198,6 +198,7 @@ export default function BackupSection({ paired = false }: { paired?: boolean }) 
               analyses: String(picked.analyses)
             })}
           </p>
+          {picked.cut && <p className="mt-2 text-muted">{t('Zu viele Zeichnungen auf einem Chart: {n} davon kommen nicht mit.', { n: fixed(picked.cut, 0) })}</p>}
           {!IS_MOBILE && picked.hasKeys && (
             <>
               <p className="mt-2 text-muted">{t('Enthält verschlüsselte API-Keys. Passwort eingeben, um sie zu übernehmen, oder leer lassen.')}</p>

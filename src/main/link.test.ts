@@ -14,7 +14,7 @@ registerHooks({
     name === 'electron' ? { url: `data:text/javascript,${encodeURIComponent(ELECTRON)}`, shortCircuit: true } : next(/^\.\.?\//.test(name) && !/\.\w+$/.test(name) ? `${name}.ts` : name, context)
 })
 const file = join(dir, 'link-devices.json')
-const phone = (id: string) => ({ id, name: id, key: 'k', lastCtr: 1, lastSeen: 1 })
+const phone = (id: string) => ({ id, name: id, key: 'k', lastCtr: 1, lastSeen: 1, ...(id === 'b' && { since: 5 }) })
 await writeFile(file, JSON.stringify({ pcId: 'pc', enabled: false, vpnHost: '', autostart: false, devices: [phone('a'), phone('b')] }))
 // Here for a start with a locked keyring: it cannot be decrypted.
 const locked = join(dir, 'link-devices.bin')
@@ -27,6 +27,8 @@ test('no phone counts as removed while the list cannot be read', async () => {
   assert.deepEqual([isPaired('a'), isGone('a'), isGone('x')], [false, false, false])
   await rm(locked)
   assert.deepEqual([isPaired('a'), isGone('a'), isGone('x')], [true, false, true])
+  // For b, paired after a was last heard of: b may be the same phone, unpaired there and paired again. Not the other way round.
+  assert.deepEqual([isGone('a', 'b'), isGone('b', 'a')], [true, false])
 })
 
 test('keys held by another program are not "none", and nothing is saved over them', async () => {

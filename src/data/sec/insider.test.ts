@@ -311,3 +311,14 @@ test('an older list from before midnight is asked again, also on the day the clo
   assert.deepEqual(people(await runAt('2027-03-14T21:00:00Z')), [0, 2])
   assert.equal(asks(), 2)
 })
+
+test('a home listing names the SEC firm its ISIN led to; a US ticker needs no such note', async () => {
+  const s = setup([{ filed: ago(10) }], { lists: { '0000000111': { name: 'ALPHA AG', filings: { recent: arrays(numbered([{ filed: ago(10) }]), [['10-K', '2020-01-01']]), files: [] } } } })
+  s.store.set('isins-SAP.DE', { savedAt: clock, body: '["DE0007164600"]' })
+  s.store.set('isin-DE0007164600', { savedAt: clock, body: '{"cik":"0000000111"}' })
+  const home = await s.run(asOf, 'SAP.DE')
+  assert.ok(!isGap(home), JSON.stringify(home))
+  assert.equal(home.firm, 'ALPHA AG')
+  const us = await s.run()
+  assert.ok(!isGap(us) && !('firm' in us))
+})

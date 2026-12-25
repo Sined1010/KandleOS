@@ -295,3 +295,9 @@ test('alarmQuote leaves out a price from before a change of source, also under a
   assert.equal(alarmQuote({ ...{ ...q, held: true as const }, ext }), undefined)
   assert.equal(alarmQuote(undefined), undefined)
 })
+
+test('an alarm with an unreadable reached price keeps everything else (the list showed only an error page)', () => {
+  const a = { id: 'a', symbol: 'AAPL', op: 'above', price: 1, createdAt: 1, triggeredAt: 5 }
+  assert.deepEqual(checkAlarm({ ...a, triggeredPrice: 'x' }), a)
+  assert.deepEqual(checkAlarm({ ...a, triggeredPrice: 2 }), { ...a, triggeredPrice: 2 })
+})

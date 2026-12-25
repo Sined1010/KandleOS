@@ -336,7 +336,7 @@ async function yahooCandles(symbol: string, tf: Timeframe, extended = false, bef
   if (before === undefined && live && interval === '1d' && asOfDay(live.time, timezone ?? 'UTC') === asOfDay(prev.time, timezone ?? 'UTC'))
     out.splice(-2, 2, { ...prev, high: Math.max(prev.high, live.high), low: Math.min(prev.low, live.low), close: live.close, volume: Math.max(prev.volume, live.volume) })
   const candles = before === undefined && interval.endsWith('m') ? snapLast(out, parseInt(interval) * 60) : out
-  return { candles, currency: r.meta?.currency ?? '', timezone, provider: 'yahoo' }
+  return { candles, currency: currencyOf(r.meta), timezone, provider: 'yahoo' }
 }
 
 /** Product of all splits strictly after `day` (YYYY-MM-DD in `zone`) from Yahoo's chart events. */
@@ -465,7 +465,7 @@ export async function stockCandles(
       const meta = await yahooMeta(symbol).catch(() => null)
       // Finnhub candles carry no exchange time zone: take Yahoo's, else derive it from the ticker suffix.
       const timezone = validTimeZone(meta?.exchangeTimezoneName) ?? timeZoneForSymbol(symbol)
-      data = { candles, currency: meta?.currency ?? '', timezone, provider: 'finnhub' }
+      data = { candles, currency: currencyOf(meta), timezone, provider: 'finnhub' }
     } catch (e) {
       const msg = (e as Error).message
       // shortcut: one refusal (the free plan has no candles) stops the tries for this key until restart, also for
@@ -627,8 +627,13 @@ export async function stockQuotes(symbols: unknown): Promise<StockQuotes> {
 const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined)
 const raw = (v: any): number | undefined => num(v?.raw)
 const str = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() ? v.trim() : undefined)
-// The window opens https links only (see index.ts).
-const https = (v: unknown): string | undefined => str(v)?.replace(/^http:\/\//, 'https://').match(/^https:\/\/\S+$/)?.[0]
+// The window opens https links only (see index.ts), and shows the host: text that is no address would stop it there.
+const https = (v: unknown): string | undefined => {
+  const url = str(v)?.replace(/^http:\/\//, 'https://').match(/^https:\/\/\S+$/)?.[0]
+  return url && URL.canParse(url) ? url : undefined
+}
+/** Yahoo's currency goes beside the facts of an analysis: only a code (USD, GBp), never other text. */
+const currencyOf = (meta: any): string => (typeof meta?.currency === 'string' && /^[A-Za-z]{3}$/.test(meta.currency) ? meta.currency : '')
 
 /** Company profile for the info button: Finnhub with a key, otherwise (and for what Finnhub lacks) Yahoo if switched on. */
 export async function companyInfo(symbolArg: unknown, keyArg: unknown): Promise<CompanyInfo> {

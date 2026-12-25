@@ -15,11 +15,6 @@ import androidx.work.WorkerParameters;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.io.InputStream;
-import java.io.OutputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
-import java.nio.charset.StandardCharsets;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -34,6 +29,8 @@ public class AnalysisWorker extends Worker {
     // Above the alarm notification ids (7 hex digits, Notifier.idOf): one notification per analysis.
     private static final int NOTIFICATION_ID = 0x10000001;
     private static final int TIMEOUT_MS = 4000;
+    /** The state of one run is a few hundred bytes. */
+    private static final int MAX_REPLY = 1 << 20;
 
     public AnalysisWorker(@NonNull Context context, @NonNull WorkerParameters params) {
         super(context, params);
@@ -145,25 +142,10 @@ public class AnalysisWorker extends Worker {
     }
 
     private static String post(String url, String body) {
-        HttpURLConnection con = null;
         try {
-            con = (HttpURLConnection) new URL(url).openConnection();
-            con.setConnectTimeout(TIMEOUT_MS);
-            con.setReadTimeout(TIMEOUT_MS);
-            con.setRequestMethod("POST");
-            con.setDoOutput(true);
-            con.setRequestProperty("Content-Type", "application/json");
-            try (OutputStream out = con.getOutputStream()) {
-                out.write(body.getBytes(StandardCharsets.UTF_8));
-            }
-            if (con.getResponseCode() != 200) return null;
-            try (InputStream in = con.getInputStream()) {
-                return AlarmFetch.readAll(in, AlarmFetch.MAX_REPLY);
-            }
+            return PcPost.send(url, body, TIMEOUT_MS, MAX_REPLY);
         } catch (Exception e) {
             return null;
-        } finally {
-            if (con != null) con.disconnect();
         }
     }
 }

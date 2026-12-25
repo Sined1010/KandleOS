@@ -4,7 +4,7 @@ import { app, BrowserWindow, dialog, type WebContents } from 'electron'
 import { readFile, stat } from 'node:fs/promises'
 import { basename } from 'node:path'
 import { writeFileAtomic } from './atomicFile'
-import { allAnalyses, readKeys, saveAnalysis, writeKeys } from './agents'
+import { allAnalyses, importAnalysis, readKeys, writeKeys } from './agents'
 import { saveAlpacaKeys } from '../data/alpaca'
 import { archive } from './archive'
 import { analysisRoot, book, importIo } from './analysis'
@@ -127,15 +127,16 @@ export async function applyBackup(password: unknown, writeStore: (build: (own: s
   pending = null
   // A phone's file has none of this up to the runs (parseBackup).
   let own: Imported = { runs: 0, entries: 0 }
+  let future = 0
   const failed = await takeParts([
     [t('API-Keys'), async () => keys?.finnhub && saveFinnhubKey(keys.finnhub)],
     [t('API-Keys'), async () => keys?.alpaca && saveAlpacaKeys(keys.alpaca)],
     [t('API-Keys'), async () => keys?.agents && writeKeys({ ...readKeys(true), ...keys.agents })],
-    ...backup.analyses.map((a): [string, () => Promise<void>] => [t('TradingAgents-Berichte'), () => saveAnalysis(a)]),
+    ...backup.analyses.map((a): [string, () => Promise<void>] => [t('TradingAgents-Berichte'), async () => void ((await importAnalysis(a)) || future++)]),
     // A backup with an archive replaces it; one from before the archive leaves the current one alone.
     [t('Prognose-Archiv'), async () => backup.archive && archive().importData(backup.archive)],
     [t('Übungskonto'), async () => backup.practice !== undefined && practice().importData(backup.practice)],
     [`${t('KI-Analysen')}, ${t('Entscheidungs-Buch')}`, async () => (own = await importBackup(backup, importIo()))]
   ])
-  return { ...own, failed: own.book ? [...failed, t('Entscheidungs-Buch')] : failed }
+  return { ...own, runs: own.runs + future, failed: own.book ? [...failed, t('Entscheidungs-Buch')] : failed }
 }

@@ -118,6 +118,10 @@ export const modelName = (id: string): string => (Object.hasOwn(MODEL_NAMES, id)
 /** Free and on this computer: Ollama passes models named "…-cloud" or "…:cloud" on to its own servers. */
 export const runsLocally = (provider: ProviderId, model: string): boolean => provider === 'lmstudio' || (provider === 'ollama' && !/[:-]cloud$/i.test(model))
 
+/** TradingAgents feeds its memory into later runs: what only local models have read must not reach a model elsewhere. */
+export const memoryFolder = (provider: ProviderId, deep: string, quick: string): 'local' | 'cloud' =>
+  runsLocally(provider, deep) && runsLocally(provider, quick) ? 'local' : 'cloud'
+
 export const providerById = (id: ProviderId): Provider => PROVIDERS.find((p) => p.id === id) ?? PROVIDERS[0]
 
 /** The provider's name beside a model: Ollama's cloud models are not "local". */
@@ -191,8 +195,8 @@ export function modelNames(provider: 'ollama' | 'lmstudio', body: unknown): stri
   return list.flatMap((m) => {
     const name = (m as Record<string, unknown> | null)?.[provider === 'ollama' ? 'name' : 'id']
     // LM Studio lists its built-in embedding model too; it cannot answer the agents.
-    return typeof name === 'string' && !(provider === 'lmstudio' && /embed/i.test(name)) ? [name] : []
-  })
+    return typeof name === 'string' && MODEL_RE.test(name) && !(provider === 'lmstudio' && /embed/i.test(name)) ? [name] : []
+  }).slice(0, 500)
 }
 
 /** Where a local provider's server listens: as set, else its default. */
@@ -344,10 +348,21 @@ export interface Decision {
   sizing: string
 }
 
-/** Value of a "**Label**: value" line; the labels stay English whatever language the texts are in. */
+/**
+ * Value of a "**Label**: value" line, up to a blank line before the next label; the labels stay English whatever language the
+ * texts are in. The next label is looked for on its own: one pattern for all of it took minutes on a report of blank lines.
+ */
 function field(text: string, label: string): string {
-  const m = new RegExp(`\\*\\*${label}\\*\\*\\s*:\\s*([\\s\\S]*?)(?=\\n\\s*\\n\\*\\*[A-Z][A-Za-z ]+\\*\\*\\s*:|\\n\\s*\\nFINAL TRANSACTION PROPOSAL|$)`).exec(text)
-  const value = m?.[1].trim() ?? ''
+  const m = new RegExp(`\\*\\*${label}\\*\\*\\s*:\\s*`).exec(text)
+  const rest = m ? text.slice(m.index + m[0].length) : ''
+  let end = rest.length
+  for (const next of rest.matchAll(/\n(?:\*\*[A-Z][A-Za-z ]+\*\*\s*:|FINAL TRANSACTION PROPOSAL)/g)) {
+    const before = rest.slice(0, next.index)
+    if (!before.slice(before.trimEnd().length).includes('\n')) continue
+    end = next.index
+    break
+  }
+  const value = rest.slice(0, end).trim()
   return /^(not provided|none|n\/a)$/i.test(value) ? '' : value
 }
 

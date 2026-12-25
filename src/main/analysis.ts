@@ -5,7 +5,7 @@ import { readFile, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { dailyCandles, sourcesOf, sourceWatch } from '../data/analysisData'
 import { binanceDaily } from '../data/binance'
-import { askAgain, type Http } from '../data/http'
+import { askAgain, bodyText, type Http } from '../data/http'
 import { symbolEvents } from '../data/events/symbolEvents'
 import { companyFor } from '../data/sec/company'
 import { secInsider } from '../data/sec/insider'
@@ -49,6 +49,8 @@ const folder = (symbol: string): string => runDir(analysisRoot(), { symbols: [sy
 
 // AI models through Chromium's network stack: Node's fetch gives up after 300 s without a first byte (tested), a long
 // answer in one piece needs more; llm.ts sets the wait (local 30 min, cloud 10 min) as the signal.
+/** A model's answer is well below 1 MB; one without end would fill the memory. */
+const MAX_ANSWER_BYTES = 8 * 1024 * 1024
 const longWait: Http = async (url, init) => {
   // Every cloud provider is https, a local server hardly ever.
   const cloud = url.startsWith('https:')
@@ -74,7 +76,7 @@ const longWait: Http = async (url, init) => {
     if ((e as Error).name === 'TimeoutError' || /ERR_TIMED_OUT/.test(msg)) throw failed(t('Keine Antwort vom Server'))
     throw failed(msg)
   }
-  return { status: res.status, ok: res.ok, json: () => res.json(), text: () => res.text(), setCookies: [] }
+  return { status: res.status, ok: res.ok, json: async () => JSON.parse(await bodyText(res, MAX_ANSWER_BYTES)), text: () => bodyText(res, MAX_ANSWER_BYTES), setCookies: [] }
 }
 
 // Where the daily candles come from.
@@ -276,7 +278,7 @@ export const importIo = () => {
     hasRun: (a: NewAnalysis) => hasRun(analysisRoot(), a),
     // A rating (the only method that writes an entry) is never a folder run, so it lies under its symbol.
     runOf: (symbol: string, id: string) => readRun(analysisRoot(), { symbols: [symbol] }, id),
-    phoneRuns: () => phoneRuns(analysisRoot()),
+    phoneRuns: (device?: string) => phoneRuns(analysisRoot(), device),
     forgetPurges: () => purges().clear(),
     isGone,
     hasSource: (e: BookEntry) => !noSourceIds([e], () => true, (s) => sourcesOf(s, hasFinnhub)).length,

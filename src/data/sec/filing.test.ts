@@ -249,3 +249,17 @@ test("reasons only from the quarter's report", async () => {
   const gone = setup([{ form: '10-Q', filed: '2026-11-01', status: 404 }])
   assert.deepEqual(await gone.reasons(gone.recent[0].accn), { what: 'Begründungen aus dem Lagebericht', reason: 'Quelle hat nicht geantwortet' })
 })
+
+test('a home listing names the SEC firm its ISIN led to', async () => {
+  const { o, store } = setup([])
+  store.set('isins-SAP.DE', { savedAt: clock, body: '["DE0007164600"]' })
+  store.set('isin-DE0007164600', { savedAt: clock, body: '{"cik":"0000000111"}' })
+  const html = GOOD('x')
+  setHttp(async (url) => {
+    const body = url.includes('/submissions/') ? JSON.stringify({ name: 'ALPHA AG', filings: { recent: arrays([{ form: '10-K', filed: '2026-02-01', accn: '0000000111-26-000001' }]), files: [] } }) : html
+    return { status: 200, ok: true, json: async () => JSON.parse(body), text: async () => body, setCookies: [] }
+  })
+  const r = await secRisks('SAP.DE', asOf, o, async () => undefined)
+  assert.ok(!isGap(r), JSON.stringify(r))
+  assert.equal(r.firm, 'ALPHA AG')
+})

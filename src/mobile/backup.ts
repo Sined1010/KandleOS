@@ -14,6 +14,8 @@ export interface PhoneBackupDeps {
   own(): Promise<OwnStore>
   /** Keeps own analyses from starting until the returned function is called; null while one runs (ownRun.ts holdRuns). */
   holdRuns(): Promise<(() => void) | null>
+  /** Whether a phone's file with analyses is from the user's own phone. */
+  ownFile(): Promise<boolean | null>
   /** Shows what did not come in; resolves once it was read. */
   notice(text: string): Promise<unknown>
   /** Writes the store; nothing is saved over it until the reload (storeFile.ts createStoreSaver). */
@@ -57,6 +59,9 @@ export function createPhoneBackup(d: PhoneBackupDeps): Api['backup'] {
     apply: async () => {
       if (!picked) throw new Error(t('Keine Sicherung ausgewählt'))
       const { b, broken } = picked
+      const mine = b.from !== 'phone' || !(b.aiAnalyses?.length || b.decisions?.live || b.decisions?.test) || (await d.ownFile())
+      // Left without an answer is no "no": that would keep the runs from the PC for good.
+      if (mine === null) throw new Error(t('Abgebrochen, es wurde nichts eingespielt.'))
       // The reload would end a run that is already paid for.
       const releaseRuns = await d.holdRuns()
       if (!releaseRuns) throw new Error(t('Auf diesem Handy läuft gerade eine Analyse. Der Import würde sie abbrechen; warte, bis sie fertig ist.'))
@@ -71,7 +76,7 @@ export function createPhoneBackup(d: PhoneBackupDeps): Api['backup'] {
         await (await ownBackup()).restoreOwn(await d.own(), b, broken, (part, left) => {
           missing.delete(part)
           notes.push(...left)
-        }, d.now().getTime())
+        }, d.now().getTime(), mine)
         await d.replace((own) => importedStore(b, own, 'phone')!)
       } catch (e) {
         resumeSync()

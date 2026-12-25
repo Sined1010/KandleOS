@@ -781,6 +781,14 @@ export const EN: Record<string, string> = {
   '{n} TradingAgents-Berichte ließen sich nicht lesen und fehlen in der Datei.': '{n} TradingAgents reports could not be read and are missing from the file.',
   'Der Speicher der TradingAgents-Berichte ließ sich nicht ganz lesen; in der Datei können Berichte fehlen.':
     'The storage of the TradingAgents reports could not be read completely; reports may be missing from the file.',
+  Ja: 'Yes',
+  Nein: 'No',
+  'Die Antwort des Modells ist zu lang und wurde verworfen': "The model's answer is too long and was discarded",
+  'Stammt diese Datei von deinem eigenen Handy? Bei „Nein“ bleiben ihre Analysen und Buch-Einträge nur auf diesem Handy und gehen nicht an den PC.':
+    'Is this file from your own phone? With “No” its analyses and book entries stay on this phone only and do not go to the PC.',
+  'Nur die neuesten {n} Trades. Die Zahlen oben und die CSV-Datei enthalten alle.': 'Only the newest {n} trades. The figures above and the CSV file contain all of them.',
+  'Nur die neuesten {n} Trades. Alle stehen in der CSV-Datei im Journal.': 'Only the newest {n} trades. All of them are in the CSV file in the journal.',
+  'Zu viele Zeichnungen auf einem Chart: {n} davon kommen nicht mit.': 'Too many drawings on one chart: {n} of them are left out.',
   '{n} Analysen ließen sich nicht lesen und fehlen in der Datei.':
     '{n} analyses could not be read and are missing from the file.',
   'Das Entscheidungs-Buch ließ sich nicht ganz lesen; Einträge fehlen in der Datei.':
@@ -1236,6 +1244,7 @@ export const EN: Record<string, string> = {
   'Anlegen': 'Create',
   'Keine Internetverbindung': 'No internet connection',
   'Keine Antwort vom Server': 'No answer from the server',
+  'Die Antwort des Servers ist zu groß und wurde abgebrochen.': 'The server’s answer is too large and was stopped.',
   'Keine Antwort vom Server. Die Anfrage kann beim Anbieter trotzdem Geld kosten.': 'No answer from the server. The request may still cost money at the provider.',
   'Änderungen konnten nicht gespeichert werden ({error}). Ist der Speicher des Handys voll?':
     'Changes could not be saved ({error}). Is the phone storage full?',
@@ -1295,6 +1304,12 @@ export const EN: Record<string, string> = {
   'Dieser Code gehört zu einem anderen PC („{pc}“). Das Handy ist danach nicht mehr mit „{old}“ gekoppelt.':
     'This code belongs to another PC (“{pc}”). The phone will then no longer be paired with “{old}”.',
   'Neu koppeln': 'Pair anew',
+  'Abgebrochen, es wurde nichts eingespielt.': 'Cancelled, nothing was restored.',
+  'Mit „{pc}“ koppeln ({addrs})? Dieser PC bekommt Watchlist, Zeichnungen, Alarme, KI-Analysen und Entscheidungs-Buch des Handys. Koppeln nur, wenn der Code von deinem eigenen PC stammt.':
+    'Pair with “{pc}” ({addrs})? This PC gets the phone’s watchlist, drawings, alarms, AI analyses and decision book. Pair only if the code comes from your own PC.',
+  Koppeln: 'Pair',
+  'Das Handy ist entkoppelt, das ließ sich aber nicht dauerhaft speichern: Nach einem Neustart der App ist es wieder gekoppelt. Ist der Speicher voll? Entferne das Handy auch am PC.':
+    'The phone is unpaired, but this could not be saved for good: after a restart of the app it is paired again. Is the storage full? Remove the phone on the PC too.',
   'PC ist an? Dann hat er vielleicht eine neue Adresse: am PC „Jetzt koppeln“ öffnen und den Code neu scannen. Zeichnungen und Alarme bleiben.':
     'Is the PC on? Then it may have a new address: open “Pair now” on the PC and scan the code again. Drawings and alarms stay.',
   'Code neu scannen': 'Scan the code again',
@@ -1459,7 +1474,7 @@ export const EN: Record<string, string> = {
   'Events sind aus.': 'Events are off.',
   'Keine gemeldeten Käufe oder Verkäufe von Aktien in den letzten 12 Monaten. Melden müssen nur Führungskräfte und ihnen nahestehende Personen, seit 2026 erst ab 50.000 € im Jahr.': 'No reported buys or sells of shares in the last 12 months. Only managers and persons closely associated with them must report, and since 2026 only from €50,000 a year.',
   'Keine Käufe oder Verkäufe an der Börse in den letzten 12 Monaten.': 'No buys or sells on the exchange in the last 12 months.',
-  'Ausgeblendete Meldungen ohne Kauf oder Verkauf von Aktien: {n} (z. B. Optionsausübungen, Zuteilungen, Schenkungen, Derivate).': 'Hidden filings without a buy or sell of shares: {n} (e.g. option exercises, awards, gifts, derivatives).',
+  'Ausgeblendete Meldungen ohne lesbaren Kauf oder Verkauf von Aktien: {n} (z. B. Optionsausübungen, Zuteilungen, Schenkungen, Derivate).': 'Hidden filings without a readable buy or sell of shares: {n} (e.g. option exercises, awards, gifts, derivatives).',
   // Events: hover box with many entries
   '+ {n} weitere – in der Liste': '+ {n} more – in the list',
   // Events: no Finnhub key
@@ -2204,7 +2219,7 @@ export const EN: Record<string, string> = {
   'Nachholen: aus (Einstellungen)': 'Follow-up: off (settings)',
   'Kursquelle am PC nicht vorhanden': 'Price source not available on the PC',
   'vom Handy': 'from phone',
-  'vom Handy, nachgereicht': 'from phone, arrived late',
+  'vom Handy, nachgereicht (zählt nicht mit)': 'from phone, arrived late (not counted)',
   'vom Handy berechnet': 'calculated on the phone',
   'Kursquelle nicht mehr vorhanden': 'Price source no longer available',
   'Einträge vom PC fehlen noch': 'Entries from the PC are still missing',

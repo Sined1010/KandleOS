@@ -399,7 +399,7 @@ export default function EventsPanel({ page, onJump }: { page?: boolean; onJump?(
       )}
       {insiderOk && !!result?.hidden && (
         <p className="border-b border-line px-3 py-2 text-[10px] text-muted">
-          {t('Ausgeblendete Meldungen ohne Kauf oder Verkauf von Aktien: {n} (z. B. Optionsausübungen, Zuteilungen, Schenkungen, Derivate).', { n: result.hidden })}
+          {t('Ausgeblendete Meldungen ohne lesbaren Kauf oder Verkauf von Aktien: {n} (z. B. Optionsausübungen, Zuteilungen, Schenkungen, Derivate).', { n: result.hidden })}
         </p>
       )}
       {list.map((e) => (

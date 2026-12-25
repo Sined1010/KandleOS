@@ -106,11 +106,26 @@ export function readChat(provider: ProviderId, body: unknown): ChatResult {
 }
 
 /** Local reasoning models write their thinking into the text: it is no part of the report. */
-export const stripThinking = (text: string): string =>
-  text
-    .replace(/<(think|thinking)>[\s\S]*?<\/\1>/g, '')
-    .replace(/<(think|thinking)>[\s\S]*$/, '')
-    .trim()
+export function stripThinking(text: string): string {
+  const parts: string[] = []
+  // An end tag missing once is missing for all later ones: never searched for again.
+  const missing = new Set<string>()
+  let at = 0
+  for (const m of text.matchAll(/<(think|thinking)>/g)) {
+    if (m.index < at || missing.has(m[1])) continue
+    const end = text.indexOf(`</${m[1]}>`, m.index)
+    if (end < 0) {
+      missing.add(m[1])
+      continue
+    }
+    parts.push(text.slice(at, m.index))
+    at = end + m[1].length + 3
+  }
+  return (parts.join('') + text.slice(at)).replace(/<(think|thinking)>[\s\S]*$/, '').trim()
+}
+
+/** Over three times the longest real answer (32 000 tokens, about 110 000 characters). */
+const MAX_ANSWER = 400_000
 
 const LABEL: Record<ProviderId, string> = {
   anthropic: 'Anthropic',
@@ -160,7 +175,9 @@ export async function chat(req: ChatRequest, key: string | null, longWait?: Http
   const { url, init } = chatHttp(req, key)
   const result = readChat(req.provider, await send(req.provider, url, init, key, longWait))
   if (result.stop === 'refusal') throw useless(t('Das Modell hat die Anfrage abgelehnt'), result)
-  const text = stripThinking(result.text)
+  // The patterns that read an answer afterwards (rating.ts, numberCheck.ts) take their time over endless spaces.
+  const text = stripThinking(result.text).replace(/(\s{100})\s+/g, '$1')
+  if (text.length > MAX_ANSWER) throw useless(t('Die Antwort des Modells ist zu lang und wurde verworfen'), result)
   if (!text)
     throw useless(result.stop === 'length' ? t('Das Modell hat die Längengrenze erreicht, bevor es Text geschrieben hat') : t('Das Modell hat keinen Text geliefert'), result)
   return { ...result, text }

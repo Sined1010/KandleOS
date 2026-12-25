@@ -109,6 +109,7 @@ export const LATE_MS = 5 * 86_400_000
 const oldBar = (symbol: string): number => (isCrypto(symbol) ? 3 : 10)
 /** Coins: the days between last bar and decision and those until the arrival must not add up either. */
 const COIN_LATE_MS = 7 * 86_400_000
+/** Such an entry is shown but counts nowhere (tables, tally, lessons): a phone could hand over what it knows came true. */
 export const isLate = (e: BookEntry): boolean =>
   e.gotAt !== undefined &&
   (e.gotAt > e.decidedAt + LATE_MS || e.decidedAt - e.baseTime * 1000 > oldBar(e.symbol) * 86_400_000 || (isCrypto(e.symbol) && e.gotAt >= e.baseTime * 1000 + COIN_LATE_MS))
@@ -196,7 +197,7 @@ export function bookSummary(entries: BookEntry[], settled: BookSettlement[]): Bo
   for (const e of entries) rowOf(e)
   for (const s of settled) {
     const e = byId.get(s.id)
-    if (!e) continue
+    if (!e || isLate(e)) continue
     const r = rowOf(e)
     if (s.excess === null) {
       if (s.h === 20) {

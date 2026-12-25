@@ -172,3 +172,8 @@ test('a lesson of an entry decided after the cut-off is not shown, whatever its 
   assert.equal(visibleLessons(b(asOf * 1000 + 1), 'AAPL', asOf).length, 0)
   assert.equal(visibleLessons(b(asOf * 1000), 'AAPL', asOf).length, 1)
 })
+
+test('an entry handed over late gives no lesson', () => {
+  const late = { ...entry('a'), from: 'phone' as const, gotAt: 9e15 }
+  assert.equal(visibleLessons(book([late], [settle('a', 1_710_000_000)]), 'AAPL', 1_720_000_000).length, 0)
+})

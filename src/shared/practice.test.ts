@@ -162,3 +162,11 @@ test('ledger ignores forecast lines', () => {
   assert.equal(l.balance, 1000)
   assert.equal(l.trades.length, 0)
 })
+
+test('times no date can hold and symbols that are none are refused (the CSV export failed for every trade)', () => {
+  for (const l of [op(2, { time: 1e300 }), ex(3, { time: 1e13 }), { ...op(2), at: 1e300 }]) assert.equal(parsePracticeLine(l), null)
+  assert.ok(parsePracticeLine(op(2, { time: -900_000_000 })), 'a bar of 1941')
+  const forecast = { id: 'f', symbol: 'AAPL', tf: '1h', round: 1, baseTime: 1, time: 2, n: 1, dir: true, err: 0, naive: 0, in80: 1 }
+  assert.ok(parsePracticeLine({ v: 1, at: 1, forecast }))
+  assert.equal(parsePracticeLine({ v: 1, at: 1, forecast: { ...forecast, symbol: '=1+1' } }), null)
+})

@@ -7,18 +7,21 @@ import { createBackdrop } from './pressLogic'
 import { useBack } from './useBack'
 
 /** A message in KandleOS style instead of the grey system dialog (phone and PC); `ok` set = a question with Cancel. */
-type Opts = { title?: string; danger?: boolean }
-type Answer = { yes: boolean; also: boolean }
+type Opts = { title?: string; danger?: boolean; /** Instead of "Cancel". */ cancel?: string }
+/** `left`: closed without a button (back, Escape, a tap beside it, another box). */
+type Answer = { yes: boolean; also: boolean; left?: true }
 type Box = Opts & { text: string; ok?: string; also?: string; checked?: boolean; done(a: Answer): void }
 const useBox = create<{ box: Box | null }>(() => ({ box: null }))
 
 function show(box: Omit<Box, 'done'>): Promise<Answer> {
   // A box still open counts as cancelled.
-  useBox.getState().box?.done({ yes: false, also: false })
+  useBox.getState().box?.done({ yes: false, also: false, left: true })
   return new Promise((resolve) => useBox.setState({ box: { ...box, done: resolve } }))
 }
 /** Question with Cancel and `ok`; true when confirmed. `danger` paints `ok` red (deleting). */
 export const ask = (text: string, ok: string, o: Opts = {}): Promise<boolean> => show({ text, ok, ...o }).then((a) => a.yes)
+/** A question where "no" is an answer of its own; null when the user leaves it. */
+export const askEither = (text: string, yes: string, no: string): Promise<boolean | null> => show({ text, ok: yes, cancel: no }).then((a) => (a.left ? null : a.yes))
 /** The same with a box to tick for `also`, never ticked beforehand. */
 export const askAlso = (text: string, ok: string, also: string, o: Opts = {}): Promise<Answer> => show({ text, ok, also, ...o })
 /** Plain notice with one OK; resolves once it is closed. */
@@ -27,18 +30,18 @@ export const tell = (text: string, o: Opts = {}): Promise<unknown> => show({ tex
 /** Rendered once by MobileApp and once by the PC's App (inside the fullscreen area, so it shows there too). */
 export default function MessageBox() {
   const box = useBox((s) => s.box)
-  const close = (yes: boolean) => {
+  const close = (yes: boolean, left?: true) => {
     useBox.setState({ box: null })
-    box?.done({ yes, also: yes && !!box.checked })
+    box?.done({ yes, also: yes && !!box.checked, left })
   }
   const [backdrop] = useState(createBackdrop)
-  useBack('message', !!box, () => close(false))
+  useBack('message', !!box, () => close(false, true))
   if (!box) return null
   return (
     <div
       className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60 px-4"
       onPointerDown={(e) => backdrop.down(e.target === e.currentTarget)}
-      onClick={(e) => backdrop.click(e.target === e.currentTarget) && close(false)}
+      onClick={(e) => backdrop.click(e.target === e.currentTarget) && close(false, true)}
     >
       <div
         role="alertdialog"
@@ -52,7 +55,7 @@ export default function MessageBox() {
         // Keys stay in the box like in a system dialog: Escape cancels only the box, Delete does not reach the chart.
         onKeyDown={(e) => {
           e.stopPropagation()
-          if (e.key === 'Escape') close(false)
+          if (e.key === 'Escape') close(false, true)
         }}
         className="w-full max-w-sm rounded-2xl border border-line bg-panel p-5 shadow-2xl shadow-black/50 outline-none"
       >
@@ -74,7 +77,7 @@ export default function MessageBox() {
         <div className="mt-5 flex flex-wrap justify-end gap-2">
           {box.ok && (
             <button type="button" onClick={() => close(false)} className={`min-h-11 rounded-xl px-4 py-2 text-base leading-tight text-muted ${IS_MOBILE ? '' : 'active:bg-line'}`}>
-              {t('Abbrechen')}
+              {box.cancel ?? t('Abbrechen')}
             </button>
           )}
           <button

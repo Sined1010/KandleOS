@@ -86,7 +86,7 @@ test('agents.start runs with the PC settings, taking only value and forecast fro
   const reqs: unknown[] = []
   const config = { provider: 'ollama', models: {}, analysts: ['market'], debateRounds: 2, ollamaUrl: 'http://localhost:11434' }
   const agents = { ...deps().agents, config: () => config, start: async (req: unknown) => (reqs.push(req), { started: 1 }) }
-  const phone = { symbol: 'AAPL', chronos: { skipped: 'declined' }, provider: 'openai', deepModel: 'gpt-expensive', quickModel: 'x', analysts: ['news'], debateRounds: 3, ollamaUrl: 'http://evil:1' }
+  const phone = { symbol: 'AAPL', chronos: { skipped: 'declined' }, analysts: ['news'], debateRounds: 3, ollamaUrl: 'http://evil:1' }
   await createRemoteOps(deps({ agents }))('agents.start', phone, 'phone-1')
   assert.deepEqual(reqs, [
     { symbol: 'AAPL', chronos: { skipped: 'declined' }, provider: 'ollama', deepModel: 'glm-4.7-flash:latest', quickModel: 'qwen3:latest', analysts: ['market'], debateRounds: 2, ollamaUrl: 'http://localhost:11434' }
@@ -419,4 +419,60 @@ test('removing a phone stops the run it started, no other one', () => {
   const of = (running: { started: number; by: string } | null) => ({ job: () => ({ running, last: null, now: 1 }), cancel: (started: number) => (got.push(started), true) })
   stopRunsOf('p', of({ started: 1, by: 'pc' }), of({ started: 2, by: 'q' }), of(null), of({ started: 3, by: 'p' }))
   assert.deepEqual(got, [3])
+})
+
+// ── Security audit 25.12.: what one phone may cost the PC and the others ──
+
+test('agents.start refuses when the phone showed another AI than the PC runs now, and runs when it names the same or none', async () => {
+  const reqs: unknown[] = []
+  const agents = { ...deps().agents, config: () => ({ provider: 'openai' }), start: async (req: unknown) => (reqs.push(req), { started: 1 }) }
+  const op = createRemoteOps(deps({ agents }))
+  const { deep, quick } = modelsFor('openai')
+  const same = { symbol: 'AAPL', provider: 'openai', deepModel: deep, quickModel: quick }
+  for (const other of [{ provider: 'ollama' }, { deepModel: 'x' }, { quickModel: 'x' }]) await assert.rejects(op('agents.start', { ...same, ...other }, 'a'), /andere KI|different AI|another AI/)
+  assert.equal(reqs.length, 0)
+  await op('agents.start', same, 'a')
+  await op('agents.start', { symbol: 'AAPL' }, 'a')
+  assert.equal(reqs.length, 2)
+})
+
+test('forecasts, reports and BaFin requests of one phone run one after the other; another phone does not wait', async () => {
+  let running = 0
+  let most = 0
+  const slow = async () => {
+    most = Math.max(most, ++running)
+    await new Promise((ok) => setTimeout(ok, 5))
+    running--
+    return []
+  }
+  const op = createRemoteOps(deps({ forecast: slow, bafin: slow, agents: { ...deps().agents, results: slow } }))
+  const isins = ['DE0007164600', 'DE0007236101', 'DE0008404005']
+  for (const [name, args] of [['forecast', [null, null, null]], ['agents.results', ['A', 'B', 'C']], ['events.bafin', isins]] as const) {
+    most = 0
+    await Promise.all(args.map((a) => op(name, a, 'a')))
+    assert.equal(most, 1, name)
+  }
+  most = 0
+  await Promise.all([op('forecast', null, 'a'), op('forecast', null, 'b')])
+  assert.equal(most, 2)
+})
+
+test('the PC asks BaFin once per ISIN in ten minutes, but again after a failure', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 })
+  let asked = 0
+  const op = createRemoteOps(deps({ bafin: async () => { if (++asked === 1) throw new Error('down'); return { deals: [], hidden: asked } } }))
+  await assert.rejects(op('events.bafin', 'DE0007164600', 'a'), /down/)
+  for (const d of ['a', 'a', 'b']) assert.deepEqual(await op('events.bafin', 'DE0007164600', d), { deals: [], hidden: 2 })
+  t.mock.timers.tick(11 * 60_000)
+  await op('events.bafin', 'DE0007164600', 'a')
+  assert.equal(asked, 3)
+})
+
+test('archive.add names the phone, and takes the 64 trading days or hours of a stock', async () => {
+  const added: unknown[] = []
+  const op = createRemoteOps(deps({ archive: { add: async (_e, device) => (added.push(device), true), summary: async () => ({}) } }))
+  const now = Math.floor(Date.now() / 1000)
+  assert.equal(await op('archive.add', { timeframe: '1D', baseTime: now, times: [now + 93 * 86400] }, 'dev-a'), true)
+  assert.equal(await op('archive.add', { timeframe: '1h', baseTime: now, times: [now + 14 * 86400] }, 'dev-b'), true)
+  assert.deepEqual(added, ['dev-a', 'dev-b'])
 })

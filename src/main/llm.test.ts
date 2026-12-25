@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { quick } from '../shared/testQuick.ts'
 import { fetchHttp, netError, setHttp } from '../data/http.ts'
 import { chat, chatHttp, chatTools, contextLength, costOf, readChat, readToolStep, stripThinking, toolHttp, googleSchema, waitForPause, type ChatRequest, type ToolRequest } from './llm.ts'
 
@@ -330,4 +331,19 @@ test('contextLength reads the loaded length from LM Studio, nothing else', async
   } finally {
     setHttp(fetchHttp)
   }
+})
+
+test('stripThinking on many opened and never closed blocks, and the same as before on odd ones', () => {
+  quick('open', () => stripThinking('<think>'.repeat(300_000)))
+  quick('mixed', () => stripThinking('<think>a</think><thinking>'.repeat(100_000)))
+  for (const [text, want] of [['a<think>b</thinking>c</think>d', 'ad'], ['a<thinking>b<think>c</think>d', 'a'], ['<think>a</think>b<think>c</think>d<think>e', 'bd'], ['</think>x', '</think>x']]) assert.equal(stripThinking(text), want)
+})
+
+test('chat refuses an answer far beyond any real one, with its tokens, and shortens endless spaces', async () => {
+  const answer = (content: string) => async () => ({ status: 200, ok: true, setCookies: [], text: async () => '', json: async () => ({ choices: [{ message: { content }, finish_reason: 'stop' }], usage: { prompt_tokens: 5, completion_tokens: 7 } }) })
+  const ask = (content: string) => chat({ provider: 'ollama', model: 'm', messages: [], maxTokens: 10 }, null, answer(content))
+  const e = await ask('x'.repeat(400_001)).then(() => null, (x) => x)
+  assert.deepEqual(costOf(e), { in: 5, out: 7 })
+  assert.equal((await ask('x'.repeat(400_000))).text.length, 400_000)
+  assert.equal((await ask('a' + ' '.repeat(300_000) + 'b' + '\n'.repeat(90) + 'c')).text, 'a' + ' '.repeat(100) + 'b' + '\n'.repeat(90) + 'c')
 })

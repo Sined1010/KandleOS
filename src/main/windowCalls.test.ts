@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createWindowCalls } from './windowCalls.ts'
 
-function calls(over: { blocked?: () => boolean; send?: () => boolean } = {}) {
+function calls(over: { blocked?: () => boolean; paired?: (d: string) => boolean; send?: () => boolean } = {}) {
   const sent: { id: number; op: string; device: string }[] = []
   const c = createWindowCalls({
     send: (m) => {
@@ -11,6 +11,7 @@ function calls(over: { blocked?: () => boolean; send?: () => boolean } = {}) {
       return true
     },
     blocked: over.blocked ?? (() => false),
+    paired: over.paired ?? (() => true),
     timeoutMs: 20
   })
   return { ...c, sent }
@@ -46,4 +47,48 @@ test('an answer that arrives once an import began is refused: its base would nev
   importing = true
   c.reply(c.sent[0].id, { ok: true, res: 'reply with a new base' })
   await assert.rejects(p, /importing/)
+})
+
+test('one unanswered call per phone, also past the time limit; another phone and a reloaded window are not held up', async () => {
+  const c = calls()
+  await assert.rejects(c.call('sync', null, 'a'), /timeout/)
+  await assert.rejects(c.call('sync', null, 'a'), /busy/)
+  const other = c.call('sync', null, 'b')
+  assert.deepEqual(c.sent.map((m) => m.device), ['a', 'b'])
+  c.reply(c.sent[1].id, { ok: true, res: 1 })
+  assert.equal(await other, 1)
+  // The late answer frees the phone.
+  c.reply(c.sent[0].id, { ok: true })
+  const again = c.call('sync', null, 'a')
+  assert.equal(c.sent.length, 3)
+  // The window loaded anew: it answers none of the old ones.
+  c.reset()
+  await assert.rejects(again, /failed/)
+  void c.call('sync', null, 'a').catch(() => {})
+  assert.equal(c.sent.length, 4)
+})
+
+test('a call the window never got holds the phone up for a while only', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1_000_000 })
+  const c = calls()
+  const lost = assert.rejects(c.call('sync', null, 'a'), /timeout/)
+  t.mock.timers.tick(30_000)
+  await lost
+  await assert.rejects(c.call('sync', null, 'a'), /busy/)
+  t.mock.timers.tick(40_000)
+  const next = c.call('sync', null, 'a')
+  // The first one's answer, however late, does not free the second.
+  c.reply(c.sent[0].id, { ok: true })
+  await assert.rejects(c.call('sync', null, 'a'), /busy/)
+  c.reply(c.sent[1].id, { ok: true, res: 7 })
+  assert.equal(await next, 7)
+})
+
+test('a phone removed meanwhile gets no answer', async () => {
+  const gone = new Set<string>()
+  const c = calls({ paired: (d) => !gone.has(d) })
+  const p = c.call('sync', null, 'a')
+  gone.add('a')
+  c.reply(c.sent[0].id, { ok: true, res: 'the watchlist' })
+  await assert.rejects(p, /removed/)
 })

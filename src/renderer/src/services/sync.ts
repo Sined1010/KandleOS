@@ -100,8 +100,11 @@ let firstNotice = false
 // The PC's window gets 10 s to answer (main/index.ts); waiting less showed a slow sync as "PC off".
 const SYNC_TIMEOUT_MS = 12_000
 
-/** Phone: one sync with the PC; a second call while one runs waits for it. Returns the alarms the PC reached. */
-export function syncWithPc(pcId: string, call: (op: string, args: unknown, timeoutMs?: number) => Promise<unknown>): Promise<Alarm[]> {
+/**
+ * Phone: one sync with the PC; a second call while one runs waits for it. Returns the alarms the PC reached. `paired`: asked
+ * before the answer is applied, as a PC unpaired meanwhile changes nothing here any more.
+ */
+export function syncWithPc(pcId: string, call: (op: string, args: unknown, timeoutMs?: number) => Promise<unknown>, paired: () => boolean): Promise<Alarm[]> {
   return gate.run(async () => {
     // Same on the phone: a session that saves nothing does not take part.
     if (storeStopped()) throw new Error('store-stopped')
@@ -116,6 +119,7 @@ export function syncWithPc(pcId: string, call: (op: string, args: unknown, timeo
       tell(t('Beim ersten Abgleich übernimmt das Handy die Tabs vom PC. Deine Handy-Tabs mit Zeichnungen werden als Chart-Stände „Tab vom Handy“ gespeichert.'))
     }
     const reply = checkSyncReply(await call('sync', req, SYNC_TIMEOUT_MS))
+    if (!paired()) throw new Error('not-paired')
     if (!reply) throw new Error('bad-reply')
     const out = receiveSync(sliceOfStore(), useStore.getState().sync, pcId, sent, reply, Date.now())
     const reached = reachedElsewhere(useStore.getState().alarms, out.slice.alarms)

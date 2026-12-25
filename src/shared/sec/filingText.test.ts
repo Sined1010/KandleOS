@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { quick } from '../testQuick.ts'
 import { compareRisks, groupTitle, htmlBlocks, mdaReasons, normQuote, plausibleRisks, riskList, type Risk } from './filingText.ts'
 
 // ~2 000 characters of plain risk text
@@ -179,4 +180,24 @@ test('mda: the month May is no "may": a quarter ending in May keeps its reasons'
 test('blocks: old reports write apostrophes and quotes as Windows codes (&#146;)', () => {
   const [b] = htmlBlocks('<p>The Company&#146;s &#147;core&#148; sales &#150; and &#x92;22&#129;</p>')
   assert.equal(b.text, 'The Company’s “core” sales – and ’22')
+})
+
+test('broken or endless SEC pages are read in one pass', () => {
+  const N = 2_000_000
+  for (const s of ['<!--', '<a ', '<', '<b>', '<p>Item 1A. Risk Factors</p>', '<p style="', '&#', 'x ']) quick(s, () => riskList(s.repeat(N / s.length), '10-K'))
+  quick('one end for all', () => riskList('<'.repeat(4_000_000) + '>', '10-K'))
+  quick('tags never closed', () => riskList('<b>'.repeat(300_000) + '</i>'.repeat(300_000), '10-K'))
+  // An unclosed comment or tag is text, as before.
+  assert.deepEqual(htmlBlocks('<p>a<!-- b</p>c <1 d').map((b) => b.text), ['a!-- b', 'c 1 d'])
+})
+
+test('more than 300 risks are no readable list; comparing 300 with 300 is quick', () => {
+  const body = (i: number, k: number) => Array.from({ length: 250 }, (_, j) => `wort${(i * 7 + j * k) % 5000}`).join(' ')
+  const risks = (n: number, k: number) => Array.from({ length: n }, (_, i) => ({ head: `We may lose customer number ${i * k} in the market`, body: body(i, k).slice(0, 1200) }))
+  const list = (n: number) => {
+    const items = risks(n, 3)
+    return { items, chars: items.reduce((a, x) => a + x.body.length, 0), how: 'item' as const }
+  }
+  assert.deepEqual([300, 301].map((n) => plausibleRisks(list(n))), [true, false])
+  quick('compare', () => compareRisks(risks(300, 3), risks(300, 11)))
 })

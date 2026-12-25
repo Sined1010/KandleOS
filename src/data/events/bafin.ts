@@ -41,9 +41,19 @@ const day = (s: string): string | undefined => {
   return m ? `${m[3]}-${m[2]}-${m[1]}` : undefined
 }
 
+/** The fields of a line with `n` columns, or null: a separator in a filer's own text must not shift the rest. */
+function fieldsOf(row: string, n: number): string[] | null {
+  // One more separator at the end, right behind the last date, shifts nothing.
+  const line = /;\d{2}\.\d{2}\.\d{4}[ \d:]*;$/.test(row) && row.split(';').length > n ? row.slice(0, -1) : row
+  const plain = line.split(';')
+  if (plain.length === n) return plain
+  const quoted = Array.from((line + ';').matchAll(/"((?:[^"]|"")*)";|([^;]*);/g), (m) => m[1]?.replace(/""/g, '"') ?? m[2])
+  return quoted.length === n ? quoted : null
+}
+
 /**
  * Buys and sells of shares; with `isin` only rows of exactly that ISIN. `hidden` counts that issuer's other rows
- * (derivatives, other dealings), so the list can say what it leaves out. Throws when the text is not BaFin's CSV.
+ * (derivatives, other dealings, unreadable ones), so the list can say what it leaves out. Throws when the text is not BaFin's CSV.
  */
 export function parseBafin(csv: string, isin?: string): { deals: InsiderDeal[]; hidden: number } {
   const lines = csv.replace(/^﻿/, '').split(/\r?\n/)
@@ -54,7 +64,11 @@ export function parseBafin(csv: string, isin?: string): { deals: InsiderDeal[]; 
   let hidden = 0
   for (const line of lines.slice(1)) {
     if (!line.trim()) continue
-    const c = line.split(';')
+    const c = fieldsOf(line, head.length)
+    if (!c) {
+      if (!isin || line.split(';').includes(isin)) hidden++
+      continue
+    }
     const get = (k: keyof typeof COLUMNS) => (c[col[k]] ?? '').trim()
     if (isin && get('isin') !== isin) continue
     const side = get('kind') === 'Kauf' ? 'buy' : get('kind') === 'Verkauf' ? 'sell' : undefined
@@ -64,11 +78,15 @@ export function parseBafin(csv: string, isin?: string): { deals: InsiderDeal[]; 
     }
     const date = day(get('date'))
     const published = day(get('activated')) ?? day(get('notified'))
-    if (!date || !published) continue
+    if (!date || !published) {
+      hidden++
+      continue
+    }
     const [price, priceCur] = amount(get('price'))
     const [volume, volumeCur] = amount(get('volume'))
     const deal: InsiderDeal = { source: 'BaFin', person: get('person'), side, date, published, venue: get('venue') }
-    const role = ROLES[get('role')]
+    // By own keys only: a filer who writes "constructor" would get a function, which the window cannot be sent.
+    const role = Object.hasOwn(ROLES, get('role')) ? ROLES[get('role')] : undefined
     const currency = volumeCur ?? priceCur
     if (role) deal.role = role
     if (price) deal.price = price

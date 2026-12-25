@@ -12,6 +12,8 @@ import { money } from './PositionCard'
 import { resultColor, signedMoney, signedPct, signedR, STATE_LABEL } from './PracticeCard'
 
 const NONE = { time: 0, close: 0 }
+/** A very large (imported) history would stall the window. */
+const MAX_ROWS = 200
 /** Exit reasons booked at the front's time (the end of the latest bar). */
 export const AT_FRONT: ExitReason[] = ['manual', 'replayEnd', 'delete']
 
@@ -75,7 +77,7 @@ export default function PracticePanel(): React.JSX.Element {
       </div>
       <div className="flex-1 overflow-y-auto">
         {!l.trades.length && <div className="px-2.5 py-3 text-muted">{t('Noch keine Übungs-Trades')}</div>}
-        {l.trades.map((b) => {
+        {l.trades.slice(0, MAX_ROWS).map((b) => {
           const live = lives.find((x) => x.tr.id === b.open.id)
           const v = tradeView(b, live?.tr, live?.front ?? NONE)
           const n = b.exits.length
@@ -101,6 +103,7 @@ export default function PracticePanel(): React.JSX.Element {
             </div>
           )
         })}
+        {l.trades.length > MAX_ROWS && <div className="px-2.5 py-2 text-muted">{t('Nur die neuesten {n} Trades. Alle stehen in der CSV-Datei im Journal.', { n: MAX_ROWS })}</div>}
       </div>
       <div className="flex flex-col items-start gap-1 border-t border-line px-2.5 py-2">
         <button

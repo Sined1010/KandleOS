@@ -3,8 +3,9 @@
 // tests can point it at a temporary folder.
 import { appendFile, mkdir, readFile, rm } from 'node:fs/promises'
 import { writeFileAtomic } from './atomicFile.ts'
+import { MAX_TIME } from '../shared/types.ts'
 import { join } from 'node:path'
-import { addToSummary, closesAt, parseEntry, roundSig, shouldArchive, summaryKey, type ArchiveEntry, type Bands, type Settlement, type SummaryRow } from '../shared/archive.ts'
+import { addToSummary, closesAt, fallsDue, parseEntry, roundSig, shouldArchive, summaryKey, type ArchiveEntry, type Bands, type Settlement, type SummaryRow } from '../shared/archive.ts'
 
 /** Raw lines above this are thinned out, oldest settled forecasts first; their results stay in the summary. */
 export const ARCHIVE_RAW_LIMIT = 20 * 1024 * 1024
@@ -12,7 +13,8 @@ export const ARCHIVE_RAW_LIMIT = 20 * 1024 * 1024
 type Line = { entry: ArchiveEntry } | { settled: string; s: Settlement } | { dropped: string }
 
 const share = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1
-const num = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0
+// Bounded, so no sum ever overflows: written as null, it would void the totals of every symbol.
+const num = (v: unknown) => typeof v === 'number' && v >= 0 && v <= 1e15
 const bands = (b: unknown): b is Bands => {
   const x = b as Bands | null
   return !!x && share(x.in50) && share(x.in80) && share(x.in90)
@@ -32,7 +34,8 @@ function parseSettlement(v: unknown, id: string): Settlement | null {
     typeof s.dir === 'boolean' &&
     Number.isInteger(s.steps) &&
     s.steps > 0 &&
-    num(s.end)
+    num(s.end) &&
+    s.end <= MAX_TIME
   return ok ? { id, hits: { raw: { ...s.hits.raw }, shown: { ...s.hits.shown } }, err: s.err, naive: s.naive, up: s.up, rose: s.rose, dir: s.dir, steps: s.steps, end: s.end } : null
 }
 
@@ -149,6 +152,8 @@ export function createArchive(dir: string, rawLimit = ARCHIVE_RAW_LIMIT) {
     rows = parseSummary(parsed) ?? recompute()
   }
 
+  const openOf = (device: string) => [...entries.values()].filter((e) => e.device === device && !closed.has(e.id))
+
   function recompute(): Record<string, SummaryRow> {
     const out: Record<string, SummaryRow> = {}
     const done = [...settlements.keys()].map((id) => entries.get(id)).filter((e): e is ArchiveEntry => !!e)
@@ -198,21 +203,31 @@ export function createArchive(dir: string, rawLimit = ARCHIVE_RAW_LIMIT) {
 
   return {
     /**
-     * Stores a forecast unless one for the same candle (or, for automatic ones, the same span) is there. `maxOpen`: none
-     * when so many are open already, as open ones are never thinned (a phone's must not crowd out the window's).
+     * Stores a forecast unless one for the same candle (or, for automatic ones, the same span) is there. `phone`: it comes from
+     * this phone, which may have `maxOpen` open ones (open ones are never thinned). Half of its bars must lie ahead, or it would
+     * pass known prices off as foreseen. It never keeps out one of the window, which takes its place: the PC calculates both,
+     * so the same forecast would count twice.
      */
-    add: (v: unknown, maxOpen = Infinity) =>
+    add: (v: unknown, phone?: { device: string; maxOpen: number }, now = Date.now() / 1000) =>
       serial(async () => {
-        const given = parseEntry(v)
+        const { device: _, ...given } = parseEntry(v) ?? {}
         // The window rounds already; more digits would only fill the file.
-        const e = given && { ...given, base: roundSig(given.base), steps: given.steps.map((q) => q.map((x) => roundSig(x))) }
-        if (!e || entries.has(e.id) || entries.size - closed.size >= maxOpen) return false
+        const e: ArchiveEntry | null = 'id' in given ? { ...given, ...(phone && { device: phone.device, createdAt: Math.floor(now) }), base: roundSig(given.base), steps: given.steps.map((q) => q.map((x) => roundSig(x))) } : null
+        if (!e || entries.has(e.id)) return false
+        if (phone && (e.times[Math.floor((e.times.length - 1) / 2)] <= now || closesAt(e) <= now || openOf(phone.device).length >= phone.maxOpen)) return false
         // Open forecasts are never thinned; past twice the limit no new one is taken, so the file cannot grow without end.
         if (size > rawLimit * 2) return false
         const key = summaryKey(e)
-        if (!shouldArchive(e, [...entries.values()].filter((p) => summaryKey(p) === key))) return false
+        const same = [...entries.values()].filter((p) => summaryKey(p) === key)
+        if (!shouldArchive(e, same.filter((p) => phone || !p.device))) return false
+        for (const p of same) if (p.device && !phone && !closed.has(p.id) && !shouldArchive(e, [p])) await append({ dropped: p.id })
         await append({ entry: e })
         return true
+      }),
+    /** Gives up the open forecasts of a phone that is no longer paired. */
+    dropOpen: (device: string) =>
+      serial(async () => {
+        for (const e of openOf(device)) await append({ dropped: e.id })
       }),
     /** Unsettled forecasts whose last bar has closed, oldest first. */
     due: (symbol?: string, now = Date.now() / 1000) =>
@@ -227,9 +242,9 @@ export function createArchive(dir: string, rawLimit = ARCHIVE_RAW_LIMIT) {
       serial(async () => {
         const e = typeof id === 'string' ? entries.get(id) : undefined
         if (!e || closed.has(e.id)) return
-        if (v === 'unsettleable') return append({ dropped: e.id }).then(thin)
-        const s = parseSettlement(v, e.id)
-        if (!s) return
+        // A result out of bounds would come out the same next time, and the forecast stay open.
+        const s = v === 'unsettleable' ? null : parseSettlement(v, e.id)
+        if (!s) return append({ dropped: e.id }).then(thin)
         await append({ settled: e.id, s })
         addToSummary(rows, e, s)
         await writeAtomic(summaryFile, JSON.stringify(rows))
@@ -254,7 +269,7 @@ export function createArchive(dir: string, rawLimit = ARCHIVE_RAW_LIMIT) {
     exportData: () =>
       serial(async () => ({ archive: await readRaw(), summary: { ...rows } })),
     /** Replaces the archive with one from a backup; invalid lines are dropped, an invalid summary recomputed. */
-    importData: (d: { archive?: unknown; summary?: unknown }) =>
+    importData: (d: { archive?: unknown; summary?: unknown }, now = Date.now() / 1000) =>
       serial(async () => {
         if (typeof d.archive !== 'string') return
         entries.clear()
@@ -263,7 +278,7 @@ export function createArchive(dir: string, rawLimit = ARCHIVE_RAW_LIMIT) {
         const good: string[] = []
         for (const l of d.archive.split('\n')) {
           const line = l.trim() && parseLine(l)
-          if (line) {
+          if (line && !('entry' in line && !fallsDue(line.entry, now))) {
             apply(line)
             good.push(JSON.stringify(line))
           }

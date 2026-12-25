@@ -348,6 +348,7 @@ export default function DrawingOverlay({ chart, series, data, timeZone, replayTi
 
   // Anchored VWAP values per drawing; computed again only for new bars or a moved anchor, not every frame.
   const avwapCache = useRef(new Map<string, { data: Candle[]; at: number; values: number[] }>())
+  const avwapRow = useMemo(() => new Map(drawings.filter((x) => x.type === 'avwap').map((x, i) => [x.id, i])), [drawings])
   const avwapOf = (id: string, at: number) => {
     const hit = avwapCache.current.get(id)
     if (hit && hit.data === data && hit.at === at) return hit.values
@@ -896,7 +897,7 @@ export default function DrawingOverlay({ chart, series, data, timeZone, replayTi
       const at = anchorIndex(times, d.points[0].time, anchorStep, exact)
       const color = d.color ?? AVWAP
       // Each AVWAP's note gets its own line, so several notes at the same spot stay readable.
-      const noteY = height - 24 - 14 * drawings.filter((x) => x.type === 'avwap').findIndex((x) => x.id === d.id)
+      const noteY = height - 24 - 14 * (avwapRow.get(d.id) ?? -1)
       // Clicking the note or the line selects the drawing, so it can be moved, recoloured or deleted.
       const pick = preview ? undefined : (e: React.PointerEvent) => startDrag(e, d, 'move')
       // Placing and dragging keep the anchor on a bar; it can still fall outside them, e.g. on an after-hours
@@ -1308,9 +1309,11 @@ export default function DrawingOverlay({ chart, series, data, timeZone, replayTi
     const until = untilDrag?.id === d.id ? untilDrag.time : d.alarmUntil
     // Whole minutes and a table to the end (or a year from today), so the cached table holds while panning.
     const minute = Math.floor(now / 60) * 60
-    const start = d.type === 'hline' || !lastPt ? minute : Math.min(minute, lastPt.time)
+    const today = Math.floor(now / 86_400) * 86_400
+    // A year back and ahead at most, as the alarm check (lineAlarms.ts knotsFor): a foreign file may hold any time.
+    const start = d.type === 'hline' || !lastPt ? minute : Math.max(today - LINE_HORIZON, Math.min(minute, lastPt.time))
     // While the end handle moves, the stored table (or a year) is reused and only the drawn part follows the handle.
-    const tableEnd = (untilDrag?.id === d.id ? undefined : d.alarmUntil) ?? Math.floor(now / 86_400) * 86_400 + LINE_HORIZON
+    const tableEnd = Math.min((untilDrag?.id === d.id ? undefined : d.alarmUntil) ?? Infinity, today + LINE_HORIZON)
     // The live bar itself at that edge (panned there) would leave no line at all: then up to the visible edge.
     const end = Math.min(until ?? (edgeTime > start ? edgeTime : rightTime), rightTime)
     if (end <= start) return null

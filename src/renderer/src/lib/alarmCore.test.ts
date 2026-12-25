@@ -403,3 +403,48 @@ test('box: looking back for late bars is no gap, so live prices still decide', a
   await w.onPrice('AAPL', 112, 6290)
   assert.deepEqual(told, ['target'])
 })
+
+test('calls while a catch-up runs share one more behind it, however many they are', async () => {
+  let asked = 0
+  let alarms: Alarm[] = [{ id: 'a', symbol: 'ETHUSDT', op: 'above', price: 100, createdAt: 10 }]
+  const w = createAlarmWatch({
+    alarms: () => alarms,
+    update: (fn) => void (alarms = fn(alarms)),
+    checkable: () => true,
+    loadBars: async () => (asked++, await new Promise((ok) => setTimeout(ok, 5)), { candles: [{ time: 20, high: 95, low: 90 }], stale: false }),
+    notify: async () => {},
+    collect: async () => {}
+  })
+  await Promise.all([w.catchUp(), w.catchUp(), w.catchUp()])
+  assert.equal(asked, 2)
+  await w.catchUp()
+  assert.equal(asked, 3)
+})
+
+test('a call while a run waits (the app came back) looks once more afterwards: what was checked first may have been reached since', async () => {
+  let alarms: Alarm[] = ['A', 'B'].map((s) => ({ id: s, symbol: s, op: 'above', price: 100, createdAt: 10, checkedUntil: 10 }))
+  let release = () => {}
+  let high = 90
+  const loads: string[] = []
+  const told: string[] = []
+  const w = createAlarmWatch({
+    alarms: () => alarms,
+    update: (fn) => void (alarms = fn(alarms)),
+    checkable: () => true,
+    loadBars: async (s) => {
+      loads.push(s)
+      if (s === 'B' && loads.length === 2) await new Promise<void>((r) => (release = r))
+      return { candles: [{ time: 60, open: 90, high: s === 'A' ? high : 90, low: 80, close: 90, volume: 1 }], stale: false }
+    },
+    notify: async (a) => void told.push(a.id),
+    collect: async () => {}
+  })
+  const first = w.catchUp()
+  await new Promise((r) => setTimeout(r, 5))
+  high = 110
+  const back = Promise.all([w.catchUp(), w.catchUp(), w.catchUp()])
+  release()
+  await Promise.all([first, back])
+  assert.deepEqual(told, ['A'])
+  assert.equal(loads.filter((s) => s === 'A').length, 2)
+})

@@ -119,7 +119,9 @@ export function checkAlarm(v: unknown): Alarm | null {
   if (tf !== undefined && !TIMEFRAMES.includes(tf as Timeframe)) return null
   // The drawing list of this symbol in some tab ("<tab>:<symbol>"), never an object property name like __proto__.
   if (v.line && !((v.line.key as string).length > v.symbol.length + 1 && (v.line.key as string).endsWith(':' + v.symbol))) return null
-  return v as unknown as Alarm
+  // Shown as a price: anything else would throw in the alarm list. The alarm itself stays.
+  const { triggeredPrice, ...rest } = v
+  return (triggeredPrice === undefined || Number.isFinite(triggeredPrice) ? v : rest) as unknown as Alarm
 }
 
 /** Removes the line alarms of these drawings (all of the list `key` without ids). */

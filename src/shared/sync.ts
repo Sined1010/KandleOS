@@ -5,8 +5,8 @@
 import { checkAlarm, type Alarm } from './alarms.ts'
 import { settlePairs } from './boxAlarm.ts'
 import { checkDrawing } from './drawings.ts'
-import { lineMoved } from './lineAlarm.ts'
-import { isObj, plainKey, stable, TIMEFRAMES, tooDeep, type Timeframe } from './types.ts'
+import { lineMoved, MAX_LINE_ALARMS } from './lineAlarm.ts'
+import { isObj, keyId, keySymbol, plainKey, stable, TIMEFRAMES, tooDeep, type Timeframe } from './types.ts'
 import type { ChartTab, Drawing, Folder, Indicators } from '../renderer/src/store/useStore.ts'
 import type { SavedChart } from '../renderer/src/lib/charts.ts'
 import { RANGES } from '../renderer/src/lib/ranges.ts'
@@ -99,8 +99,8 @@ export function cleanIndicators(base: Indicators, raw: unknown): Indicators {
 /** Order lists keep only what exists and append what is missing, so no entry is ever lost or doubled. */
 function fixOrder(u: Units, key: string, ids: string[]): void {
   const want = new Set(ids)
-  const have = list(u[key]).filter((id): id is string => str(id) && want.has(id)).filter((id, i, all) => all.indexOf(id) === i)
-  u[key] = stable([...have, ...ids.filter((id) => !have.includes(id))])
+  const have = new Set(list(u[key]).filter((id): id is string => str(id) && want.has(id)))
+  u[key] = stable([...have, ...ids.filter((id) => !have.has(id))])
 }
 
 /**
@@ -186,12 +186,13 @@ function normalize(out: Units, sources: Units[]): Units {
   }
   const folders = Object.keys(out).filter((k) => k.startsWith('folder:')).map((k) => k.slice(7))
   fixOrder(out, 'order:folders', folders)
-  const lists = ['order:folders', 'order:tabs', 'order:pins']
-  for (const k of Object.keys(out)) if (k.startsWith('order:') && !lists.includes(k) && !folders.includes(k.slice(6))) delete out[k]
-  for (const f of folders) {
-    const prefix = `entry:${f}:`
-    fixOrder(out, `order:${f}`, Object.keys(out).filter((k) => k.startsWith(prefix)).map((k) => k.slice(prefix.length)))
+  const lists = new Set(['folders', 'tabs', 'pins', ...folders])
+  const entries = new Map<string, string[]>(folders.map((f) => [f, []]))
+  for (const k of Object.keys(out)) {
+    if (k.startsWith('order:') && !lists.has(k.slice(6))) delete out[k]
+    if (k.startsWith('entry:')) entries.get(k.slice(6, k.indexOf(':', 6)))?.push(k.slice(k.indexOf(':', 6) + 1))
   }
+  for (const [f, symbols] of entries) fixOrder(out, `order:${f}`, symbols)
   fixOrder(out, 'order:tabs', Object.keys(out).filter((k) => k.startsWith('tab:')).map((k) => k.slice(4)))
   // A pin whose symbol is in no folder any more (removed on one side, pinned on the other) goes too: re-adding the
   // symbol later must not bring the pin back.
@@ -207,31 +208,61 @@ export const norm = (s: string): string => s.trim().toLocaleLowerCase()
 const SAME_FOLDER: Record<string, string> = { krypto: 'crypto', aktien: 'stocks' }
 export const folderName = (s: string) => SAME_FOLDER[norm(s)] ?? norm(s)
 
-// The id follows from tab and symbol, so a retried first sync recognizes the chart it already made.
-const chartFromTab = (s: SyncSlice, tab: ChartTab, drawings: Drawing[], name: string): SavedChart => ({
-  id: `tab-${tab.id}-${tab.symbol}`,
-  name,
-  symbol: tab.symbol,
-  timeframe: tab.timeframe,
-  drawings,
-  indicators: s.indicators,
-  savedAt: Date.now()
-})
+// The id follows from tab and symbol, so a retried first sync recognizes the chart it already made. Cut, it still fits a key.
+const chartsFromTab = (s: SyncSlice, tab: ChartTab, drawings: Drawing[], name: string): SavedChart[] =>
+  splitChart({
+    id: `tab-${tab.id.slice(0, 100)}-${tab.symbol}`,
+    name,
+    symbol: tab.symbol,
+    timeframe: tab.timeframe,
+    drawings,
+    indicators: s.indicators,
+    savedAt: Date.now()
+  })
+
+/** A chart too big for one unit as several, in order ("name (2)"), so no drawing is lost; none when even an empty one is too big. */
+export function splitChart(c: SavedChart): SavedChart[] {
+  const parts: Drawing[][] = [[]]
+  // Room for the number at the end of id and name.
+  const room = MAX_VALUE - stable({ ...c, drawings: [] }).length - 20
+  let used = 0
+  for (const d of c.drawings) {
+    const n = stable(d).length + 1
+    if (n > room) continue
+    const last = parts[parts.length - 1]
+    if (used + n > room || last.length >= MAX_DRAWINGS) {
+      parts.push([d])
+      used = n
+    } else {
+      last.push(d)
+      used += n
+    }
+  }
+  if (room < 0) return []
+  return parts.map((drawings, i) => (i ? { ...c, id: `${c.id.slice(0, 190)}-p${i + 1}`, name: `${c.name} (${i + 1})`, drawings } : { ...c, drawings }))
+}
 
 /**
  * Adds a chart under its id, or under a numbered one when that id holds other drawings (same tab, paired again).
  * False when a chart with this id already has every drawing, as after a retried first sync.
  */
-function addChart(charts: SavedChart[], c: SavedChart): boolean {
+function addChart(charts: Map<string, SavedChart>, c: SavedChart): boolean {
   let id = c.id
   for (let n = 2; ; n++) {
-    const have = charts.find((p) => p.id === id)?.drawings.map(stable)
-    if (!have) break
-    if (c.drawings.every((d) => have.includes(stable(d)))) return false
-    id = `${c.id}-${n}`
+    const at = charts.get(id)
+    if (!at) break
+    const have = new Set(at.drawings.map(stable))
+    if (c.drawings.every((d) => have.has(stable(d)))) return false
+    id = `${c.id.slice(0, 190)}-${n}`
   }
-  charts.push({ ...c, id })
+  charts.set(id, { ...c, id })
   return true
+}
+// The first chart of an id counts.
+function byId(charts: SavedChart[]): Map<string, SavedChart> {
+  const at = new Map<string, SavedChart>()
+  for (const c of charts) if (!at.has(c.id)) at.set(c.id, c)
+  return at
 }
 
 /** Drawings of a tab, over all symbols it showed (keys "<tabId>:<symbol>"). */
@@ -245,20 +276,27 @@ const drawingsOf = (s: SyncSlice, tabId: string) => Object.entries(s.drawings).f
  */
 export function firstMerge(pc: SyncSlice, phone: SyncSlice, tabLabel: string, clash: string): { slice: SyncSlice; savedTabs: number } {
   const folders = pc.folders.map((f) => ({ ...f, symbols: [...f.symbols] }))
+  const known = [(f: Folder) => f.id, (f: Folder) => norm(f.name), (f: Folder) => folderName(f.name)].map((of) => ({ of, at: new Map<string, Folder>() }))
+  // The first folder of a name counts.
+  const note = (f: Folder) => known.forEach(({ of, at }) => at.has(of(f)) || at.set(of(f), f))
+  folders.forEach(note)
   for (const f of phone.folders) {
     // Same id (synced before, base lost) or same name: one folder, nothing of the phone's is dropped.
-    const same =
-      folders.find((p) => p.id === f.id) ??
-      folders.find((p) => norm(p.name) === norm(f.name)) ??
-      folders.find((p) => folderName(p.name) === folderName(f.name))
-    if (same) same.symbols.push(...f.symbols.filter((s) => !same.symbols.includes(s)))
-    else folders.push({ ...f, symbols: [...f.symbols] })
+    const same = known.map(({ of, at }) => at.get(of(f))).find((x) => x)
+    if (same) same.symbols = [...new Set([...same.symbols, ...f.symbols])]
+    else {
+      folders.push({ ...f, symbols: [...f.symbols] })
+      note(folders[folders.length - 1])
+    }
   }
-  const charts = [...pc.charts]
+  const charts = byId(pc.charts)
+  const label = (c: SavedChart): string => `${c.symbol}:${norm(c.name)}`
+  const labels = new Set(pc.charts.map(label))
   for (const c of phone.charts) {
-    const taken = charts.some((p) => p.symbol === c.symbol && norm(p.name) === norm(c.name))
-    addChart(charts, taken ? { ...c, name: c.name + clash } : c)
+    const named = labels.has(label(c)) ? { ...c, name: c.name + clash } : c
+    if (addChart(charts, named)) labels.add(label(named))
   }
+  const pcAlarms = new Set(pc.alarms.map((a) => a.id))
   let savedTabs = 0
   for (const tab of phone.tabs) {
     // Synced before, tabs carry the same id on both sides: what the PC's tab shows too needs no copy.
@@ -266,20 +304,21 @@ export function firstMerge(pc: SyncSlice, phone: SyncSlice, tabLabel: string, cl
     for (const [key, list] of drawingsOf(phone, tab.id)) {
       const have = pcTab ? pc.drawings[key]?.map(stable) : undefined
       if (have && list.every((d) => have.includes(stable(d)))) continue
-      const c = chartFromTab(phone, { ...tab, symbol: key.slice(tab.id.length + 1) }, list, tabLabel)
-      if (list.length && addChart(charts, c)) savedTabs++
+      if (!list.length) continue
+      const made = chartsFromTab(phone, { ...tab, symbol: key.slice(tab.id.length + 1) }, list, tabLabel).map((c) => addChart(charts, c))
+      if (made.some(Boolean)) savedTabs++
     }
   }
   return {
     slice: {
       folders,
-      pinned: [...pc.pinned, ...phone.pinned.filter((x) => !pc.pinned.includes(x))],
+      pinned: [...new Set([...pc.pinned, ...phone.pinned])],
       names: { ...phone.names, ...pc.names },
       tabs: pc.tabs,
       drawings: pc.drawings,
-      charts,
+      charts: [...charts.values()],
       indicators: pc.indicators,
-      alarms: [...pc.alarms, ...phone.alarms.filter((a) => !pc.alarms.some((p) => p.id === a.id))]
+      alarms: [...pc.alarms, ...phone.alarms.filter((a) => !pcAlarms.has(a.id))]
     },
     savedTabs
   }
@@ -289,27 +328,26 @@ export function firstMerge(pc: SyncSlice, phone: SyncSlice, tabLabel: string, cl
 export function capTabs(s: SyncSlice, max: number, label: string): SyncSlice {
   if (s.tabs.length <= max) return s
   const drawings = { ...s.drawings }
-  const charts = [...s.charts]
+  const charts = byId(s.charts)
   for (const tab of s.tabs.slice(max))
     for (const [key, list] of drawingsOf(s, tab.id)) {
-      const c = chartFromTab(s, { ...tab, symbol: key.slice(tab.id.length + 1) }, list, label)
-      if (list.length) addChart(charts, c)
+      if (list.length) for (const c of chartsFromTab(s, { ...tab, symbol: key.slice(tab.id.length + 1) }, list, label)) addChart(charts, c)
       delete drawings[key]
     }
-  return { ...s, tabs: s.tabs.slice(0, max), drawings, charts }
+  return { ...s, tabs: s.tabs.slice(0, max), drawings, charts: [...charts.values()] }
 }
 
 const str = (v: unknown): v is string => typeof v === 'string'
 /** Keeps `current`'s order for what is still there and appends the rest. */
-const inOrder = <T extends { id: string }>(items: T[], current: T[]) =>
-  [...items].sort((x, y) => {
-    const i = current.findIndex((c) => c.id === x.id), j = current.findIndex((c) => c.id === y.id)
-    return (i < 0 ? Infinity : i) - (j < 0 ? Infinity : j)
-  })
+const inOrder = <T extends { id: string }>(items: T[], current: T[]) => {
+  const at = new Map(current.map((c, i) => [c.id, i]))
+  const last = current.length
+  return [...items].sort((x, y) => (at.get(x.id) ?? last) - (at.get(y.id) ?? last))
+}
 
 /** The saved chart if it has every field it is listed and loaded with, else null. */
 export const checkChart = (c: unknown): SavedChart | null =>
-  isObj(c) && str(c.id) && str(c.name) && str(c.symbol) && plainKey(c.symbol) && TIMEFRAMES.includes(c.timeframe as Timeframe) && Array.isArray(c.drawings) && c.drawings.every(checkDrawing)
+  isObj(c) && keyId(c.id) && str(c.name) && keySymbol(c.symbol) && TIMEFRAMES.includes(c.timeframe as Timeframe) && Array.isArray(c.drawings) && c.drawings.every(checkDrawing)
     ? (c as unknown as SavedChart)
     : null
 
@@ -320,13 +358,15 @@ export const checkChart = (c: unknown): SavedChart | null =>
  */
 export function sliceOf(u: Units, keep: SyncSlice): SyncSlice {
   const keys = Object.keys(u)
+  const collapsed = new Map(keep.folders.map((k) => [k.id, k.collapsed]))
+  const checked = new Map(keep.alarms.map((a) => [a.id, a.checkedUntil]))
   const folders: Folder[] = list(u['order:folders'])
     .filter(str)
     .flatMap((id) => {
       const f = parse<unknown>(u[`folder:${id}`], null)
       if (!isObj(f) || !str(f.name)) return []
       const symbols = list(u[`order:${id}`]).filter((sym): sym is string => str(sym) && plainKey(sym) && u[`entry:${id}:${sym}`] !== undefined)
-      return [{ id, name: f.name, symbols, collapsed: keep.folders.find((k) => k.id === id)?.collapsed ?? false }]
+      return [{ id, name: f.name, symbols, collapsed: collapsed.get(id) ?? false }]
     })
   const pinned = list(u['order:pins']).filter((sym): sym is string => str(sym) && plainKey(sym) && u[`pin:${sym}`] !== undefined)
   const names: Record<string, string> = {}
@@ -338,7 +378,7 @@ export function sliceOf(u: Units, keep: SyncSlice): SyncSlice {
     .filter(str)
     .flatMap((id) => {
       const t = parse<unknown>(u[`tab:${id}`], null)
-      if (!isObj(t) || !str(t.symbol) || !plainKey(t.symbol) || !TIMEFRAMES.includes(t.timeframe as Timeframe)) return []
+      if (!isObj(t) || !keySymbol(t.symbol) || !TIMEFRAMES.includes(t.timeframe as Timeframe)) return []
       // A range preset this version does not know (a newer one from the other device) becomes no preset.
       const range = RANGES.find((r) => r.id === t.range)?.id ?? null
       return [{ ...(t as unknown as Omit<ChartTab, 'id'>), range, id }]
@@ -367,7 +407,7 @@ export function sliceOf(u: Units, keep: SyncSlice): SyncSlice {
       if (!a || k !== `alarm:${a.id}`) return []
       // The check point stays per device, but never before the (re)arm time: an alarm armed again on the other
       // device must not count the bar that fired it last time.
-      const kept = keep.alarms.find((x) => x.id === a.id)?.checkedUntil
+      const kept = checked.get(a.id)
       const checkedUntil = kept === undefined ? undefined : Math.max(kept, a.createdAt)
       return [{ ...(a as unknown as Alarm), ...(checkedUntil !== undefined && { checkedUntil }) }]
     }),
@@ -437,11 +477,21 @@ const KEEP_BASES = 3
 /** Chart tabs at most (the store and the sync use the same). */
 export const MAX_TABS = 3
 const UNIT_KEY =
-  /^(indicators|order:folders|order:tabs|(folder|order|name|tab|chart|alarm|pin):[^:\s]{1,200}|entry:[^:\s]{1,200}:[^:\s]{1,40}|drawing:[^:\s]{1,200}:[^:\s]{1,40}:[^:\s]{1,200})$/
+  /^(indicators|folder:(?!(?:folders|tabs|pins)$)[^:\s]{1,200}|(order|name|tab|chart|alarm|pin):[^:\s]{1,200}|entry:[^:\s]{1,200}:[^:\s]{1,40}|drawing:[^:\s]{1,200}:[^:\s]{1,40}:[^:\s]{1,200})$/
 const MAX_UNITS = 100_000
 /** One sync request: sealed and in Base64 it must stay below the PC's MAX_BODY (main/link.ts, 8 MB). */
 const MAX_SYNC_BYTES = 6_000_000
 const MAX_VALUE = 300_000
+/** Everything but the saved charts: some 10,000 watchlist entries with their names. */
+const MAX_UNIT_BYTES = 4 * 1024 * 1024
+/** Drawings an import brings onto one chart; past it the window would hang each time it shows the chart. */
+export const MAX_DRAWINGS = 1000
+/** In the sync far more (all that one saved chart can hold): two devices that drew much on one chart must not lock each other out. */
+const MAX_SYNC_DRAWINGS = 6000
+/** Far more than any device sends (MAX_TABS each): every extra one is made into a saved chart. */
+const MAX_REQUEST_TABS = 100
+/** Alarms in all: each asks for prices and may notify. */
+export const MAX_ALARMS = 2000
 
 /**
  * What the units may hold. A device drops units it cannot check (a drawing tool, candle size or alarm field only a
@@ -509,12 +559,42 @@ export interface SyncReply {
 
 export const unitsOk = (v: unknown): v is Units =>
   isObj(v) && Object.keys(v).length <= MAX_UNITS && Object.entries(v).every(([k, x]) => UNIT_KEY.test(k) && str(x) && x.length <= MAX_VALUE)
+const byteLength = (v: unknown): number => new TextEncoder().encode(JSON.stringify(v)).length
+/** Units a store may hold: every device can read them (unitsOk), and a backup with them comes back in (backup.ts syncable). */
+export const storableUnits = (u: Units): boolean => keptLimits(u).every(Boolean)
+/** Which limits the units keep, always in the same order. */
+function keptLimits(u: Units): boolean[] {
+  let alarms = 0
+  let lines = 0
+  const drawn = new Map<string, number>()
+  for (const [k, v] of Object.entries(u)) {
+    if (k.startsWith('alarm:')) {
+      alarms++
+      if (parse<Partial<Alarm> | null>(v, null)?.line !== undefined) lines++
+    } else if (k.startsWith('drawing:')) {
+      const chart = k.slice(0, k.lastIndexOf(':'))
+      drawn.set(chart, (drawn.get(chart) ?? 0) + 1)
+    }
+  }
+  const rest = Object.fromEntries(Object.entries(u).filter(([k]) => !k.startsWith('chart:')))
+  return [
+    unitsOk(u),
+    alarms <= MAX_ALARMS,
+    lines <= MAX_LINE_ALARMS,
+    [...drawn.values()].every((n) => n <= MAX_SYNC_DRAWINGS),
+    byteLength([rest, stampChanges({}, rest, {}, Date.now())]) <= MAX_UNIT_BYTES
+  ]
+}
+/** The order lists are "order:folders", "order:tabs", "order:pins": a folder with such an id would overwrite one, and the next sync delete every folder. */
+export const freeFolderIds = <T extends { id?: string }>(folders: T[]): T[] =>
+  folders.map((f) => (f.id === 'folders' || f.id === 'tabs' || f.id === 'pins' ? { ...f, id: crypto.randomUUID() } : f))
 const stampsOk = (v: unknown): v is Stamps =>
   isObj(v) && Object.keys(v).length <= MAX_UNITS && Object.values(v).every((x) => typeof x === 'number' && Number.isFinite(x))
 
 /** What arrives from the phone, checked like any IPC input before it touches the store. */
 export function checkSyncRequest(v: unknown): SyncRequest | null {
   if (!isObj(v) || !unitsOk(v.units) || !stampsOk(v.stamps) || typeof v.phoneNow !== 'number' || !Number.isFinite(v.phoneNow)) return null
+  if (Object.keys(v.units).filter((k) => k.startsWith('tab:')).length > MAX_REQUEST_TABS) return null
   const baseId = typeof v.baseId === 'string' && v.baseId.length <= 100 ? v.baseId : null
   return { format: formatOf(v), units: v.units, stamps: v.stamps, phoneNow: v.phoneNow, baseId, ...(v.imported === true && { imported: true as const }) }
 }
@@ -575,10 +655,18 @@ export function answerSync(
     : firstMerge(pc, sliceOf(req.units, pc), labels.fromPhone, labels.clash).slice
   const merged = unitsOf(capTabs(mergedSlice, MAX_TABS, labels.fromPhone))
   const stamps: Stamps = { ...pcStamps }
-  for (const [k, s] of Object.entries(req.stamps)) if (s + offset > (stamps[k] ?? -Infinity)) stamps[k] = s + offset
+  // Never ahead of this clock: a phone's stamp could overflow, and no later change here would win against it.
+  for (const [k, s] of Object.entries(req.stamps)) if (s + offset > (stamps[k] ?? -Infinity)) stamps[k] = Math.min(now, s + offset)
   for (const k of Object.keys(merged)) stamps[k] ??= now
   const slice = applyUnits(pc, pcUnits, merged)
   const seen = unitsOf(slice)
+  // Written again a unit can grow, and lists are completed: stored, too big a result would stop the sync of every phone and
+  // spoil the PC's backups. Not 'bad-request': the phone would ask for an update of the PC (staleSide). A PC that was over
+  // a limit before goes on as it did with that one. With the stamps and room to spare: the next request of every phone holds
+  // both, and what is new there.
+  const kept = (u: Units) => [...keptLimits(u), byteLength([u, stampChanges({}, u, {}, now)]) <= MAX_SYNC_BYTES - 500_000]
+  const before = kept(pcUnits)
+  if ([merged, seen].some((u) => kept(u).some((ok, i) => !ok && before[i]))) throw new Error('sync-result')
   // An import on this phone counts against the other phones as well.
   const others = req.imported ? importedBases(st.bases) : st.bases
   // The base the phone holds stays, however many answers get lost.

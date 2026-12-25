@@ -13,6 +13,7 @@ const LEGAL_FORMS: [RegExp, string][] = [
 /** Readable display name from a Yahoo listing name; crypto pairs drop the trailing quote currency. */
 export function cleanName(raw: string, crypto: boolean): string {
   let name = raw
+    .slice(0, 300)
     // Yahoo pads short names and appends a share-class letter: "SIEMENS AG          N".
     .replace(/\s{2,}[A-Z]$/, '')
     .replace(/\s+/g, ' ')

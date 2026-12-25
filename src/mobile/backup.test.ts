@@ -36,6 +36,7 @@ function phone(over: Partial<PhoneBackupDeps> = {}, f = memFiles()) {
       p.held = true
       return () => void (p.held = false)
     },
+    ownFile: async () => true,
     notice: async (text) => {
       assert.equal(p.reloads, 0, 'the reload would wipe the notice')
       p.notices.push(text)
@@ -545,4 +546,37 @@ test('a file cannot hide the own runs and entries behind ones from the future; w
   assert.deepEqual((await a.own.list('AAPL')).map((r) => r.id), [e1.id])
   assert.deepEqual((await a.own.book('live').view(ALONE)).entries.map((e) => e.id), [e1.id])
   assert.match(a.p.notices.join(' '), /^2 .*(Zukunft|future).*: 1$/s)
+})
+
+test('a phone file the user does not call their own: its runs and entries never count as this phone\'s', async () => {
+  for (const mine of [true, false]) {
+    let asked = 0
+    const ph = phone({ ownFile: async () => (asked++, mine) })
+    await bring(ph, pcFile({ from: 'phone', restored: [], aiAnalyses: [run(e1.id)], decisions: { live: linesOf({ ...EMPTY, entries: [e1] }) } }))
+    assert.deepEqual(await known(ph), [[e1.id, mine ? 'own' : 'backup']])
+    assert.equal((await ph.own.book('live').ownText()).includes(e1.id), mine)
+    // Only asked when there is something to tell apart.
+    await bring(ph, pcFile({ from: 'phone', restored: [] }))
+    await bring(ph, pcFile({ aiAnalyses: [run(e2.id)] }))
+    assert.equal(asked, 1)
+  }
+})
+
+test('leaving the question whose file it is brings nothing in; the same file can be answered again', async () => {
+  let answer: boolean | null = null
+  const ph = phone({ ownFile: async () => answer })
+  const file = pcFile({ from: 'phone', restored: [], aiAnalyses: [run(e1.id)] })
+  await assert.rejects(bring(ph, file))
+  assert.deepEqual([await known(ph), ph.p.reloads], [[], 0])
+  answer = true
+  await ph.api.apply('')
+  assert.deepEqual(await known(ph), [[e1.id, 'own']])
+})
+
+test('a run beyond the limits of the hand-over is not restored on the phone either', async () => {
+  const ph = phone()
+  const big = run(e1.id)
+  const file = pcFile({ aiAnalyses: [{ ...big, sheet: { ...(big as unknown as { sheet: object }).sheet, notes: ['x'.repeat(5000)] } }, { ...run(e2.id), durationSec: -1 }, run(e3.id)] })
+  const picked = await bring(ph, file)
+  assert.equal(picked && 'analyses' in picked && picked.analyses, 1)
 })

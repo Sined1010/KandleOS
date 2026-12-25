@@ -35,6 +35,8 @@ const withEntry = (a: Alarm, entryAt: number | undefined): Alarm =>
   a.box && entryAt !== undefined && a.box.entryAt === undefined ? { ...a, box: { ...a.box, entryAt } } : a
 
 export function createAlarmWatch(deps: AlarmDeps) {
+  let running: Promise<void> | null = null
+  let again = false
   const firing = new Set<string>()
   // The last live price per symbol, to see a box's entry crossed between two of them. Its time keeps a price from
   // before a box was armed (an earlier alarm on the symbol, before a sleep) out of that box's crossing.
@@ -147,43 +149,56 @@ export function createAlarmWatch(deps: AlarmDeps) {
         })
       )
     },
-    /** Bars since the last check, so a spike while KandleOS was closed still counts. */
-    async catchUp(): Promise<void> {
-      const done = new Set<string>()
-      // Once per symbol and start in a run: alarms on one symbol line up their starts once a run has seen a bar after
-      // all of them (checked up to the same bar), so they share one load instead of asking the source once each; armed
-      // while the market is closed they line up at its next session. A failed load stays failed for this run.
-      const loads = new Map<string, ReturnType<AlarmDeps['loadBars']>>()
-      const loadBars: AlarmDeps['loadBars'] = (symbol, from) => {
-        const key = `${symbol}|${from}`
-        if (!loads.has(key)) loads.set(key, deps.loadBars(symbol, from))
-        return loads.get(key)!
-      }
-      for (const a of deps.alarms().filter((x) => isArmed(x) && deps.checkable(x))) {
-        if (done.has(a.id)) continue
-        try {
-          if (a.box) {
-            await catchUpBox(a, done, loadBars)
-            continue
-          }
-          if (!tableOf(a, Math.floor(Date.now() / 1000))) continue
-          const { candles, stale } = await loadBars(a.symbol, a.checkedUntil ?? a.createdAt)
-          if (stale) continue
-          // Read again: the alarm may have fired, been re-armed or deleted while the bars loaded.
-          const fresh = armedNow(a.id)
-          if (!fresh) continue
-          const table = tableOf(fresh, Math.floor(Date.now() / 1000))
-          if (!table) continue
-          const h = hit(fresh, candles, table.knots)
-          if (h) await fire(fresh, h)
-          else if (candles.length) {
-            // The newest bar may still move, so it is looked at again next time.
-            const next = checked(fresh, table, candles)
-            deps.update((list) => list.map((x) => (x.id === a.id ? next(x) : x)))
-          }
-        } catch {
-          // offline or source error: tried again on the next catch-up
+    /**
+     * Bars since the last check, so a spike while KandleOS was closed still counts. Never two runs at once: calls during one
+     * share one more behind it, as what it checked first may have been reached since (the app was away in between).
+     */
+    catchUp(): Promise<void> {
+      again = !!running
+      return (running ??= (async () => {
+        do {
+          again = false
+          await catchUp()
+        } while (again)
+      })().finally(() => (running = null)))
+    }
+  }
+
+  async function catchUp(): Promise<void> {
+    const done = new Set<string>()
+    // Once per symbol and start in a run: alarms on one symbol line up their starts once a run has seen a bar after
+    // all of them (checked up to the same bar), so they share one load instead of asking the source once each; armed
+    // while the market is closed they line up at its next session. A failed load stays failed for this run.
+    const loads = new Map<string, ReturnType<AlarmDeps['loadBars']>>()
+    const loadBars: AlarmDeps['loadBars'] = (symbol, from) => {
+      const key = `${symbol}|${from}`
+      if (!loads.has(key)) loads.set(key, deps.loadBars(symbol, from))
+      return loads.get(key)!
+    }
+    for (const a of deps.alarms().filter((x) => isArmed(x) && deps.checkable(x))) {
+      if (done.has(a.id)) continue
+      try {
+        if (a.box) {
+          await catchUpBox(a, done, loadBars)
+          continue
         }
+        if (!tableOf(a, Math.floor(Date.now() / 1000))) continue
+        const { candles, stale } = await loadBars(a.symbol, a.checkedUntil ?? a.createdAt)
+        if (stale) continue
+        // Read again: the alarm may have fired, been re-armed or deleted while the bars loaded.
+        const fresh = armedNow(a.id)
+        if (!fresh) continue
+        const table = tableOf(fresh, Math.floor(Date.now() / 1000))
+        if (!table) continue
+        const h = hit(fresh, candles, table.knots)
+        if (h) await fire(fresh, h)
+        else if (candles.length) {
+          // The newest bar may still move, so it is looked at again next time.
+          const next = checked(fresh, table, candles)
+          deps.update((list) => list.map((x) => (x.id === a.id ? next(x) : x)))
+        }
+      } catch {
+        // offline or source error: tried again on the next catch-up
       }
     }
   }

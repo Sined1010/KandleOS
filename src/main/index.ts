@@ -82,20 +82,20 @@ const windowCalls = createWindowCalls({
     win?.webContents.send('link:request', m)
     return !!win
   },
-  blocked: () => importing
+  blocked: () => importing,
+  paired: isPaired
 })
 ipcMain.on('link:reply', (_e, id, r) => windowCalls.reply(id, r))
 // One list for a phone: about 8 MB when sealed, as much as it may send (link.ts MAX_BODY). A usual run has under 100 KB.
 const PHONE_LIST_BYTES = 6 * 1024 * 1024
-// shortcut: with so many forecasts open, the window's included, the PC takes none from a phone any more (about 10 MB of the
-// archive's 20); mark the phone's own in the archive if someone ever gets there.
-const PHONE_OPEN_FORECASTS = 1000
+// Open forecasts the archive keeps for one phone (about 3 MB of its 20).
+const PHONE_OPEN_FORECASTS = 300
 // The phone's forecasts and analyses (Abschnitt 3) are answered here in main, where model and TradingAgents run.
 const remote = createRemoteOps({
   forecast: (series, groups) => forecast(series, groups, () => {}),
   modelReady,
   loadModel,
-  archive: { add: (entry) => archive().add(entry, PHONE_OPEN_FORECASTS), summary: (key) => archive().summary(key) },
+  archive: { add: (entry, device) => archive().add(entry, { device, maxOpen: PHONE_OPEN_FORECASTS }), summary: (key) => archive().summary(key) },
   agents: {
     status: agentsStatus,
     keys: keyStatus,
@@ -119,7 +119,7 @@ const remote = createRemoteOps({
     },
     job: agentsJob,
     cancel: cancelAgents,
-    results: listAnalyses
+    results: (symbol) => listAnalyses(symbol, PHONE_LIST_BYTES)
   },
   paidRun: (device, symbols) => notify(t('KI-Analyse vom Handy gestartet'), `${linkStatus().devices.find((d) => d.id === device)?.name ?? 'Android'}: ${symbols.join(', ')}`),
   bafin: (isin) => bafinDeals(isin),
@@ -164,7 +164,10 @@ ipcMain.handle('link:set-enabled', async (_e, on) => {
 })
 ipcMain.handle('link:start-pairing', () => startPairing())
 ipcMain.handle('link:copy-pairing', async (_e, code) => {
-  if (isCurrentPairing(code)) await clipboard.writeText(code)
+  if (!isCurrentPairing(code)) return
+  // It holds the pairing secret: on Windows not into the clipboard history or the cloud clipboard.
+  if (process.platform === 'win32') await clipboard.write([new ClipboardItem({ 'text/plain': new Blob([code], { type: 'text/plain' }), ...NO_HISTORY })])
+  else await clipboard.writeText(code)
 })
 ipcMain.handle('link:cancel-pairing', async (_e, code) => {
   cancelPairing(code)
@@ -181,7 +184,9 @@ ipcMain.handle('link:remove', (_e, id, withData) => {
   if (!isListed(id)) return linkStatus()
   // Also when saving the removal fails: the phone is locked out all the same.
   const remove = (d: string) => removeDevice(d).finally(() => stopRunsOf(d, { job: jobView, cancel: cancelRun }, { job: agentsJob, cancel: cancelAgents }))
-  return removePhone(id, withData === true, { purges: purges(), drop: dropFromPhone, remove })
+  // Nobody would ask for them any more, and they are never thinned.
+  const forecasts = () => (isListed(id) ? undefined : archive().dropOpen(id).catch((e) => console.error('Prognosen des Handys:', e)))
+  return removePhone(id, withData === true, { purges: purges(), drop: dropFromPhone, remove }).finally(forecasts)
 })
 ipcMain.handle('link:set-vpn-host', (_e, host) => setVpnHost(host))
 ipcMain.handle('link:firewall', () => hasFirewallRule())
@@ -414,6 +419,7 @@ function createWindow(): void {
     if (url.startsWith('https://')) shell.openExternal(url)
     return { action: 'deny' }
   })
+  win.webContents.on('did-finish-load', () => windowCalls.reset())
   if (DEV_URL) win.loadURL(DEV_URL)
   else win.loadFile(indexFile())
   keepRunning(win)

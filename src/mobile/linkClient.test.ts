@@ -354,7 +354,7 @@ const pcWith = (pcId: string, old: Record<string, unknown>) => async (env: Envel
 }
 const ask = (yes: boolean) => {
   const asked: string[][] = []
-  return { asked, o: { other: async (a: string, b: string) => (asked.push([a, b]), yes) } }
+  return { asked, o: { other: async (a: string, b: string) => (asked.push([a, b]), yes), first: async () => yes } }
 }
 
 test('scan: the code of the paired PC only brings its new address, the pairing stays', async () => {
@@ -446,4 +446,25 @@ test('an answer that is no JSON (empty, a web page) is something that answered, 
   const http: Http = async () => ({ status: 200, ok: true, json: async () => JSON.parse('<html>'), text: async () => '<html>', setCookies: [] })
   const e = await client(http).c.call('hello').then(() => null, (x) => x)
   assert.deepEqual((e as Offline).misses.map((m) => m.why), ['code', 'code'])
+})
+
+test('scan: the first PC only after a yes that names it and its addresses; a no sends nothing', async () => {
+  const pc = fakePc(['10.0.0.9'], pcWith('pc2', {}))
+  const { c, stored } = client(pc.http, null)
+  const seen: unknown[] = []
+  const o = (yes: boolean) => ({ ...ask(false).o, first: async (name: string, addrs: string[]) => (seen.push([name, addrs]), yes) })
+  assert.equal(await c.scan(codeOf('pc2', '10.0.0.9'), 'Pixel', o(false)), 'cancelled')
+  assert.deepEqual([seen, c.gen(), pc.calls.length, stored()], [[['Laptop', ['10.0.0.9']]], 0, 0, null])
+  await c.scan(codeOf('pc2', '10.0.0.9'), 'Pixel', o(true))
+  assert.equal(stored()!.pcId, 'pc2')
+})
+
+test('requests to the PC follow no redirect and take no endless answer', async () => {
+  const seen: HttpInit[] = []
+  const pc = fakePc(['10.0.0.1'])
+  const { c } = client((url, init) => (seen.push(init), pc.http(url, init)))
+  await c.call('hello')
+  await c.call('sync')
+  // A hello asks all addresses at once.
+  assert.deepEqual(seen.map((i) => [i.redirect, i.maxBytes]), [['manual', 1024 * 1024], ['manual', 16 * 1024 * 1024]])
 })

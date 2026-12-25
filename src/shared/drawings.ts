@@ -1,7 +1,7 @@
 // Drawings as the store keeps them, checked for anything that comes from the other device (sync.ts): one broken
 // drawing would otherwise crash the chart every time it is shown.
 import type { Drawing, Tool } from '../renderer/src/store/useStore.ts'
-import { isObj } from './types.ts'
+import { isObj, keyId } from './types.ts'
 
 /** Clicks each tool needs; the drawing is created on the last one. */
 export const CLICKS: Record<Exclude<Tool, 'cursor'>, number> = {
@@ -41,7 +41,7 @@ const point = (p: unknown) => isObj(p) && finite(p.time) && finite(p.price)
 
 /** The drawing if it has every field its type draws with, else null. */
 export function checkDrawing(v: unknown): Drawing | null {
-  if (!isObj(v) || typeof v.id !== 'string' || typeof v.type !== 'string' || !Object.hasOwn(CLICKS, v.type)) return null
+  if (!isObj(v) || !keyId(v.id) || typeof v.type !== 'string' || !Object.hasOwn(CLICKS, v.type)) return null
   if (v.color !== undefined && typeof v.color !== 'string') return null
   if (v.alarmUntil !== undefined && !finite(v.alarmUntil)) return null
   const type = v.type as keyof typeof CLICKS

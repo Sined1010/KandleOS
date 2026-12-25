@@ -179,3 +179,12 @@ test('phoneRuns reads a run once, not at every transfer', async () => {
   await writeFile(join(root, 'AAPL', own.id + '.json'), JSON.stringify({ from: 'phone', gotAt: 5 }))
   assert.deepEqual(await phoneRuns(root), before)
 })
+
+test('phoneRuns counts one phone alone, also from the index and from an index of before', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'kandleos-runs-'))
+  const [A, B] = ['a'.repeat(36), 'b'.repeat(36)]
+  for (const [i, device] of [A, A, B].entries()) await saveRunIfNew(root, run(`2026-01-0${i + 1}_${i + 1}`, { from: 'phone', gotAt: 5, device }))
+  for (let i = 0; i < 2; i++) assert.deepEqual([(await phoneRuns(root)).n, (await phoneRuns(root, A)).n, (await phoneRuns(root, B)).n], [3, 2, 1])
+  await writeFile(join(root, 'phone-runs.json'), JSON.stringify({ 'AAPL/2026-01-01_1.json': 100 }))
+  assert.equal((await phoneRuns(root, A)).n, 2)
+})

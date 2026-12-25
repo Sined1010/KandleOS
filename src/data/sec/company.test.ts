@@ -211,3 +211,23 @@ test('cikOf asks no company facts', async () => {
   assert.deepEqual(await cikOf('SAP.DE', o, async () => 'DE0007164600'), { cik: '0001000184', isin: 'DE0007164600' })
   assert.ok(urls.length && !urls.some((u) => u.includes('companyfacts')))
 })
+
+test('ISINs that lead to different SEC firms are a gap; the same firm twice, or one that maps, is taken', async () => {
+  const ciks: Record<string, string> = { DE0007164600: '1000184', US0378331005: '320193' }
+  const names: Record<string, string> = { '0001000184': 'SAP SE', '0000320193': 'APPLE INC' }
+  const label: Record<string, string> = { '1000184': 'SAP', '320193': 'Apple' }
+  const serve = (map: Record<string, string>) => {
+    setHttp(async (u) => {
+      const isin = /P946 "(\w+)"/.exec(decodeURIComponent(u))?.[1]
+      if (isin) return reply(200, { results: { bindings: map[isin] ? [{ cik: { value: map[isin] }, label: { value: label[map[isin]] } }] : [] } })
+      return reply(200, { name: names[/CIK(\d{10})/.exec(u)![1]] })
+    })
+  }
+  const both = async () => ['DE0007164600', 'US0378331005']
+  serve(ciks)
+  assert.deepEqual(await cikOf('SAP.DE', o, both), { what: 'Firmendaten', reason: 'Keine SEC-Meldung gefunden' })
+  serve({ ...ciks, US0378331005: '1000184' })
+  assert.deepEqual(await cikOf('SAP.DE', o, both), { cik: '0001000184', isin: 'DE0007164600' })
+  serve({ US0378331005: '1000184' })
+  assert.deepEqual(await cikOf('SAP.DE', o, both), { cik: '0001000184', isin: 'US0378331005' })
+})

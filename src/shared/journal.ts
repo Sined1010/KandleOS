@@ -128,7 +128,8 @@ export function hideFuture(trades: JournalTrade[], fronts: Record<string, number
 
 export type Stats = {
   count: number; wins: number; money: Record<string, number>; avgR: number; expectancyR: number; profitFactorR: number | null
-  curve: { at: number; sum: Record<string, number>; r: number }[]
+  /** `sum`: in the currency of this trade alone (a copy of all of them per trade could fill the memory). */
+  curve: { at: number; sum: number; r: number }[]
 }
 
 export function journalStats(trades: JournalTrade[]): Stats {
@@ -143,7 +144,7 @@ export function journalStats(trades: JournalTrade[]): Stats {
       if (t.r > 0) pos += t.r
       else neg -= t.r
     }
-    curve.push({ at: t.bookedAt, sum: { ...money }, r })
+    curve.push({ at: t.bookedAt, sum: money[t.open.currency], r })
   }
   const avgR = count ? r / count : 0
   // Win rate x average win + loss rate x average loss is the same number as the plain average R.

@@ -154,8 +154,28 @@ public class KandleNativePlugin extends Plugin {
         call.resolve();
     }
 
+    /** A message to the PC (src/mobile/capHttp.ts pcHttp): data is null when the answer is not a plain 200. */
+    @PluginMethod
+    public void pcPost(PluginCall call) {
+        String url = call.getString("url"), body = call.getString("body");
+        Integer timeoutMs = call.getInt("timeoutMs"), maxBytes = call.getInt("maxBytes");
+        if (url == null || body == null || timeoutMs == null || maxBytes == null) { call.reject("url, body or limit missing"); return; }
+        // Each on its own: a hello asks all addresses of the PC at the same time.
+        new Thread(() -> {
+            try {
+                JSObject ret = new JSObject();
+                ret.put("data", PcPost.send(url, body, timeoutMs, maxBytes));
+                call.resolve(ret);
+            } catch (java.io.IOException | RuntimeException e) {
+                call.reject(String.valueOf(e.getMessage()), e.getClass().getSimpleName(), e);
+            } catch (OutOfMemoryError e) {
+                call.reject("reply too large");
+            }
+        }).start();
+    }
+
     /**
-     * After pairing with a pasted code: the code carries the pairing secret, so it should not stay on the clipboard.
+     * After pairing with a pasted code or saving a pasted AI key: such a secret should not stay on the clipboard.
      * Only the clip's type is looked at, not its text: reading it would show Android 12+'s "pasted from your clipboard".
      * shortcut: text copied after the code (seconds earlier) is cleared too; compare the text if users mind the notice.
      */
@@ -163,7 +183,7 @@ public class KandleNativePlugin extends Plugin {
     public void clearClipboard(PluginCall call) {
         android.content.ClipboardManager cm = (android.content.ClipboardManager) getContext().getSystemService(android.content.Context.CLIPBOARD_SERVICE);
         android.content.ClipDescription d = cm == null ? null : cm.getPrimaryClipDescription();
-        if (d != null && d.hasMimeType(android.content.ClipDescription.MIMETYPE_TEXT_PLAIN)) {
+        if (d != null && d.hasMimeType("text/*")) {
             if (Build.VERSION.SDK_INT >= 28) cm.clearPrimaryClip();
             else cm.setPrimaryClip(android.content.ClipData.newPlainText("", ""));
         }

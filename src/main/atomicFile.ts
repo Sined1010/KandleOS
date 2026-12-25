@@ -24,7 +24,9 @@ export async function renameRetry(from: string, to: string): Promise<void> {
 export function writeFileAtomic(path: string, data: string | Uint8Array, mode = 0o600): Promise<void> {
   const run = (queues.get(path) ?? Promise.resolve()).then(async () => {
     try {
-      await writeFile(path + '.tmp', data, { mode })
+      // One left by a crash or put there by another user: written into, it would keep its rights, a link would lead elsewhere.
+      await rm(path + '.tmp', { force: true, maxRetries: 3 })
+      await writeFile(path + '.tmp', data, { mode, flag: 'wx' })
       await renameRetry(path + '.tmp', path)
     } catch (e) {
       // A half-written (disk full) or unrenamed temp file must not stay behind: next to a backup it is unencrypted.

@@ -5,7 +5,7 @@ import { setLang } from '../i18n.ts'
 import { normalize, type Fundamentals } from '../sec/normalize.ts'
 import { isGap } from './asof.ts'
 import { aboutQuote, addIfFits, newSheet, sheetBlock, type Fact, type FactSheet } from './facts.ts'
-import { renderMarkdown } from '../../renderer/src/lib/markdown.ts'
+import { renderReport } from '../../renderer/src/lib/markdown.ts'
 import { checkNumbers } from './numberCheck.ts'
 import { fillAbout, fillMaster, fillProfile, nameAt, nameNote, plainText } from './profile.ts'
 
@@ -368,7 +368,7 @@ test('a hostile description stays one framed line', () => {
   assert.equal(between.length, 1)
   assert.doesNotMatch(between[0], /[<>]/)
   assert.equal(lines.at(-1), '>>>')
-  const html = renderMarkdown(aboutQuote(s)!)
+  const html = renderReport(aboutQuote(s)!)
   assert.doesNotMatch(html, /<img|href|<h1|evil\.example|<ul|<ol/)
   assert.match(html, /^<blockquote>/)
 })

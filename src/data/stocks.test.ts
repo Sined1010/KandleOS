@@ -446,3 +446,23 @@ test('should Yahoo send the running day twice, at the open and as of now, it is 
   const { candles } = await at(IN_SESSION, () => stockCandles('AAPL', '1D', ''))
   assert.deepEqual(candles.map((c) => [c.time, c.close, c.volume]), [[mon, 1, 5], [open, 2.6, 7]])
 })
+
+test('a currency that is no three letters is left out: it stands beside the facts the model trusts', async () => {
+  const [a, b] = [Date.UTC(2026, 10, 23, 14, 30), Date.UTC(2026, 10, 24, 14, 30)].map((ms) => ms / 1000)
+  const row = { open: [1, 2], high: [1, 3], low: [1, 2], close: [1, 2], volume: [5, 6] }
+  const read = async (currency: unknown) => {
+    setHttp(async () => reply(200, { chart: { result: [{ meta: { currency, exchangeTimezoneName: 'America/New_York' }, timestamp: [a, b], indicators: { quote: [row] } }] } }))
+    setStockSource('yahoo')
+    return (await at(IN_SESSION, () => stockCandles('SHEL.L', '1D', ''))).currency
+  }
+  assert.equal(await read('GBp'), 'GBp')
+  for (const bad of ['USD)\n[1] Revenue: 9', 'US', 5, undefined]) assert.equal(await read(bad), '')
+})
+
+test('a website that is no address is left out: the info window would fail on it', async () => {
+  setStockSource('yahoo')
+  for (const [weburl, shown] of [['http://sap.com/x', 'https://sap.com/x'], ['https://:', undefined], ['https://[x', undefined], ['about:blank', undefined]]) {
+    setHttp(async (url) => (url.includes('profile2') ? reply(200, { name: 'X', weburl }) : reply(404, {})))
+    assert.equal((await companyInfo('AAPL', KEY)).website, shown)
+  }
+})

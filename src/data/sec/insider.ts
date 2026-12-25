@@ -7,7 +7,7 @@ import { isDay, parseForm4, sumForm4, type Form4, type SecInsider } from '../../
 import { knownAt } from '../../shared/sec/normalize.ts'
 import { isObj } from '../../shared/types.ts'
 import { COMPANY_MAX_AGE, secFetch, type SecOpts } from './client.ts'
-import { annualFilings, cikOf, type IsinOf } from './company.ts'
+import { annualFilings, cikOf, mappedFirm, type IsinOf } from './company.ts'
 
 export const FORM4_MAX = 150
 const LISTS_MAX = 3
@@ -126,7 +126,7 @@ export async function secInsider(symbol: string, asOf: number, o: SecOpts, isinO
     const sum = sumForm4(own.filter((f) => !f.amends || f.amends > from), usd)
     // A trade reported late may be older than the window; a later one could then stand in a filing not loaded here.
     const inWindow = (day: string | null): string | null => (day && day > from ? day : null)
-    return { ...sum, lastBuy: inWindow(sum.lastBuy), lastSell: inWindow(sum.lastSell), foreign: !!annual && !usd }
+    return { ...sum, lastBuy: inWindow(sum.lastBuy), lastSell: inWindow(sum.lastSell), foreign: !!annual && !usd, ...mappedFirm(firm.isin, sub, asOf) }
   } catch {
     return gap(t('Quelle hat nicht geantwortet'))
   }

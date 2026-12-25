@@ -130,6 +130,8 @@ export interface SecInsider {
   program: boolean; planBuys: boolean; holders: boolean
   /** The newest annual report known at the cut-off is not a 10-K. */
   foreign: boolean
+  /** The SEC's name of the firm when an ISIN led to it. */
+  firm?: string
 }
 
 export function sumForm4(list: Form4[], usd: boolean): Omit<SecInsider, 'foreign'> {

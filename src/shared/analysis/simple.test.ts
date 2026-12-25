@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { getLang, setLang } from '../i18n.ts'
 import type { NewAnalysis } from '../../main/analysisRun.ts'
-import { BOOK_VERSION, type BookData, type BookEntry, type BookSettlement } from './book.ts'
+import { BOOK_VERSION, bookSummary, type BookData, type BookEntry, type BookSettlement } from './book.ts'
 import type { RatingResult } from './rating.ts'
 import { counterLine, dataNote, directionOf, directionSummary, headlineOf, holdShown, inDirections, inRatings, phoneShare, placeOf, plainSentence, replayAsk, runsInView, shownFor, takenOver, tally, tallyLine } from './simple.ts'
 
@@ -297,4 +297,15 @@ test('phoneShare counts what each table counts: results for a phone\'s ratings, 
     assert.equal(phoneShare(book([phone('p')], [settle('p', 20, 1, 1)]), inDirections), l === 'de' ? 'davon 1 vom Handy' : '1 of them from phone')
   })
   assert.equal(phoneShare(book([entry('own', 'Buy'), phone('open')], [settle('own', 20, 1, 1)]), inRatings), null)
+})
+
+test('an entry a phone handed over late counts nowhere: its result may have been known', () => {
+  const settled = (id: string) => ({ id, h: 20 as const, entryTime: 1, entry: 100, exitTime: 2, exit: 101, ret: 1, benchRet: 0, excess: 1 })
+  const [mine, late] = [entry('2026-01-01_1', 'Buy'), { ...entry('2026-01-02_2', 'Buy'), from: 'phone' as const, gotAt: 9e15 }]
+  const b = book([mine, late], [settled(mine.id), settled(late.id)])
+  assert.equal(tally(b).settled, 1)
+  assert.equal(directionSummary(b)[0].n, 1)
+  assert.equal(bookSummary(b.entries, b.settled)[0].n20, 1)
+  assert.equal(phoneShare(b, inDirections), null)
+  assert.equal(phoneShare(b, inRatings), null)
 })

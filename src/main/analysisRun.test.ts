@@ -3425,3 +3425,21 @@ test('with a weighing section in draft, counter-review and final report, the boo
   await runAnalysis(rating, d)
   assert.equal((await d.book('live').read()).entries[0].reason, 'Final weighs.')
 })
+
+test('every method on a company mapped through its ISIN names the SEC firm, so a wrong mapping shows', async () => {
+  const note = (n: string) => t('Name laut SEC: {name}', { name: n })
+  const mapped = async () => ({ ...msft(), isin: 'US5949181045' })
+  for (const method of ['balance', 'valuation', 'quarter', 'profile', 'rating'] as const) {
+    const r = await runAnalysis({ ...(method === 'rating' ? msftRating : company), method }, usDeps({ company: mapped }))
+    assert.equal(r.sheet.notes.filter((n) => n === note('MICROSOFT CORP')).length, 1, method)
+  }
+  // A replay calls it the name of that day, and only once.
+  const past = await runAnalysis({ ...msftRating, book: 'replay', asOf: PAST }, usDeps({ company: mapped, daily: upTo('USD'), risks: async () => ({ ...RISKS, firm: 'MICROSOFT CORP' }) }))
+  assert.deepEqual(past.sheet.notes.filter((n) => n.includes('MICROSOFT')), [t('Name am Stichtag: {name}', { name: 'MICROSOFT CORP' })])
+  // Not for a US ticker, which the SEC lists itself.
+  assert.ok(!(await runAnalysis({ ...company, method: 'balance' }, usDeps())).sheet.notes.some((n) => n.includes('MICROSOFT')))
+  const filed = await runAnalysis(filingReq, usDeps({ risks: async () => ({ ...RISKS, firm: 'ALPHA AG' }) }))
+  assert.ok(filed.sheet.notes.includes(note('ALPHA AG')))
+  const risk = await runAnalysis({ ...msftRating, method: 'risk' }, usDeps({ insider: async () => ({ ...PEOPLE, firm: 'ALPHA AG' }) }))
+  assert.ok(risk.sheet.notes.includes(note('ALPHA AG')))
+})

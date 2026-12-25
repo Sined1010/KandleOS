@@ -10,7 +10,7 @@ import { resetSync, startStamping, syncWithPc } from '../renderer/src/services/s
 import { useStore } from '../renderer/src/store/useStore'
 import { notifyAlarm } from './alarmWatch'
 import { appOwnStore } from './api'
-import { capHttp } from './capHttp'
+import { pcHttp } from './capHttp'
 import { createLinkClient, watchReach, type Pairing } from './linkClient'
 import { KandleNative } from './native'
 
@@ -31,7 +31,7 @@ const save = (p: Stored) => KandleNative.secureSet({ name: SECURE, value: JSON.s
 
 export { usePcStatus }
 
-const client = createLinkClient({ http: capHttp, load, save, onRemoved: () => unpair() })
+const client = createLinkClient({ http: pcHttp, load, save, onRemoved: async () => void (await unpair()) })
 export const call = watchReach(client.call, (there) => {
   if (usePcStatus.getState().state !== (there ? 'offline' : 'online')) return
   usePcStatus.setState(there ? { state: 'online', lastSeen: Date.now() } : { state: 'offline' })
@@ -102,7 +102,7 @@ export async function hello(): Promise<void> {
     usePcStatus.setState({ state: 'online', pcName: p.pcName, lastSeen: Date.now() })
     // An alarm the PC reached first rings here too: the user may be away from the PC.
     // A box reached elsewhere keeps its hint when the entry was never seen.
-    for (const a of await syncWithPc(p.pcId, call)) void notifyAlarm(a, a.box && a.box.entryAt === undefined ? 'no-entry' : undefined)
+    for (const a of await syncWithPc(p.pcId, call, () => gen === client.gen())) void notifyAlarm(a, a.box && a.box.entryAt === undefined ? 'no-entry' : undefined)
     usePcStatus.setState({ syncFailed: false })
   } catch (e) {
     // Unpaired or paired anew meanwhile: this answer is about a pairing that is gone.
@@ -118,9 +118,9 @@ export async function hello(): Promise<void> {
   if (reached && gen === client.gen() && usePcStatus.getState().state === 'online') void sendOwn(p.pcId, reached).catch(() => {})
 }
 
-/** Scanned or pasted code (linkClient.ts scan); false when the user did not want to change to another PC. */
-export async function pairWith(code: PairingCode, other: (newPc: string, oldPc: string) => Promise<boolean>): Promise<boolean> {
-  const done = await client.scan(code, deviceName(), { other })
+/** Scanned or pasted code (linkClient.ts scan); false when the user did not want this PC. */
+export async function pairWith(code: PairingCode, asks: Parameters<typeof client.scan>[2]): Promise<boolean> {
+  const done = await client.scan(code, deviceName(), asks)
   if (done === 'cancelled') return false
   if (done !== 'learned') {
     await switchPc(code.pc, appOwnStore)
@@ -130,14 +130,15 @@ export async function pairWith(code: PairingCode, other: (newPc: string, oldPc: 
   return true
 }
 
-/** Ends the pairing on this phone (also when the PC removed it): the stock keys came from the PC, so they go too; the start window asks again. */
-export async function unpair(): Promise<void> {
+/** Ends the pairing on this phone (also when the PC removed it): the stock keys came from the PC, so they go too; the start window asks again. False when the phone could not write it: after a restart it is paired again. */
+export async function unpair(): Promise<boolean> {
   client.changed()
-  await KandleNative.secureRemove({ name: SECURE })
+  const done = await KandleNative.secureRemove({ name: SECURE })
   await switchPc(null, appOwnStore)
   await applyKeys(NO_KEYS)
   resetSync()
   usePcStatus.setState({ state: 'none', pcName: '', lastSeen: null, syncFailed: false })
+  return !done || done.saved
 }
 
 /** Hello (and sync) at start, every few minutes while in front, when the app comes back, and 5 s after a change. */

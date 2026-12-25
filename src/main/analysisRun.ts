@@ -6,7 +6,7 @@ import { eventsAsOf } from '../data/analysisData.ts'
 import { answerTokens, isLocalContext, LOCAL_CONTEXT, MODEL_RE, PROVIDERS, RATINGS, runsLocally, SERVER_URL_RE, type ProviderId, type Rating } from '../shared/agents.ts'
 import type { SummaryRow } from '../shared/archive.ts'
 import { asOfDay, isGap, type Daily, type Gap } from '../shared/analysis/asof.ts'
-import { BOOK_VERSION, giveUpAt, horizonsOf, isDevice, settleBook, type BookEntry, type BookKind } from '../shared/analysis/book.ts'
+import { BOOK_VERSION, giveUpAt, horizonsOf, isDevice, isLate, settleBook, type BookEntry, type BookKind } from '../shared/analysis/book.ts'
 import { fillBalance, fillBalanceShort } from '../shared/analysis/balance.ts'
 import { fillKeyFigures } from '../shared/analysis/keyFigures.ts'
 import { benchmarkFor, commonBenchmark, GERMAN, secEligible, type MethodId } from '../shared/analysis/coverage.ts'
@@ -635,7 +635,7 @@ export async function runAnalysis(reqArg: unknown, from: RunDeps, used: Used = {
     if (!isGap(first) && !req.asOf) {
       try {
         const data = await book.read(symbol)
-        const todo = data.entries.filter((e) => e.basis.version === BOOK_VERSION && !data.lessons[e.id]).flatMap((e) => {
+        const todo = data.entries.filter((e) => e.basis.version === BOOK_VERSION && !isLate(e) && !data.lessons[e.id]).flatMap((e) => {
           const h = lessonHorizon(e, data)
           const s = h && data.settled.find((x) => x.id === e.id && x.h === h)
           return s ? [{ e, s }] : []
@@ -691,7 +691,7 @@ export async function runAnalysis(reqArg: unknown, from: RunDeps, used: Used = {
     } catch {
       // Same: the book never costs the analysis.
     }
-    dedupeNotes(sheet)
+    dedupeNotes(sheet, req.asOf !== undefined)
 
     step('write')
     const a1 = await ask(writeMessages(sheet))
@@ -894,8 +894,8 @@ export async function runAnalysis(reqArg: unknown, from: RunDeps, used: Used = {
       if (typeof about === 'string') fillAbout(sheet, about, asOfDay(asOf, NY), false)
       else sheet.gaps.push(about)
     }
-    dedupeNotes(sheet)
   } else sheet = riskSheet(first, bench, risk![1], eventsOf(first), asOf, lang)
+  dedupeNotes(sheet, req.asOf !== undefined)
   if (!sheet.facts.length) throw new Error(sheet.gaps.map((g) => `${g.what}: ${g.reason}`).join('; '))
   // Scenarios and the watchlist have no tool that fits them; the risks have only filing_section.
   const fetched =
@@ -985,6 +985,9 @@ export async function companyBlock(
   const q = req.method === 'quarter' || req.method === 'rating' ? quarterOf(c as SecCompany, f, asOf) : null
   if (newer) s.notes.push(t('Der neueste Jahresbericht vom {date} ist in den SEC-Daten noch nicht enthalten; die Zahlen stammen aus dem Bericht davor.', { date: newer }))
   const who = { name: f.name, ...(!isGap(c) && c.master && { master: c.master }) }
+  // Found through an ISIN: a wrong mapping shows only by the name.
+  const mapped = !isGap(c) && c.isin ? nameNote(who.name, who.master, asOf, req.asOf !== undefined) : null
+  if (mapped) s.notes.push(mapped)
   const adr = isAdr(first.symbol, f, !isGap(c) && c.receipt === true)
   if (req.method === 'quarter') {
     // Not on the sheet: the quarterly review needs no market cap, beta or rate.

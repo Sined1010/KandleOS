@@ -13,6 +13,7 @@ import {
   doneFromBridge,
   hideSecrets,
   keyEnvFor,
+  memoryFolder,
   MODEL_RE,
   modelNames,
   modelsPath,
@@ -24,6 +25,7 @@ import {
   type ProviderId,
   type Structured
 } from '../shared/agents'
+import { bodyText } from '../data/http'
 import { chronosBlock, chronosOrSkip, type ChronosSkip, type ChronosSnapshot } from '../shared/chronosLink'
 import { getLang, t } from '../shared/i18n'
 import { SYMBOL_RE, symbolFolder } from '../shared/types'
@@ -384,9 +386,9 @@ async function runChecked(req: AgentsRequest, onEvent: (e: AgentsEvent) => void,
   // The analysis date is today in local time; TradingAgents fetches data up to it.
   const date = new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
   // TradingAgents keeps a memory in here and feeds old decisions into later runs: local and cloud runs get separate
-  // folders, so text from an Ollama/LM Studio run never goes to a built-in cloud provider later (audit run-2, 08.12.).
+  // folders, so text from an Ollama/LM Studio run never goes to a cloud model later, Ollama's own included.
   // The memory of the shared folder used before stays unread.
-  const workDir = join(base(), 'work', keyEnv ? 'cloud' : 'local')
+  const workDir = join(base(), 'work', memoryFolder(req.provider, req.deepModel, req.quickModel))
   // Nothing is awaited before the start below: a cancel finds the process from the moment there is a job.
   mkdirSync(workDir, { recursive: true })
   const env: NodeJS.ProcessEnv = { ...process.env }
@@ -444,7 +446,9 @@ async function runChecked(req: AgentsRequest, onEvent: (e: AgentsEvent) => void,
         current = null
         if (done) resolve(done)
         else if (signal || child.killed) reject(new Error(t('Abgebrochen')))
-        else reject(new Error(hideSecrets(error || stderr.slice(-8).join('\n'), env) || t('Analyse beendet mit Code {code}', { code: String(code) })))
+        // Cut here once for all who read it: the panel's hints and the phone's answer search it with patterns. Python names
+        // the error in its last line.
+        else reject(new Error((error ? hideSecrets(error, env).slice(0, 4000) : hideSecrets(stderr.slice(-8).join('\n'), env).slice(-4000)) || t('Analyse beendet mit Code {code}', { code: String(code) })))
       })
       child.stdin.end(
         JSON.stringify({
@@ -512,6 +516,18 @@ export async function saveAnalysis(a: SavedAnalysis): Promise<void> {
 }
 
 /**
+ * A report from a backup file. False when it is dated in the future: the list shows the newest first and only so many, so it
+ * would hide the user's own for good. One that is here and can be read stays as it is.
+ */
+export async function importAnalysis(a: SavedAnalysis, now = Date.now()): Promise<boolean> {
+  const soon = now + 86_400_000
+  if (a.createdAt > soon || a.id.slice(0, 10) > new Date(soon).toISOString().slice(0, 10)) return false
+  const here = await readFile(join(resultsDir(a.symbol), `${a.id}.json`), 'utf8').then(JSON.parse).catch(() => null)
+  if (!here) await saveAnalysis(a)
+  return true
+}
+
+/**
  * Every saved analysis of every symbol, for the backup file. `unread`: the damaged or held files, left out rather than failing
  * the whole export; `whole`: false when a folder could not be read, so there may be more.
  */
@@ -552,15 +568,26 @@ export const agentsBusy = (): boolean => current !== null || job !== null || ins
 let otherRun = (): boolean => false
 export const setOtherRun = (f: () => boolean): void => void (otherRun = f)
 
-/** Saved analyses of a symbol, newest first. */
-export async function listAnalyses(symbol: unknown): Promise<SavedAnalysis[]> {
+/** Saved analyses of a symbol, newest first. `maxBytes`: stops before the first that would exceed it; the newest always comes. */
+export async function listAnalyses(symbol: unknown, maxBytes = Infinity): Promise<SavedAnalysis[]> {
   if (typeof symbol !== 'string' || !SYMBOL_RE.test(symbol)) return []
   const waiting = (await Promise.all([...unsaved.values()].map(keepAnalysis))).filter((a) => unsaved.has(a.id) && a.symbol === symbol)
   try {
     const files = (await readdir(resultsDir(symbol))).filter((f) => f.endsWith('.json')).sort().reverse().slice(0, 20)
-    // A damaged file (cut off by a crash while saving) is left out instead of hiding all the others.
-    const read = (f: string) => readFile(join(resultsDir(symbol), f), 'utf8').then(JSON.parse).catch(() => null)
-    const saved: SavedAnalysis[] = (await Promise.all(files.map(read))).filter(Boolean)
+    const saved: SavedAnalysis[] = []
+    let bytes = 0
+    for (const f of files) {
+      const text = await readFile(join(resultsDir(symbol), f), 'utf8').catch(() => '')
+      bytes += Buffer.byteLength(text)
+      if (saved.length && bytes > maxBytes) break
+      // A damaged file (cut off by a crash while saving) is left out instead of hiding all the others.
+      try {
+        const a = JSON.parse(text) as SavedAnalysis | null
+        if (a) saved.push(a)
+      } catch {
+        // left out
+      }
+    }
     // Another list may have saved one meanwhile.
     return [...waiting.filter((a) => !saved.some((x) => x.id === a.id)), ...saved].sort((a, b) => (a.id < b.id ? 1 : -1))
   } catch {
@@ -576,7 +603,7 @@ export async function localModels(provider: unknown, url: unknown): Promise<stri
     const res = await fetch(serverRoot(url) + modelsPath(provider), { signal: AbortSignal.timeout(3000) })
     // Another server at that address answers, but not with a model list.
     if (!res.ok) return null
-    return modelNames(provider, await res.json())
+    return modelNames(provider, JSON.parse(await bodyText(res, 8 * 1024 * 1024)))
   } catch {
     return null
   }

@@ -109,6 +109,8 @@ export function concreteExcerpt(items: Risk[], o: { own: string; isNew: Set<stri
       return c
     }))
   })
+  // Read once for each sentence: a report may have thousands.
+  const known = flat.map((sents) => sents.map(wordsOf))
   const picked: C[] = []
   const lead = items.slice(0, CONCRETE.lead).map((_, r) => r)
   const render = (): string => {
@@ -129,8 +131,8 @@ export function concreteExcerpt(items: Risk[], o: { own: string; isNew: Set<stri
   // already taken or would leave less than two thirds of the room for the concrete sentences.
   for (const r of lead) {
     const first = all.find((c) => c.r === r && c.at === 0)
-    const taken = picked.flatMap((c) => c.idx.map((i) => wordsOf(flat[c.r][i])))
-    const ok = first && !taken.some((w) => alike(w, wordsOf(flat[r][0]))) && within(first, max / 3)
+    const taken = picked.flatMap((c) => c.idx.map((i) => known[c.r][i]))
+    const ok = first && !taken.some((w) => alike(w, known[r][0])) && within(first, max / 3)
     if (!fits(ok ? first : { r, at: -1, idx: [], v: 0 })) break
   }
   // Then new risks: the best sentence of each of the first two, whatever it scores.
@@ -139,11 +141,16 @@ export function concreteExcerpt(items: Risk[], o: { own: string; isNew: Set<stri
     if (best && !fits(best)) break
   }
   const count = (r: number) => picked.filter((c) => c.r === r && c.idx.length).length
+  // A sentence two risks share, word for word or nearly, is taken once. Once out it stays out, so each pick is compared once.
+  const without = (list: C[], taken: C[]): C[] => {
+    const sets = taken.flatMap((c) => c.idx.map((i) => known[c.r][i]))
+    return list.filter((c) => !taken.includes(c) && !sets.some((w) => alike(w, known[c.r][c.at])))
+  }
+  let left = without(all.filter((c) => c.v >= CONCRETE.minScore), picked)
   for (;;) {
-    // A sentence two risks share, word for word or nearly, is taken once.
-    const taken = picked.flatMap((c) => c.idx.map((i) => wordsOf(flat[c.r][i])))
-    const next = all.filter((c) => !picked.includes(c) && c.v >= CONCRETE.minScore && !taken.some((w) => alike(w, wordsOf(flat[c.r][c.at])))).map((c) => ({ c, e: c.v * CONCRETE.repeat ** count(c.r) })).sort((a, b) => b.e - a.e || a.c.r - b.c.r || a.c.at - b.c.at)[0]
+    const next = left.map((c) => ({ c, e: c.v * CONCRETE.repeat ** count(c.r) })).sort((a, b) => b.e - a.e || a.c.r - b.c.r || a.c.at - b.c.at)[0]
     if (!next || !fits(next.c)) break
+    left = without(left, [next.c])
   }
   if (picked.filter((c) => c.v >= CONCRETE.minScore).length < CONCRETE.minSentences) return null
   return readingText(render(), max)
@@ -152,6 +159,7 @@ export function concreteExcerpt(items: Risk[], o: { own: string; isNew: Set<stri
 export function fillFiling(s: FactSheet, r: SecRisks | Gap, o: { short?: boolean; own?: string }): void {
   if (isGap(r)) { s.gaps.push(r); return }
   const { old } = r
+  if (r.firm) s.notes.push(t('Name laut SEC: {name}', { name: r.firm }))
   const now = { ...r.now, items: r.now.items.filter((x) => !groupTitle(x.head)) }
   const what = t('Risiken im Jahresbericht')
   const src = (f: FiledRisks): string => t('SEC ({form} vom {filed})', { form: f.form, filed: f.filed })
