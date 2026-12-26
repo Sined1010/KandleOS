@@ -1,4 +1,3 @@
-import { Haptics, ImpactStyle } from '@capacitor/haptics'
 import { ChevronDown, Info, Minus, Plus, X } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode, type TouchEvent } from 'react'
 import { msg, t } from '../shared/i18n'
@@ -126,7 +125,6 @@ export default function IndicatorSheet({ onClose }: { onClose(): void }) {
   }
   useChartTap(onClose)
   const toggle = (id: string) => setOpen((o) => (o === id ? null : id))
-  useEffect(() => void Haptics.impact({ style: ImpactStyle.Light }).catch(() => {}), [])
   // A tap on a pattern, an event or a drawing opens its card or bar at the bottom of the chart, behind this sheet.
   useEffect(() => {
     const off = [

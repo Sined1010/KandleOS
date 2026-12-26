@@ -60,7 +60,8 @@ export default function Sheet({ pos, onPos, head, bar, panel, page, className = 
   }, [full])
   const shown = drag ?? heights[pos]
   const settle = (p: SheetPos) => {
-    if (p !== pos) void Haptics.impact({ style: ImpactStyle.Light }).catch(() => {})
+    // Only the watchlist buzzes, not the drawing bar and the indicator menu (the user's wish).
+    if (p !== pos && !bar && !panel) void Haptics.impact({ style: ImpactStyle.Light }).catch(() => {})
     onPos(p)
   }
 

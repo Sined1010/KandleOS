@@ -13,7 +13,8 @@ export function useLongPress(onLong: () => void, onTap?: () => void) {
   const press = useRef<ReturnType<typeof createPress>>(null)
   press.current ??= createPress({
     onLong: () => {
-      void Haptics.impact({ style: ImpactStyle.Medium }).catch(() => {})
+      // Holding that only acts like a tap (the same callback twice) does not buzz.
+      if (cb.current.onLong !== cb.current.onTap) void Haptics.impact({ style: ImpactStyle.Medium }).catch(() => {})
       swallowClick(document)
       cb.current.onLong()
     },
