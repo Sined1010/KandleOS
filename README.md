@@ -17,7 +17,7 @@ KandleOS is a chart analysis app for Windows, Linux and Android. It needs no clo
 </p>
 
 
-https://github.com/user-attachments/assets/190602e1-6977-4591-a630-35bef87aa1ed
+https://github.com/user-attachments/assets/ef8f5fdc-e8e0-49b2-b1e0-094a343f449f
 
 
 
