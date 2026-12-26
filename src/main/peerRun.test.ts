@@ -104,12 +104,14 @@ test('stops after 24 tries', async () => {
 test('a group that fell out whole because a source gave nothing ends the search', async () => {
   const no = { what: 'Kurse', reason: 'raw error' }
   const off = { what: 'Firmendaten', reason: 'Quelle hat nicht geantwortet' }
+  const refused = { what: 'Firmendaten', reason: 'Die SEC hat die Anfrage abgelehnt (Fehler 403)' }
   const after = (n: number) => (s: string) => +s.slice(1) >= 10 + n
   const outages = (down: (s: string) => boolean): [Partial<PeerDeps>, string][] => {
     const c = async (s: string) => firm(+s.slice(1), { revenue: inside(12).find((x) => x.symbol === s)!.revenue })
     return [
       [{ daily: async (s) => (down(s) ? no : prices(s)) }, 'Keine Kurse am Stichtag'],
       [{ company: async (s) => (down(s) ? off : c(s)) }, off.reason],
+      [{ company: async (s) => (down(s) ? refused : c(s)) }, refused.reason],
       [{ company: async (s) => (down(s) ? Promise.reject(new Error('boom')) : c(s)) }, off.reason]
     ]
   }

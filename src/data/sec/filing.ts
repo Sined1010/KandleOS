@@ -5,7 +5,7 @@ import { mdaReasons, plausibleRisks, riskList, type Risk } from '../../shared/se
 import { isDay } from '../../shared/sec/form4.ts'
 import { knownAt } from '../../shared/sec/normalize.ts'
 import { isObj } from '../../shared/types.ts'
-import { secFetch, type SecOpts } from './client.ts'
+import { secFetch, secReason, type SecOpts } from './client.ts'
 import { cikOf, mappedFirm, type IsinOf } from './company.ts'
 import { sinceMidnight } from './insider.ts'
 
@@ -120,8 +120,8 @@ export async function secRisks(symbol: string, asOf: number, o: SecOpts, isinOf:
     if (!now) return gap(t('Überschriften im Bericht nicht sicher erkennbar'))
     const old = await prior(newest, recent, files, asOf, o).then((e) => e && risksOf(e, firm.cik, o)).catch(() => null)
     return { now, old: old ?? gap(t('Vergleich mit dem Vorjahr nicht möglich')), ...mappedFirm(firm.isin, sub, asOf) }
-  } catch {
-    return gap(t('Quelle hat nicht geantwortet'))
+  } catch (e) {
+    return gap(secReason(e))
   }
 }
 
@@ -139,7 +139,7 @@ export async function secReasons(symbol: string, accn: string, asOf: number, o: 
     const doc = docOf(e, firm.cik)
     const r = await extract(`mda2-${doc.accn}`, doc.url, o, isReasons, mdaReasons)
     return r && r.length >= 3 ? r : none
-  } catch {
-    return gap(t('Quelle hat nicht geantwortet'))
+  } catch (e) {
+    return gap(secReason(e))
   }
 }

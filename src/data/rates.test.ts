@@ -79,7 +79,7 @@ test('ratesFor USD: now, 3 and 12 months ago, inflation expectation', async () =
     'daily_treasury_yield_curve&field_tdr_date_value=2023',
     'daily_treasury_yield_curve&field_tdr_date_value=2024'
   ])
-  assert.ok(log.every((l) => l.agent === 'KandleOS/1.2.3'))
+  assert.ok(log.every((l) => l.agent === 'KandleOS/1.2.3 kandleos@proton.me'))
 })
 
 test('ratesFor USD never takes the cut-off day itself or a day after it', async () => {
@@ -203,7 +203,7 @@ test('ratesFor EUR: curve strictly before the cut-off day, HICP after the 20th',
   assert.deepEqual(r.deposit, { pct: 2.5, date: '2026-12-14' })
   assert.equal(r.source, 'EZB')
   assert.equal(r.currency, 'EUR')
-  assert.ok(log.length === 3 && log.every((l) => l.agent === 'KandleOS/1.2.3'))
+  assert.ok(log.length === 3 && log.every((l) => l.agent === 'KandleOS/1.2.3 kandleos@proton.me'))
   setHttp(source(EU))
   // 2026-12-20 is a Sunday; 18:00 UTC is 13:00 in New York.
   assert.deepEqual(rates(await ratesFor(Date.UTC(2026, 11, 20, 18) / 1000, 'EUR', mem())).inflation, { pct: 3.7, date: '2026-11', kind: 'reported', source: 'EZB' })

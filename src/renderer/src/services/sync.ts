@@ -32,6 +32,8 @@ const same = (a: Units, b: Units) => {
 
 /** Slice and bookkeeping in one write, so the stamper never mistakes a sync result for a local edit. */
 function apply(next: SyncSlice, sync: SyncState): void {
+  // Nothing new, as in most syncs: the lists stay the same objects, so the chart is not built again.
+  if (same(unitsOf(next), unitsOf(sliceOfStore()))) return void useStore.setState({ sync })
   const s = useStore.getState()
   const tabs = next.tabs.length ? next.tabs : s.tabs
   // The active tab is per device; if the other side closed it, show the first one.

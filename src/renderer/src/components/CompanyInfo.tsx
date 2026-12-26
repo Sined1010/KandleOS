@@ -2,6 +2,7 @@ import { Building2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { locale, t } from '../../../shared/i18n'
 import { ipcError } from '../lib/format'
+import { useEscape } from '../lib/useEscape'
 import type { CompanyInfo } from '../../../shared/types'
 import { useStore } from '../store/useStore'
 import { MINOR_UNITS } from './ChartArea'
@@ -23,6 +24,7 @@ export default function CompanyInfoButton({ symbol }: { symbol: string }) {
   const [open, setOpen] = useState(false)
   // A panel for the previous symbol must not stay open after switching.
   useEffect(() => setOpen(false), [symbol])
+  useEscape(() => setOpen(false), open)
   return (
     <div className="relative">
       <button

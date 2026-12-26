@@ -12,7 +12,7 @@ import { pairWith, unpair, usePcStatus } from './link'
 import { KandleNative } from './native'
 import { ask, tell } from './MessageBox'
 import { Offline, type Miss } from './linkClient'
-import { removeKey } from './PhoneAiSettings'
+import PhoneAiSettings, { removeKey } from './PhoneAiSettings'
 import { useStoredKeys } from './phoneKeys'
 import { qrReader } from './qrReader'
 
@@ -239,17 +239,18 @@ function PairPage({ onDone }: { onDone(): void }) {
   )
 }
 
-/** The phone's own AI keys, only to delete them: with the PC there, nothing else leads to their setup. */
+/** The phone's own AI keys, to enter and delete them: with the PC there, nothing else leads to their setup. */
 function StoredKeys() {
   const stored = useStoredKeys(true)
   const running = useOwnRunning((s) => s.running)
   const [error, setError] = useState('')
+  const [setup, setSetup] = useState(false)
   const there = CLOUD.filter((p) => stored?.[p])
-  if (!there.length) return null
   return (
     <div className="mt-5 border-t border-line pt-3">
       <h3 id="phone-keys" className="font-semibold text-slate-200">{t('KI-Keys auf diesem Handy')}</h3>
-      <ul aria-labelledby="phone-keys">
+      <p className="my-2 text-xs leading-relaxed text-muted">{t('Damit rechnet das Handy KI-Analysen selbst, wenn kein PC erreichbar ist.')}</p>
+      {there.length > 0 && <ul aria-labelledby="phone-keys">
         {there.map((p) => (
           <li key={p} className="flex items-center justify-between">
             <span id={`phone-key-${p}`} className="inline-flex items-center gap-1 text-slate-200">
@@ -260,14 +261,18 @@ function StoredKeys() {
             </button>
           </li>
         ))}
-      </ul>
+      </ul>}
       {running && <p role="status" className="text-xs text-muted">{t(OWN_RUNS)}</p>}
       {error && <p role="alert" className="text-down-soft">{error}</p>}
+      <button type="button" aria-describedby="phone-keys" onClick={() => setSetup(true)} className={button}>
+        {t('Einrichten')}
+      </button>
+      {setup && <PhoneAiSettings onClose={() => setSetup(false)} />}
     </div>
   )
 }
 
-/** Menu → Mit PC koppeln (phone): pair, see whether the PC is there, unpair; delete the phone's own AI keys. */
+/** Menu → Mit PC koppeln (phone): pair, see whether the PC is there, unpair; enter or delete the phone's own AI keys. */
 export default function PcLink() {
   const { state, pcName, lastSeen, syncFailed } = usePcStatus()
   const [pairing, setPairing] = useState(false)

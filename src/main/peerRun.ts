@@ -1,5 +1,6 @@
 // Similar companies (Ähnliche Firmen): checks the candidates one after the other and loads their figures the same way as
 // the firm's own. Only types come from analysisRun.ts, so there is no import cycle at run time.
+import { secDown } from '../data/sec/client.ts'
 import type { Candidate } from '../data/sec/peers.ts'
 import { asOfDay, isGap, type Daily, type Gap } from '../shared/analysis/asof.ts'
 import { secEligible } from '../shared/analysis/coverage.ts'
@@ -156,7 +157,7 @@ async function search(own: Own, asOf: number, deps: PeerDeps, o: Options, alive:
       }
     }
     // A source is down: every further try could cost its whole time limit.
-    if (!o.manual && got.every((x) => x === noAnswer() || x === noPrices())) {
+    if (!o.manual && got.every((x) => typeof x === 'string' && (secDown(x) || x === noPrices()))) {
       down = dropped.slice(before)
       break
     }

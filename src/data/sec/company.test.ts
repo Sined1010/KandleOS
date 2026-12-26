@@ -51,6 +51,11 @@ test('companyFor turns HTTP errors into a gap', async () => {
     setHttp(server([], status))
     assert.deepEqual(await usCompany('MSFT'), { what: 'Firmendaten', reason: 'Quelle hat nicht geantwortet' })
   }
+  // The SEC refuses a request it cannot place: that is not silence.
+  for (const status of [403, 429]) {
+    setHttp(server([], status))
+    assert.deepEqual(await usCompany('MSFT'), { what: 'Firmendaten', reason: `Die SEC hat die Anfrage abgelehnt (Fehler ${status})` })
+  }
 })
 
 

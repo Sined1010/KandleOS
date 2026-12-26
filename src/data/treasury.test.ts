@@ -35,7 +35,7 @@ test('treasuryYear reads 3 months, 2 and 10 years of a year file', async () => {
   const r = await treasuryYear(2024, 'nominal', fakeCache().opts)
   assert.deepEqual(r[1], { day: '2024-06-04', m3: 5.46, y2: 4.77, y10: 4.33 })
   assert.ok(urls[0].endsWith('data=daily_treasury_yield_curve&field_tdr_date_value=2024'))
-  assert.deepEqual(agents, ['KandleOS/1.2.3'])
+  assert.deepEqual(agents, ['KandleOS/1.2.3 kandleos@proton.me'])
 })
 
 test('treasuryYear keeps 0.00 and negative values, skips empty fields', async () => {

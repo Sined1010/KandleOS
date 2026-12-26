@@ -2,7 +2,7 @@
 import { type Gap } from '../../shared/analysis/asof.ts'
 import { t } from '../../shared/i18n.ts'
 import { isObj, SYMBOL_RE } from '../../shared/types.ts'
-import { secFetch, TICKERS_MAX_AGE, type SecOpts } from './client.ts'
+import { secFetch, secReason, TICKERS_MAX_AGE, type SecOpts } from './client.ts'
 import { INDUSTRIES } from './industries.ts'
 
 /** `revenue` in USD; `end`: last day of the year the frames row covers. */
@@ -70,8 +70,8 @@ export async function candidatePool(sic: number, year: number, revenue: number, 
   try {
     revs = await revenues(year, o)
     tickers = await tickersOf(o)
-  } catch {
-    return noAnswer
+  } catch (e) {
+    return { ...noAnswer, reason: secReason(e) }
   }
   // An answer without one firm is a broken one: an empty pool would read as "no similar companies".
   if (!revs.size) return noAnswer

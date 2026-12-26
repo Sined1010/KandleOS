@@ -1,4 +1,4 @@
-// Phone ↔ PC link on the phone: pairing in the Keystore-backed storage, a hello every few minutes while the app is in
+// Phone ↔ PC link on the phone: pairing in the Keystore-backed storage, a hello every 30 s while the app is in
 // front, and the stock keys the PC hands over (the PC is their source while paired). Protocol in linkClient.ts.
 import { App as CapApp } from '@capacitor/app'
 import { switchPc, usePcStatus } from '../renderer/src/lib/pcStatus'
@@ -16,7 +16,11 @@ import { KandleNative } from './native'
 
 type Stored = Pairing & { keysVersion?: string }
 const SECURE = 'link'
-const HELLO_MS = 3 * 60 * 1000
+// shortcut: every sync sends the whole state both ways and writes both store files (13 KB at a small one, 30 KB each way with 150 symbols); let the PC say "nothing new" in its hello once that is megabytes.
+const HELLO_MS = 30_000
+/** A PC app before 1.2 builds all its indicators anew at every sync, also when nothing changed. */
+const OLD_PC_MS = 3 * 60_000
+let pcOld = false
 
 async function load(): Promise<Stored | null> {
   try {
@@ -35,7 +39,7 @@ const client = createLinkClient({ http: pcHttp, load, save, onRemoved: async () 
 export const call = watchReach(client.call, (there) => {
   if (usePcStatus.getState().state !== (there ? 'offline' : 'online')) return
   usePcStatus.setState(there ? { state: 'online', lastSeen: Date.now() } : { state: 'offline' })
-  // One lost answer must not grey the PC out until the next regular hello, minutes away.
+  // One lost answer must not grey the PC out until the next regular hello.
   if (!there) setTimeout(() => void hello(), 10_000)
 }, () => usePcStatus.getState().pcId)
 
@@ -84,6 +88,7 @@ export async function hello(): Promise<void> {
   let reached: Hello | null = null
   try {
     const res = (await call('hello')) as Hello
+    pcOld = typeof res.app !== 'string'
     if (res.keysVersion !== undefined && res.keysVersion !== p.keysVersion) {
       const keys = (await call('keys')) as SourceKeys
       // Unpaired or paired anew while the keys were on their way: they belong to a pairing that is gone.
@@ -141,7 +146,7 @@ export async function unpair(): Promise<boolean> {
   return !done || done.saved
 }
 
-/** Hello (and sync) at start, every few minutes while in front, when the app comes back, and 5 s after a change. */
+/** Hello (and sync) at start, every 30 s while in front, when the app or the network comes back, and 5 s after a change. */
 export function startLink(): () => void {
   void hello()
   let soon = 0
@@ -149,12 +154,22 @@ export function startLink(): () => void {
     clearTimeout(soon)
     soon = window.setTimeout(() => usePcStatus.getState().state !== 'none' && void hello(), 5000)
   })
-  const id = setInterval(() => document.visibilityState === 'visible' && void hello(), HELLO_MS)
+  let asking = false
+  const regular = () => {
+    // One under way may wait behind a forecast for minutes: more of them would only queue up.
+    if (asking || document.visibilityState !== 'visible') return
+    if (pcOld && Math.abs(Date.now() - (usePcStatus.getState().lastSeen ?? 0)) < OLD_PC_MS) return
+    asking = true
+    void hello().finally(() => (asking = false))
+  }
+  const id = setInterval(regular, HELLO_MS)
+  window.addEventListener('online', regular)
   const resume = CapApp.addListener('resume', () => void hello())
   return () => {
     stopStamping()
     clearTimeout(soon)
     clearInterval(id)
+    window.removeEventListener('online', regular)
     void resume.then((h) => h.remove())
   }
 }

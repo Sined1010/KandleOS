@@ -162,12 +162,12 @@ test('the answer is lost: sent again, the PC says have, everything is noted once
   assert.equal(await store.book('live').paysLesson(id(2), await store.side(pc.pcId)), false)
   assert.deepEqual(ids((await shown(store, pc.pcId)).entries), [id(2)])
   lost = false
-  await transfer(pc.call, store, pc.pc, NOW + MIN)
+  await transfer(pc.call, store, pc.pc, NOW + 3 * MIN)
   assert.deepEqual(await taken(store, pc.pcId), { runs: [id(1), id(2)], entries: [id(2)] })
   assert.deepEqual(ids((await pc.books.live.read()).entries), [id(2)])
   assert.deepEqual(ids((await shown(store, pc.pcId)).entries), [id(2)])
   const n = pc.calls.length
-  await transfer(pc.call, store, pc.pc, NOW + 2 * MIN)
+  await transfer(pc.call, store, pc.pc, NOW + 4 * MIN)
   assert.equal(pc.calls.length, n)
 })
 
@@ -243,9 +243,9 @@ test('entry taken, fetching the book fails: it still shows, but the next rating 
   assert.equal(await store.book('live').paysLesson(id(1), side), false)
   assert.deepEqual(await store.book('live').forRun(side).book.due(), [])
   assert.equal(await store.book('live').hasPc(pc.pcId), false)
-  // Fetched at the next connection, although there is nothing left to send.
+  // Fetched three minutes later, although there is nothing left to send.
   off = false
-  await transfer(pc.call, store, pc.pc, NOW + MIN)
+  await transfer(pc.call, store, pc.pc, NOW + 3 * MIN)
   assert.equal(pc.batches().length, 1)
   assert.equal(await store.book('live').hasPc(pc.pcId), true)
   assert.deepEqual(ids((await shown(store, pc.pcId)).entries), [id(1)])
@@ -319,8 +319,8 @@ test('a later result without an answer: the entry stays the PC\'s, one more try,
   assert.equal(pc.batches().length, 3)
   assert.equal(await store.book('live').mine(id(1), await store.side(pc.pcId)), false)
   delete pc.over['analysis.import']
-  await transfer(pc.call, store, pc.pc, NOW + DAY + 2 * MIN)
-  await transfer(pc.call, store, pc.pc, NOW + DAY + 3 * MIN)
+  await transfer(pc.call, store, pc.pc, NOW + DAY + 4 * MIN)
+  await transfer(pc.call, store, pc.pc, NOW + DAY + 5 * MIN)
   assert.equal(pc.batches().length, 4)
 })
 
@@ -530,17 +530,21 @@ test('ten runs the PC cannot tell about hold up no later one; they are sent once
   assert.deepEqual(pc.sentIds(), [span(1, 10).map(id), [id(11)]])
   assert.deepEqual(await taken(store, pc.pcId), { runs: [id(11)], entries: [id(11)] })
   assert.deepEqual(ids((await shown(store, pc.pcId)).entries).sort(), [id(10), id(11)])
-  // The next connection: behind what is new, and one by one.
+  // Half a minute later it is too early: a run of the PC may still be going on.
+  const early = pc.calls.length
+  await transfer(pc.call, store, pc.pc, NOW + MIN / 2)
+  assert.equal(pc.calls.length, early)
+  // Three minutes later: behind what is new, and one by one.
   await store.saveRun(run(12), null)
-  await transfer(pc.call, store, pc.pc, NOW + MIN)
+  await transfer(pc.call, store, pc.pc, NOW + 3 * MIN)
   assert.deepEqual(pc.sentIds().slice(2), [[id(12)], ...span(1, 10).map((k) => [id(k)])])
   const n = pc.calls.length
-  await transfer(pc.call, store, pc.pc, NOW + MIN + DAY - 1)
+  await transfer(pc.call, store, pc.pc, NOW + 3 * MIN + DAY - 1)
   assert.equal(pc.calls.length, n)
-  await transfer(pc.call, store, pc.pc, NOW + MIN + DAY)
+  await transfer(pc.call, store, pc.pc, NOW + 3 * MIN + DAY)
   assert.equal(pc.calls.length, n + 10)
   // An update of the PC app may know them.
-  await transfer(pc.call, store, { ...pc.pc, app: '1.3.0' }, NOW + 2 * MIN + DAY)
+  await transfer(pc.call, store, { ...pc.pc, app: '1.3.0' }, NOW + 4 * MIN + DAY)
   assert.equal(pc.calls.length, n + 20)
 })
 
@@ -578,19 +582,18 @@ test('only ids of the call with a valid answer are noted', async () => {
 })
 
 for (const msg of ['offline', 'busy', 'bad-batch', 'EACCES: permission denied …'])
-  test(`import fails (${msg}): the round ends, nothing counts as taken; after the second time in a row half an hour of rest`, async () => {
+  test(`import fails (${msg}): the round ends, nothing counts as taken; the second try after 3 minutes, then half an hour of rest`, async () => {
     const { store } = await phone(span(1, 25))
     let bad = true
     const pc = await pairedPc({ 'analysis.import': (_a, real) => (bad ? Promise.reject(new Error(msg)) : real()) })
-    await transfer(pc.call, store, pc.pc, NOW)
+    // The regular hello comes every 30 s.
+    for (const min of [0, 0.5, 1, 2.5]) await transfer(pc.call, store, pc.pc, NOW + min * MIN)
     assert.equal(pc.calls.length, 1)
-    await transfer(pc.call, store, pc.pc, NOW + MIN)
-    await transfer(pc.call, store, pc.pc, NOW + 2 * MIN)
-    await transfer(pc.call, store, pc.pc, NOW + 30 * MIN)
+    for (const min of [3, 3.5, 6, 32.5]) await transfer(pc.call, store, pc.pc, NOW + min * MIN)
     assert.equal(pc.calls.length, 2)
     assert.deepEqual(await taken(store, pc.pcId), { runs: [], entries: [] })
     bad = false
-    await transfer(pc.call, store, pc.pc, NOW + 31 * MIN)
+    await transfer(pc.call, store, pc.pc, NOW + 33 * MIN)
     assert.deepEqual((await taken(store, pc.pcId)).runs, span(1, 25).map(id))
   })
 

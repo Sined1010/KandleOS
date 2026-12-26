@@ -19,6 +19,8 @@ const MAX_ITEMS = 200
 const MAX_CALL = 3 * 1024 * 1024
 /** A full PC, or one that keeps giving no answer to a run, is not sent it again for so long: up to 1.5 MB each time. */
 const REST_MS = 86_400_000
+/** After a first failure, until the second try: the PC may be busy with a run, and the regular hello comes every 30 s. */
+const RETRY_MS = 3 * 60_000
 /** After unknown-op, or two failures in a row. */
 const PAUSE_MS = 30 * 60_000
 const WHYS: Record<Why, true> = { size: true, format: true, provider: true, clock: true, time: true, full: true, noRun: true }
@@ -37,6 +39,7 @@ const bytesOf = (v: unknown) => new TextEncoder().encode(JSON.stringify(v)).leng
 
 const tries = (m: Mark | undefined): number => (m && 'silent' in m && m.silent) || 0
 const rested = (at: number, now: number): boolean => Math.abs(now - at) >= REST_MS
+const again = (silent: number, at: number, now: number): boolean => !silent || Math.abs(now - at) >= (silent < 2 ? RETRY_MS : REST_MS)
 
 /** The results and give-ups by hand of each entry, the only ones the PC takes; both only once their time is over on its clock. */
 function closedOf(b: BookData, now: number): Map<string, Pick<BookData, 'settled' | 'dropped'>> {
@@ -55,8 +58,7 @@ function isDue(m: Mark | undefined, app: string, now: number): boolean {
   if ('ok' in m) return false
   // Another version may know what the last one refused.
   if (m.app !== app) return true
-  // Without an answer for the first time: a run of the PC may be going on beside it, so the next connection tries again.
-  return 'silent' in m ? m.silent < 2 || rested(m.at, now) : m.why === 'full' && rested(m.at, now)
+  return 'silent' in m ? again(m.silent, m.at, now) : m.why === 'full' && rested(m.at, now)
 }
 
 const tookIt = (answer: unknown): boolean => answer === 'new' || answer === 'have'
@@ -87,7 +89,7 @@ async function sendDue(call: Call, store: OwnStore, { pcId, app }: Pc, now: numb
       const { settled, dropped } = closed.get(e.id)!
       const h = [...settled, ...dropped].map((r) => r.h)
       // A result that came later, as after unpairing, goes once: the PC does not say whether it used it.
-      const later = m && 'ok' in m && h.some((x) => !m.h?.includes(x) && !there.has(`${e.id}#${x}`)) && (tries(m) < 2 || rested(m.at!, now))
+      const later = m && 'ok' in m && h.some((x) => !m.h?.includes(x) && !there.has(`${e.id}#${x}`)) && again(tries(m), m.at!, now)
       if (later || isDue(m, app, now)) lines.set(e.id, { kind, h, text: linesOf({ ...EMPTY, entries: [e], settled, dropped }) })
     }
   }
@@ -218,7 +220,7 @@ async function round(call: Call, store: OwnStore, pc: Pc, now: number): Promise<
       const { message, gone } = e as Offline
       // Not even its hello was answered: nothing went out.
       if (gone) break
-      if (message === 'unknown-op' || ++state.fails > 1) state.until = now + PAUSE_MS
+      state.until = now + (message === 'unknown-op' || ++state.fails > 1 ? PAUSE_MS : RETRY_MS)
     }
 }
 

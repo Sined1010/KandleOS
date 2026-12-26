@@ -1,4 +1,5 @@
 // SEC EDGAR fetch layer: identifying User-Agent, at most 10 requests per second, file cache with an age limit.
+import { t } from '../../shared/i18n.ts'
 import { http, tooBig } from '../http.ts'
 
 export const TICKERS_MAX_AGE = 7 * 86_400_000
@@ -17,7 +18,17 @@ export interface SecOpts {
   sleep?(ms: number): Promise<void>
 }
 
-export const secUserAgent = (version: string): string => `KandleOS/${version}`
+/** With the project's contact address: the SEC asks for one, and www.sec.gov refuses (403) a phone without it. */
+export const secUserAgent = (version: string): string => `KandleOS/${version} kandleos@proton.me`
+
+/** Why a SEC question got no data, for a gap in the report: refused, or no usable answer. */
+export function secReason(e: unknown): string {
+  const status = e instanceof Error && /^SEC HTTP (403|429)$/.exec(e.message)?.[1]
+  return status ? refused(status) : t('Quelle hat nicht geantwortet')
+}
+const refused = (status: string): string => t('Die SEC hat die Anfrage abgelehnt (Fehler {status})', { status })
+/** Whether that reason says the source itself is out, so asking for the next firm is pointless. */
+export const secDown = (reason: string): boolean => [t('Quelle hat nicht geantwortet'), refused('403'), refused('429')].includes(reason)
 
 // The limit is the SEC's per client, so the stamps are shared by all callers; one chain keeps the checks in order.
 const stamps: number[] = []

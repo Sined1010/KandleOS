@@ -3,7 +3,7 @@ import type { Gap } from '../../shared/analysis/asof.ts'
 import { t } from '../../shared/i18n.ts'
 import { isinValid, wikidataTwice } from '../isin.ts'
 import { isObj } from '../../shared/types.ts'
-import { COMPANY_MAX_AGE, secFetch, type SecOpts } from './client.ts'
+import { COMPANY_MAX_AGE, secFetch, secReason, type SecOpts } from './client.ts'
 
 const LEGAL = new Set('se ag nv n v sa s a plc ltd limited inc incorporated corp corporation co company holding holdings group asa ab oyj spa kgaa as kk'.split(' '))
 const MAPPING_MAX_AGE = 30 * 86_400_000
@@ -95,7 +95,7 @@ export async function cikForIsin(isin: string, o: SecOpts): Promise<string | Gap
     }
     if (found || named) await o.cache.write(key, JSON.stringify({ cik: found })).catch(() => {})
     return found ?? none
-  } catch {
-    return gap(t('Quelle hat nicht geantwortet'))
+  } catch (e) {
+    return gap(secReason(e))
   }
 }
