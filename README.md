@@ -8,7 +8,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/github/license/Sined1010/kandleos" alt="License: GPL-3.0"></a>
 </p>
 
-Local chart analysis for Windows, Linux and Android with a private AI price forecast (Chronos-2), insider deals and a synced watchlist. No cloud, no account.
+KandleOS is a chart analysis app for Windows, Linux and Android. It needs no cloud and no account, forecasts prices with an AI model on your own PC (Chronos-2), shows insider deals and syncs your watchlist between PC and phone.
 
 <p align="center">
   <a href="https://github.com/Sined1010/kandleos/releases/latest"><img src="docs/badges/windows.svg" height="48" alt="Download for Windows"></a>
@@ -25,7 +25,7 @@ https://github.com/user-attachments/assets/190602e1-6977-4591-a630-35bef87aa1ed
 
 ## Why KandleOS?
 
-- **Local and private:** no account, no cloud, no telemetry. Your watchlist and drawings stay on your devices
+- **Local and private:** your watchlist and drawings stay on your devices. KandleOS needs no cloud and no account and collects no usage data
 - **An AI forecast that tells you how good it is:** instead of a single target price you get uncertainty ranges,
   a backtest on past data and a comparison against simply assuming "the price stays the same". If that simple
   guess would have been closer, KandleOS says so
@@ -41,13 +41,13 @@ https://github.com/user-attachments/assets/190602e1-6977-4591-a630-35bef87aa1ed
 - **Indicators:** SMA, EMA, Bollinger Bands, VWAP, Volume Profile, Supertrend, RSI, MACD, ADX and more, with their values in the chart
 - **Drawing tools:** trend lines, channels, Fibonacci, Elliott waves, text, and long/short positions with a position size calculator
 - **Alarms:** on a price or on a drawing, such as a trend line, a rectangle or a Fibonacci level
-- **AI forecast ([Chronos-2](https://huggingface.co/amazon/chronos-2)):** runs on your CPU and shows 50/80/90 % ranges. Backtests and an archive of your own forecasts show how often it was right
+- **AI forecast ([Chronos-2](https://huggingface.co/amazon/chronos-2)):** runs on your PC's CPU and shows 50/80/90 % ranges. Backtests and an archive of your own forecasts show how often it was right
 - **Bar replay, practice account and journal (PC):** trade the past candle by candle, then check your win rate and profit factor
 - **Candlestick patterns:** eleven classic patterns, each with how often it worked for this symbol (off by default)
-- **Watchlist:** folders as a list or as tiles, drag & drop, sorting by daily change
+- **Watchlist:** folders as a list or as tiles, drag & drop, sorting by daily change, import and export as text (also lists from TradingView)
 - **Events:** insider deals (BaFin, Finnhub), 8-K filings and news for US stocks, exchange flows for BTC and ETH (off by default)
 - **Search** by name, ticker, ISIN or WKN, up to 3 chart tabs, saved charts, chart as an image, backup to one file
-- **Optional AI analysis:** a language model of your choice reads price, forecast, company figures and news, with your own API key or locally with Ollama or LM Studio; [TradingAgents](https://github.com/TauricResearch/TradingAgents) as an alternative
+- **Optional AI analysis:** a language model of your choice reads price, forecast, company figures and news, with your own API key or locally with Ollama or LM Studio ([why we built our own](#why-we-built-our-own-ai-analysis))
 - **Android app** with background alarms and, with your own API key of a cloud provider, the AI analysis without a PC. Paired with your PC, it syncs watchlist, drawings and alarms end-to-end encrypted without a server, shares AI analyses, and gets the AI forecast from your PC
 - English and German interface
 
@@ -96,9 +96,10 @@ install and update it: add `https://github.com/Sined1010/kandleos` as a new app 
 `KandleOS-.*[.]apk`. Android asks once to allow installing apps from Obtainium (or your browser). Every APK is
 signed with the same KandleOS key, so updates install over the previous version and keep your data.
 
-**AI analysis without a PC:** tap the **AI** button (once the phone is paired with a PC: long-press it), then
-**AI analysis → Set up**, and enter your own API key of Anthropic, OpenAI, Google, DeepSeek or Alibaba. While a paired
-PC is reachable, the PC runs the analysis with its own AI settings instead.
+**AI analysis without a PC:** enter your own API key of Anthropic, OpenAI, Google, DeepSeek or Alibaba under
+**⋮ → Pair with PC → AI keys on this phone → Set up** (this works with and without a paired PC). Then long-press the
+**AI** button and choose **AI analysis**. While a paired PC is reachable, the PC runs the analysis with its own AI
+settings instead.
 
 **Pair it with your PC** to sync watchlist, drawings, saved charts and alarms, to share AI analyses and their decision
 book between both, and to use the AI forecast, price scenarios, the analysis of risks in the annual report and
@@ -138,39 +139,63 @@ otherwise in a file readable only by you).
 
 ## AI forecast and analysis
 
-- **Chronos-2 forecast:** on the first click KandleOS downloads a fixed version of the model (about 480 MB) from
-  Hugging Face and verifies its SHA-256 checksum. After that, forecasts run offline on your CPU.
-- **AI analysis (optional):** nothing goes to an AI provider until you start an analysis. Then the symbol (for comparisons and
-  the check of a watchlist folder, all symbols in it), the collected market, news and company data and earlier results
-  of the analysis go to the AI provider you choose (Anthropic, OpenAI, Google, DeepSeek or Alibaba with your own API
-  key, or Ollama with one of its cloud models), or only to your local model in Ollama or LM Studio. The data comes from
-  your price source and, depending on the symbol, from Finnhub, BaFin, Deutsche Börse, Wikidata, SEC EDGAR, the US
-  Treasury, the European Central Bank and, with your own key, FRED. The result is an AI assessment that can be wrong,
-  not a recommendation. The Android app can run it without a PC, with a cloud provider only: the data then goes straight
-  from the phone to that provider. The API key is stored encrypted on the phone, is only sent to that provider and is not
-  in the phone's backup file. The data may include earlier analyses as well as results and lessons from the decision
-  book, also those taken over from the PC: even if you only use a local model on the PC, its results can reach the cloud
-  AI this way. Apart from that, analyses and book go from the phone only to the paired PC.
-- **TradingAgents analysis (optional alternative):** when you set it up, KandleOS downloads Python (via
-  [uv](https://github.com/astral-sh/uv)) and TradingAgents into its own data folder, with all dependencies pinned
-  by hash. Each analysis sends the symbol and the collected market and news data to the AI provider you choose,
-  unless you use a local model in Ollama or LM Studio. TradingAgents fetches its own data from Yahoo Finance, SEC EDGAR,
-  Reddit, StockTwits, Polymarket and, with your own key, FRED, among others; this does not depend on the stock
-  source you chose for the charts.
+### AI forecast (Chronos-2)
+
+On the first click KandleOS downloads a fixed version of the model (about 480 MB) from Hugging Face and verifies its
+SHA-256 checksum. After that, forecasts run offline on your PC's CPU.
+
+### AI analysis (optional)
+
+Nothing goes to an AI provider until you start an analysis. Then KandleOS sends the symbol, the collected market, news
+and company data and earlier results of the analysis. For a comparison or the check of a watchlist folder it sends all
+symbols in it. You choose who receives this:
+
+- Anthropic, OpenAI, Google, DeepSeek or Alibaba, with your own API key
+- one of Ollama's cloud models
+- only your local model in Ollama or LM Studio
+
+The data comes from your price source and, depending on the symbol, from Finnhub, BaFin, Deutsche Börse, Wikidata, SEC
+EDGAR, the US Treasury, the European Central Bank and, with your own key, FRED. The result is an AI assessment that can
+be wrong. It is not a recommendation.
+
+The Android app can run the analysis without a PC, with a cloud provider only. The data then goes straight from the phone
+to that provider. The API key is stored encrypted on the phone, is only sent to that provider and is not in the phone's
+backup file. The data may include earlier analyses as well as results and lessons from the decision book, also those
+taken over from the PC. So even if you only use a local model on the PC, its results can reach the cloud AI this way.
+Apart from that, analyses and book go from the phone only to the paired PC.
+
+### Why we built our own AI analysis
+
+![Cost per analysis compared with TradingAgents 1.0.2: KandleOS about $0.60, TradingAgents about $4.86, so about 1/8 of the cost. Also built in: tells you which data is missing, checks its figures against the source data, questions its own rating. Own test on December 20, 2026 with 4 stocks, both on Claude Opus 5.5, estimated AI costs per analysis](docs/ai-analysis-cost.webp)
+
+One analysis for stocks and crypto, on your PC and on your phone. You choose the language model, and on the PC a local model
+keeps your analysis on your own machine.
+
+### TradingAgents (until 1.3)
+
+TradingAgents 0.7.1 is still included as an alternative and will be removed in 1.3. When you set it up, KandleOS downloads
+Python (via [uv](https://github.com/astral-sh/uv)) and TradingAgents into its own data folder, with all dependencies pinned
+by hash. Each analysis sends the symbol and the collected market and news data to the AI provider you choose, unless you use
+a local model in Ollama or LM Studio. TradingAgents fetches its own data from Yahoo Finance, SEC EDGAR, Reddit, StockTwits,
+Polymarket and, with your own key, FRED, among others. This does not depend on the stock source you chose for the charts.
 
 ## Privacy
 
-KandleOS collects no usage data and sends nothing to its author (no telemetry). Watchlist, drawings, settings, the
-forecast archive and your practice trades stay on your device (`%APPDATA%\kandleos` on Windows, `~/.config/kandleos` on Linux);
-a paired phone and PC sync the watchlist and drawings and share AI analyses with each other. To load prices the app connects
-directly to the providers above, which see your IP address. The update check is off by default: if you turn it on,
-KandleOS asks GitHub once a day for the latest version number (or when you click **Check for updates** in About);
-nothing is downloaded or installed automatically. A paired phone talks to your PC directly over your local network or
-VPN; every message is encrypted with a key that only the two devices know, and nothing goes through a server.
-With events switched on (they are off by default), opening a German stock sends its ISIN to BaFin to load the insider deals of that company,
-and opening a BTC or ETH chart asks Coin Metrics for the daily exchange flows (only the coin, the figures and the date range are sent).
-With total capital entered, the position size calculation asks Binance (EUR/USDT) or, if chosen as a data source, Yahoo Finance
-for the exchange rate, only when capital and price currency differ (only the currency pair is sent); capital and risk stay on your device.
+KandleOS collects no usage data and sends nothing to its author. Watchlist, drawings, settings, the forecast archive and
+your practice trades stay on your device (`%APPDATA%\kandleos` on Windows, `~/.config/kandleos` on Linux).
+
+- **Prices:** the app connects directly to the providers above, which see your IP address.
+- **Paired phone and PC** sync the watchlist and drawings and share AI analyses with each other. They talk directly over your
+  local network or VPN, without a server. Every message is encrypted with a key that only the two devices know.
+- **Update check:** off by default. If you turn it on, KandleOS asks GitHub once a day for the latest version number (or when
+  you click **Check for updates** in About). It never downloads or installs anything by itself.
+- **Events:** off by default. With events on, opening a German stock sends its ISIN to BaFin to load the insider deals of that
+  company. Opening a BTC or ETH chart asks Coin Metrics for the daily exchange flows (only the coin, the figures and the
+  date range are sent).
+- **Position size:** if you entered your total capital and the price is in another currency, KandleOS asks Binance (EUR/USDT)
+  or, if chosen as a data source, Yahoo Finance for the exchange rate. Only the currency pair is sent; capital and risk stay
+  on your device.
+
 Details are in the app under **About KandleOS**.
 
 ## Not investment advice
@@ -216,5 +241,6 @@ Forecast model: [Amazon Chronos-2](https://huggingface.co/amazon/chronos-2) (Apa
 [ONNX export by sktime](https://huggingface.co/sktime/chronos2-onnx).
 Optional analysis: [TradingAgents](https://github.com/TauricResearch/TradingAgents) by Tauric Research (Apache-2.0),
 installed on demand together with Python (PSF License) and [uv](https://github.com/astral-sh/uv) (MIT/Apache-2.0).
+The calculations of KandleOS's own AI analysis and parts of its instructions to the model are adapted from TradingAgents 1.0.2.
 All trademarks belong to their owners;
 KandleOS is not affiliated with these companies.

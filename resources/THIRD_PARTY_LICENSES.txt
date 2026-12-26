@@ -13,7 +13,8 @@ Weitere Bestandteile:
 - Umfassende Analyse (optional): TradingAgents von Tauric Research (Apache-2.0,
   https://github.com/TauricResearch/TradingAgents), Python (PSF-Lizenz) und uv von Astral (MIT/Apache-2.0).
   Nichts davon ist im Installer enthalten; alles wird erst beim Einrichten der Analyse heruntergeladen.
-- Rechenteil der eigenen KI-Analyse (src/shared/compute/): übernommen aus TradingAgents v1.0.2 von Tauric Research
+- Rechenteil (src/shared/compute/) und Anleitungen an das Modell (src/shared/analysis/prompts.ts, gekürzt und umgeschrieben)
+  der eigenen KI-Analyse: übernommen aus TradingAgents v1.0.2 von Tauric Research
   (Apache-2.0, https://github.com/TauricResearch/TradingAgents, Commit 647ae8b) und von KandleOS geändert;
   Lizenztext wie bei lightweight-charts unten.
 - Ladeanimation der Prognose nach „Candle Loader“ von Bilal Bostan (MIT,
