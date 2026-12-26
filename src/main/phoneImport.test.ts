@@ -437,6 +437,8 @@ const asStored = (runs: unknown[]): StoredRun[] =>
 /** A PC's backup file as text. */
 const pcFileOf = (aiAnalyses: unknown[], decisions: object = {}) =>
   JSON.stringify({ app: 'KandleOS', format: 1, appVersion: '1.2.0', exportedAt: '', store: null, analyses: [], keys: null, aiAnalyses, decisions })
+/** Nests every 'DEEP' in a file's text by the thousand. As text: on Windows, JSON.stringify runs out of stack at that depth. */
+const nestDeep = (file: string) => file.replaceAll('"DEEP"', '['.repeat(4_000) + ']'.repeat(4_000))
 
 test('a phone backup file on the PC goes through the same checks as the transfer', async () => {
   // More runs than one transfer carries.
@@ -473,9 +475,9 @@ test('a PC backup comes in as before: local models, replay, results and entries 
   const own = run('2023-01-01_1', { provider: 'lmstudio', replay: true, book: 'replay', report: 'x'.repeat(LIMITS.runBytes) })
   const [live, replay] = [entry(1, { book: 'live', provider: 'ollama' }), entry(2, { book: 'replay' })]
   const settled = JSON.stringify({ settled: live.id, s: { id: live.id, h: 20, entryTime: 1, entry: 100, exitTime: 2, exit: 101, ret: 1, benchRet: null, excess: null } }) + '\n'
-  const file = { app: 'KandleOS', format: 1, appVersion: '1.1.0', exportedAt: '', store: null, analyses: [], keys: null, aiAnalyses: [run(idAt(7), { junk: JSON.parse('['.repeat(4_000) + ']'.repeat(4_000)) }), own, { broken: true }], decisions: { live: lineOf(live) + settled, replay: lineOf(replay) } }
+  const file = { app: 'KandleOS', format: 1, appVersion: '1.1.0', exportedAt: '', store: null, analyses: [], keys: null, aiAnalyses: [run(idAt(7), { junk: 'DEEP' }), own, { broken: true }], decisions: { live: lineOf(live) + settled, replay: lineOf(replay) } }
   const pc = await pcDisk()
-  await importBackup(parseBackup(JSON.stringify(file)), pc.io, NOW)
+  await importBackup(parseBackup(nestDeep(JSON.stringify(file))), pc.io, NOW)
   assert.deepEqual((await pc.runs()).map((r) => r.id), [own.id])
   assert.equal((await pc.books.live.read()).settled.length, 1)
   assert.deepEqual((await pc.books.replay.read()).entries, [replay])
@@ -1083,8 +1085,8 @@ test('a damaged run of a PC file is counted, unless the PC has it', async () => 
   const pc = await pcDisk()
   const [there, lost] = [run(idAt(1)), run(idAt(2))]
   await pc.io.saveRun(there as unknown as NewAnalysis)
-  const damaged = (r: object) => ({ ...r, junk: JSON.parse('['.repeat(4_000) + ']'.repeat(4_000)) })
-  assert.deepEqual(await importBackup(parseBackup(pcFileOf([damaged(there), damaged(lost), null])), pc.io, NOW), { runs: 2, entries: 0 })
+  const damaged = (r: object) => ({ ...r, junk: 'DEEP' })
+  assert.deepEqual(await importBackup(parseBackup(nestDeep(pcFileOf([damaged(there), damaged(lost), null]))), pc.io, NOW), { runs: 2, entries: 0 })
 })
 
 test('a PC file cannot hide the own runs and entries behind ones from the future; they are counted', async () => {

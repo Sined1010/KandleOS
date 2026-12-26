@@ -65,8 +65,9 @@ test('install.sh does not replace an app that is running', { skip: process.platf
   mkdirSync(app, { recursive: true })
   copyFileSync('linux/install.sh', join(archive, 'install.sh'))
   for (const f of ['kandleos', 'chrome_crashpad_handler', 'chrome-sandbox', 'icon.svg']) writeFileSync(join(archive, f), 'new')
-  copyFileSync('/bin/sleep', join(app, 'kandleos'))
-  const running = spawn(join(app, 'kandleos'), ['60'])
+  // Node under the app's name. Not /bin/sleep: since Ubuntu 26.04 it goes by its own name and ends at once under another.
+  symlinkSync(process.execPath, join(app, 'kandleos'))
+  const running = spawn(join(app, 'kandleos'), ['-e', 'setTimeout(() => {}, 60_000)'])
   try {
     await once(running, 'spawn')
     const install = () => spawnSync('bash', [join(archive, 'install.sh')], { env: { HOME: root, PATH: process.env.PATH }, stdio: ['ignore', 'ignore', 'pipe'], encoding: 'utf8' })
