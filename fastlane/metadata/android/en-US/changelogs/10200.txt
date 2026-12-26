@@ -1,0 +1,8 @@
+- AI analysis without a PC, with your own API key of a cloud provider
+- Drawing tools on seven buttons, new indicator menu
+- Back up and restore your data on the phone
+- Watchlist import and export as text, also from TradingView
+- Yahoo can step in while Alpaca is down
+- Pairing says what is wrong; faster sync with the PC
+- Current pre-market price with Yahoo
+- Xetra's early close on the last trading day of the year
